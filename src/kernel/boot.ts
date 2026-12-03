@@ -530,7 +530,7 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
   // 4. Clocks
   let clock = pre.clock;
   if (needs.clock) {
-    const bound = await clockBind!.bindClock(options, env, now, clock);
+    const bound = await clockBind!.bindClock(options, env, now, clock, store);
     clock = bound.clock;
   }
 

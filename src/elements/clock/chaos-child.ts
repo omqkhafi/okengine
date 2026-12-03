@@ -6,6 +6,8 @@
  *   hold-lease <storePath> <instanceId> <markerPath> <leaseMs>
  *   tick-loop-pg <databaseUrl> <instanceId> <fireLogPath> <leaseMs> [every]
  *   hold-lease-pg <databaseUrl> <instanceId> <markerPath> <leaseMs>
+ *   tick-loop-okm <databaseUrl> <instanceId> <fireLogPath> <leaseMs> [every]
+ *   hold-lease-okm <databaseUrl> <instanceId> <markerPath> <leaseMs>
  *   durable-mid-step <journalPath> <markerPath> <runIdPath>
  *   journal-pg-start <databaseUrl> <instanceId> <stepLogPath> <markerPath> <leaseMs> <blockMs>
  *   journal-pg-resume <databaseUrl> <instanceId> <stepLogPath> <donePath> <leaseMs>
@@ -15,6 +17,7 @@
  * Modes:
  *   tick-loop / tick-loop-pg   — reconcile + tick until this instance fires once
  *   hold-lease / hold-lease-pg — acquire lease, write marker, hang (parent SIGKILLs)
+ *   *-okm                      — the same on the OKModel store (the tables already exist)
  *   durable-mid-step           — journal step 1, write marker + runId, hang
  *   journal-pg-start           — boot oke() app, start durable run over HTTP, hang (parent SIGKILLs)
  *   journal-pg-resume          — boot oke() app; orphan sweep resumes the dead run; exit when done
@@ -39,12 +42,23 @@ const mode = process.argv[2];
 
 if (!mode) {
   console.error(
-    "usage: chaos-child <tick-loop|hold-lease|tick-loop-pg|hold-lease-pg|durable-mid-step> …",
+    "usage: chaos-child <tick-loop|hold-lease|tick-loop-pg|hold-lease-pg|tick-loop-okm|hold-lease-okm|durable-mid-step> …",
   );
   process.exit(2);
 }
 
 const CRON_NAME = "chaos-job";
+
+/** The OKModel cron store on an existing database, as an app's own client would open it. */
+async function openModelCronStore(url: string): Promise<CronStore> {
+  const { connect } = await import("okmodel/pg/bun");
+  const { createModelCronStore } = await import("../../engine-state/clock.ts");
+  const { engineDb } = await import("../../engine-state/db.ts");
+  const { okeTestSchema } = await import("../../tables/test-helpers.ts");
+  const client = connect(url, { schema: okeTestSchema() });
+  await client.connected;
+  return createModelCronStore(engineDb(client));
+}
 
 async function runTickLoop(
   store: CronStore,
@@ -159,6 +173,31 @@ if (mode === "tick-loop") {
   }
   const store = await createPostgresCronStore({ url: databaseUrl });
   await runHoldLease(store, instanceId, markerPath, leaseMs);
+} else if (mode === "tick-loop-okm") {
+  const databaseUrl = process.argv[3];
+  const instanceId = process.argv[4];
+  const fireLogPath = process.argv[5];
+  const leaseMs = Number(process.argv[6] ?? 100);
+  const every = process.argv[7] ?? "1h";
+  if (!databaseUrl || !instanceId || !fireLogPath) {
+    console.error(
+      "usage: chaos-child tick-loop-okm <databaseUrl> <instanceId> <fireLogPath> <leaseMs> [every]",
+    );
+    process.exit(2);
+  }
+  await runTickLoop(await openModelCronStore(databaseUrl), instanceId, fireLogPath, leaseMs, every);
+} else if (mode === "hold-lease-okm") {
+  const databaseUrl = process.argv[3];
+  const instanceId = process.argv[4];
+  const markerPath = process.argv[5];
+  const leaseMs = Number(process.argv[6] ?? 100);
+  if (!databaseUrl || !instanceId || !markerPath) {
+    console.error(
+      "usage: chaos-child hold-lease-okm <databaseUrl> <instanceId> <markerPath> <leaseMs>",
+    );
+    process.exit(2);
+  }
+  await runHoldLease(await openModelCronStore(databaseUrl), instanceId, markerPath, leaseMs);
 } else if (mode === "durable-mid-step") {
   const journalPath = process.argv[3];
   const markerPath = process.argv[4];

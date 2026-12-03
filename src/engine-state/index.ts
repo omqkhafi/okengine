@@ -11,6 +11,7 @@
  * migrations.
  */
 import type { PostgresChannelLedger } from "../elements/channel/ledger-core.ts";
+import type { CronStore } from "../elements/clock/reconcile.ts";
 import type { SqlKvNamespace } from "../elements/store/kv-sql.ts";
 import type { AgentEventStore } from "../kernel/agent-event-store.ts";
 import type { DecisionLabelStore } from "../kernel/decision-label-store.ts";
@@ -18,6 +19,7 @@ import type { InstanceStore } from "../kernel/instances.ts";
 import type { RunsStore } from "../runs/types.ts";
 import { createModelAgentEventStore } from "./agent-events.ts";
 import { openModelChannelLedger } from "./channel-ledger.ts";
+import { createModelCronStore } from "./clock.ts";
 import { createModelDecisionLabelStore } from "./decision-labels.ts";
 import { engineDb, type EngineDb } from "./db.ts";
 import { createModelIdempotencyStore, type ModelIdempotencyStore } from "./idempotency.ts";
@@ -59,6 +61,8 @@ export interface EngineState {
   journal(): ModelJournalStore;
   /** Idempotency claims and stored responses (`oke_idempotency`). */
   idempotency(): ModelIdempotencyStore;
+  /** Clock schedules and their leader lease (`oke_crons`). */
+  crons(): CronStore;
 }
 
 /**
@@ -84,5 +88,6 @@ export function createEngineState(client: object): EngineState {
     runs: () => createModelRunsStore(db),
     journal: () => createModelJournalStore(db),
     idempotency: () => createModelIdempotencyStore(db),
+    crons: () => createModelCronStore(db),
   };
 }

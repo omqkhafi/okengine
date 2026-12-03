@@ -7,6 +7,8 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
+import { clock } from "../elements/clock/declare.ts";
+import { createClockRuntime } from "../elements/clock/runtime.ts";
 import { OkeError } from "../kernel/errors.ts";
 import type { JournalRun } from "../kernel/journal.ts";
 import {
@@ -15,6 +17,7 @@ import {
   openOkeSecondClient,
   type OkeTestModel,
 } from "../tables/test-helpers.ts";
+import { createModelCronStore } from "./clock.ts";
 import { engineDb, type EngineDb } from "./db.ts";
 import { createModelIdempotencyStore } from "./idempotency.ts";
 import { createModelJournalStore } from "./journal.ts";
@@ -191,6 +194,73 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
           ),
         ).rejects.toBeInstanceOf(OkeError);
         expect((await journal.get("rollback"))?.entries).toHaveLength(1);
+      }, 60_000);
+    });
+
+    describe("clock", () => {
+      test("two instances racing one cron lease: exactly one wins, every round", async () => {
+        const cronsA = createModelCronStore(a);
+        const cronsB = createModelCronStore(b);
+        for (let round = 0; round < ROUNDS; round++) {
+          const name = `race-${round}`;
+          await cronsA.put({
+            name,
+            effectiveEvery: "1h",
+            timezone: "UTC",
+            overridable: false,
+            status: "active",
+          });
+          const [wa, wb] = await Promise.all([
+            cronsA.acquireLease(name, "A", 1_000, 500),
+            cronsB.acquireLease(name, "B", 1_000, 500),
+          ]);
+          expect([wa, wb].filter(Boolean)).toHaveLength(1);
+          const row = await cronsB.get(name);
+          expect(row?.leaderInstanceId).toBe(wa ? "A" : "B");
+          expect(row?.leaderLeaseUntil).toBe(1_500);
+          // The holder renews; the other stays out until the lease lapses, then takes over.
+          expect(await (wa ? cronsA : cronsB).acquireLease(name, wa ? "A" : "B", 1_100, 500)).toBe(
+            true,
+          );
+          expect(await (wa ? cronsB : cronsA).acquireLease(name, wa ? "B" : "A", 1_200, 500)).toBe(
+            false,
+          );
+          expect(await (wa ? cronsB : cronsA).acquireLease(name, wa ? "B" : "A", 1_600, 500)).toBe(
+            true,
+          );
+        }
+      }, 60_000);
+
+      test("two runtimes on two clients fire a due tick once", async () => {
+        const cronsA = createModelCronStore(a);
+        const cronsB = createModelCronStore(b);
+        for (let round = 0; round < ROUNDS; round++) {
+          const name = `fire-${round}`;
+          const fires: string[] = [];
+          const rtA = createClockRuntime({ instanceId: "A", store: cronsA, leaseMs: 5_000 });
+          const rtB = createClockRuntime({ instanceId: "B", store: cronsB, leaseMs: 5_000 });
+          for (const [rt, who] of [
+            [rtA, "A"],
+            [rtB, "B"],
+          ] as const) {
+            rt.register(clock(name, { every: "1h" }));
+            rt.onCron(name, () => {
+              fires.push(who);
+            });
+          }
+          const ran = await Promise.all([
+            (async () => {
+              await rtA.reconcile();
+              return rtA.tick();
+            })(),
+            (async () => {
+              await rtB.reconcile();
+              return rtB.tick();
+            })(),
+          ]);
+          expect(ran.flatMap((r) => r.ran).filter((n) => n === name)).toHaveLength(1);
+          expect(fires).toHaveLength(1);
+        }
       }, 60_000);
     });
 

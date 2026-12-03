@@ -8,10 +8,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { clock } from "../../elements/clock/declare.ts";
 import { EngineStateSelectionError } from "../../elements/store/engine-model.ts";
 import { okeModelVariants } from "../../tables/test-helpers.ts";
 import type { InstanceStore } from "../instances.ts";
 import { bindChannel } from "./channel.ts";
+import { bindClock } from "./clock.ts";
 import { engineStateOf } from "./engine-state.ts";
 import { bindInstances } from "./instances.ts";
 import { bindJournal } from "./journal.ts";
@@ -234,6 +236,48 @@ for (const variant of okeModelVariants()) {
           noEngine,
         ),
       ).rejects.toThrow('journal driver "postgres" needs DATABASE_URL');
+    });
+
+    test("clock: the postgres driver keeps its schedules and lease in oke_crons", async () => {
+      const harness = await variant.open();
+      try {
+        const source = { engineModel: async () => harness.db };
+        const bound = await bindClock(
+          {
+            instanceId: "inst-clock",
+            clocks: [clock("nightly", { every: "1h" })],
+            config: { drivers: { clock: { dev: "postgres" } } },
+          } as never,
+          "dev",
+          () => 10_000,
+          undefined,
+          source,
+        );
+        try {
+          const rows = await harness.db.oke_crons.find({ limit: 10 });
+          expect(rows.map((row) => [row.name, row.status])).toEqual([["nightly", "active"]]);
+          bound.clock.onCron("nightly", () => {});
+          expect(await bound.clock.runNow("nightly")).toBe(true);
+          const leased = await harness.db.oke_crons.one({ where: { name: "nightly" } });
+          expect(leased?.lockedBy).toBe("inst-clock");
+        } finally {
+          bound.clock.stopWakes?.();
+        }
+      } finally {
+        await harness.close();
+      }
+    });
+
+    test("clock: the postgres driver with no engine store and no URL still fails", async () => {
+      await expect(
+        bindClock(
+          { config: { drivers: { clock: { dev: "postgres" } } } } as never,
+          "dev",
+          () => 1,
+          undefined,
+          noEngine,
+        ),
+      ).rejects.toThrow('clock driver "postgres" needs DATABASE_URL');
     });
 
     test("journal: without an engine store the memory journal keeps its own stores", async () => {
