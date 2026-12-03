@@ -68,7 +68,10 @@ import {
   type InferBinding,
   type Literal,
 } from "./effects-infer.ts";
+import { readSchemaFacts } from "../schema-facts/read.ts";
+import type { SchemaFactsInput } from "../schema-facts/types.ts";
 import { buildFxIndex, readTsconfigPaths, type FxIndex } from "./fx-index.ts";
+import { applySchemaFacts, isModelStore, type ModelSchemaRef } from "./okmodel-store.ts";
 import {
   isFlowsTreeFile,
   isSkippedExtractSource,
@@ -100,6 +103,13 @@ export interface ExtractManifestOptions {
   readonly glob?: string;
   /** Override app name when `oke({ name })` is absent. */
   readonly app?: string;
+  /**
+   * OKModel schema facts (see `schema-facts/`). Given: used as is, nothing is
+   * read. Omitted: with a `rootDir`, `.oke/schema-facts.json` is read when the
+   * sources declare a store whose `schema` is an identifier. Apps without an
+   * OKModel store never read it.
+   */
+  readonly schemaFacts?: SchemaFactsInput;
 }
 
 /** Internal project scope accumulated across files. */
@@ -120,6 +130,8 @@ interface ProjectScope {
   stores: Record<string, Store>;
   /** Binding or table name → declared columns from `store.schema.table`. */
   schemaTables: Map<string, DeclaredSchemaTable>;
+  /** `store.sql(name, { schema: <identifier> })` declarations — candidates for OKModel facts. */
+  modelRefs: ModelSchemaRef[];
   /** `const Name = <init>` per file — used to expand flow `in` / `out`. */
   constInitsByFile: Map<string, Map<string, AstNode>>;
   /** Unique project-wide const names (ambiguous names omitted). */
@@ -188,6 +200,7 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
     signals: {},
     stores: {},
     schemaTables: new Map(),
+    modelRefs: [],
     constInitsByFile: new Map(),
     uniqueConstInits: new Map(),
     clocks: {},
@@ -232,6 +245,19 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
 
   // Pass 3 — resolve deferred refs (agent tools, journey paths).
   finalizeRefs(scope);
+
+  // OKModel stores — tables from schema facts (file or in-process), never from
+  // executing the schema here.
+  const schemaFacts =
+    options.schemaFacts ??
+    (options.rootDir !== undefined && scope.modelRefs.length > 0
+      ? { file: await readSchemaFacts(options.rootDir) }
+      : undefined);
+  if (schemaFacts !== undefined) {
+    applySchemaFacts(scope.stores, scope.modelRefs, schemaFacts, (file, identifier) =>
+      scope.fxIndex.definition(file, identifier),
+    );
+  }
 
   // Pass 4 — once-signal uniqueness (every flow.trigger.signal + delivery
   // is known). HTTP / live uniqueness is construction-time in `oke()`.
@@ -373,7 +399,7 @@ async function walkSources(rootDir: string, dir: string, files: SourceFile[]): P
 function collectDeclarations(filePath: string, program: AstNode, scope: ProjectScope): void {
   walk(program, (node) => {
     if (node.type === "CallExpression") {
-      visitDeclarationCall(node as CallExpression, program, scope);
+      visitDeclarationCall(node as CallExpression, program, scope, filePath);
     }
     if (node.type === "VariableDeclarator") {
       visitDeclarator(node as AstNode, filePath, scope);
@@ -523,6 +549,8 @@ function attachSchemaOption(
   optsNode: AstNode | undefined,
   store: Store,
   scope: ProjectScope,
+  storeName: string,
+  filePath: string,
 ): void {
   const opts = objectArg(optsNode);
   if (!opts) return;
@@ -559,9 +587,15 @@ function attachSchemaOption(
     return;
   }
 
-  // schema: notesModule (identifier — unknown shape; skip columns)
+  // schema: appSchema (identifier). Its shape is unknown here: an OKModel
+  // schema takes its tables from schema facts (see applySchemaFacts); a
+  // namespace import of Drizzle tables keeps none, as before.
   if (schemaNode.type === "Identifier") {
-    // Namespace import — table names unknown at extract time.
+    scope.modelRefs.push({
+      store: storeName,
+      identifier: (schemaNode as Identifier).name,
+      file: filePath,
+    });
   }
 }
 
@@ -1125,7 +1159,12 @@ function camelToSnakeKey(key: string): string {
 
 const CHANNEL_MEDIUM_METHODS = new Set(["email", "sms", "whatsapp", "push"]);
 
-function visitDeclarationCall(call: CallExpression, program: AstNode, scope: ProjectScope): void {
+function visitDeclarationCall(
+  call: CallExpression,
+  program: AstNode,
+  scope: ProjectScope,
+  filePath: string,
+): void {
   const callee = call.callee;
 
   // store.sql("name") / store.kv(...) / …
@@ -1152,7 +1191,7 @@ function visitDeclarationCall(call: CallExpression, program: AstNode, scope: Pro
           storeEntry.description = description;
         }
         if (facet === "sql") {
-          attachSchemaOption(call.arguments[1], storeEntry, scope);
+          attachSchemaOption(call.arguments[1], storeEntry, scope, storeName, filePath);
         } else if (facet === "kv") {
           const namespaces = new Set(storeEntry.namespaces ?? []);
           namespaces.add(storeName);
@@ -4010,7 +4049,8 @@ function applyOkeStoreSearchConfig(opts: AstNode | undefined, scope: ProjectScop
 function applyLiveDefaults(manifest: Manifest, scope: ProjectScope): void {
   if (manifest.store?.live !== true) return;
   for (const [storeName, store] of Object.entries(manifest.stores ?? {})) {
-    if (store.facet !== "sql" || !store.tables) continue;
+    // OKModel stores are skipped on purpose: no live path on the OKModel client yet.
+    if (store.facet !== "sql" || !store.tables || isModelStore(store)) continue;
     for (const [tableName, table] of Object.entries(store.tables)) {
       if (table.live === false) continue;
       table.live = true;
@@ -4074,7 +4114,9 @@ function assertLiveGuardrails(scope: ProjectScope, tableName: string, storeRef: 
 function assertTenantSafeSchema(manifest: Manifest): void {
   if (manifest.tenancy?.enabled !== true) return;
   for (const [storeName, store] of Object.entries(manifest.stores ?? {})) {
-    if (store.facet !== "sql" || !store.tables) continue;
+    // OKModel stores are skipped on purpose: tenancy is declared on the schema and
+    // enforced when it is built, so the Manifest holds no RLS policies to read.
+    if (store.facet !== "sql" || !store.tables || isModelStore(store)) continue;
     for (const [tableName, table] of Object.entries(store.tables)) {
       if (table.tenantScoped === false) continue;
       const policies = Object.values(table.policies ?? {});
@@ -4100,7 +4142,8 @@ function assertTenantSafeSchema(manifest: Manifest): void {
 function resolveSearchEmbedDefaults(manifest: Manifest): void {
   const project = manifest.store?.search?.embed;
   for (const store of Object.values(manifest.stores ?? {})) {
-    if (store.facet !== "sql" || !store.tables) continue;
+    // OKModel stores are skipped on purpose: facts carry no search declarations.
+    if (store.facet !== "sql" || !store.tables || isModelStore(store)) continue;
     for (const [tableName, table] of Object.entries(store.tables)) {
       for (const [colName, col] of Object.entries(table.columns ?? {})) {
         if (!col || typeof col !== "object") continue;
@@ -4134,7 +4177,8 @@ function assertSearchConfig(manifest: Manifest): void {
       Object.keys(manifest.ai.prompts ?? {}).length > 0 ||
       Object.keys(manifest.ai.agents ?? {}).length > 0);
   for (const store of Object.values(manifest.stores ?? {})) {
-    if (store.facet !== "sql" || !store.tables) continue;
+    // OKModel stores are skipped on purpose: facts carry no search declarations.
+    if (store.facet !== "sql" || !store.tables || isModelStore(store)) continue;
     for (const [tableName, table] of Object.entries(store.tables)) {
       for (const [colName, col] of Object.entries(table.columns ?? {})) {
         if (!col || typeof col !== "object") continue;

@@ -27,6 +27,7 @@ export const TEST_SHARDS: readonly TestShard[] = [
       "src/runtime",
       "src/release",
       "src/tables",
+      "src/schema-facts",
       "src/runs",
       "src/engine-state",
       "src/mcp",

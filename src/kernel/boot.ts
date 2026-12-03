@@ -35,6 +35,7 @@ import type { ClockDecl, ClockRuntime } from "../elements/clock.ts";
 import type { GateDecl, GateRuntime } from "../elements/gate.ts";
 import type { SignalDecl, SignalRuntime } from "../elements/signal.ts";
 import type { StoreDecl, StoreRuntime } from "../elements/store.ts";
+import { isOkModelSchema } from "../elements/store/okmodel-schema.ts";
 import type {
   CreateVaultRuntimeOptions,
   VaultRuntime,
@@ -510,6 +511,22 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
 
   // 2b. OKModel clients — a database that is behind (OKM1520) stops the start here.
   await store?.startModels?.();
+
+  // 2c. OKModel schemas against the Manifest — warnings only, lazy slot.
+  const modelStores = (options.stores ?? []).filter(
+    (decl) => decl.facet === "sql" && isOkModelSchema(decl.schema),
+  );
+  if (options.manifest !== undefined && modelStores.length > 0) {
+    const { checkSchemaFacts } =
+      await loadBind<typeof import("./boot-bind/schema-facts.ts")>("schema-facts");
+    await checkSchemaFacts({
+      stores: options.stores ?? [],
+      manifest: options.manifest,
+      config,
+      env,
+      vault: needs.vault,
+    });
+  }
 
   // 3. Signals
   let signal = pre.signal;

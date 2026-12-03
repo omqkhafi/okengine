@@ -75,6 +75,7 @@ import {
   type ConsoleViteHandle,
   type StartConsoleViteOptions,
 } from "./dev-console-vite.ts";
+import { createDevSchemaFacts } from "./dev-schema-facts.ts";
 import { clearDevSessionLock, writeDevSessionLock } from "./dev-session-lock.ts";
 
 /** Max wait for the `bun --hot` app child to bind a port. */
@@ -1135,6 +1136,12 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
 
   const startApp = options.startApp ?? ((entryPath, appEnv) => startAppHot(cwd, entryPath, appEnv));
 
+  // OKModel schema facts: written before the Manifest is extracted, and again
+  // whenever a file of the schema changes (see refreshManifestInto).
+  const schemaFacts = createDevSchemaFacts(cwd, (message) => write(formatStatusLine(message)));
+  if (options.manifest === undefined) await schemaFacts.refresh();
+  let schemaDirty = false;
+
   const seedManifest =
     options.manifest !== undefined ? options.manifest : await tryLoadProjectManifest(cwd);
 
@@ -1147,6 +1154,10 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
 
   async function refreshManifestInto(state: ConsoleState | null): Promise<void> {
     if (!state) return;
+    if (schemaDirty) {
+      schemaDirty = false;
+      await schemaFacts.refresh();
+    }
     try {
       const { extractManifest } = await import("../compiler/extract.ts");
       const { feedManifest } = await import("../console/server/live.ts");
@@ -1451,6 +1462,7 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
     }
     // Only live-extract when the host did not pin a Manifest (tests).
     if (options.manifest === undefined) {
+      if (schemaFacts.touches(`src/${rel}`)) schemaDirty = true;
       manifestRefresh.trigger();
     }
     if (autoPushEnabled && isDomainSchemaWatchPath(filename?.toString())) {
@@ -1458,6 +1470,15 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
       autoPushRunner.trigger();
     }
   });
+  // A schema module outside `src/` (`db/schema.ts`) has its own watcher.
+  const schemaDir = options.manifest === undefined ? schemaFacts.extraWatchDir() : undefined;
+  const schemaWatcher =
+    schemaDir === undefined
+      ? undefined
+      : watchFs(schemaDir, { recursive: true }, () => {
+          schemaDirty = true;
+          manifestRefresh.trigger();
+        });
   const { watchDecisionLockfile } = await import("./decision-lock-watch.ts");
   const decisionLockWatch = watchDecisionLockfile(cwd);
 
@@ -1475,6 +1496,7 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
     clientRegen.cancel();
     manifestRefresh.cancel();
     watcher.close();
+    schemaWatcher?.close();
     decisionLockWatch.close();
     const host = attachedHost;
     attachedHost = null;

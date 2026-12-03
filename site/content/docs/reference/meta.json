@@ -13,6 +13,8 @@
     "i18n",
     "plugins",
     "okid",
-    "engine-tables"
+    "engine-tables",
+    "schema-facts",
+    "check"
   ]
 }

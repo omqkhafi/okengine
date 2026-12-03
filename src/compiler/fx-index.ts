@@ -34,6 +34,16 @@ export interface FxIndex {
    * @param localName - Local binding (`createTask`)
    */
   flowRef(file: string, localName: string): string | undefined;
+  /**
+   * Module and export that define a binding, following named imports and
+   * re-exports (`export { x } from`, `export * from`) to the module that
+   * declares it. A name declared in `file` itself is its own definition.
+   * Absent for a namespace import or a module outside the indexed sources.
+   *
+   * @param file - File that uses the binding
+   * @param localName - Local binding (`appSchema`)
+   */
+  definition(file: string, localName: string): { file: string; name: string } | undefined;
 }
 
 interface NamedImport {
@@ -71,6 +81,8 @@ interface FileFx {
   readonly exports: Map<string, LocalExport | Reexport>;
   /** Local binding → `flow("name")` / `on(…, flow("name"))` literal. */
   readonly flowNames: Map<string, string>;
+  /** Sources of `export * from "…"`. */
+  readonly stars: string[];
 }
 
 const INTRINSIC_SOURCES: Readonly<
@@ -200,7 +212,42 @@ export function buildFxIndex(
     return flowExportName(target, exported.imported, seen);
   }
 
+  /** Where `name`, exported by `file`, is declared. */
+  function definitionOf(
+    file: string,
+    name: string,
+    seen: Set<string>,
+  ): { file: string; name: string } | undefined {
+    const key = `${file}#${name}`;
+    if (seen.has(key)) return undefined;
+    seen.add(key);
+    const indexed = byFile.get(file);
+    if (!indexed) return undefined;
+    const exported = indexed.exports.get(name);
+    if (exported?.kind === "local") return { file, name };
+    if (exported?.kind === "reexport") {
+      const target = resolveModule(file, exported.from);
+      return target ? definitionOf(target, exported.imported, seen) : undefined;
+    }
+    for (const star of indexed.stars) {
+      const target = resolveModule(file, star);
+      const hit = target ? definitionOf(target, name, seen) : undefined;
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+
   return {
+    definition(file, localName) {
+      const from = normalizePosix(file);
+      const indexed = byFile.get(from);
+      if (!indexed) return undefined;
+      const imported = indexed.imports.get(localName);
+      if (!imported) return { file: from, name: localName };
+      if (imported.kind !== "named") return undefined;
+      const target = resolveModule(from, imported.from);
+      return target ? definitionOf(target, imported.imported, new Set()) : undefined;
+    },
     flowRef(file, localName) {
       const from = normalizePosix(file);
       const imported = byFile.get(from)?.imports.get(localName);
@@ -245,9 +292,18 @@ function indexFile(program: AstNode): FileFx {
   const imports = new Map<string, ImportBinding>();
   const exports = new Map<string, LocalExport | Reexport>();
   const flowNames = new Map<string, string>();
+  const stars: string[] = [];
   const body = (program as AstNode & { body?: AstNode[] }).body ?? [];
-  for (const stmt of body) indexStmt(stmt, functions, imports, exports, flowNames);
-  return { functions, imports, exports, flowNames };
+  for (const stmt of body) {
+    if (stmt.type === "ExportAllDeclaration") {
+      const source = stringArg((stmt as AstNode & { source?: AstNode }).source);
+      const alias = (stmt as AstNode & { exported?: AstNode | null }).exported;
+      if (source && !alias) stars.push(source);
+      continue;
+    }
+    indexStmt(stmt, functions, imports, exports, flowNames);
+  }
+  return { functions, imports, exports, flowNames, stars };
 }
 
 function indexStmt(
