@@ -7,6 +7,8 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
+import type { SignalDecl } from "../elements/signal/declare.ts";
+import { signal } from "../elements/signal/declare.ts";
 import { clock } from "../elements/clock/declare.ts";
 import { createClockRuntime } from "../elements/clock/runtime.ts";
 import { OkeError } from "../kernel/errors.ts";
@@ -21,6 +23,7 @@ import { createModelCronStore } from "./clock.ts";
 import { engineDb, type EngineDb } from "./db.ts";
 import { createModelIdempotencyStore } from "./idempotency.ts";
 import { createModelJournalStore } from "./journal.ts";
+import { openModelSignal } from "./signals.ts";
 
 const ROUNDS = 20;
 
@@ -310,6 +313,185 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
           ]);
           expect(results.filter((r) => r.kind === "reclaimed")).toHaveLength(1);
           expect(results.filter((r) => r.kind === "in_progress")).toHaveLength(1);
+        }
+      }, 60_000);
+    });
+
+    describe("signals", () => {
+      const order = signal.once("order-placed", { retries: 2, deadLetter: true, optional: true });
+      const news = signal.broadcast("news", { optional: true });
+      const signals = new Map<string, SignalDecl>([
+        [order.name, order],
+        [news.name, news],
+      ]);
+
+      /** Wait until `check` holds, or fail with the state it saw. */
+      const until = async (check: () => boolean, ms = 5_000): Promise<void> => {
+        const deadline = Date.now() + ms;
+        while (!check()) {
+          if (Date.now() > deadline) throw new Error("condition not met in time");
+          await Bun.sleep(20);
+        }
+      };
+
+      test("two consumers on two clients: every message is delivered exactly once", async () => {
+        const busA = await openModelSignal(a, { signals });
+        const busB = await openModelSignal(b, { signals });
+        try {
+          const got: string[] = [];
+          await busA.subscribe("order-placed", "a", async (m) => {
+            got.push((m.payload as { n: number }).n.toString());
+            await Bun.sleep(2);
+          });
+          await busB.subscribe("order-placed", "b", async (m) => {
+            got.push((m.payload as { n: number }).n.toString());
+            await Bun.sleep(2);
+          });
+          const total = 40;
+          for (let n = 0; n < total; n++) await busA.emit("order-placed", { n });
+          await Promise.all([busA.drain(), busB.drain()]);
+          await until(() => got.length >= total);
+          await Promise.all([busA.drain(), busB.drain()]);
+          expect(got.slice().sort()).toEqual(
+            Array.from({ length: total }, (_, n) => n.toString()).sort(),
+          );
+          expect((await busA.inspect("order-placed"))[0]?.delivered).toBe(total);
+        } finally {
+          await busA.close();
+          await busB.close();
+        }
+      }, 60_000);
+
+      test("an emit on one instance wakes another without waiting for a poll", async () => {
+        // No poll interval: only `db.watch` on the notify channel can wake B in time.
+        const busA = await openModelSignal(a, { signals });
+        const busB = await openModelSignal(b, { signals });
+        try {
+          const got: unknown[] = [];
+          await busB.subscribe("order-placed", "b", async (m) => {
+            got.push(m.payload);
+          });
+          const started = performance.now();
+          await busA.emit("order-placed", { n: 1 });
+          await until(() => got.length === 1, 3_000);
+          expect(performance.now() - started).toBeLessThan(3_000);
+          expect(got).toEqual([{ n: 1 }]);
+        } finally {
+          await busA.close();
+          await busB.close();
+        }
+      }, 30_000);
+
+      test("a broadcast on one instance reaches the subscriber on the other", async () => {
+        const busA = await openModelSignal(a, { signals });
+        const busB = await openModelSignal(b, { signals });
+        try {
+          const got: unknown[] = [];
+          await busB.subscribe("news", "b", async (m) => {
+            got.push(m.payload);
+          });
+          await busA.emit("news", { id: 7 });
+          await until(() => got.length === 1, 3_000);
+          expect(got).toEqual([{ id: 7 }]);
+        } finally {
+          await busA.close();
+          await busB.close();
+        }
+      }, 30_000);
+
+      test("an emit inside the caller's transaction is invisible until it commits", async () => {
+        const busA = await openModelSignal(a, { signals });
+        const busB = await openModelSignal(b, { signals });
+        try {
+          const got: unknown[] = [];
+          await busB.subscribe("order-placed", "b", async (m) => {
+            got.push(m.payload);
+          });
+          await expect(
+            a.tx(async (tx) => {
+              await busA.emitInTransaction(tx, "order-placed", { n: 1 });
+              throw new Error("rollback");
+            }),
+          ).rejects.toThrow("rollback");
+          await busB.drain();
+          expect(got).toEqual([]);
+
+          await a.tx(async (tx) => {
+            await busA.emitInTransaction(tx, "order-placed", { n: 2 });
+            // Not committed yet: the other instance sees nothing.
+            await busB.drain();
+            expect(got).toEqual([]);
+          });
+          await until(() => got.length === 1, 3_000);
+          expect(got).toEqual([{ n: 2 }]);
+        } finally {
+          await busA.close();
+          await busB.close();
+        }
+      }, 30_000);
+
+      test("a bus closed in the same tick it opened leaves nothing running", async () => {
+        const failures: unknown[] = [];
+        const onRejection = (reason: unknown) => failures.push(reason);
+        process.on("unhandledRejection", onRejection);
+        try {
+          for (let round = 0; round < ROUNDS; round++) {
+            const pending = openModelSignal(b, { signals });
+            // Closed as soon as it resolves, before the watch's first run can finish.
+            const bus = await pending;
+            void bus.close();
+          }
+          await Bun.sleep(300);
+          expect(failures).toEqual([]);
+          // The client is still good for the next bus.
+          const bus = await openModelSignal(b, { signals });
+          await bus.subscribe("order-placed", "late", async () => {});
+          await bus.emit("order-placed", { n: 0 });
+          await bus.drain();
+          expect((await bus.inspect("order-placed"))[0]?.delivered).toBeGreaterThan(0);
+          await bus.close();
+        } finally {
+          process.off("unhandledRejection", onRejection);
+        }
+      }, 60_000);
+
+      test("a client stopped while its signal bus is still starting leaves nothing running", async () => {
+        const failures: unknown[] = [];
+        const onRejection = (reason: unknown) => failures.push(reason);
+        process.on("unhandledRejection", onRejection);
+        try {
+          for (let round = 0; round < 5; round++) {
+            const slow = openOkeSecondClient();
+            // The bus starts on a client that has not connected yet, and the
+            // client is stopped before it does.
+            const opening = openModelSignal(engineDb(slow), { signals }).then(
+              (bus) => bus,
+              () => undefined,
+            );
+            await slow.close();
+            const settled = await Promise.race([
+              opening.then(() => "settled"),
+              Bun.sleep(10_000).then(() => "hung"),
+            ]);
+            expect(settled).toBe("settled");
+            const bus = await opening;
+            await bus?.close().catch(() => {});
+          }
+          await Bun.sleep(300);
+          expect(failures).toEqual([]);
+          // A bus on a healthy client still wakes after those stopped starts.
+          const bus = await openModelSignal(b, { signals });
+          const got: unknown[] = [];
+          await bus.subscribe("order-placed", "after", async (m) => {
+            got.push(m.payload);
+          });
+          const emitter = await openModelSignal(a, { signals });
+          await emitter.emit("order-placed", { n: 5 });
+          await until(() => got.length === 1, 3_000);
+          await emitter.close();
+          await bus.close();
+        } finally {
+          process.off("unhandledRejection", onRejection);
         }
       }, 60_000);
     });

@@ -7,11 +7,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import {
-  createPostgresSignalFake,
-  memorySignalDriver,
-  postgresSignalDriver,
-} from "../../drivers/index.ts";
+import { memorySignalDriver } from "../../drivers/index.ts";
+import { signalVariants } from "../../engine-state/signals-test-helpers.ts";
 import { signal } from "./declare.ts";
 import { createSignalRuntime } from "./runtime.ts";
 
@@ -77,43 +74,37 @@ describe("signal lease reclaim", () => {
     }
   });
 
-  test("postgres: expired inflight reclaimed in the same claim query", async () => {
-    let t = 10_000;
-    const once = signal.once("order-placed", { retries: 3 });
-    const sql = createPostgresSignalFake({ now: () => t });
-    const runtime = createSignalRuntime({
-      driver: postgresSignalDriver,
-      sql,
-      now: () => t,
-      leaseMs: 50,
-    });
-    closers.push(runtime);
-    runtime.register(once);
-    const bus = await runtime.start();
+  for (const variant of signalVariants()) {
+    test(`${variant.name}: expired inflight reclaimed in the same claim query`, async () => {
+      let t = 10_000;
+      const once = signal.once("order-placed", { retries: 3 });
+      const harness = await variant.open(() => t);
+      try {
+        const bus = await harness.open({
+          signals: new Map([[once.name, once]]),
+          now: () => t,
+          leaseMs: 50,
+        });
+        await harness.seed({
+          id: "stranded-1",
+          signal: "order-placed",
+          payload: { id: "stranded" },
+          attempts: 1,
+          createdAt: t - 1_000,
+          status: "inflight",
+          lockedBy: "dead-worker",
+          leaseExpiresAt: t - 1,
+        });
 
-    await sql.exec(
-      `INSERT INTO oke_signal_messages (id, signal, payload, delivery, attempts, failures, created_at, available_at, status, locked_by, lease_expires_at, delivered_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        "stranded-1",
-        "order-placed",
-        JSON.stringify({ id: "stranded" }),
-        "once",
-        1,
-        "[]",
-        t - 1_000,
-        t - 1_000,
-        "inflight",
-        "dead-worker",
-        t - 1,
-        "[]",
-      ],
-    );
-
-    const got: unknown[] = [];
-    await bus.subscribe("order-placed", "rescue", async (m) => {
-      got.push(m.payload);
+        const got: unknown[] = [];
+        await bus.subscribe("order-placed", "rescue", async (m) => {
+          got.push(m.payload);
+        });
+        await bus.drain();
+        expect(got).toEqual([{ id: "stranded" }]);
+      } finally {
+        await harness.close();
+      }
     });
-    await bus.drain();
-    expect(got).toEqual([{ id: "stranded" }]);
-  });
+  }
 });

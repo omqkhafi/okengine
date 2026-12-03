@@ -11,6 +11,7 @@
  * migrations.
  */
 import type { PostgresChannelLedger } from "../elements/channel/ledger-core.ts";
+import type { SignalDriver } from "../drivers/signal-types.ts";
 import type { CronStore } from "../elements/clock/reconcile.ts";
 import type { SqlKvNamespace } from "../elements/store/kv-sql.ts";
 import type { AgentEventStore } from "../kernel/agent-event-store.ts";
@@ -27,6 +28,7 @@ import { createModelInstanceStore } from "./instances.ts";
 import { createModelJournalStore, type ModelJournalStore } from "./journal.ts";
 import { createModelKvNamespace } from "./kv.ts";
 import { createModelRunsStore } from "./runs.ts";
+import { openModelSignal } from "./signals.ts";
 
 /** The stores over one engine client. */
 export interface EngineState {
@@ -63,6 +65,8 @@ export interface EngineState {
   idempotency(): ModelIdempotencyStore;
   /** Clock schedules and their leader lease (`oke_crons`). */
   crons(): CronStore;
+  /** Signal queue (`oke_signal_messages`, `oke_signal_writes`), as the `postgres` signal driver. */
+  signalDriver(): SignalDriver;
 }
 
 /**
@@ -89,5 +93,9 @@ export function createEngineState(client: object): EngineState {
     journal: () => createModelJournalStore(db),
     idempotency: () => createModelIdempotencyStore(db),
     crons: () => createModelCronStore(db),
+    signalDriver: () => ({
+      id: "postgres",
+      open: (options) => openModelSignal(db, options),
+    }),
   };
 }

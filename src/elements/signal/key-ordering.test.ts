@@ -8,12 +8,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import {
-  createPostgresSignalFake,
-  memorySignalDriver,
-  postgresSignalDriver,
-  type SignalBus,
-} from "../../drivers/index.ts";
+import { memorySignalDriver, type SignalBus } from "../../drivers/index.ts";
+import { signalVariants } from "../../engine-state/signals-test-helpers.ts";
 import { signal } from "./declare.ts";
 import { createSignalRuntime } from "./runtime.ts";
 
@@ -133,95 +129,131 @@ describe("signal key ordering · memory", () => {
   });
 });
 
-describe("signal key ordering · postgres", () => {
-  test("same-key pending blocked while sibling holds unexpired lease", async () => {
-    let t = 10_000;
-    const once = signal.once("order-events", { retries: 3 });
-    const sql = createPostgresSignalFake({ now: () => t });
-    const runtime = createSignalRuntime({
-      driver: postgresSignalDriver,
-      sql,
-      now: () => t,
-      leaseMs: 50,
-    });
-    closers.push(runtime);
-    runtime.register(once);
-    const bus = await runtime.start();
+for (const variant of signalVariants()) {
+  describe(`signal key ordering · ${variant.name}`, () => {
+    test("same-key pending blocked while sibling holds unexpired lease", async () => {
+      let t = 10_000;
+      const once = signal.once("order-events", { retries: 3 });
+      const harness = await variant.open(() => t);
+      try {
+        const bus = await harness.open({
+          signals: new Map([[once.name, once]]),
+          now: () => t,
+          leaseMs: 50,
+        });
 
-    // msg1 holds the key via message-level lease; msg2 is pending same key.
-    await sql.exec(
-      `INSERT INTO oke_signal_messages (id, signal, payload, ordering_key, delivery, attempts, failures, created_at, available_at, status, locked_by, lease_expires_at, delivered_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        "m1",
-        "order-events",
-        JSON.stringify({ seq: 1 }),
-        "ord_42",
-        "once",
-        1,
-        "[]",
-        t - 2_000,
-        t - 2_000,
-        "inflight",
-        "dead-worker",
-        t + 1_000,
-        "[]",
-      ],
-    );
-    await sql.exec(
-      `INSERT INTO oke_signal_messages (id, signal, payload, ordering_key, delivery, attempts, failures, created_at, available_at, status, locked_by, lease_expires_at, delivered_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        "m2",
-        "order-events",
-        JSON.stringify({ seq: 2 }),
-        "ord_42",
-        "once",
-        0,
-        "[]",
-        t - 1_000,
-        t - 1_000,
-        "pending",
-        null,
-        null,
-        "[]",
-      ],
-    );
+        // m1 holds the key via message-level lease; m2 is pending on the same key.
+        await harness.seed({
+          id: "m1",
+          signal: "order-events",
+          payload: { seq: 1 },
+          orderingKey: "ord_42",
+          attempts: 1,
+          createdAt: t - 2_000,
+          status: "inflight",
+          lockedBy: "dead-worker",
+          leaseExpiresAt: t + 1_000,
+        });
+        await harness.seed({
+          id: "m2",
+          signal: "order-events",
+          payload: { seq: 2 },
+          orderingKey: "ord_42",
+          attempts: 0,
+          createdAt: t - 1_000,
+          status: "pending",
+        });
 
-    const got: number[] = [];
-    await bus.subscribe("order-events", "rescue", async (m) => {
-      got.push((m.payload as { seq: number }).seq);
+        const got: number[] = [];
+        await bus.subscribe("order-events", "rescue", async (m) => {
+          got.push((m.payload as { seq: number }).seq);
+        });
+
+        await bus.drain();
+        expect(got).toEqual([]);
+
+        // Same lease clock unlocks the key — no second timeout system.
+        t = 10_000 + 1_001;
+        await bus.drain();
+        expect(got).toEqual([1, 2]);
+      } finally {
+        await harness.close();
+      }
     });
 
-    await bus.drain();
-    expect(got).toEqual([]);
+    test("an unkeyed row is not held back by a keyed one in flight", async () => {
+      const t = 10_000;
+      const once = signal.once("order-events", { retries: 3 });
+      const harness = await variant.open(() => t);
+      try {
+        const bus = await harness.open({
+          signals: new Map([[once.name, once]]),
+          now: () => t,
+          leaseMs: 50,
+        });
+        await harness.seed({
+          id: "k1",
+          signal: "order-events",
+          payload: { seq: 1 },
+          orderingKey: "ord_42",
+          attempts: 1,
+          createdAt: t - 2_000,
+          status: "inflight",
+          lockedBy: "dead-worker",
+          leaseExpiresAt: t + 1_000,
+        });
+        await harness.seed({
+          id: "k2",
+          signal: "order-events",
+          payload: { seq: 2 },
+          orderingKey: "ord_42",
+          attempts: 0,
+          createdAt: t - 1_500,
+          status: "pending",
+        });
+        await harness.seed({
+          id: "free",
+          signal: "order-events",
+          payload: { seq: 3 },
+          attempts: 0,
+          createdAt: t - 1_000,
+          status: "pending",
+        });
+        const got: number[] = [];
+        await bus.subscribe("order-events", "rescue", async (m) => {
+          got.push((m.payload as { seq: number }).seq);
+        });
+        await bus.drain();
+        expect(got).toEqual([3]);
+      } finally {
+        await harness.close();
+      }
+    });
 
-    // Same lease clock unlocks the key — no second timeout system.
-    t = 10_000 + 1_001;
-    await bus.drain();
-    expect(got).toEqual([1, 2]);
+    test("emit with key then drain preserves emission order", async () => {
+      const once = signal.once("order-events", { retries: 3, deadLetter: true });
+      const harness = await variant.open();
+      try {
+        const bus = await harness.open({ signals: new Map([[once.name, once]]) });
+
+        const completed: number[] = [];
+        await bus.subscribe("order-events", "worker-a", async (m) => {
+          completed.push((m.payload as { seq: number }).seq);
+        });
+        await bus.subscribe("order-events", "worker-b", async (m) => {
+          completed.push((m.payload as { seq: number }).seq);
+        });
+
+        await bus.emit("order-events", { seq: 1 }, { key: "ord_42" });
+        await bus.emit("order-events", { seq: 2 }, { key: "ord_42" });
+        await bus.drain();
+        expect(completed).toEqual([1, 2]);
+      } finally {
+        await harness.close();
+      }
+    });
   });
-
-  test("emit with key then drain preserves emission order", async () => {
-    const once = signal.once("order-events", { retries: 3, deadLetter: true });
-    const bus = await postgresSignalDriver.open({
-      signals: new Map([[once.name, once]]),
-      sql: createPostgresSignalFake(),
-    });
-    openBuses.push(bus);
-
-    const completed: number[] = [];
-    await bus.subscribe("order-events", "worker-a", async (m) => {
-      completed.push((m.payload as { seq: number }).seq);
-    });
-    await bus.subscribe("order-events", "worker-b", async (m) => {
-      completed.push((m.payload as { seq: number }).seq);
-    });
-
-    await bus.emit("order-events", { seq: 1 }, { key: "ord_42" });
-    await bus.emit("order-events", { seq: 2 }, { key: "ord_42" });
-    await bus.drain();
-    expect(completed).toEqual([1, 2]);
-  });
-});
+}
 
 describe("signal key ordering · lease reclaim", () => {
   test("memory: expired same-key inflight reclaims; successor then runs", async () => {

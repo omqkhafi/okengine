@@ -6,13 +6,14 @@
  * The racing cases run where there is more than one connection; PGlite has one.
  */
 
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { gte } from "okmodel/pg";
 
 import { engineDb } from "../engine-state/db.ts";
 import { createModelJournalStore } from "../engine-state/journal.ts";
 import { OkeError } from "../kernel/errors.ts";
 import {
+  clearJournalHeartbeats,
   createJournal,
   type JournalLeaseStore,
   type JournalRun,
@@ -106,6 +107,8 @@ for (const variant of journalVariants) {
     beforeEach(async () => {
       await opened.reset();
     });
+    // A leased session renews its lease on a timer; none may outlive its database.
+    afterEach(() => clearJournalHeartbeats());
     const racing = test.skipIf(!variant.concurrent);
 
     test("put / get / list round-trip incl. lease + sleep fields", async () => {

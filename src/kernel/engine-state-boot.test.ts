@@ -1,7 +1,8 @@
 /**
  * Boot with the engine tables in an OKModel `store.sql`.
  *
- * - One store that carries them: the six engine-state stores use its client.
+ * - One store that carries them: the engine-state stores, the journal, the
+ *   clock, and the signal queue use its client.
  * - No such store: boot is unchanged and the OKModel path stays unopened.
  * - Two such stores: the start fails, naming both.
  *
@@ -12,7 +13,9 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { z } from "zod";
+import { clock } from "../elements/clock/declare.ts";
 import { gate } from "../elements/gate.ts";
+import { signal } from "../elements/signal/declare.ts";
 import { store, field, id } from "../elements/store.ts";
 import { resetStores } from "../elements/store/declare.ts";
 import { EngineStateSelectionError } from "../elements/store/engine-model.ts";
@@ -199,6 +202,89 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
           // The request above recorded its own wide event too.
           expect(await harness.db.oke_runs.exists({ where: { id: "e1" } })).toBe(true);
           expect(await harness.db.oke_runs.count()).toBeGreaterThanOrEqual(2);
+        } finally {
+          await app.stop();
+        }
+      } finally {
+        await harness.close();
+      }
+    });
+
+    test("the journal, the clock, and the signal queue use the OKModel client", async () => {
+      process.env.DATABASE_URL = OKE_TEST_POSTGRES_URL!;
+      const harness = await okeModelVariants()
+        .find((variant) => variant.name === "postgres")!
+        .open();
+      try {
+        const main = store.sql("main", { schema: okeTestSchema() });
+        const orderPlaced = signal.once("boot-order-placed");
+        const nightly = clock("boot-nightly", { every: "1h" });
+        let notified = 0;
+        on(
+          http.post("/orders", { out: z.object({ ok: z.boolean() }) }).public(),
+          flow("orders.create", {
+            effects: { emits: ["boot-order-placed"] },
+            durable: true,
+            do: async (_input: unknown, fx) => {
+              await fx.emit(orderPlaced, { id: "ord_1" });
+              return { ok: true };
+            },
+          }),
+        );
+        on(
+          orderPlaced,
+          flow("orders.notify", {
+            do: () => {
+              notified += 1;
+            },
+          }),
+        );
+        const app = oke({
+          name: "engine-coordination",
+          stores: [main],
+          signals: [orderPlaced],
+          clocks: [nightly],
+          gate: { policies: [gate.public] },
+          env: "dev",
+          startScheduler: false,
+        });
+        await app.boot({
+          env: "dev",
+          docker: false,
+          startScheduler: false,
+          clocks: [nightly],
+          channel: {},
+          config: {
+            db: { driver: "bun" },
+            drivers: {
+              channel: { email: { dev: "console" } },
+              journal: { dev: "postgres" },
+              signal: { dev: "postgres" },
+              clock: { dev: "postgres" },
+              store: { sql: { dev: "postgres" }, kv: { dev: "memory" } },
+            },
+          },
+        } as never);
+        const booted = app.bootResult!;
+        try {
+          // the clock reconciled its schedule into oke_crons
+          expect((await harness.db.oke_crons.find({ limit: 10 })).map((row) => row.name)).toEqual([
+            "boot-nightly",
+          ]);
+
+          // the durable flow journalled its run; the emit landed in the queue
+          const res = await app.fetch(new Request("http://localhost/orders", { method: "POST" }));
+          expect(res.status).toBe(200);
+          expect(await harness.db.oke_journal_runs.count()).toBeGreaterThanOrEqual(1);
+          const queued = await harness.db.oke_signal_messages.find({ limit: 10 });
+          expect(queued.map((row) => row.signal)).toEqual(["boot-order-placed"]);
+
+          // the consumer claims it from the queue
+          await booted.signal!.bus!.drain();
+          expect(notified).toBe(1);
+          expect(
+            (await harness.db.oke_signal_messages.find({ limit: 10 })).map((row) => row.status),
+          ).toEqual(["delivered"]);
         } finally {
           await app.stop();
         }

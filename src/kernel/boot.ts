@@ -515,7 +515,7 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
   let signal = pre.signal;
   if (needs.signal) {
     if (!signal) {
-      signal = await signalBind!.bindSignal(options, env, now, docker);
+      signal = await signalBind!.bindSignal(options, env, now, docker, store);
     } else {
       // Pre-built: still register decls / start if needed.
       for (const decl of options.signals ?? []) {

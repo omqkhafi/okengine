@@ -18,6 +18,9 @@ import { engineStateOf } from "./engine-state.ts";
 import { bindInstances } from "./instances.ts";
 import { bindJournal } from "./journal.ts";
 import { bindRuns } from "./runs.ts";
+import { bindSignal } from "./signal.ts";
+import { createPostgresSignalFake } from "../../drivers/signal-postgres.ts";
+import { signal } from "../../elements/signal/declare.ts";
 
 const savedUrl = {
   DATABASE_URL: process.env.DATABASE_URL,
@@ -278,6 +281,98 @@ for (const variant of okeModelVariants()) {
           noEngine,
         ),
       ).rejects.toThrow('clock driver "postgres" needs DATABASE_URL');
+    });
+
+    test("signal: the postgres driver keeps its queue in oke_signal_messages", async () => {
+      const harness = await variant.open();
+      try {
+        const source = { engineModel: async () => harness.db };
+        const runtime = await bindSignal(
+          {
+            instanceId: "inst-signal",
+            signals: [signal.once("order-placed", { optional: true })],
+            config: { drivers: { signal: { dev: "postgres" } } },
+          } as never,
+          "dev",
+          () => 10_000,
+          false,
+          source,
+        );
+        try {
+          const got: unknown[] = [];
+          await runtime.bus!.subscribe("order-placed", "c1", async (m) => {
+            got.push(m.payload);
+          });
+          await runtime.emit("order-placed", { id: 1 });
+          await runtime.bus!.drain();
+          expect(got).toEqual([{ id: 1 }]);
+          const rows = await harness.db.oke_signal_messages.find({ limit: 10 });
+          expect(rows.map((row) => [row.signal, row.status, row.delivery])).toEqual([
+            ["order-placed", "delivered", "once"],
+          ]);
+        } finally {
+          await runtime.bus?.close();
+        }
+      } finally {
+        await harness.close();
+      }
+    });
+
+    test("signal: an injected SQL client keeps the driver's own path", async () => {
+      const harness = await variant.open();
+      try {
+        const source = { engineModel: async () => harness.db };
+        const fake = createPostgresSignalFake();
+        const runtime = await bindSignal(
+          {
+            signals: [signal.once("order-placed", { optional: true })],
+            config: { drivers: { signal: { dev: "postgres" } } },
+            clients: { signalSql: fake },
+          } as never,
+          "dev",
+          () => 10_000,
+          false,
+          source,
+        );
+        try {
+          await runtime.emit("order-placed", { id: 1 });
+          expect(await harness.db.oke_signal_messages.find({ limit: 10 })).toEqual([]);
+          expect((await runtime.bus!.inspect("order-placed"))[0]?.pending).toBe(1);
+        } finally {
+          await runtime.bus?.close();
+        }
+      } finally {
+        await harness.close();
+      }
+    });
+
+    test("signal: the postgres driver with no engine store and no URL still fails", async () => {
+      await expect(
+        bindSignal(
+          { config: { drivers: { signal: { dev: "postgres" } } } } as never,
+          "dev",
+          () => 1,
+          false,
+          noEngine,
+        ),
+      ).rejects.toThrow('signal driver "postgres" needs DATABASE_URL');
+    });
+
+    test("signal: two stores carrying the engine tables stop the start", async () => {
+      const twoStores = {
+        engineModel: async () => {
+          throw new EngineStateSelectionError(["main", "audit"]);
+        },
+      };
+      await expect(
+        bindSignal(
+          { config: { drivers: { signal: { dev: "postgres" } } } } as never,
+          "dev",
+          () => 1,
+          false,
+          twoStores,
+        ),
+      ).rejects.toBeInstanceOf(EngineStateSelectionError);
     });
 
     test("journal: without an engine store the memory journal keeps its own stores", async () => {
