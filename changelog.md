@@ -25,6 +25,11 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Instances sharing one database stay single on the OKModel path. A run lease, a cron lease, and a `once` signal claim use a row lock that other workers skip, an idempotency key has one winner through its primary key, and a signal emitted on one instance wakes the others through `NOTIFY` (`db.watch`) with the one-second poll kept as the fallback.
 - Journal entries, idempotency records, and signal rows can join a caller's OKModel transaction: the journal's `put`, `appendEntry`, and `updateEntry`, the idempotency claim, completion, and removal, and the signal emit take an optional `tx`, so they commit or roll back with the application's own writes.
 
+#### Dev, Keel & create-oke
+
+- `src/bench/` takes the 0.24 baseline before the SQL path is removed, on one PostgreSQL 16 server: engine state and signals on the 0.24 path against OKModel (`g18-engine-state-pair`, `g18-signal-pair`; same tables, arms alternated, median of 10 runs), store CRUD on a bare OKModel client (`g19-okmodel-store-crud`) beside the 0.24 store bench (`g08-store-sql` now times selects too), cold start and memory of an app with an OKModel store of 33 tables (`g20-cold-start-store`), and package weight packed as the release packs it (`g21-package-weight`). `src/bench/BASELINE-0.25.md` records the machine, method, numbers, and which of them are indicative. Benches only; no engine code changed.
+- Bench artifacts stamp the machine they ran on (CPU, cores, memory, OS, Bun) instead of a fixed "Apple M4", and the groups share one PostgreSQL URL with the test suites (`OKE_TEST_POSTGRES_URL`) and one timed-phase helper.
+
 ### 💥 Breaking Changes
 
 - Bun `>=1.4.5` is required (`engines.bun`, `packageManager`, CI, and the create-oke starters). Migration: run `bun upgrade`, then `bun --version`; in CI set `bun-version: "1.4.5"` or newer.
