@@ -157,3 +157,25 @@ export function pairMetrics(label: string, result: PairResult): Record<string, n
   }
   return out;
 }
+
+/**
+ * Record a phase into an artifact's metrics and log one line.
+ *
+ * @param into - Artifact metrics
+ * @param tag - Log prefix, e.g. `[G18]`
+ * @param label - Phase name
+ * @param result - The phase's result
+ */
+export function recordPair(
+  into: Record<string, number>,
+  tag: string,
+  label: string,
+  result: PairResult,
+): PairResult {
+  Object.assign(into, pairMetrics(label, result));
+  console.log(
+    `${tag} ${label}: legacy ${result.legacy.msPerOp}ms/op (${result.legacy.opsPerSec}/s) · ` +
+      `okmodel ${result.okmodel.msPerOp}ms/op (${result.okmodel.opsPerSec}/s) · ×${into[`${label}.ratio`]}`,
+  );
+  return result;
+}

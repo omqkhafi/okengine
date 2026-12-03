@@ -20,7 +20,7 @@ import type { WideEvent } from "../runs/types.ts";
 import { isolatedPostgres } from "../tables/test-helpers.ts";
 import { openEnginePair, type EnginePair } from "./lib/engine-pair.ts";
 import { LIVE_PG } from "./lib/infra.ts";
-import { alternate, alternateBatches, pairMetrics, type PairResult } from "./lib/pair.ts";
+import { alternate, alternateBatches, recordPair, type PairResult } from "./lib/pair.ts";
 import { DISCLAIMER, HARDWARE, writeArtifact } from "./lib/report.ts";
 
 const ENABLED = process.env.OKE_BENCH === "1" && LIVE_PG !== undefined;
@@ -40,16 +40,7 @@ const metrics: Record<string, number> = {};
 const issues: string[] = [];
 let pair: EnginePair;
 
-/** Record one phase and print it. */
-function record(label: string, result: PairResult): PairResult {
-  Object.assign(metrics, pairMetrics(label, result));
-  console.log(
-    `[G18] ${label}: legacy ${result.legacy.msPerOp}ms/op (${result.legacy.opsPerSec}/s) · ` +
-      `okmodel ${result.okmodel.msPerOp}ms/op (${result.okmodel.opsPerSec}/s) · ` +
-      `×${metrics[`${label}.ratio`]}`,
-  );
-  return result;
-}
+const record = (label: string, result: PairResult) => recordPair(metrics, "[G18]", label, result);
 
 describe.skipIf(!ENABLED)("G18 — engine state: 0.24 SQL path vs OKModel", () => {
   beforeAll(async () => {

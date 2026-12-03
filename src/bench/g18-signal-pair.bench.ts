@@ -26,7 +26,7 @@ import {
   alternate,
   alternateBatches,
   ARMS,
-  pairMetrics,
+  recordPair,
   type ArmName,
   type PairResult,
 } from "./lib/pair.ts";
@@ -51,14 +51,7 @@ const metrics: Record<string, number> = {};
 const issues: string[] = [];
 let pair: EnginePair;
 
-function record(label: string, result: PairResult): void {
-  Object.assign(metrics, pairMetrics(label, result));
-  console.log(
-    `[G18b] ${label}: legacy ${result.legacy.msPerOp}ms/op (${result.legacy.opsPerSec}/s) · ` +
-      `okmodel ${result.okmodel.msPerOp}ms/op (${result.okmodel.opsPerSec}/s) · ` +
-      `×${metrics[`${label}.ratio`]}`,
-  );
-}
+const record = (label: string, result: PairResult) => recordPair(metrics, "[G18b]", label, result);
 
 /** One bus per arm, each declaring `<name>-<arm>`. */
 async function openBuses(
