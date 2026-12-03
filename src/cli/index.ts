@@ -14,6 +14,7 @@ import { completionCli } from "./completion.ts";
 import { consoleCli } from "./console-cmd.ts";
 import { dbCli } from "./db.ts";
 import { devCli } from "./dev.ts";
+import { checkCli } from "./check.ts";
 import { doctorCli } from "./doctor.ts";
 import { dockerCli } from "./docker.ts";
 import { decideCli } from "./decide.ts";
@@ -70,6 +71,10 @@ if (cmd === "test") {
 
 if (cmd === "start") {
   process.exit(await startCli(sub ? [sub, ...rest] : rest));
+}
+
+if (cmd === "check") {
+  process.exit(await checkCli(sub ? [sub, ...rest] : rest));
 }
 
 if (cmd === "doctor") {

@@ -14,13 +14,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { gte } from "okmodel/pg";
+import { open as openBun } from "okmodel/pg/bun";
+import { testing } from "okmodel/testing";
 
 import { clock } from "../elements/clock/declare.ts";
 import type { CronStore } from "../elements/clock/reconcile.ts";
 import { createClockRuntime } from "../elements/clock/runtime.ts";
 import { createModelCronStore } from "../engine-state/clock.ts";
 import { engineDb } from "../engine-state/db.ts";
-import { okeModelVariants } from "../tables/test-helpers.ts";
+import { okeModelVariants, okeTestSchema } from "../tables/test-helpers.ts";
 import { createPostgresCronFake, createPostgresCronStore } from "./clock-postgres.ts";
 import { isolatedPostgres } from "../tables/test-helpers.ts";
 
@@ -268,9 +270,9 @@ const chaosVariants = [
     name: "okmodel",
     tickMode: "tick-loop-okm",
     holdMode: "hold-lease-okm",
-    async prepare() {
-      const variant = okeModelVariants().find((v) => v.name === "postgres")!;
-      const harness = await variant.open();
+    /** The children connect to `url` (the file's own database), so the tables go there. */
+    async prepare(url: string) {
+      const harness = await testing(okeTestSchema(), { driver: openBun({ url }) });
       return () => harness.close();
     },
   },

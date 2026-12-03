@@ -532,6 +532,36 @@
           "propertyNames": { "type": "string", "minLength": 1 },
           "additionalProperties": { "$ref": "#/$defs/Table" }
         },
+        "okmodel": {
+          "description": "OKModel store.sql only: what the schema asks of its database. The catalog is not embedded; a changed catalogHash means the schema changed.",
+          "type": "object",
+          "required": ["catalogHash", "minPostgres", "extensions"],
+          "additionalProperties": false,
+          "properties": {
+            "catalogHash": {
+              "description": "SHA-256 (hex) of the schema's catalog document.",
+              "type": "string",
+              "minLength": 1
+            },
+            "minPostgres": {
+              "description": "Lowest PostgreSQL major that supports every feature the schema uses.",
+              "type": "integer",
+              "minimum": 1
+            },
+            "extensions": {
+              "description": "Required extension names, sorted.",
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "uniqueItems": true
+            }
+          }
+        },
+        "engineTables": {
+          "description": "OKModel store.sql only: tables of okengine/tables the schema carries, apart from the application's tables.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        },
         "namespaces": {
           "type": "array",
           "items": { "type": "string", "minLength": 1 },

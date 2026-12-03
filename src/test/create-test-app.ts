@@ -37,6 +37,7 @@ import { flattenGatePolicies } from "../elements/gate/config.ts";
 import type { SignalDecl } from "../elements/signal.ts";
 import type { VaultSecretDecl } from "../elements/vault.ts";
 import { extractManifest } from "../compiler/extract.ts";
+import { isOkModelSchema } from "../elements/store/okmodel-schema.ts";
 import type { OkeApp } from "../kernel/app.ts";
 import type { BootOptions } from "../kernel/boot.ts";
 import type { EffectEntry } from "../kernel/effects.ts";
@@ -321,7 +322,16 @@ export async function createTestApp<App extends OkeApp>(
       );
     }
     rootDir = discovered;
-    manifest = await extractManifest({ rootDir: discovered });
+    // The schema values are already loaded: facts come from them in this process,
+    // memoized by schema, with no child process and no facts file.
+    const stores = options.boot?.stores ?? appOpts.stores;
+    const schemaFacts = stores?.some((d) => d.facet === "sql" && isOkModelSchema(d.schema))
+      ? await (await import("../schema-facts/describe.ts")).schemaFactsOfStores(stores)
+      : undefined;
+    manifest = await extractManifest({
+      rootDir: discovered,
+      ...(schemaFacts !== undefined ? { schemaFacts: { stores: schemaFacts } } : {}),
+    });
   }
 
   await app.boot({

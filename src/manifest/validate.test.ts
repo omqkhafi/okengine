@@ -119,3 +119,32 @@ describe("validateManifest", () => {
     await assertLosslessRoundTrip(text);
   });
 });
+
+describe("manifest schema — OKModel store fields", () => {
+  test("okmodel and engineTables are accepted, and optional", async () => {
+    const parsed = await parseManifest(
+      JSON.stringify({
+        oke: "1.0",
+        app: "a",
+        stores: {
+          main: {
+            facet: "sql",
+            okmodel: { catalogHash: "abc", minPostgres: 15, extensions: ["citext"] },
+            engineTables: ["oke_kv"],
+          },
+          plain: { facet: "sql" },
+        },
+      }),
+    );
+    expect(parsed.stores?.["main"]?.okmodel?.minPostgres).toBe(15);
+  });
+
+  test("okmodel with a missing or unknown key is rejected", async () => {
+    const bad = (okmodel: unknown) =>
+      JSON.stringify({ oke: "1.0", app: "a", stores: { main: { facet: "sql", okmodel } } });
+    await expect(parseManifest(bad({ catalogHash: "abc", minPostgres: 15 }))).rejects.toThrow();
+    await expect(
+      parseManifest(bad({ catalogHash: "abc", minPostgres: 15, extensions: [], extra: 1 })),
+    ).rejects.toThrow();
+  });
+});

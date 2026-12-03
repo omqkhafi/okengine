@@ -40,6 +40,48 @@ export const ENGINE_STATE_TABLES: readonly string[] = [
   "oke_search_planes",
 ];
 
+/**
+ * Tables of the other `okengine/tables` groups, by group. They are engine
+ * tables like {@link ENGINE_STATE_TABLES} (the Manifest keeps them apart from
+ * the application's), but a schema carries them only when the app enables the
+ * element that uses them: `okeVaultTables` with the built-in vault,
+ * `okeAuthTables` with built-in auth, `okeConsoleTables` with the Console.
+ */
+export const ENGINE_OPTIONAL_TABLES: Readonly<
+  Record<"vault" | "auth" | "console", readonly string[]>
+> = {
+  vault: [
+    "oke_vault_secrets",
+    "oke_vault_keys",
+    "oke_vault_audit",
+    "oke_vault_master",
+    "oke_vault_status",
+  ],
+  auth: ["oke_api_keys", "oke_identities", "oke_credentials"],
+  console: [
+    "oke_operators",
+    "oke_operator_credentials",
+    "oke_operator_sso_links",
+    "oke_operator_roles",
+    "oke_sessions",
+    "oke_refresh_tokens",
+  ],
+};
+
+const ENGINE_TABLE_NAMES: ReadonlySet<string> = new Set([
+  ...ENGINE_STATE_TABLES,
+  ...Object.values(ENGINE_OPTIONAL_TABLES).flat(),
+]);
+
+/**
+ * True for a table that `okengine/tables` declares.
+ *
+ * @param name - Table name
+ */
+export function isEngineTable(name: string): boolean {
+  return ENGINE_TABLE_NAMES.has(name);
+}
+
 /** More than one OKModel store carries the engine tables, so the engine cannot pick one. */
 export class EngineStateSelectionError extends Error {
   /** Names of the `store.sql` declarations that carry the engine tables. */

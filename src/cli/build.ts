@@ -2,6 +2,9 @@
  * `oke build --target edge` — tree-shaken kernel profile.
  */
 
+import { findOkModelConfig } from "../schema-facts/read.ts";
+import type { RefreshFactsResult } from "../schema-facts/run.ts";
+
 /** Options for {@link runBuild}. */
 export interface BuildOptions {
   readonly target?: "bun" | "node" | "edge";
@@ -23,6 +26,11 @@ export interface BuildOptions {
    * status line.
    */
   readonly syncAdoptBarrel?: (rootDir: string) => Promise<readonly string[]>;
+  /**
+   * Inject the OKModel schema-facts step (tests). Default: the real step,
+   * run only when the app has an `okmodel.config.ts`.
+   */
+  readonly refreshSchemaFacts?: (rootDir: string) => Promise<RefreshFactsResult>;
 }
 
 /**
@@ -78,6 +86,20 @@ export async function runBuild(options: BuildOptions = {}): Promise<number> {
     write(
       `oke build: .adopt() barrel → src/flows/index.ts (${units.length} unit${units.length === 1 ? "" : "s"})\n`,
     );
+    if (findOkModelConfig(rootDir) !== undefined) {
+      const refresh =
+        options.refreshSchemaFacts ?? (await import("../schema-facts/run.ts")).refreshSchemaFacts;
+      const step = await refresh(rootDir);
+      if (!step.ok) {
+        console.error(
+          `oke build: schema facts failed${step.file ? ` (${step.file})` : ""}: ${step.message}`,
+        );
+        return 1;
+      }
+      write(
+        `oke build: schema facts → .oke/schema-facts.json (${step.facts.tables.length} tables, catalog ${step.facts.catalogHash.slice(0, 12)})\n`,
+      );
+    }
     const result = await bundle({ entry, outdir, target: bunTarget });
     if (!result.success) {
       console.error(result.logs || "oke build: failed");

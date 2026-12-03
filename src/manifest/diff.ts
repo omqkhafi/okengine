@@ -30,6 +30,7 @@ import type {
   Slo,
   Store,
   StoreLive,
+  StoreOkModel,
   Table,
   Tenancy,
   Trigger,
@@ -801,6 +802,8 @@ function diffStore(before: Store, after: Store, path: string, out: ManifestChang
     );
   }
   diffRecord(before.tables, after.tables, `${path}/tables`, diffTable, out);
+  diffOkModel(before.okmodel, after.okmodel, `${path}/okmodel`, out);
+  diffStringSet(before.engineTables, after.engineTables, `${path}/engineTables`, out);
   diffStringSet(before.namespaces, after.namespaces, `${path}/namespaces`, out);
   diffStringSet(before.buckets, after.buckets, `${path}/buckets`, out);
   diffStringSet(before.indexes, after.indexes, `${path}/indexes`, out);
@@ -830,6 +833,82 @@ function diffStore(before: Store, after: Store, path: string, out: ManifestChang
         before.classifications,
         after.classifications,
         "store classifications changed",
+      ),
+    );
+  }
+}
+
+/**
+ * OKModel store facts. A changed catalog hash is `no-impact` (the table and
+ * column changes beside it carry the class). A raised PostgreSQL floor or an
+ * added extension needs a newer or different database, so it is
+ * `contract-breaking`; a lowered floor or a removed extension is `no-impact`.
+ */
+function diffOkModel(
+  before: StoreOkModel | undefined,
+  after: StoreOkModel | undefined,
+  path: string,
+  out: ManifestChange[],
+): void {
+  if (before === undefined && after === undefined) return;
+  if (before === undefined || after === undefined) {
+    out.push(
+      change(
+        path,
+        "no-impact",
+        before === undefined ? "added" : "removed",
+        before,
+        after,
+        `${before === undefined ? "added" : "removed"} ${path}`,
+      ),
+    );
+    return;
+  }
+  if (before.catalogHash !== after.catalogHash) {
+    out.push(
+      change(
+        `${path}/catalogHash`,
+        "no-impact",
+        "changed",
+        before.catalogHash,
+        after.catalogHash,
+        "OKModel catalog changed",
+      ),
+    );
+  }
+  if (before.minPostgres !== after.minPostgres) {
+    out.push(
+      change(
+        `${path}/minPostgres`,
+        after.minPostgres > before.minPostgres ? "contract-breaking" : "no-impact",
+        "changed",
+        before.minPostgres,
+        after.minPostgres,
+        `minimum PostgreSQL ${String(before.minPostgres)} → ${String(after.minPostgres)}`,
+      ),
+    );
+  }
+  for (const name of setDiff(before.extensions, after.extensions)) {
+    out.push(
+      change(
+        `${path}/extensions/${escape(name)}`,
+        "no-impact",
+        "removed",
+        name,
+        undefined,
+        `extension ${name} no longer required`,
+      ),
+    );
+  }
+  for (const name of setDiff(after.extensions, before.extensions)) {
+    out.push(
+      change(
+        `${path}/extensions/${escape(name)}`,
+        "contract-breaking",
+        "added",
+        undefined,
+        name,
+        `extension ${name} now required`,
       ),
     );
   }

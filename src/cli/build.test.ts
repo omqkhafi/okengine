@@ -67,3 +67,106 @@ describe("oke build — .adopt() barrel regeneration", () => {
     expect(code).toBe(1);
   });
 });
+
+describe("oke build — OKModel schema facts", () => {
+  const ok = { success: true, logs: "" };
+  const okFacts = {
+    ok: true as const,
+    path: "x",
+    written: true,
+    superseded: false,
+    facts: {
+      version: 1 as const,
+      generatedAt: "",
+      catalogHash: "0123456789abcdef",
+      minPostgres: 15,
+      extensions: [],
+      tables: [],
+    },
+  };
+
+  test("an app with okmodel.config.ts runs the facts step before bundling", async () => {
+    const root = await mkdtemp(join(tmpdir(), "oke-build-facts-"));
+    try {
+      await writeFile(join(root, "okmodel.config.ts"), "export default {};\n");
+      const order: string[] = [];
+      let out = "";
+      const code = await runBuild({
+        rootDir: root,
+        write: (t) => (out += t),
+        syncAdoptBarrel: async () => [],
+        refreshSchemaFacts: async () => {
+          order.push("facts");
+          return okFacts;
+        },
+        bundle: async () => {
+          order.push("bundle");
+          return ok;
+        },
+      });
+      expect(code).toBe(0);
+      expect(order).toEqual(["facts", "bundle"]);
+      expect(out).toContain("schema facts → .oke/schema-facts.json");
+      expect(out).toContain("catalog 0123456789ab");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a schema that throws fails the build, naming the file", async () => {
+    const root = await mkdtemp(join(tmpdir(), "oke-build-facts-bad-"));
+    try {
+      await writeFile(join(root, "okmodel.config.ts"), "export default {};\n");
+      const errors: string[] = [];
+      const original = console.error;
+      console.error = (m: unknown) => void errors.push(String(m));
+      let bundled = false;
+      try {
+        const code = await runBuild({
+          rootDir: root,
+          write: () => undefined,
+          syncAdoptBarrel: async () => [],
+          refreshSchemaFacts: async () => ({
+            ok: false,
+            code: "throws",
+            message: "half-typed",
+            file: "db/schema.ts",
+            keptLastGood: true,
+          }),
+          bundle: async () => {
+            bundled = true;
+            return ok;
+          },
+        });
+        expect(code).toBe(1);
+      } finally {
+        console.error = original;
+      }
+      expect(bundled).toBe(false);
+      expect(errors.join("\n")).toContain("(db/schema.ts): half-typed");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("an app without okmodel.config.ts never runs the step", async () => {
+    const root = await mkdtemp(join(tmpdir(), "oke-build-nofacts-"));
+    try {
+      let ran = false;
+      const code = await runBuild({
+        rootDir: root,
+        write: () => undefined,
+        syncAdoptBarrel: async () => [],
+        refreshSchemaFacts: async () => {
+          ran = true;
+          return okFacts;
+        },
+        bundle: async () => ok,
+      });
+      expect(code).toBe(0);
+      expect(ran).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

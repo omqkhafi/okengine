@@ -197,6 +197,22 @@ export const OKE_COMMANDS: readonly CliCommand[] = [
     ],
   },
   {
+    name: "check",
+    summary: "offline OKModel schema checks (hash · table lists · engine store)",
+    leaf: true,
+    flags: [
+      MANIFEST,
+      {
+        long: "--env",
+        takesValue: true,
+        valueName: "env",
+        summary: "Config env for enabled elements (dev · test · prod)",
+      },
+      JSON_FLAG,
+      HELP,
+    ],
+  },
+  {
     name: "stack",
     summary: "preview images/tags/ports (writes nothing)",
     leaf: true,
