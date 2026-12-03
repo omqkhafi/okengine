@@ -101,7 +101,7 @@ A new item starts in Triage. An open pull request moves its issue to In review. 
 
 ## What a PR needs to pass
 
-One local pre-push gate from the repo root (Bun `>=1.4.2`):
+One local pre-push gate from the repo root (Bun `>=1.4.5`):
 
 ```bash
 bun run ci

@@ -37,7 +37,7 @@ const PATH_ICONS: Readonly<Record<string, keyof typeof icons>> = {
   "/docs/elements/gate": "ShieldCheck",
   "/docs/elements/gate/auth": "Lock",
   "/docs/elements/gate/tenancy": "Building",
-  "/docs/elements/gate/authorization": "ShieldAlert",
+  "/docs/elements/gate/authorization": "ShieldExclamationPoint",
   "/docs/elements/gate/rate-limits": "Gauge",
   "/docs/elements/vault": "KeyRound",
   "/docs/elements/vault/secrets": "Key",
@@ -69,10 +69,10 @@ const PATH_ICONS: Readonly<Record<string, keyof typeof icons>> = {
   "/docs/plugins": "Puzzle",
   "/docs/plugins/compression": "Shrink",
   "/docs/plugins/cors": "Globe",
-  "/docs/plugins/csrf": "ShieldAlert",
+  "/docs/plugins/csrf": "ShieldExclamationPoint",
   "/docs/plugins/username": "UserRound",
   "/docs/plugins/anonymous": "UserRoundMinus",
-  "/docs/plugins/magic-link": "Link2",
+  "/docs/plugins/magic-link": "LinkHorizontal",
   "/docs/plugins/otp": "KeyRound",
   "/docs/plugins/two-factor": "LockKeyhole",
   "/docs/plugins/passkey": "FingerprintPattern",
@@ -89,7 +89,7 @@ const PATH_ICONS: Readonly<Record<string, keyof typeof icons>> = {
   "/docs/reference/okid": "Hash",
   "/docs/reference/i18n": "Languages",
   "/docs/reference/environment-variables": "Variable",
-  "/docs/reference/errors": "CircleAlert",
+  "/docs/reference/errors": "CircleExclamationPoint",
 };
 
 /** Docs path → monochrome brand mark id. */

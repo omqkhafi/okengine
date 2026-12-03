@@ -27,13 +27,13 @@
     "test": "bun test src"
   },
   "dependencies": {
-    "@clack/prompts": "^1.8.1"
+    "@clack/prompts": "^1.9.0"
   },
   "devDependencies": {
     "@types/bun": "latest",
     "typescript": "^7.0.2"
   },
   "engines": {
-    "bun": ">=1.4.2"
+    "bun": ">=1.4.5"
   }
 }

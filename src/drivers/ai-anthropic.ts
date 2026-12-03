@@ -222,7 +222,7 @@ async function* readAnthropicSse(
 ): AsyncGenerator<AiStreamChunk> {
   const stream = (res as Response & { textStream?: () => AsyncIterable<string> }).textStream;
   if (typeof stream !== "function") {
-    throw new Error("anthropic: Response.textStream is required (Bun >= 1.4.2)");
+    throw new Error("anthropic: Response.textStream is required (Bun >= 1.4.5)");
   }
   let buffer = "";
   let inputTokens: number | undefined;

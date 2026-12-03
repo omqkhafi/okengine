@@ -20,14 +20,14 @@ Console on **6533** is derived from that code. API is **6530**. Stop after the f
 Your app runs on the host. Postgres, Redis, and mail run in Docker so local is the same _shape_ as production — protocol drivers, not a laptop-only stack.
 
 <Callout title="Why Bun and Docker">
-  OKE is [Bun](https://bun.sh) **≥ 1.4.2** (native SQL, Redis, S3, streams) —
+  OKE is [Bun](https://bun.sh) **≥ 1.4.5** (native SQL, Redis, S3, streams) —
   [install](https://bun.sh/docs/installation). [Docker](https://docs.docker.com/get-docker/) runs
   Postgres / Redis / mail so local matches production; your app stays on the host.
 </Callout>
 
 ```bash
 # [!code focus:2]
-bun --version   # 1.4.2 or newer
+bun --version   # 1.4.5 or newer
 docker info     # engine running
 ```
 
@@ -721,8 +721,8 @@ return await fx.ask(triage, { message }); // [!code focus]
 
 <Accordions>
 
-<Accordion title="bun --version is below 1.4.2">
-  OKE needs Bun ≥ 1.4.2 (`engines.bun`). Install or upgrade from
+<Accordion title="bun --version is below 1.4.5">
+  OKE needs Bun ≥ 1.4.5 (`engines.bun`). Install or upgrade from
   [bun.sh/docs/installation](https://bun.sh/docs/installation), then `bun --version`.
 </Accordion>
 

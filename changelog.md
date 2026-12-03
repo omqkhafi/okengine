@@ -17,8 +17,13 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - `store.sql` accepts an OKModel schema. The runtime opens one OKModel client for that store at start and closes it at stop, using the adapter named by the new `db.driver` in `oke.config.ts` (`bun` by default; `bun` · `postgresjs` · `pg` · `pglite` · `neon`). A table-map store and an OKModel store can live in one app. A database that is behind the app stops the start with OKM1520 naming the migration. `okmodel` is an optional peer and loads only when a store uses it.
 - `okengine/tables` declares the engine's own tables as OKModel tables: `okeTables` (22), `okeAuthTables` (3), `okeVaultTables` (5), and `okeConsoleTables` (6, in the `oke_console` schema). Each is `global("engine state")` with text tenant ids. Two details of a 0.24.1 database cannot be written in OKModel: the `oke_vault_status` check name and the `oke_cdc_outbox.seq` identity.
 
+### 💥 Breaking Changes
+
+- Bun `>=1.4.5` is required (`engines.bun`, `packageManager`, CI, and the create-oke starters). Migration: run `bun upgrade`, then `bun --version`; in CI set `bun-version: "1.4.5"` or newer.
+
 ### ♻️ Changed
 
+- Every dependency, dev dependency, and optional peer minimum is raised to the latest stable release inside its current major (root, `site`, create-oke, the starters, and Keel). `postgres` moves to `^4.2.0`. Optional peer floors move up: `@aws-sdk/client-kms` and `@aws-sdk/client-secrets-manager` `>=3.1184.0`, `@azure/identity` `>=4.14.1`, `@azure/keyvault-secrets` `>=4.12.0`, `@google-cloud/secret-manager` `>=5.6.0`, `@duckdb/node-api` `>=1.5.6-r.2`, `ajv` `>=8.20.0`, `ajv-formats` `>=3.0.1`, `react` `>=18.3.1`, `zod` `>=3.25.76`. `0.x` lines, the Visx alpha, and the Drizzle ranges stay where they are.
 - `@electric-sql/pglite` is `^0.6.1` and `@electric-sql/pglite-pgvector` is `^0.1.1` in `okengine`, Keel, and the create-oke starters. `okmodel` `^0.11.1` is an optional peer and a dev dependency.
 - Export gzip baselines in `budgets.json` match the 0.24.1 Postgres fixes. Past the previous ceiling: `okengine` +2,573 B, `store` +1,337 B, `pg-rls` +546 B, `instances-postgres` +302 B. Also recorded: `full` +2,424 B, `console` +2,328 B, `drivers` +550 B, and new rows `pg-ddl` (752 B) and `affected-rows` (316 B).
 
