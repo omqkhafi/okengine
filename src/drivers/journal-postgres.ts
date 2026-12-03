@@ -34,6 +34,15 @@ import {
   type JournalWriteFence,
 } from "../kernel/journal.ts";
 import { affectedRows } from "./affected-rows.ts";
+import {
+  entryFromRow,
+  entryRowFromSql,
+  entryToRow,
+  runFromRow,
+  runRowFromSql,
+  runToRow,
+  sameEntry,
+} from "./journal-rows.ts";
 import { lockRelation, PG_DDL_LOCK } from "./pg-ddl.ts";
 import {
   resolvePostgresUrl,
@@ -187,49 +196,12 @@ function wrapBunClient(client: PostgresClientLike): PostgresJournalSql {
   return api;
 }
 
-function numOrNull(v: unknown): number | null {
-  if (v === undefined || v === null || v === "") return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
-}
-
 function rowToRun(row: Record<string, unknown>): JournalRun {
-  const r = row as unknown as JournalDbRow;
-  const run: JournalRun = {
-    id: String(r.id),
-    flow: String(r.flow),
-    input: r.input === null ? undefined : (JSON.parse(r.input) as unknown),
-    status: String(r.status) as JournalRun["status"],
-    entries: JSON.parse(r.entries) as JournalEntry[],
-    createdAt: Number(r.created_at),
-    updatedAt: Number(r.updated_at),
-  };
-  const wakeAt = numOrNull(r.wake_at);
-  if (wakeAt !== null) run.wakeAt = wakeAt;
-  if (r.error !== null && r.error !== undefined) run.error = String(r.error);
-  if (r.output !== null && r.output !== undefined) {
-    run.output = JSON.parse(String(r.output)) as unknown;
-  }
-  if (r.locked_by !== null && r.locked_by !== undefined) run.lockedBy = String(r.locked_by);
-  const leaseExpiresAt = numOrNull(r.lease_expires_at);
-  if (leaseExpiresAt !== null) run.leaseExpiresAt = leaseExpiresAt;
-  if (r.tenant !== null && r.tenant !== undefined && String(r.tenant).length > 0) {
-    run.tenant = String(r.tenant);
-  }
-  const leaseToken = numOrNull(r.lease_token);
-  if (leaseToken !== null) run.leaseToken = leaseToken;
-  if (
-    r.code_version !== null &&
-    r.code_version !== undefined &&
-    String(r.code_version).length > 0
-  ) {
-    run.codeVersion = String(r.code_version);
-  }
-  return run;
+  return runFromRow(runRowFromSql(row));
 }
 
-function sameEntry(a: JournalEntry, b: JournalEntry): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+function entryFromSql(row: Record<string, unknown>): JournalEntry {
+  return entryFromRow(entryRowFromSql(row));
 }
 
 function fencedHeaderParams(run: JournalRun, fence: JournalWriteFence): unknown[] {
@@ -277,74 +249,28 @@ function casHeaderParams(run: JournalRun, heldToken: number): unknown[] {
 }
 
 function entryToParams(runId: string, seq: number, entry: JournalEntry): unknown[] {
-  if (entry.kind === "step") {
-    return [runId, seq, "step", entry.name, null, JSON.stringify(entry.value ?? null), entry.at];
-  }
-  if (entry.kind === "sleep") {
-    return [
-      runId,
-      seq,
-      "sleep",
-      entry.label,
-      entry.duration,
-      JSON.stringify(entry.wakeAt),
-      entry.at,
-    ];
-  }
-  return [
-    runId,
-    seq,
-    "effect",
-    entry.effectKind,
-    entry.resource,
-    JSON.stringify(entry.value ?? null),
-    entry.at,
-  ];
-}
-
-function entryFromRow(row: Record<string, unknown>): JournalEntry {
-  const kind = String(row.kind);
-  const at = Number(row.at);
-  const value =
-    row.value === null || row.value === undefined ? null : JSON.parse(String(row.value));
-  if (kind === "step") {
-    return { kind: "step", name: String(row.name ?? ""), value, at };
-  }
-  if (kind === "sleep") {
-    return {
-      kind: "sleep",
-      label: String(row.name ?? ""),
-      duration: String(row.resource ?? ""),
-      wakeAt: Number(value),
-      at,
-    };
-  }
-  return {
-    kind: "effect",
-    effectKind: String(row.name ?? ""),
-    resource: String(row.resource ?? ""),
-    value,
-    at,
-  };
+  const row = entryToRow(runId, seq, entry);
+  return [row.runId, row.seq, row.kind, row.name, row.resource, row.value, row.at];
 }
 
 function runToParams(run: JournalRun): unknown[] {
+  const row = runToRow(run);
   return [
-    run.id,
-    run.flow,
-    run.input === undefined ? null : JSON.stringify(run.input),
-    run.status,
-    JSON.stringify(run.entries),
-    run.wakeAt ?? null,
-    run.error ?? null,
-    run.output === undefined ? null : JSON.stringify(run.output),
-    run.lockedBy ?? null,
-    run.leaseExpiresAt ?? null,
-    run.createdAt,
-    run.updatedAt,
-    run.tenant ?? null,
-    run.leaseToken ?? null,
-    run.codeVersion ?? null,
+    row.id,
+    row.flow,
+    row.input,
+    row.status,
+    row.entries,
+    row.wakeAt,
+    row.error,
+    row.output,
+    row.lockedBy,
+    row.leaseExpiresAt,
+    row.createdAt,
+    row.updatedAt,
+    row.tenant,
+    row.leaseToken,
+    row.codeVersion,
   ];
 }
 
@@ -1216,7 +1142,7 @@ export async function createPostgresJournalStore(
     const run = rowToRun(row);
     const entryRows = await sql.query(SELECT_ENTRIES_SQL, [run.id]);
     if (entryRows.length > 0) {
-      (run as { entries: JournalEntry[] }).entries = entryRows.map((entry) => entryFromRow(entry));
+      (run as { entries: JournalEntry[] }).entries = entryRows.map((entry) => entryFromSql(entry));
       return run;
     }
     if (run.entries.length > 0) {
@@ -1278,7 +1204,7 @@ export async function createPostgresJournalStore(
         [runId, seq],
       );
       const row = stored[0];
-      if (row && sameEntry(entryFromRow(row), entry)) return;
+      if (row && sameEntry(entryFromSql(row), entry)) return;
       throwOke("JOURNAL_STALE_LEASE", { runId });
     },
     async updateEntry(runId, seq, entry, fence) {
@@ -1328,7 +1254,7 @@ export async function createPostgresJournalStore(
         const entryRows = await tx.query(SELECT_ENTRIES_SQL, [runId]);
         if (entryRows.length > 0) {
           (current as { entries: JournalEntry[] }).entries = entryRows.map((entry) =>
-            entryFromRow(entry),
+            entryFromSql(entry),
           );
         }
         const next = update(current) ?? current;

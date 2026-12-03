@@ -3,16 +3,25 @@
  *
  * The check reads table names only, so the kernel and edge graphs never
  * import `okmodel`. The engine takes its client from the one store whose schema
- * carries every table the six engine-state stores use; `okengine/tables`
- * (`okeTables`) declares them.
+ * carries every engine table; `okengine/tables` (`okeTables`) declares them.
  */
 import type { OkModelSchemaLike } from "./okmodel-schema.ts";
 
 /**
- * Tables the six engine-state stores read and write: the fleet census, durable
- * KV, the channel ledger, decision labels, agent runs, and the runs driver.
+ * Every table of `okeTables`: the engine's state stores use the fleet census,
+ * durable KV, the channel ledger, decision labels, agent runs, the runs driver,
+ * the durable-run journal, idempotency, the clock's cron leases, and the signal
+ * queue; the cache bus, CDC outbox and search statistics ride in the same group.
+ * A schema that declares all of them carries the engine; one that declares only
+ * some does not, so a store never has half of the engine's tables.
  */
 export const ENGINE_STATE_TABLES: readonly string[] = [
+  "oke_journal_runs",
+  "oke_journal_entries",
+  "oke_idempotency",
+  "oke_signal_messages",
+  "oke_signal_writes",
+  "oke_crons",
   "oke_instances",
   "oke_kv",
   "oke_runs",
@@ -24,6 +33,11 @@ export const ENGINE_STATE_TABLES: readonly string[] = [
   "oke_decision_drift",
   "oke_agent_run",
   "oke_agent_event",
+  "oke_cache_invalidations",
+  "oke_cdc_outbox",
+  "oke_search_stats",
+  "oke_search_df",
+  "oke_search_planes",
 ];
 
 /** More than one OKModel store carries the engine tables, so the engine cannot pick one. */

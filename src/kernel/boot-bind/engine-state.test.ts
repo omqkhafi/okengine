@@ -186,6 +186,56 @@ for (const variant of okeModelVariants()) {
       }
     });
 
+    test("journal: the postgres driver is the OKModel journal, runs and idempotency included", async () => {
+      const harness = await variant.open();
+      try {
+        const source = { engineModel: async () => harness.db };
+        const { journal } = await bindJournal(
+          { config: { drivers: { journal: { dev: "postgres" } } } } as never,
+          "dev",
+          source,
+        );
+        expect(journal.driverId).toBe("postgres");
+        const store = journal.store;
+        await store.put({
+          id: "run-1",
+          flow: "charge",
+          input: { n: 1 },
+          status: "running",
+          entries: [{ kind: "step", name: "a", value: 1, at: 2 }],
+          createdAt: 1,
+          updatedAt: 2,
+        });
+        expect(await store.acquireLease!("run-1", "inst", 100, 50)).toBe(true);
+        expect((await store.get("run-1"))?.lockedBy).toBe("inst");
+        const scope = { tenant: "", principal: "p", flow: "charge", key: "k" };
+        const claim = await store.idempotency!.claim({
+          scope,
+          fingerprint: "f",
+          claimToken: "t",
+          now: 1,
+          leaseMs: 10,
+          ttlMs: 100,
+        });
+        expect(claim.kind).toBe("claimed");
+        expect(await harness.db.oke_journal_runs.count()).toBe(1);
+        expect(await harness.db.oke_journal_entries.count()).toBe(1);
+        expect(await harness.db.oke_idempotency.count()).toBe(1);
+      } finally {
+        await harness.close();
+      }
+    });
+
+    test("journal: the postgres driver with no engine store and no URL still fails", async () => {
+      await expect(
+        bindJournal(
+          { config: { drivers: { journal: { dev: "postgres" } } } } as never,
+          "dev",
+          noEngine,
+        ),
+      ).rejects.toThrow('journal driver "postgres" needs DATABASE_URL');
+    });
+
     test("journal: without an engine store the memory journal keeps its own stores", async () => {
       const harness = await variant.open();
       try {

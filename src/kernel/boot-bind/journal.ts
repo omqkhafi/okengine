@@ -47,8 +47,10 @@ export function resolveJournalDriverId(options: BootOptions, env: ConfigEnv): st
 /**
  * Construct a journal store. Supported ids: `memory` · `file` · `postgres`.
  *
- * When a `store.sql` schema carries the engine tables, the journal's decision
- * labels and agent events live on that OKModel store whatever the driver.
+ * When a `store.sql` schema carries the engine tables, the `postgres` driver is
+ * the OKModel journal on that store (runs, entries, idempotency, decision labels,
+ * agent events), and the other drivers keep their runs but keep decision labels
+ * and agent events there too.
  *
  * @param options - Boot options
  * @param env - Active environment
@@ -62,6 +64,8 @@ export async function bindJournal(
   const driver = resolveJournalDriverId(options, env);
   const instanceId = resolveInstanceId(options.instanceId);
 
+  const engine = await engineStateOf(source);
+
   let store: JournalStore;
   if (driver === "memory") {
     store = createMemoryJournalStore();
@@ -70,23 +74,26 @@ export async function bindJournal(
     mkdirSync(dirname(path), { recursive: true });
     store = createFileJournalStore(path);
   } else if (driver === "postgres") {
-    const url = process.env.DATABASE_URL ?? process.env.OKE_STORE_SQL_URL ?? undefined;
-    if (!url) {
-      throw new Error(
-        env === "dev"
-          ? 'oke boot: journal driver "postgres" needs DATABASE_URL (did `oke dev` write .env.local?)'
-          : 'oke boot: journal driver "postgres" needs DATABASE_URL',
-      );
+    if (engine) {
+      store = engine.journal();
+    } else {
+      const url = process.env.DATABASE_URL ?? process.env.OKE_STORE_SQL_URL ?? undefined;
+      if (!url) {
+        throw new Error(
+          env === "dev"
+            ? 'oke boot: journal driver "postgres" needs DATABASE_URL (did `oke dev` write .env.local?)'
+            : 'oke boot: journal driver "postgres" needs DATABASE_URL',
+        );
+      }
+      store = await createPostgresJournalStore({ url });
     }
-    store = await createPostgresJournalStore({ url });
   } else {
     throw new Error(
       `oke boot: unknown journal driver "${driver}" (expected memory · file · postgres)`,
     );
   }
 
-  const engine = await engineStateOf(source);
-  if (engine) {
+  if (engine && driver !== "postgres") {
     // The getters are lazy and own-configurable; the model stores replace them.
     Object.defineProperties(store, {
       decisions: { value: engine.decisionLabels(), configurable: true, enumerable: true },
