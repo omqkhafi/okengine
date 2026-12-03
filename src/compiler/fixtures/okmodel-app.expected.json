@@ -1,0 +1,95 @@
+{
+  "oke": "1.0",
+  "app": "okmodel-fixture",
+  "stores": {
+    "main": {
+      "facet": "sql",
+      "tables": {
+        "notes": {
+          "columns": {
+            "body": {
+              "type": "text",
+              "nullable": true
+            },
+            "created_at": {
+              "type": "timestamp",
+              "withTimezone": true,
+              "nullable": false
+            },
+            "id": {
+              "type": "bigint",
+              "nullable": false,
+              "primaryKey": true
+            },
+            "slug": {
+              "type": "varchar",
+              "length": 80,
+              "nullable": false
+            },
+            "tenantId": {
+              "type": "text",
+              "nullable": false,
+              "primaryKey": true
+            },
+            "title": {
+              "type": "text",
+              "nullable": false
+            }
+          }
+        },
+        "tags": {
+          "columns": {
+            "id": {
+              "type": "bigint",
+              "nullable": false,
+              "primaryKey": true
+            },
+            "label": {
+              "type": "text",
+              "nullable": false
+            },
+            "tenantId": {
+              "type": "text",
+              "nullable": false,
+              "primaryKey": true
+            }
+          }
+        }
+      },
+      "engineTables": [
+        "oke_agent_event",
+        "oke_agent_run",
+        "oke_cache_invalidations",
+        "oke_cdc_outbox",
+        "oke_channel_bounce",
+        "oke_channel_consent",
+        "oke_channel_receipt",
+        "oke_crons",
+        "oke_decision_candidates",
+        "oke_decision_drift",
+        "oke_decision_labels",
+        "oke_idempotency",
+        "oke_instances",
+        "oke_journal_entries",
+        "oke_journal_runs",
+        "oke_kv",
+        "oke_runs",
+        "oke_search_df",
+        "oke_search_planes",
+        "oke_search_stats",
+        "oke_signal_messages",
+        "oke_signal_writes",
+        "oke_vault_audit",
+        "oke_vault_keys",
+        "oke_vault_master",
+        "oke_vault_secrets",
+        "oke_vault_status"
+      ],
+      "okmodel": {
+        "catalogHash": "8a8999a45dbf3ab503675f717f681b12a094d3d57e3c6686b8c83f13c88d45fc",
+        "minPostgres": 15,
+        "extensions": []
+      }
+    }
+  }
+}

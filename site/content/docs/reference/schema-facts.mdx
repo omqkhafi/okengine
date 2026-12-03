@@ -1,0 +1,127 @@
+---
+title: "OKModel schema in the Manifest"
+description: "How an OKModel store.sql reaches the Manifest: schema facts from the CLI or from the loaded schema, the fields they fill, and what the checks do with them."
+icon: "Table"
+source: "docs/spec/unified-theory.md"
+---
+
+The compiler never runs your code. OKModel's `describe(schema)` needs the built schema value. So the Manifest gets the table facts of an OKModel `store.sql` from outside the compiler, and the compiler reads them.
+
+| Where           | How the facts arrive                                                                                               |
+| --------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `oke build`     | A child process runs your schema module and writes `.oke/schema-facts.json`.                                       |
+| `oke dev`       | The same step, before each Manifest extraction that follows a change in the schema's directory, and once at start. |
+| `oke check`     | The same step, then the [checks](/docs/reference/check).                                                           |
+| `createTestApp` | Computed in the test process from the schema value the app already holds. No child process and no file.            |
+| Boot            | The loaded schemas are compared with the Manifest you boot with. Nothing is written.                               |
+
+An app without an OKModel `store.sql` gets the Manifest it always had, byte for byte. The facts file is read only when a `store.sql` takes an identifier as its `schema`.
+
+## Find the schema
+
+The step finds your schema through `okmodel.config.ts` (its `schema` path, relative to the config). It picks the first export, by name, that has `tables` and `catalog`, as `okm` does. A single-store app needs nothing else.
+
+A `store.sql` takes those facts when its `schema` identifier is declared in that module and export. Re-exports (`export { x } from`, `export * from`) are followed.
+
+```ts title="src/app.ts"
+import { appSchema } from "../db/schema.ts"; // okmodel.config.ts: schema "./db/schema.ts"
+
+export const main = store.sql("main", { schema: appSchema });
+```
+
+A store whose schema comes from another module or export gets no tables from the file, as before. In a test app or at boot, every OKModel store takes its own facts from its own schema value.
+
+## The facts file
+
+`.oke/schema-facts.json` is generated and not committed. `.oke/` is already ignored in the repository and in the `create-oke` starters.
+
+```json title=".oke/schema-facts.json"
+{
+  "version": 1,
+  "generator": "okengine@0.25.0",
+  "generatedAt": "2026-12-03T18:00:00.000Z",
+  "source": { "path": "db/schema.ts", "export": "appSchema" },
+  "catalogHash": "8a8999a4…",
+  "minPostgres": 15,
+  "extensions": [{ "name": "citext", "reason": "…" }],
+  "tables": [
+    {
+      "name": "notes",
+      "engine": false,
+      "columns": [
+        {
+          "name": "id",
+          "type": "bigint",
+          "nullable": false,
+          "hasDefault": true,
+          "primaryKey": true
+        }
+      ]
+    }
+  ]
+}
+```
+
+- The facts come from the public `describe()` of OKModel, not from `schema.model`.
+- `catalogHash` is the SHA-256 of the catalog document `describe()` returns.
+- A table is `engine: true` when `okengine/tables` declares it (`okeTables`, `okeVaultTables`, `okeAuthTables`, `okeConsoleTables`).
+- Readers ignore keys they do not know, so later steps can add per-column flags without a new `version`. A file of another `version` is an error that names the CLI that wrote it (`generator`); the file is never overwritten.
+
+### When the schema module throws
+
+A schema that throws mid-edit keeps the last good facts. The step reports the error with the file name (`oke dev` prints one line and keeps the Manifest; `oke build` and `oke check` fail). Runs are numbered: a slow run that finishes after a newer edit started never overwrites newer facts, and starting a newer run stops the older child.
+
+## Manifest fields
+
+An OKModel store has two more optional fields, `okmodel` and `engineTables`. `tables` keeps its shape.
+
+```json
+"main": {
+  "facet": "sql",
+  "tables": { "notes": { "columns": { "id": { "type": "bigint", "nullable": false, "primaryKey": true } } } },
+  "engineTables": ["oke_agent_event", "oke_agent_run", "…"],
+  "okmodel": { "catalogHash": "8a8999a4…", "minPostgres": 15, "extensions": [] }
+}
+```
+
+| Field                 | Meaning                                                                                                            |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `tables`              | Your tables, as for any store: column `type`, `nullable`, `primaryKey`. Console, MCP and doctor read it unchanged. |
+| `engineTables`        | Tables of `okengine/tables` the schema carries, sorted, apart from yours.                                          |
+| `okmodel.catalogHash` | SHA-256 of the catalog. The catalog itself is not embedded.                                                        |
+| `okmodel.minPostgres` | Lowest PostgreSQL major that supports every feature the schema uses.                                               |
+| `okmodel.extensions`  | Required extension names, sorted.                                                                                  |
+
+Column `type` uses the Manifest's vocabulary (`timestamptz` is `timestamp` with `withTimezone`, `varchar(80)` is `varchar` with `length: 80`). A type the vocabulary has no word for (arrays, ranges, `citext`, enums) leaves `type` out; the column is still listed.
+
+### What each check does with an OKModel store
+
+| Check                                   | OKModel store | Why                                                                                                                                  |
+| --------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Tenant-safe tables (`gate.auth.tenant`) | Skipped       | Tenancy is declared on the schema (`schema({ tenancy })`) and enforced when it is built. The Manifest holds no RLS policies to read. |
+| Live queries (`store.live`)             | Skipped       | Live queries run on the table-map store. No table is marked `live` and no `oke/live/*` signal is added.                              |
+| Search (`.searchable()`, `.embed()`)    | Skipped       | The facts carry no search declarations, so there is nothing to resolve or refuse.                                                    |
+
+A table-map store in the same app is checked as before.
+
+## `diff`
+
+| Change                        | Class               |
+| ----------------------------- | ------------------- |
+| `okmodel.catalogHash` changed | `no-impact`         |
+| `okmodel.minPostgres` raised  | `contract-breaking` |
+| `okmodel.minPostgres` lowered | `no-impact`         |
+| An extension added            | `contract-breaking` |
+| An extension removed          | `no-impact`         |
+| `engineTables` entry removed  | `contract-breaking` |
+| `engineTables` entry added    | `no-impact`         |
+
+## Boot
+
+When you boot with a Manifest and a `store.sql` has an OKModel schema, boot compares the live schema with it and warns. Nothing stops the start.
+
+- The Manifest records another catalog hash than the schema now has.
+- No OKModel store declares all 22 tables of `okeTables`, or more than one does.
+- The built-in vault is on and no OKModel store declares `okeVaultTables`.
+
+The code loads only for such a boot, so the startup graph of an app without an OKModel store does not grow.

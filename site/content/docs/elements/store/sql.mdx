@@ -894,6 +894,8 @@ Flows do not read an OKModel store through `fx.store` yet; the table-map form ke
 
 The engine's own tables are available as OKModel tables in [`okengine/tables`](/docs/reference/engine-tables). When one OKModel store declares them all, the engine's fleet census, durable KV, channel ledger, decision labels, agent runs, and `oke_runs` use that store's client instead of creating tables themselves. See [Engine state runs on your OKModel store](/docs/reference/engine-tables#engine-state-runs-on-your-okmodel-store).
 
+An OKModel store reaches the Manifest through [schema facts](/docs/reference/schema-facts): `oke build` and `oke dev` run your schema module and write `.oke/schema-facts.json`, and `store.sql` then lists your tables, the engine tables apart from them, and the catalog hash and PostgreSQL floor. [`oke check`](/docs/reference/check) checks them offline.
+
 ## Drivers
 
 | Driver     | Runs as                   | Best for                       |

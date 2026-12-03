@@ -385,12 +385,36 @@ export interface Table {
   };
 }
 
+/**
+ * What an OKModel `store.sql` schema asks of its database, read from the
+ * schema facts (see `schema-facts/types.ts`). The catalog itself is not
+ * embedded: a changed `catalogHash` says the schema changed.
+ */
+export interface StoreOkModel {
+  /** SHA-256 (hex) of the schema's catalog document. */
+  catalogHash: string;
+  /** Lowest PostgreSQL major that supports every feature the schema uses. */
+  minPostgres: number;
+  /** Required extension names, sorted. */
+  extensions: string[];
+}
+
 /** One Store declaration. */
 export interface Store {
   facet: StoreFacet;
   /** Optional human description (falls back to the store map key). */
   description?: string;
   tables?: Record<string, Table>;
+  /**
+   * OKModel `store.sql` only — the schema's catalog hash, PostgreSQL floor and
+   * extensions. Absent for every other store, so their Manifest is unchanged.
+   */
+  okmodel?: StoreOkModel;
+  /**
+   * OKModel `store.sql` only — tables of `okengine/tables` the schema carries.
+   * Listed apart from the application's {@link Store.tables}.
+   */
+  engineTables?: string[];
   namespaces?: string[];
   buckets?: string[];
   indexes?: string[];

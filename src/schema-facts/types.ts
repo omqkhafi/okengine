@@ -1,0 +1,84 @@
+/**
+ * Schema facts — what the Manifest needs from an OKModel schema.
+ *
+ * The compiler never executes application code, and OKModel's `describe()`
+ * needs the built schema value. So the facts come from outside the compiler:
+ * the CLI step runs the schema module in a child process and writes
+ * `.oke/schema-facts.json`; in-process paths (boot, `createTestApp`) already
+ * hold the value and compute the same facts directly. The compiler reads one
+ * or the other.
+ *
+ * Readers ignore unknown keys, so later steps add per-column flags (hidden,
+ * guarded, sensitive) without a version bump. A different `version` is an
+ * error that names the CLI that wrote the file.
+ */
+
+/** Format version this build reads and writes. */
+export const SCHEMA_FACTS_VERSION = 1;
+
+/** Facts file, relative to the app root. Generated, never committed. */
+export const SCHEMA_FACTS_FILE = ".oke/schema-facts.json";
+
+/** One column, from the catalog `describe()` returns. */
+export interface SchemaFactsColumn {
+  /** SQL column name. */
+  readonly name: string;
+  /** Catalog data type (`bigint`, `text`, `timestamptz`, `varchar(10)`, `text[]`, …). */
+  readonly type: string;
+  readonly nullable: boolean;
+  /** A default expression, an identity, or a generated expression. */
+  readonly hasDefault: boolean;
+  readonly primaryKey: boolean;
+}
+
+/** One table. */
+export interface SchemaFactsTable {
+  readonly name: string;
+  /** Declared by `okengine/tables`, not by the application. */
+  readonly engine: boolean;
+  readonly columns: readonly SchemaFactsColumn[];
+}
+
+/** One required extension. */
+export interface SchemaFactsExtension {
+  readonly name: string;
+  /** Why the schema needs it. */
+  readonly reason: string;
+}
+
+/** The schema module and export the facts describe (CLI step only). */
+export interface SchemaFactsSource {
+  /** Module path relative to the app root, POSIX separators. */
+  readonly path: string;
+  /** Export name `okm` picks: the first export that has `tables` and `catalog`. */
+  readonly export: string;
+}
+
+/** The facts file. */
+export interface SchemaFacts {
+  readonly version: typeof SCHEMA_FACTS_VERSION;
+  /** CLI that wrote the file (`okengine@0.25.0`); named when a version is not readable. */
+  readonly generator?: string;
+  /** ISO time of the run. */
+  readonly generatedAt: string;
+  /** Absent for in-process facts, where the schema value is already loaded. */
+  readonly source?: SchemaFactsSource;
+  /** SHA-256 (hex) of the catalog document `describe()` returns. */
+  readonly catalogHash: string;
+  /** Lowest PostgreSQL major that supports every feature the schema uses. */
+  readonly minPostgres: number;
+  readonly extensions: readonly SchemaFactsExtension[];
+  readonly tables: readonly SchemaFactsTable[];
+}
+
+/**
+ * Facts handed to the compiler: from the file, from a loaded schema value, or both.
+ * A store the in-process facts name wins; the file serves the stores whose
+ * `schema` import resolves to its `source`.
+ */
+export interface SchemaFactsInput {
+  /** From `.oke/schema-facts.json`. */
+  readonly file?: SchemaFacts;
+  /** From a loaded schema, by `store.sql` name. */
+  readonly stores?: Readonly<Record<string, SchemaFacts>>;
+}
