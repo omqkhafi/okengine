@@ -57,26 +57,42 @@ Every table is `global("engine state")`, and tenant ids are `text`.
 
 ## Engine state runs on your OKModel store
 
-Six engine stores read and write their tables through the OKModel client of your `store.sql`, with typed calls and no run-time DDL. The tables come from your migrations.
+The engine stores read and write their tables through the OKModel client of your `store.sql`, with typed calls and no run-time DDL. The tables come from your migrations.
 
-| Store                                   | Tables                                                                 |
-| --------------------------------------- | ---------------------------------------------------------------------- |
-| Fleet census (`drivers.instances`)      | `oke_instances`                                                        |
-| Durable KV                              | `oke_kv`                                                               |
-| Channel consent, bounce, receipt ledger | `oke_channel_consent`, `oke_channel_bounce`, `oke_channel_receipt`     |
-| Decision labels, candidates, drift      | `oke_decision_labels`, `oke_decision_candidates`, `oke_decision_drift` |
-| Agent runs and events                   | `oke_agent_run`, `oke_agent_event`                                     |
-| Runs (`drivers.runs: "postgres"`)       | `oke_runs`                                                             |
+| Store                                                          | Tables                                                                 |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Fleet census (`drivers.instances`)                             | `oke_instances`                                                        |
+| Durable KV                                                     | `oke_kv`                                                               |
+| Channel consent, bounce, receipt ledger                        | `oke_channel_consent`, `oke_channel_bounce`, `oke_channel_receipt`     |
+| Decision labels, candidates, drift                             | `oke_decision_labels`, `oke_decision_candidates`, `oke_decision_drift` |
+| Agent runs and events                                          | `oke_agent_run`, `oke_agent_event`                                     |
+| Runs (`drivers.runs: "postgres"`)                              | `oke_runs`                                                             |
+| Durable-run journal and its idempotency (`drivers.journal`)    | `oke_journal_runs`, `oke_journal_entries`, `oke_idempotency`           |
+| Clock schedules and leader lease (`drivers.clock: "postgres"`) | `oke_crons`                                                            |
+| Signal queue (`drivers.signal: "postgres"`)                    | `oke_signal_messages`, `oke_signal_writes`                             |
 
-The engine picks the one `store.sql` whose OKModel schema declares all eleven tables, and uses that store's client. Spreading `okeTables` into the schema is enough.
+The engine picks the one `store.sql` whose OKModel schema declares every table of `okeTables` (all 22), and uses that store's client. Spreading `okeTables` into the schema is enough.
 
-| Declared stores carrying the eleven tables | Result                                                                                                         |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| None                                       | Each of the six keeps its 0.24 implementation and creates its own tables at run time. Nothing changes.         |
-| One                                        | All six use that store's client. No DDL runs.                                                                  |
-| Two or more                                | The start fails before any client opens with `EngineStateSelectionError`, naming the stores. Keep them in one. |
+| Declared stores carrying the engine tables | Result                                                                                                          |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| None                                       | Every store keeps its 0.24 implementation and creates its own tables at run time. Nothing changes.              |
+| One                                        | Every store above uses that store's client. No DDL runs. The `postgres` journal, clock, and signal need no URL. |
+| Two or more                                | The start fails before any client opens with `EngineStateSelectionError`, naming the stores. Keep them in one.  |
 
-Rows written by 0.24.1 are read and written as they are, so a database that already holds engine state needs no data migration. Behaviour is the same: results, error classes, expiry, and claim semantics. A database failure surfaces with its SQLSTATE in `code`, and the `OkmError` stays on `cause`.
+Rows written by 0.24.1 are read and written as they are, so a database that already holds engine state needs no data migration, and a 0.24.1 instance and a new one can share it. Behaviour is the same: results, error classes, expiry, leases, and claim semantics. A database failure surfaces with its SQLSTATE in `code`, and the `OkmError` stays on `cause`.
+
+### Instances sharing one database
+
+Instances coordinate through the rows, so two of them never act on the same thing twice.
+
+| What               | How it stays single                                                                                                                        |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| A durable run      | Its lease is claimed with a row lock that other workers skip. A holder whose lease was reclaimed is fenced with OKE1074 on its next write. |
+| A cron             | One instance holds the lease; another skips the row and tries again when the lease lapses.                                                 |
+| An idempotency key | The primary key gives one winner; a crashed holder is replaced by a token compare-and-set.                                                 |
+| A `once` signal    | A consumer claims the row with a lock the others skip, so it reaches one consumer.                                                         |
+
+A signal emitted on one instance wakes the others through `NOTIFY` when the connection can listen, and every instance still polls once a second, so a missed wake-up delays delivery and never loses it.
 
 <Callout type="warn" title="Runs query dialect">
   On the OKModel path `runs.query` reads the stored events and runs DuckDB over them as `FROM runs`.

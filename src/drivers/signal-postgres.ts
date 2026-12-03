@@ -708,9 +708,7 @@ export interface PostgresSignalOpenOptions extends SignalOpenOptions {
   readonly lagMs?: number;
 }
 
-function liveHistorySql(): string {
-  return `SELECT * FROM oke_signal_messages WHERE signal = ? AND delivery = 'live' ORDER BY created_at ASC`;
-}
+const LIVE_HISTORY_SQL = `SELECT * FROM oke_signal_messages WHERE signal = ? AND delivery = 'live' ORDER BY created_at ASC`;
 
 /** A snake-case result row as a {@link SignalRow}. */
 function signalRowFromSql(row: Record<string, unknown>): SignalRow {
@@ -831,7 +829,7 @@ function sqlSignalTable(sql: PostgresSignalSql): SignalTable<PostgresSignalSql> 
     async setFailures(id, failures) {
       await sql.exec(`UPDATE oke_signal_messages SET failures = ? WHERE id = ?`, [failures, id]);
     },
-    liveHistory: (signal) => rows(liveHistorySql(), [signal]),
+    liveHistory: (signal) => rows(LIVE_HISTORY_SQL, [signal]),
     async deleteLive(id) {
       await sql.exec(`DELETE FROM oke_signal_messages WHERE id = ? AND delivery = 'live'`, [id]);
     },
