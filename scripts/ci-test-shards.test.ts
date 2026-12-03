@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { TEST_SHARDS, shardFor } from "./ci-test-shards.ts";
+import { POSTGRES_ONLY, TEST_SHARDS, shardFor } from "./ci-test-shards.ts";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -10,6 +10,7 @@ function ignored(file: string): boolean {
   return (
     file.endsWith(".live.test.ts") ||
     file.startsWith("tests/console/") ||
+    POSTGRES_ONLY.some((path) => file.startsWith(`${path}/`)) ||
     file.startsWith("packages/create-oke/templates/") ||
     file.startsWith("examples/") ||
     file.startsWith("site/")

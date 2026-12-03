@@ -21,10 +21,11 @@ import { openSqlKvNamespace } from "../elements/store/kv-sql.ts";
 import { AgentEventDuplicateSeqError } from "../kernel/agent-event-store.ts";
 import { postgresRunsDriver } from "../runs/drivers/postgres.ts";
 import type { WideEvent } from "../runs/types.ts";
-import { OKE_TEST_POSTGRES_URL, okeTestSchema } from "../tables/test-helpers.ts";
+import { isolatedPostgres, okeTestSchema } from "../tables/test-helpers.ts";
 import { createEngineState, type EngineState } from "./index.ts";
 
-const URL_ = OKE_TEST_POSTGRES_URL;
+/** Its own database: the suite drops and recreates `public`. */
+const URL_ = (await isolatedPostgres())?.url;
 
 describe.skipIf(URL_ === undefined)(
   "a 0.24.1 database, read and written by the OKModel stores",

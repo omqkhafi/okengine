@@ -113,11 +113,14 @@ bun run ci
 | Lint      | `bun run lint`                 | oxlint                                                                                               |
 | Typecheck | `bun run typecheck`            | root + create-oke `tsc --noEmit`                                                                     |
 | Tests     | `bun test`                     | Behaviour + create-oke unit tests                                                                    |
+| Postgres  | `bun run test:postgres`        | Suites that need a server, on `OKE_TEST_POSTGRES_URL` (CI only; not part of `bun run ci`)            |
 | Budgets   | `bun run budgets -- --dry-run` | AGENTS caps + export regressions                                                                     |
 | Gate      | `bun run gate`                 | Doc staleness, removed-driver, error registry, codemods, publish pack/JSR dry-run (`PUBLISH_GATE=1`) |
 | Site      | `bun run site:build`           | Docs site Next build                                                                                 |
 
 Pull requests and tag pushes run these checks as **parallel jobs** (without `budgets`, which stays local-only). A `v*` tag then publishes when the `ci` aggregator succeeds. The pull request checklist is `bun run check`. `pr-meta` checks the title, labels, milestone, linked issue, and changelog. See [Workflow](#workflow).
+
+`bun run test:postgres` runs every test file that reads `OKE_TEST_POSTGRES_URL` (found by `scripts/postgres-suites.ts`; `bun scripts/postgres-suites.ts` lists them) against a server you start, for example `docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16` with `OKE_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres`. Without the variable those cases skip. CI runs the same command as one job per PostgreSQL major (15 to 19), `postgres · <major>`, where `CI` makes a missing, unreachable, or wrong-major server a failure. A suite that leaves tables behind or drops the `public` schema takes its own database with `isolatedPostgres()` from `src/tables/test-helpers.ts`.
 
 ## Writing a driver
 

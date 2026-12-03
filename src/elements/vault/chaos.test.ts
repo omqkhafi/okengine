@@ -26,14 +26,12 @@ import {
 import { generateMasterKey } from "./crypto.ts";
 import { isVaultError } from "./errors.ts";
 import { resetVaultTables } from "./test-helpers.ts";
+import { isolatedPostgres } from "../../tables/test-helpers.ts";
 
 const childPath = join(import.meta.dir, "chaos-child.ts");
 
-const LIVE_URL =
-  process.env.OKE_TEST_POSTGRES_URL?.trim() ||
-  (process.env.OKE_TEST_POSTGRES === "1"
-    ? (process.env.DATABASE_URL ?? process.env.OKE_STORE_SQL_URL)?.trim()
-    : undefined);
+/** This file's own database; the suites below skip without a server. */
+const LIVE_URL = (await isolatedPostgres())?.url;
 
 /**
  * Wait until `path` exists on disk.
