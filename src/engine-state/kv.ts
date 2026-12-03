@@ -85,10 +85,10 @@ export async function createModelKvNamespace(options: ModelKvOptions): Promise<S
       await purge(now());
       const t = now();
       const expiresAt = ttlExpiresAt(ttl, t);
-      // The cell holds the JSON text of the value, byte for byte what the 0.24 SQL path wrote:
-      // a 0.24 instance reads these rows, and a JSON `null` stays a value (OKModel writes a
-      // null jsonb as SQL NULL, which the NOT NULL column rejects).
-      const text = JSON.stringify(value) ?? "null";
+      // The cell holds the JSON text of the value, byte for byte what the 0.24 SQL path wrote,
+      // so a 0.24 instance reads these rows. A value with no JSON form (`undefined`) is left
+      // unset, and the NOT NULL column rejects it with 23502, as the 0.24 path did.
+      const text = JSON.stringify(value);
       await mapped(() =>
         table.insert(
           { namespace, key, value: text as never, expiresAt, updatedAt: t },
