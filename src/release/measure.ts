@@ -51,6 +51,8 @@ export const EXPORT_BUILD_EXTERNALS = [
   "zod",
   "@electric-sql/pglite",
   "@electric-sql/*",
+  "okmodel",
+  "okmodel/*",
 ] as const;
 
 /** How a sample is gated. */

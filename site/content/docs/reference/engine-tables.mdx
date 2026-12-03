@@ -1,0 +1,86 @@
+---
+title: "Engine tables"
+description: "The tables the engine creates in your database, declared as OKModel tables in okengine/tables, so one schema and one migration history can own them."
+icon: "Table"
+source: "docs/spec/unified-theory.md"
+---
+
+The engine creates its own tables (journal, signals, cache bus, search stats, vault, auth, Console) when it first needs them. `okengine/tables` declares the same tables as OKModel tables, column for column, so your OKModel schema and migrations can own them instead of the run-time DDL.
+
+<Callout title="The one rule">
+  The engine tables are global engine state, not tenant data. Spread the groups you run into your
+  schema, and give that schema tenancy: OKModel refuses a global table in a schema with none.
+</Callout>
+
+## Quick start
+
+<Steps>
+
+<Step>
+### Install the optional peer
+
+```bash
+bun add okmodel
+```
+
+</Step>
+
+<Step>
+### Spread the groups you enable
+
+```typescript title="src/db/model.ts"
+import { schema } from "okmodel/pg";
+import { columnTenancy } from "okmodel/tenancy";
+import { okeTables, okeVaultTables } from "okengine/tables";
+import { notes } from "./notes";
+
+export default schema({
+  tables: [...okeTables, ...okeVaultTables, notes],
+  tenancy: columnTenancy({ key: "tenantId", type: "text" }),
+});
+```
+
+</Step>
+
+</Steps>
+
+## Groups
+
+| Export             | Tables | Holds                                                                                                         |
+| ------------------ | ------ | ------------------------------------------------------------------------------------------------------------- |
+| `okeTables`        | 22     | Journal, idempotency, signals, clock, instances, kv, runs, channel, decisions, agents, cache bus, CDC, search |
+| `okeAuthTables`    | 3      | API keys, identities, credentials                                                                             |
+| `okeVaultTables`   | 5      | Secrets, keys, audit, master, status                                                                          |
+| `okeConsoleTables` | 6      | Console operators and their sessions                                                                          |
+
+Every table is `global("engine state")`, and tenant ids are `text`.
+
+## Console tables live in their own schema
+
+The Console tables live in the `oke_console` Postgres schema. OKModel sets a schema per catalog, not per table, so put `okeConsoleTables` in a second `schema()` and set `namespace: "oke_console"` for it in the `okm` config. Spread into your app schema, they would be created in `public`.
+
+## What does not match 0.24.1
+
+Compared against a database the 0.24.1 engine created, two details cannot be written in OKModel:
+
+| Table              | Difference                                                                                                                                            |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `oke_vault_status` | The one-row check is named `oke_vault_status_singleton`; OKModel names it `oke_vault_status_singleton_check`                                          |
+| `oke_cdc_outbox`   | `seq` is `generated always as identity` in 0.24.1; OKModel allows identity on a primary key only (OKM1020), so it is declared with a sequence default |
+
+`okm migrate baseline` on an existing database reports both. Rename the check or alter the default in a migration you review.
+
+## Next
+
+<Cards>
+  <Card
+    title="SQL"
+    description="Declare a store.sql with an OKModel schema."
+    href="/docs/elements/store/sql#okmodel-schema"
+  />
+  <Card
+    title="Configuration"
+    description="db.driver picks the OKModel adapter."
+    href="/docs/reference/configuration#db"
+  />
+</Cards>

@@ -508,6 +508,9 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
     }
   }
 
+  // 2b. OKModel clients — a database that is behind (OKM1520) stops the start here.
+  await store?.startModels?.();
+
   // 3. Signals
   let signal = pre.signal;
   if (needs.signal) {
@@ -705,6 +708,7 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
       await (
         store as { stopCacheInvalidation?: () => Promise<void> } | undefined
       )?.stopCacheInvalidation?.();
+      await store?.stopModels?.();
     },
   };
 }

@@ -200,11 +200,23 @@ export interface RunsConfig {
 export type PrivacyConfig = Readonly<Record<string, unknown>>;
 
 /**
+ * OKModel connect adapter (`okmodel/pg/<id>`). Names follow the client
+ * library each adapter binds: Bun.sql, postgres.js, node-postgres, PGlite, Neon.
+ */
+export type DbDriverId = "bun" | "postgresjs" | "pg" | "pglite" | "neon";
+
+/**
  * Domain schema sync via drizzle-kit (`oke db push|generate|migrate`).
  *
  * Distinct from `oke schema generate` (core/plugin stub tables).
  */
 export interface DbConfig {
+  /**
+   * OKModel adapter for a `store.sql` whose `schema` is an OKModel schema.
+   * Default `"bun"` (Bun.sql); `"pglite"` when the store runs on PGlite.
+   * Stores declared with the old form ignore it.
+   */
+  readonly driver?: DbDriverId;
   /**
    * Auto-run `oke db push` when domain schema files change under `oke dev`.
    * Default `true`. Set `false` to opt out explicitly.

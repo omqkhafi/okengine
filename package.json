@@ -87,6 +87,7 @@
     "./console": "./src/console/index.ts",
     "./mcp": "./src/mcp/index.ts",
     "./plugins": "./src/plugins/index.ts",
+    "./tables": "./src/tables/index.ts",
     "./store": "./src/elements/store.ts",
     "./signal": "./src/elements/signal.ts",
     "./clock": "./src/elements/clock.ts",
@@ -168,8 +169,8 @@
     "@codemirror/view": "^6.43.13",
     "@dagrejs/dagre": "^3.1.1",
     "@duckdb/node-api": "^1.5.5-r.5",
-    "@electric-sql/pglite": "^0.5.8",
-    "@electric-sql/pglite-pgvector": "^0.0.9",
+    "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite-pgvector": "^0.1.1",
     "@hugeicons/core-free-icons": "^4.3.5",
     "@hugeicons/react": "^1.1.10",
     "@number-flow/react": "^0.6.2",
@@ -214,10 +215,12 @@
     "mermaid": "^11.17.2",
     "motion": "^13.4.2",
     "nuqs": "^2.10.1",
+    "okmodel": "^0.11.1",
     "oxfmt": "^0.67.0",
     "oxlint": "^1.85.0",
     "oxlint-tsgolint": "^7.0.2002",
     "playwright": "^1.63.0",
+    "postgres": "^3.4.9",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "react-resizable-panels": "^4.13.3",
@@ -238,13 +241,14 @@
     "@azure/identity": ">=4.0.0",
     "@azure/keyvault-secrets": ">=4.0.0",
     "@duckdb/node-api": ">=1.5.0",
-    "@electric-sql/pglite": ">=0.5.0",
-    "@electric-sql/pglite-pgvector": ">=0.0.5",
+    "@electric-sql/pglite": "^0.6.1",
+    "@electric-sql/pglite-pgvector": "^0.1.1",
     "@google-cloud/secret-manager": ">=5.0.0",
     "ajv": ">=8.0.0",
     "ajv-formats": ">=3.0.0",
     "drizzle-kit": ">=1.0.0-rc.0",
     "drizzle-orm": ">=1.0.0-rc.0",
+    "okmodel": "^0.11.1",
     "react": ">=18.0.0",
     "zod": ">=3.23.0"
   },
@@ -286,6 +290,9 @@
       "optional": true
     },
     "drizzle-orm": {
+      "optional": true
+    },
+    "okmodel": {
       "optional": true
     },
     "zod": {

@@ -38,6 +38,17 @@ async function loadPgliteVector(): Promise<PgliteVectorModule> {
   }
 }
 
+/**
+ * Read `timestamp` (no zone) as UTC. PGlite parses it in the process time zone,
+ * so a value the engine wrote as UTC came back shifted on any non-UTC machine.
+ *
+ * @param value - Wire text, `2026-09-14 12:00:00.001`
+ */
+export function parseTimestampUtc(value: string): Date | string {
+  const date = new Date(`${value.replace(" ", "T")}Z`);
+  return Number.isNaN(date.getTime()) ? value : date;
+}
+
 /** Default on-disk PGlite datadir (under the project `.oke/` tree). */
 export const PGLITE_DEFAULT_DATADIR = ".oke/pgdata";
 
@@ -67,16 +78,17 @@ export function resolvePgliteDataDir(url: string | undefined): string | "memory"
  */
 export async function connectPglite(options: SqlConnectOptions = {}): Promise<SqlConnection> {
   const role = options.role ?? "primary";
-  const { PGlite } = await loadPglite();
+  const { PGlite, types } = await loadPglite();
   const { vector } = await loadPgliteVector();
+  const parsers = { [types.TIMESTAMP]: parseTimestampUtc };
   const resolved = resolvePgliteDataDir(options.url);
   // `memory://…` must be a fresh in-memory instance every connect — passing the
   // string as dataDir is not reliably isolated across boots (IF NOT EXISTS then
   // keeps a prior INTEGER column after we switch DDL to BIGINT).
   const db =
     resolved === "memory"
-      ? await PGlite.create({ extensions: { vector } })
-      : await PGlite.create(resolved, { extensions: { vector } });
+      ? await PGlite.create({ extensions: { vector }, parsers })
+      : await PGlite.create(resolved, { extensions: { vector }, parsers });
   const connection: SqlConnection = {
     driverId: "pglite",
     role,
