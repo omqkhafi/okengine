@@ -537,14 +537,15 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
   // 4b. Journal — durable-run store (shared + leased when a driver is bound).
   let journal = pre.journal;
   if (needs.journal && !journal) {
-    journal = (await journalBind!.bindJournal(options, env)).journal;
+    journal = (await journalBind!.bindJournal(options, env, store)).journal;
   }
 
   // 4c. Fleet registry — one row per process (TTL liveness). Off in `test`
   // unless a store is injected. Shares the 1s scheduler timer; writes every 5s.
   let instances = pre.instances;
   if (!instances && instancesBind) {
-    instances = (await instancesBind.bindInstances(options, env, instanceId, now))?.instances;
+    instances = (await instancesBind.bindInstances(options, env, instanceId, now, store))
+      ?.instances;
   }
 
   // 4d. Scheduler — one timer drives clock ticks, durable-run resume, heartbeat.
@@ -611,7 +612,7 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
   // 5. Channel
   let channel = pre.channel;
   if (needs.channel && !channel) {
-    channel = await channelBind!.bindChannel(options, env, now, docker);
+    channel = await channelBind!.bindChannel(options, env, now, docker, store);
     refreshChannel = channel.refresh?.bind(channel);
   }
 
@@ -635,7 +636,7 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
           const m = await loadBind<RunsBind>("runs");
           runsBind = m;
         }
-        runs = await runsBind!.bindRuns(options, env, runsOpts);
+        runs = await runsBind!.bindRuns(options, env, runsOpts, store);
       }
     } else if (!runs.store) {
       await runs.open();
@@ -658,7 +659,7 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
   });
   if (!journal && needsIdempotencyJournal) {
     journalBind ??= await loadBind<JournalBind>("journal");
-    journal = (await journalBind.bindJournal(options, env)).journal;
+    journal = (await journalBind.bindJournal(options, env, store)).journal;
   }
 
   // 9. `.adopt()` barrel freshness — opt-in only (same `rootDir` gate as

@@ -892,7 +892,7 @@ the CDC sink, so no consumer runs.
 
 Flows do not read an OKModel store through `fx.store` yet; the table-map form keeps serving them. With `pglite`, the OKModel client is a second in-process PGlite, so an in-memory URL gives it a separate database. Use PostgreSQL for OKModel stores.
 
-The engine's own tables are available as OKModel tables in [`okengine/tables`](/docs/reference/engine-tables).
+The engine's own tables are available as OKModel tables in [`okengine/tables`](/docs/reference/engine-tables). When one OKModel store declares them all, the engine's fleet census, durable KV, channel ledger, decision labels, agent runs, and `oke_runs` use that store's client instead of creating tables themselves. See [Engine state runs on your OKModel store](/docs/reference/engine-tables#engine-state-runs-on-your-okmodel-store).
 
 ## Drivers
 

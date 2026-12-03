@@ -437,7 +437,9 @@ export const save = on(
 <Accordion title="Storage model">
   Rows live in engine-owned table `oke_kv` (`namespace`, `key`, `value` JSONB,
   `expires_at`, `updated_at`). Schema is ensured at open — not part of
-  `oke db push` domain migrations.
+  `oke db push` domain migrations. When an OKModel `store.sql` declares the engine tables, the
+  namespace uses that store's client instead and runs no DDL; the table comes from your
+  migrations ([Engine tables](/docs/reference/engine-tables#engine-state-runs-on-your-okmodel-store)).
 
 | Fact                     | Detail                                                                                |
 | ------------------------ | ------------------------------------------------------------------------------------- |

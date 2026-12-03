@@ -45,7 +45,8 @@ import type {
   StoreDecl,
 } from "./declare.ts";
 import { openSqlKvNamespace } from "./kv-sql.ts";
-import type { ModelLifecycle, ModelTarget, StoreModelClient } from "./okmodel.ts";
+import { selectEngineStore } from "./engine-model.ts";
+import type { ModelConnect, ModelLifecycle, ModelTarget, StoreModelClient } from "./okmodel.ts";
 import { isOkModelSchema, type OkModelSchemaLike } from "./okmodel-schema.ts";
 import { withStoreErrorMap } from "./store-errors.ts";
 import { createGatedFilesStoreHandle, type GatedFilesFxBridge } from "./files-fx.ts";
@@ -118,6 +119,11 @@ export interface CreateStoreRuntimeOptions {
    * schema. Without it such a store cannot start.
    */
   readonly modelAdapter?: DbDriverId;
+  /**
+   * Adapter import for the OKModel clients. Tests pass one that observes or
+   * replaces the client; boot never sets it.
+   */
+  readonly modelConnect?: (adapter: DbDriverId) => Promise<ModelConnect>;
   /**
    * Shared SQL URL for durable KV (and apps with no `store.sql()` decl).
    * Durable namespaces open via `sharedSqlConn`, never a second Redis.
@@ -305,6 +311,15 @@ export interface StoreRuntime {
    * @param name - `store.sql` declaration name
    */
   model(name: string): StoreModelClient | undefined;
+  /**
+   * The OKModel client of the one `store.sql` whose schema carries the engine
+   * tables (`okeTables`), started and connected. The six engine-state stores
+   * take their client from it. `undefined` when no store carries them, so each
+   * keeps its own implementation. Concurrent calls share one start.
+   *
+   * @throws EngineStateSelectionError when more than one store carries them
+   */
+  engineModel(): Promise<StoreModelClient | undefined>;
   /** Close all open connections. */
   close(): Promise<void>;
   /**
@@ -432,7 +447,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     const { createModelLifecycle } = await import("./okmodel.ts");
     const adapter =
       options.modelAdapter ?? (options.drivers.sql?.id === "pglite" ? "pglite" : "bun");
-    models ??= createModelLifecycle(adapter, modelTargets);
+    models ??= createModelLifecycle(adapter, modelTargets, options.modelConnect);
     return models;
   }
 
@@ -504,6 +519,13 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
    * @param name - Namespace
    */
   async function openDurableKv(name: string): Promise<KvNamespace> {
+    const engine = await runtime.engineModel();
+    if (engine) {
+      const { createEngineState } = await import("../../engine-state/index.ts");
+      const adapter =
+        options.modelAdapter ?? (options.drivers.sql?.id === "pglite" ? "pglite" : "bun");
+      return createEngineState(engine).kv(name, now, adapter === "pglite" ? "pglite" : "postgres");
+    }
     const sqlDriver = options.drivers.sql;
     if (!sqlDriver) {
       throw new Error("oke store: durable store.kv needs a configured sql driver");
@@ -685,13 +707,21 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
       if (pollInvalidation) await pollInvalidation();
     },
     async startModels() {
-      if (modelDecls().length === 0) return;
+      const decls = modelDecls();
+      if (decls.length === 0) return;
+      selectEngineStore(decls);
       await (await modelLifecycle()).start();
     },
     async stopModels() {
       await models?.stop();
     },
     model(name) {
+      return models?.client(name);
+    },
+    async engineModel() {
+      const name = selectEngineStore(modelDecls());
+      if (name === undefined) return undefined;
+      await (await modelLifecycle()).start();
       return models?.client(name);
     },
     async close() {

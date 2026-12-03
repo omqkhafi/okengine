@@ -15,6 +15,7 @@ import { resolveDriverId, type ConfigEnv } from "../../config/index.ts";
 import { JOURNAL_DEFAULTS } from "../../config/driver-defaults.ts";
 import type { BootOptions } from "../boot.ts";
 import { resolveInstanceId } from "../instance-id.ts";
+import { engineStateOf, type EngineModelSource } from "./engine-state.ts";
 
 /** Bound journal runtime — store + this instance's lease identity. */
 export interface JournalRuntime {
@@ -46,12 +47,17 @@ export function resolveJournalDriverId(options: BootOptions, env: ConfigEnv): st
 /**
  * Construct a journal store. Supported ids: `memory` · `file` · `postgres`.
  *
+ * When a `store.sql` schema carries the engine tables, the journal's decision
+ * labels and agent events live on that OKModel store whatever the driver.
+ *
  * @param options - Boot options
  * @param env - Active environment
+ * @param source - Store runtime, asked for the engine's OKModel client
  */
 export async function bindJournal(
   options: BootOptions,
   env: ConfigEnv,
+  source?: EngineModelSource,
 ): Promise<BindJournalResult> {
   const driver = resolveJournalDriverId(options, env);
   const instanceId = resolveInstanceId(options.instanceId);
@@ -77,6 +83,15 @@ export async function bindJournal(
     throw new Error(
       `oke boot: unknown journal driver "${driver}" (expected memory · file · postgres)`,
     );
+  }
+
+  const engine = await engineStateOf(source);
+  if (engine) {
+    // The getters are lazy and own-configurable; the model stores replace them.
+    Object.defineProperties(store, {
+      decisions: { value: engine.decisionLabels(), configurable: true, enumerable: true },
+      agentEvents: { value: engine.agentEvents(), configurable: true, enumerable: true },
+    });
   }
 
   return {

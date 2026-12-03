@@ -16,6 +16,9 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 - `store.sql` accepts an OKModel schema. The runtime opens one OKModel client for that store at start and closes it at stop, using the adapter named by the new `db.driver` in `oke.config.ts` (`bun` by default; `bun` · `postgresjs` · `pg` · `pglite` · `neon`). A table-map store and an OKModel store can live in one app. A database that is behind the app stops the start with OKM1520 naming the migration. `okmodel` is an optional peer and loads only when a store uses it.
 - `okengine/tables` declares the engine's own tables as OKModel tables: `okeTables` (22), `okeAuthTables` (3), `okeVaultTables` (5), and `okeConsoleTables` (6, in the `oke_console` schema). Each is `global("engine state")` with text tenant ids. Two details of a 0.24.1 database cannot be written in OKModel: the `oke_vault_status` check name and the `oke_cdc_outbox.seq` identity.
+- Engine state runs on your OKModel store. When one `store.sql` carries the engine tables (`okeTables` from `okengine/tables`), these six stores read and write through its typed client and run no DDL: the fleet census (`oke_instances`), durable KV (`oke_kv`, with its expiry purge), the channel consent, bounce, and receipt ledger, decision labels, candidates, and drift, agent runs and events, and `oke_runs`. Results, error classes, expiry, and claim semantics are unchanged. A duplicate `(run_id, seq)` still raises `AgentEventDuplicateSeqError`. Database errors map through `OkmError` (`kind`, `sqlstate`), not message text. Rows written by 0.24.1 are read and written as they are; no data migration.
+- With no such store, each of the six keeps its 0.24 implementation and its run-time DDL. Two or more OKModel stores that carry the engine tables stop the start with `EngineStateSelectionError`, naming them.
+- The engine modules load only after a client is selected, so `okmodel` stays off the startup graph.
 
 ### 💥 Breaking Changes
 

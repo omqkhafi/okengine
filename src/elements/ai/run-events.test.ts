@@ -15,6 +15,10 @@ import {
   type AgentEventStore,
 } from "../../kernel/agent-event-store.ts";
 import { connectPglite } from "../../drivers/pglite.ts";
+import { OkmError } from "okmodel";
+import { createModelAgentEventStore } from "../../engine-state/agent-events.ts";
+import { engineDb } from "../../engine-state/db.ts";
+import { okeModelVariants } from "../../tables/test-helpers.ts";
 import {
   AGENT_EVENT_CAP,
   AGENT_EVENT_TTL_MS,
@@ -32,6 +36,36 @@ const header = {
   userId: null,
   operatorId: null,
 };
+
+/** One SQL-backed agent event store under test, and how to release it. */
+interface SqlStoreImpl {
+  readonly name: string;
+  open(): Promise<{ readonly store: AgentEventStore; close(): Promise<void> }>;
+}
+
+/**
+ * The postgres-shaped implementations: the SQL store on PGlite (legacy), and the
+ * OKModel store on PGlite and, when `OKE_TEST_POSTGRES_URL` is set, real PostgreSQL.
+ */
+const sqlImpls: readonly SqlStoreImpl[] = [
+  {
+    name: "legacy sql (pglite)",
+    async open() {
+      const sql = await connectPglite({ url: "memory://" });
+      return { store: await createPostgresAgentEventStore(sql), close: () => sql.close() };
+    },
+  },
+  ...okeModelVariants().map((variant): SqlStoreImpl => ({
+    name: `okmodel (${variant.name})`,
+    async open() {
+      const harness = await variant.open();
+      return {
+        store: createModelAgentEventStore(engineDb(harness.db)),
+        close: () => harness.close(),
+      };
+    },
+  })),
+];
 
 describe("agent event log", () => {
   test("the default cap is 5000 rows", () => {
@@ -268,68 +302,6 @@ describe("agent event log", () => {
     expect((await log.read("r1", 0)).map((row) => row.seq)).toEqual([1, 2]);
   });
 
-  test("PGlite stores interleaved emits in call order", async () => {
-    const sql = await connectPglite({ url: "memory://" });
-    try {
-      const store = await createPostgresAgentEventStore(sql);
-      const log = createMemoryAgentEventLog(store);
-      await log.open(header);
-      const names: string[] = [];
-      const writes = [];
-      for (let i = 0; i < 20; i++) {
-        const stepName = i % 2 === 0 ? `a-${i}` : `b-${i}`;
-        names.push(stepName);
-        writes.push(log.append("r1", { type: "STEP_STARTED", stepName }, i));
-      }
-      await Promise.all(writes);
-      const rows = await log.read("r1", 0);
-      expect(
-        rows.map((row) => (row.event.type === "STEP_STARTED" ? row.event.stepName : "")),
-      ).toEqual(names);
-      expect(rows.map((row) => row.seq)).toEqual(names.map((_, index) => index + 1));
-    } finally {
-      await sql.close();
-    }
-  });
-
-  test("resume on another log continues seq without rewriting", async () => {
-    const sql = await connectPglite({ url: "memory://" });
-    try {
-      const store = await createPostgresAgentEventStore(sql);
-      const first = createMemoryAgentEventLog(store);
-      await first.open(header);
-      await first.append("r1", { type: "RUN_STARTED", threadId: "t1", runId: "r1" }, 1);
-      await first.append(
-        "r1",
-        {
-          type: "RUN_FINISHED",
-          threadId: "t1",
-          runId: "r1",
-          outcome: { type: "interrupt", interrupts: [{ id: "ap-1", reason: "approval" }] },
-        },
-        2,
-      );
-      const second = createMemoryAgentEventLog(store);
-      await second.open(header);
-      await second.append("r1", { type: "STEP_STARTED", stepName: "after" }, 3);
-      await second.append(
-        "r1",
-        {
-          type: "RUN_FINISHED",
-          threadId: "t1",
-          runId: "r1",
-          result: { cost: 0, stopReason: "completed" },
-        },
-        4,
-      );
-      const rows = await store.read("r1");
-      expect(rows?.rows.map((row) => row.seq)).toEqual([1, 2, 3, 4]);
-      expect(new Set(rows?.rows.map((row) => row.seq)).size).toBe(4);
-    } finally {
-      await sql.close();
-    }
-  });
-
   test("park on A, resume on B, resume on A stores each event once", async () => {
     const store = createMemoryAgentEventStore();
     const a = createMemoryAgentEventLog(store);
@@ -418,44 +390,176 @@ describe("agent event log", () => {
 
   test("a sweep claim expires so another instance can reclaim the run", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oke-events-claim-"));
-    const sql = await connectPglite({ url: "memory://" });
     const stores: AgentEventStore[] = [
       createMemoryAgentEventStore(),
       createFileAgentEventStore(dir),
-      await createPostgresAgentEventStore(sql),
     ];
-    try {
-      for (const store of stores) {
+    for (const store of stores) {
+      await store.writeHeader({ ...header, openedAt: 1 });
+      expect(await store.claim("r1", 1_000)).toBe(true);
+      expect(await store.claim("r1", 1_000 + AGENT_EVENT_SWEEP_CLAIM_MS - 1)).toBe(false);
+      expect(await store.claim("r1", 1_000 + AGENT_EVENT_SWEEP_CLAIM_MS)).toBe(true);
+      await store.remove("r1");
+    }
+  });
+});
+
+for (const impl of sqlImpls) {
+  describe(`agent event store on SQL — ${impl.name}`, () => {
+    /** Run a case on a fresh database. */
+    async function withStore(run: (store: AgentEventStore) => Promise<void>): Promise<void> {
+      const { store, close } = await impl.open();
+      try {
+        await run(store);
+      } finally {
+        await close();
+      }
+    }
+
+    test("stores interleaved emits in call order", () =>
+      withStore(async (store) => {
+        const log = createMemoryAgentEventLog(store);
+        await log.open(header);
+        const names: string[] = [];
+        const writes = [];
+        for (let i = 0; i < 20; i++) {
+          const stepName = i % 2 === 0 ? `a-${i}` : `b-${i}`;
+          names.push(stepName);
+          writes.push(log.append("r1", { type: "STEP_STARTED", stepName }, i));
+        }
+        await Promise.all(writes);
+        const rows = await log.read("r1", 0);
+        expect(
+          rows.map((row) => (row.event.type === "STEP_STARTED" ? row.event.stepName : "")),
+        ).toEqual(names);
+        expect(rows.map((row) => row.seq)).toEqual(names.map((_, index) => index + 1));
+      }));
+
+    test("resume on another log continues seq without rewriting", () =>
+      withStore(async (store) => {
+        const first = createMemoryAgentEventLog(store);
+        await first.open(header);
+        await first.append("r1", { type: "RUN_STARTED", threadId: "t1", runId: "r1" }, 1);
+        await first.append(
+          "r1",
+          {
+            type: "RUN_FINISHED",
+            threadId: "t1",
+            runId: "r1",
+            outcome: { type: "interrupt", interrupts: [{ id: "ap-1", reason: "approval" }] },
+          },
+          2,
+        );
+        const second = createMemoryAgentEventLog(store);
+        await second.open(header);
+        await second.append("r1", { type: "STEP_STARTED", stepName: "after" }, 3);
+        await second.append(
+          "r1",
+          {
+            type: "RUN_FINISHED",
+            threadId: "t1",
+            runId: "r1",
+            result: { cost: 0, stopReason: "completed" },
+          },
+          4,
+        );
+        const rows = await store.read("r1");
+        expect(rows?.rows.map((row) => row.seq)).toEqual([1, 2, 3, 4]);
+        expect(new Set(rows?.rows.map((row) => row.seq)).size).toBe(4);
+      }));
+
+    test("a sweep claim expires so another instance can reclaim the run", () =>
+      withStore(async (store) => {
         await store.writeHeader({ ...header, openedAt: 1 });
         expect(await store.claim("r1", 1_000)).toBe(true);
         expect(await store.claim("r1", 1_000 + AGENT_EVENT_SWEEP_CLAIM_MS - 1)).toBe(false);
         expect(await store.claim("r1", 1_000 + AGENT_EVENT_SWEEP_CLAIM_MS)).toBe(true);
         await store.remove("r1");
-      }
-    } finally {
-      await sql.close();
-    }
-  });
+        expect(await store.claim("r1", 1_000)).toBe(false);
+      }));
 
-  test("truncation matches the stored event type, not a payload string", async () => {
-    const sql = await connectPglite({ url: "memory://" });
-    try {
-      const store = await createPostgresAgentEventStore(sql);
-      const log = createMemoryAgentEventLog(store);
-      await log.open(header);
-      await log.append(
-        "r1",
-        { type: "CUSTOM", name: "note", value: { text: "oke.events.truncated" } },
-        1,
-      );
-      expect(await store.truncated("r1")).toBe(false);
-      const capped = createMemoryAgentEventLog(store, { cap: 1 });
-      await capped.open(header);
-      await capped.append("r1", { type: "TEXT_MESSAGE_CONTENT", messageId: "m", delta: "x" }, 2);
-      await capped.flush("r1", 2);
-      expect(await store.truncated("r1")).toBe(true);
-    } finally {
-      await sql.close();
+    test("truncation matches the stored event type, not a payload string", () =>
+      withStore(async (store) => {
+        const log = createMemoryAgentEventLog(store);
+        await log.open(header);
+        await log.append(
+          "r1",
+          { type: "CUSTOM", name: "note", value: { text: "oke.events.truncated" } },
+          1,
+        );
+        expect(await store.truncated("r1")).toBe(false);
+        const capped = createMemoryAgentEventLog(store, { cap: 1 });
+        await capped.open(header);
+        await capped.append("r1", { type: "TEXT_MESSAGE_CONTENT", messageId: "m", delta: "x" }, 2);
+        await capped.flush("r1", 2);
+        expect(await store.truncated("r1")).toBe(true);
+      }));
+
+    test("a repeated seq throws AgentEventDuplicateSeqError and keeps the first row", () =>
+      withStore(async (store) => {
+        await store.writeHeader(header);
+        await store.append("r1", { seq: 1, event: { type: "RUN_STARTED" } });
+        await expect(
+          store.append("r1", { seq: 1, event: { type: "STEP_STARTED" } }),
+        ).rejects.toBeInstanceOf(AgentEventDuplicateSeqError);
+        expect((await store.read("r1"))?.rows).toEqual([
+          { seq: 1, event: { type: "RUN_STARTED" } },
+        ]);
+      }));
+
+    test("maxSeq is 0 for an empty run, rows read in order, headers list, remove drops both", () =>
+      withStore(async (store) => {
+        expect(await store.maxSeq("none")).toBe(0);
+        expect(await store.read("none")).toBeUndefined();
+        expect(await store.readHeader("none")).toBeUndefined();
+        await store.writeHeader(header);
+        await store.writeHeader({ ...header, runId: "r2", threadId: "t2" });
+        await store.append("r1", { seq: 3, event: { type: "C" } });
+        await store.append("r1", { seq: 1, event: { type: "A" } });
+        await store.append("r1", { seq: 2, event: { type: "B" } });
+        expect(await store.maxSeq("r1")).toBe(3);
+        expect((await store.readAfter("r1", 1)).map((row) => row.seq)).toEqual([2, 3]);
+        expect(
+          (await store.listHeaders()).map((h) => h.runId).sort((a, b) => a.localeCompare(b)),
+        ).toEqual(["r1", "r2"]);
+        await store.remove("r1");
+        expect(await store.read("r1")).toBeUndefined();
+        expect(await store.maxSeq("r1")).toBe(0);
+        expect((await store.listHeaders()).map((h) => h.runId)).toEqual(["r2"]);
+      }));
+
+    test("rewriting a header keeps the stored rows and the sweep claim", () =>
+      withStore(async (store) => {
+        await store.writeHeader({ ...header, openedAt: 1 });
+        await store.append("r1", { seq: 1, event: { type: "A" } });
+        expect(await store.claim("r1", 10)).toBe(true);
+        await store.writeHeader({ ...header, openedAt: 2, finishedAt: 5 });
+        expect((await store.readHeader("r1"))?.finishedAt).toBe(5);
+        expect((await store.readAfter("r1", 0)).map((row) => row.seq)).toEqual([1]);
+        expect(await store.claim("r1", 11)).toBe(false);
+      }));
+  });
+}
+
+describe("agent event store on OKModel — database errors", () => {
+  test("a non-unique failure surfaces through asDriverError, not as a duplicate seq", async () => {
+    for (const variant of okeModelVariants()) {
+      const harness = await variant.open();
+      try {
+        const store = createModelAgentEventStore(engineDb(harness.db));
+        // event is NOT NULL: a null event violates it (23502), not the primary key.
+        const failure = await store.append("r1", { seq: 1, event: undefined }).then(
+          () => undefined,
+          (error: unknown) => error,
+        );
+        expect(failure).toBeDefined();
+        expect(failure).not.toBeInstanceOf(AgentEventDuplicateSeqError);
+        // JSON.stringify(undefined) is undefined, so the column gets null.
+        expect((failure as { code?: string }).code).toBe("23502");
+        expect((failure as Error).cause).toBeInstanceOf(OkmError);
+      } finally {
+        await harness.close();
+      }
     }
   });
 });

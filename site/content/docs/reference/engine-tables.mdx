@@ -55,6 +55,36 @@ export default schema({
 
 Every table is `global("engine state")`, and tenant ids are `text`.
 
+## Engine state runs on your OKModel store
+
+Six engine stores read and write their tables through the OKModel client of your `store.sql`, with typed calls and no run-time DDL. The tables come from your migrations.
+
+| Store                                   | Tables                                                                 |
+| --------------------------------------- | ---------------------------------------------------------------------- |
+| Fleet census (`drivers.instances`)      | `oke_instances`                                                        |
+| Durable KV                              | `oke_kv`                                                               |
+| Channel consent, bounce, receipt ledger | `oke_channel_consent`, `oke_channel_bounce`, `oke_channel_receipt`     |
+| Decision labels, candidates, drift      | `oke_decision_labels`, `oke_decision_candidates`, `oke_decision_drift` |
+| Agent runs and events                   | `oke_agent_run`, `oke_agent_event`                                     |
+| Runs (`drivers.runs: "postgres"`)       | `oke_runs`                                                             |
+
+The engine picks the one `store.sql` whose OKModel schema declares all eleven tables, and uses that store's client. Spreading `okeTables` into the schema is enough.
+
+| Declared stores carrying the eleven tables | Result                                                                                                         |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| None                                       | Each of the six keeps its 0.24 implementation and creates its own tables at run time. Nothing changes.         |
+| One                                        | All six use that store's client. No DDL runs.                                                                  |
+| Two or more                                | The start fails before any client opens with `EngineStateSelectionError`, naming the stores. Keep them in one. |
+
+Rows written by 0.24.1 are read and written as they are, so a database that already holds engine state needs no data migration. Behaviour is the same: results, error classes, expiry, and claim semantics. A database failure surfaces with its SQLSTATE in `code`, and the `OkmError` stays on `cause`.
+
+<Callout type="warn" title="Runs query dialect">
+  On the OKModel path `runs.query` reads the stored events and runs DuckDB over them as `FROM runs`.
+  The 0.24 PostgreSQL path accepted `FROM oke_runs`.
+</Callout>
+
+The `test` environment still skips the fleet census and the channel ledger, as before.
+
 ## Console tables live in their own schema
 
 The Console tables live in the `oke_console` Postgres schema. OKModel sets a schema per catalog, not per table, so put `okeConsoleTables` in a second `schema()` and set `namespace: "oke_console"` for it in the `okm` config. Spread into your app schema, they would be created in `public`.

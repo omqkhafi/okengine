@@ -6,6 +6,7 @@ import type { ConfigEnv } from "../../config/index.ts";
 import { createPostgresInstanceStore } from "../../drivers/instances-postgres.ts";
 import { createInstanceRuntime, type InstanceRuntime, type InstanceStore } from "../instances.ts";
 import type { BootOptions } from "../boot.ts";
+import { engineStateOf, type EngineModelSource } from "./engine-state.ts";
 
 /** Result of binding the fleet registry. */
 export interface BindInstancesResult {
@@ -22,27 +23,36 @@ export function sharedSqlUrl(): string | undefined {
 }
 
 /**
- * Construct a heartbeat runtime. Supported stores: injected · postgres.
+ * Construct a heartbeat runtime. Supported stores: injected · the engine's
+ * OKModel store (`oke_instances` carried by a `store.sql` schema) · postgres.
  *
  * @param options - Boot options
  * @param env - Active environment
  * @param instanceId - Unified process id
  * @param now - Clock
+ * @param source - Store runtime, asked for the engine's OKModel client
  */
 export async function bindInstances(
   options: BootOptions,
   env: ConfigEnv,
   instanceId: string,
   now: () => number,
+  source?: EngineModelSource,
 ): Promise<BindInstancesResult | undefined> {
   const prebuilt = options.elements?.instances;
   if (prebuilt) return { instances: prebuilt };
 
   let store: InstanceStore | undefined = options.instanceStore;
   if (!store) {
-    const url = sharedSqlUrl();
-    if (!url || env === "test") return undefined;
-    store = await createPostgresInstanceStore({ url });
+    if (env === "test") return undefined;
+    const engine = await engineStateOf(source);
+    if (engine) {
+      store = engine.instances();
+    } else {
+      const url = sharedSqlUrl();
+      if (!url) return undefined;
+      store = await createPostgresInstanceStore({ url });
+    }
   }
 
   const instances = createInstanceRuntime({

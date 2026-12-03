@@ -1,0 +1,210 @@
+/**
+ * Boot with the engine tables in an OKModel `store.sql`.
+ *
+ * - One store that carries them: the six engine-state stores use its client.
+ * - No such store: boot is unchanged and the OKModel path stays unopened.
+ * - Two such stores: the start fails, naming both.
+ *
+ * The positive case needs a real PostgreSQL (`OKE_TEST_POSTGRES_URL`): boot
+ * opens its own client from `DATABASE_URL`, and the fleet registry only runs
+ * against a shared database. The tables come from the `okmodel/testing` harness.
+ */
+
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { z } from "zod";
+import { gate } from "../elements/gate.ts";
+import { store, field, id } from "../elements/store.ts";
+import { resetStores } from "../elements/store/declare.ts";
+import { EngineStateSelectionError } from "../elements/store/engine-model.ts";
+import { OKE_TEST_POSTGRES_URL, okeModelVariants, okeTestSchema } from "../tables/test-helpers.ts";
+import { oke } from "./app.ts";
+import { flow, resetFlowSeq } from "./flow.ts";
+import { on, resetBindings } from "./on.ts";
+import { http } from "./triggers.ts";
+
+const savedUrl = process.env.DATABASE_URL;
+
+beforeEach(() => {
+  resetBindings();
+  resetFlowSeq();
+  resetStores();
+});
+
+afterEach(() => {
+  resetBindings();
+  resetFlowSeq();
+  resetStores();
+  if (savedUrl === undefined) delete process.env.DATABASE_URL;
+  else process.env.DATABASE_URL = savedUrl;
+});
+
+describe("boot — engine tables in an OKModel store", () => {
+  test("two stores that carry the engine tables stop the start, naming both", async () => {
+    const first = store.sql("primary", { schema: okeTestSchema() });
+    const second = store.sql("archive", { schema: okeTestSchema() });
+    const app = oke({
+      name: "engine-two",
+      stores: [first, second],
+      gate: { policies: [gate.public] },
+      env: "test",
+      startScheduler: false,
+    });
+    const failure = await app
+      .boot({
+        env: "test",
+        startScheduler: false,
+        config: { drivers: { store: { sql: "pglite" } } },
+      } as never)
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    expect(failure).toBeInstanceOf(EngineStateSelectionError);
+    expect((failure as EngineStateSelectionError).stores).toEqual(["primary", "archive"]);
+    expect(app.bootResult?.store?.model("primary")).toBeUndefined();
+    await app.stop();
+  });
+
+  test("an app with no store that carries the engine tables boots as before", async () => {
+    const notes = store.schema.table("notes", {
+      id: field.text().primaryKey().defaultFn(id),
+      title: field.text().notNull(),
+    });
+    const legacy = store.sql("legacy", { schema: { notes } });
+    on(
+      http.get("/ping", { out: z.object({ ok: z.boolean() }) }).public(),
+      flow("ping", { effects: {}, do: () => ({ ok: true }) }),
+    );
+    const app = oke({
+      name: "engine-none",
+      stores: [legacy],
+      gate: { policies: [gate.public] },
+      env: "test",
+      startScheduler: false,
+    });
+    await app.boot({
+      env: "test",
+      startScheduler: false,
+      config: { drivers: { store: { sql: "pglite" } } },
+    } as never);
+    const res = await app.fetch(new Request("http://localhost/ping"));
+    expect(res.status).toBe(200);
+    expect(await app.bootResult?.store?.engineModel()).toBeUndefined();
+    await app.stop();
+  });
+});
+
+describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
+  "boot — engine state on real PostgreSQL",
+  () => {
+    test("instances, durable KV, channel ledger, labels, agent events, and runs use the OKModel client", async () => {
+      process.env.DATABASE_URL = OKE_TEST_POSTGRES_URL!;
+      const harness = await okeModelVariants()
+        .find((variant) => variant.name === "postgres")!
+        .open();
+      try {
+        const main = store.sql("main", { schema: okeTestSchema() });
+        const ledger = store.kv("ledger", { durable: true });
+        on(
+          http.post("/kv", { out: z.object({ ok: z.boolean() }) }).public(),
+          flow("kv.put", {
+            effects: { writes: ["kv:ledger"] },
+            durable: true,
+            do: async (_input: unknown, fx) => {
+              await fx.store(ledger).set("k", { n: 1 });
+              return { ok: true };
+            },
+          }),
+        );
+        const app = oke({
+          name: "engine-boot",
+          stores: [main, ledger],
+          gate: { policies: [gate.public] },
+          env: "dev",
+          startScheduler: false,
+        });
+        await app.boot({
+          env: "dev",
+          docker: false,
+          startScheduler: false,
+          runs: { driver: "postgres" },
+          channel: {},
+          config: {
+            db: { driver: "bun" },
+            drivers: {
+              journal: { dev: "postgres" },
+              store: { sql: { dev: "postgres" }, kv: { dev: "memory" } },
+              channel: { email: { dev: "console" } },
+            },
+          },
+        } as never);
+        const booted = app.bootResult!;
+        try {
+          expect(await booted.store?.engineModel()).toBe(booted.store?.model("main"));
+
+          // instances: the process registered itself
+          expect((await harness.db.oke_instances.find({ limit: 10 })).length).toBe(1);
+
+          // durable KV
+          const res = await app.fetch(new Request("http://localhost/kv", { method: "POST" }));
+          expect(res.status).toBe(200);
+          expect(
+            (await harness.db.oke_kv.one({ where: { namespace: "ledger", key: "k" } }))?.value,
+          ).toBe('{"n":1}'); // the cell holds the JSON text, byte for byte what 0.24 wrote
+
+          // channel ledger
+          booted.channel!.suppression.optOut("a@b.c", "email");
+          await (booted.channel!.receipts as { flush?: () => Promise<void> }).flush?.();
+          expect(await harness.db.oke_channel_consent.count()).toBe(1);
+
+          // decision labels and agent events, through the journal
+          const journal = booted.journal!.store;
+          await journal.decisions!.insert(
+            {
+              decision: "triage",
+              question: "team",
+              value: "billing",
+              propensity: 1,
+              reviewer: "a",
+            },
+            10,
+          );
+          await journal.agentEvents!.writeHeader({
+            runId: "run-1",
+            threadId: "t",
+            tenant: null,
+            gates: [],
+            userId: null,
+            operatorId: null,
+          });
+          expect(await harness.db.oke_decision_labels.count()).toBe(1);
+          expect(await harness.db.oke_agent_run.count()).toBe(1);
+
+          // wide events
+          await booted.runs!.append({
+            id: "e1",
+            flow: "f",
+            trigger: "internal",
+            plane: "user",
+            gates: [],
+            cache: "none",
+            effects: [],
+            logs: [],
+            durationMs: 1,
+            startedAt: 1,
+            endedAt: 2,
+            dimensions: { flow: "f" },
+            error: null,
+          } as never);
+          // The request above recorded its own wide event too.
+          expect(await harness.db.oke_runs.exists({ where: { id: "e1" } })).toBe(true);
+          expect(await harness.db.oke_runs.count()).toBeGreaterThanOrEqual(2);
+        } finally {
+          await app.stop();
+        }
+      } finally {
+        await harness.close();
+      }
+    });
+  },
+);
