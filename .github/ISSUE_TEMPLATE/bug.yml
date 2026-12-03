@@ -23,7 +23,7 @@ body:
     attributes:
       label: Runtime
       description: Bun version and operating system
-      placeholder: "bun 1.4.2 on macOS"
+      placeholder: "bun 1.4.5 on macOS"
     validations:
       required: true
   - type: textarea

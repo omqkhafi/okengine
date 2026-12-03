@@ -1,0 +1,74 @@
+/**
+ * Which OKModel `store.sql` carries the engine's own tables.
+ *
+ * The check reads table names only, so the kernel and edge graphs never
+ * import `okmodel`. The engine takes its client from the one store whose schema
+ * carries every table the six engine-state stores use; `okengine/tables`
+ * (`okeTables`) declares them.
+ */
+import type { OkModelSchemaLike } from "./okmodel-schema.ts";
+
+/**
+ * Tables the six engine-state stores read and write: the fleet census, durable
+ * KV, the channel ledger, decision labels, agent runs, and the runs driver.
+ */
+export const ENGINE_STATE_TABLES: readonly string[] = [
+  "oke_instances",
+  "oke_kv",
+  "oke_runs",
+  "oke_channel_consent",
+  "oke_channel_bounce",
+  "oke_channel_receipt",
+  "oke_decision_labels",
+  "oke_decision_candidates",
+  "oke_decision_drift",
+  "oke_agent_run",
+  "oke_agent_event",
+];
+
+/** More than one OKModel store carries the engine tables, so the engine cannot pick one. */
+export class EngineStateSelectionError extends Error {
+  /** Names of the `store.sql` declarations that carry the engine tables. */
+  readonly stores: readonly string[];
+
+  /**
+   * @param stores - Every OKModel store that carries the engine tables
+   */
+  constructor(stores: readonly string[]) {
+    super(
+      `oke store: sql stores ${stores.map((name) => `"${name}"`).join(", ")} all carry the engine tables ` +
+        `(okeTables from "okengine/tables"). Keep them in one store.sql schema; the engine state lives in that one.`,
+    );
+    this.name = "EngineStateSelectionError";
+    this.stores = stores;
+  }
+}
+
+/**
+ * True when the schema declares every engine-state table.
+ *
+ * @param schema - An OKModel `schema()` result
+ */
+export function carriesEngineTables(schema: OkModelSchemaLike): boolean {
+  const names = new Set<string>();
+  for (const table of schema.tables) {
+    const name = (table as { readonly name?: unknown } | null)?.name;
+    if (typeof name === "string") names.add(name);
+  }
+  return ENGINE_STATE_TABLES.every((table) => names.has(table));
+}
+
+/**
+ * The one OKModel store that carries the engine tables.
+ *
+ * @param stores - Declared OKModel-schema stores, in declaration order
+ * @returns Its name, or `undefined` when none carries them
+ * @throws {@link EngineStateSelectionError} when more than one does
+ */
+export function selectEngineStore(
+  stores: ReadonlyArray<{ readonly name: string; readonly schema: OkModelSchemaLike }>,
+): string | undefined {
+  const carrying = stores.filter((store) => carriesEngineTables(store.schema)).map((s) => s.name);
+  if (carrying.length > 1) throw new EngineStateSelectionError(carrying);
+  return carrying[0];
+}

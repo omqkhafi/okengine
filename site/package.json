@@ -10,30 +10,30 @@
     "postinstall": "fumadocs-mdx"
   },
   "dependencies": {
-    "@base-ui/react": "^1.8.0",
-    "@fumadocs/base-ui": "^16.15.13",
+    "@base-ui/react": "^1.9.0",
+    "@fumadocs/base-ui": "^16.19.9",
     "cnfast": "^0.2.0",
-    "framer-motion": "^13.4.2",
-    "fumadocs-core": "16.15.13",
-    "fumadocs-mdx": "15.4.3",
-    "lucide-react": "^1.48.0",
-    "next": "16.3.6",
+    "framer-motion": "^13.5.1",
+    "fumadocs-core": "16.19.9",
+    "fumadocs-mdx": "15.6.5",
+    "lucide-react": "^1.87.0",
+    "next": "16.5.0",
     "ogl": "^1.0.11",
-    "react": "^19.3.0",
-    "react-dom": "^19.3.0",
-    "shiki": "^4.4.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "shiki": "^4.6.0",
     "three": "^0.185.1",
-    "zod": "^4.6.5"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4.3.3",
+    "@tailwindcss/postcss": "^4.3.5",
     "@types/mdx": "^2.0.14",
-    "@types/node": "^26.6.2",
-    "@types/react": "^19.3.0",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.185.4",
-    "postcss": "^8.5.28",
-    "tailwindcss": "^4.3.3",
+    "postcss": "^8.5.34",
+    "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2"
   }
 }

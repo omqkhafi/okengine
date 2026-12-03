@@ -25,6 +25,7 @@ import {
   type PostgresChannelLedger,
 } from "../../elements/channel/sql-ledger.ts";
 import type { BootOptions } from "../boot.ts";
+import { engineStateOf, type EngineModelSource } from "./engine-state.ts";
 
 /**
  * Query/exec wrapper over the shared Bun.SQL pool.
@@ -46,18 +47,23 @@ export function asChannelSql(client: PostgresClientLike): ChannelLedgerSql {
 }
 
 /**
- * Durable ledger when a SQL URL is set outside `test`.
+ * Durable ledger outside `test`: on the engine's OKModel store when a
+ * `store.sql` schema carries the engine tables, else when a SQL URL is set.
  * Injected stores win. `test` stays in memory.
  *
  * @param options - Boot options
  * @param env - Active environment
+ * @param source - Store runtime, asked for the engine's OKModel client
  */
 async function maybeLedger(
   options: BootOptions,
   env: ConfigEnv,
+  source?: EngineModelSource,
 ): Promise<PostgresChannelLedger | undefined> {
   if (env === "test") return undefined;
   if (options.channel?.suppression && options.channel.receipts) return undefined;
+  const engine = await engineStateOf(source);
+  if (engine) return engine.channelLedger();
   const url = process.env.DATABASE_URL ?? process.env.OKE_STORE_SQL_URL;
   if (!url) return undefined;
   return openPostgresChannelLedger(asChannelSql(sharedPostgresClient(url)));
@@ -73,14 +79,16 @@ async function maybeLedger(
  * @param env - Active environment
  * @param now - Clock
  * @param docker - Prefer compose SMTP when active
+ * @param source - Store runtime, asked for the engine's OKModel client
  */
 export async function bindChannel(
   options: BootOptions,
   env: ConfigEnv,
   now: () => number,
   docker = false,
+  source?: EngineModelSource,
 ): Promise<ChannelRuntime> {
-  const ledger = await maybeLedger(options, env);
+  const ledger = await maybeLedger(options, env, source);
   return createChannelRuntime({
     ...(options.channel ?? {}),
     drivers: options.channel?.drivers ?? defaultDrivers(options, env, docker),
