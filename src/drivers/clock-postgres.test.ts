@@ -13,14 +13,12 @@ import { join } from "node:path";
 import { clock } from "../elements/clock/declare.ts";
 import { createClockRuntime } from "../elements/clock/runtime.ts";
 import { createPostgresCronFake, createPostgresCronStore } from "./clock-postgres.ts";
+import { isolatedPostgres } from "../tables/test-helpers.ts";
 
 const childPath = join(import.meta.dir, "../elements/clock/chaos-child.ts");
 
-const LIVE_URL =
-  process.env.OKE_TEST_POSTGRES_URL?.trim() ||
-  (process.env.OKE_TEST_POSTGRES === "1"
-    ? (process.env.DATABASE_URL ?? process.env.OKE_STORE_SQL_URL)?.trim()
-    : undefined);
+/** This file's own database; the suites below skip without a server. */
+const LIVE_URL = (await isolatedPostgres())?.url;
 
 describe("postgres CronStore (fake)", () => {
   test("put / get / list round-trip", async () => {

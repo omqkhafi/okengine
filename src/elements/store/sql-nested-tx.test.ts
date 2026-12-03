@@ -15,14 +15,9 @@ import { signal } from "../signal.ts";
 import type { StoreRuntime } from "./runtime.ts";
 import { createSqlStoreHandle, type SqlStoreHandle } from "./sql-session.ts";
 import { store } from "./declare.ts";
+import { OKE_TEST_POSTGRES_URL } from "../../tables/test-helpers.ts";
 
-const LIVE_POSTGRES_URL =
-  process.env.OKE_TEST_POSTGRES_URL?.trim() ||
-  (process.env.OKE_TEST_POSTGRES === "1"
-    ? (process.env.DATABASE_URL ?? process.env.OKE_STORE_SQL_URL)?.trim()
-    : undefined);
-
-if (!LIVE_POSTGRES_URL) {
+if (!OKE_TEST_POSTGRES_URL) {
   console.log(
     "skip: nested transaction live postgres (set OKE_TEST_POSTGRES_URL or OKE_TEST_POSTGRES=1 + DATABASE_URL/OKE_STORE_SQL_URL)",
   );
@@ -276,9 +271,9 @@ function scratchTable(prefix: string): string {
   return name;
 }
 
-describe.skipIf(!LIVE_POSTGRES_URL)("nested transaction (postgres)", () => {
+describe.skipIf(!OKE_TEST_POSTGRES_URL)("nested transaction (postgres)", () => {
   test("inner throw rolls back only the inner write; outer commit keeps the outer write", async () => {
-    const url = LIVE_POSTGRES_URL;
+    const url = OKE_TEST_POSTGRES_URL;
     if (!url) throw new Error("postgres url missing");
     const conn = await connectPostgres({ url, pool: { max: 1 } });
     const table = scratchTable("oke_nested");
@@ -305,7 +300,7 @@ describe.skipIf(!LIVE_POSTGRES_URL)("nested transaction (postgres)", () => {
   });
 
   test("two concurrent inner transactions on one connection do not interleave", async () => {
-    const url = LIVE_POSTGRES_URL;
+    const url = OKE_TEST_POSTGRES_URL;
     if (!url) throw new Error("postgres url missing");
     const conn = await connectPostgres({ url, pool: { max: 1 } });
     const table = scratchTable("oke_nested_race");

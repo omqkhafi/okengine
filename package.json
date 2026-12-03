@@ -120,6 +120,7 @@
     "test": "turbo run test:framework",
     "test:framework": "bun test --pass-with-no-tests",
     "test:coverage": "bun test --coverage --pass-with-no-tests",
+    "test:postgres": "bun scripts/postgres-suites.ts --run",
     "test:console:smoke": "bunx playwright test tests/console/smoke.spec.ts",
     "test:console:setup": "bunx playwright test --config playwright.ui-next.config.ts",
     "test:console:setup:report": "bunx playwright show-report playwright-report/ui-next",

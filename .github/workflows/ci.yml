@@ -97,6 +97,43 @@ jobs:
       - name: Test
         run: bun test ${{ matrix.paths }}
 
+  # Real PostgreSQL on every supported major: the suites that read
+  # OKE_TEST_POSTGRES_URL are skipped in the shards above. The list comes from
+  # scripts/postgres-suites.ts, so a new suite joins on its own.
+  postgres:
+    name: postgres · ${{ matrix.major }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        major: [15, 16, 17, 18, 19]
+    services:
+      postgres:
+        image: postgres:${{ matrix.major }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      OKE_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
+      OKE_TEST_POSTGRES_MAJOR: ${{ matrix.major }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.5"
+      - name: Install
+        run: bun install --frozen-lockfile
+      - name: Test on PostgreSQL ${{ matrix.major }}
+        run: bun run test:postgres
+
   gate:
     name: gate
     runs-on: ubuntu-24.04

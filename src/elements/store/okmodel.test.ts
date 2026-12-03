@@ -18,6 +18,7 @@ import { connect as connectBun } from "okmodel/pg/bun";
 import { connect as connectPglite } from "okmodel/pg/pglite";
 import { columnTenancy, global } from "okmodel/tenancy";
 import type { DbDriverId } from "../../config/index.ts";
+import { isolatedPostgres } from "../../tables/test-helpers.ts";
 import {
   createModelLifecycle,
   type ModelConnect,
@@ -25,7 +26,8 @@ import {
   type StoreModelClient,
 } from "./okmodel.ts";
 
-const LIVE_URL = process.env.OKE_TEST_POSTGRES_URL?.trim();
+/** Its own database: the lifecycle cases count server-side connections to it. */
+const LIVE_URL = (await isolatedPostgres())?.url;
 
 const things = table(
   "things",

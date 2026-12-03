@@ -42,6 +42,12 @@ export const TEST_SHARDS: readonly TestShard[] = [
   },
 ];
 
+/**
+ * Tests only the `postgres · <major>` job runs (`bun run test:postgres`). They
+ * fail wherever `CI` is set and no server is wired, so no shard may pick them up.
+ */
+export const POSTGRES_ONLY: readonly string[] = ["tests/postgres"];
+
 /** @param file - Repo-relative test path */
 export function shardFor(file: string): string | null {
   const owners = TEST_SHARDS.filter((shard) => shard.paths.some((path) => covers(file, path)));

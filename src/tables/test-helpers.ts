@@ -4,6 +4,7 @@
  * Opens a PGlite-backed OKModel client over the engine tables so a suite can
  * run against the real schema instead of a hand-written SQL fake.
  */
+import { afterAll } from "bun:test";
 import { schema } from "okmodel/pg";
 import { connect as connectBun, open as openBun } from "okmodel/pg/bun";
 import { open } from "okmodel/pg/pglite";
@@ -46,8 +47,53 @@ export async function openOkeTestModel(options: OkeTestModelOptions = {}) {
   return testing(okeTestSchema(options), { driver: await open() });
 }
 
-/** Real PostgreSQL for the engine suites, or `undefined` (those cases are skipped). */
-export const OKE_TEST_POSTGRES_URL = process.env.OKE_TEST_POSTGRES_URL?.trim() || undefined;
+/**
+ * Real PostgreSQL for the engine suites, or `undefined` (those cases are skipped):
+ * `OKE_TEST_POSTGRES_URL`, or `DATABASE_URL` / `OKE_STORE_SQL_URL` with `OKE_TEST_POSTGRES=1`.
+ */
+export const OKE_TEST_POSTGRES_URL: string | undefined =
+  process.env.OKE_TEST_POSTGRES_URL?.trim() ||
+  (process.env.OKE_TEST_POSTGRES === "1"
+    ? (process.env.DATABASE_URL ?? process.env.OKE_STORE_SQL_URL)?.trim() || undefined
+    : undefined);
+
+/** A database made for one test file. */
+export interface IsolatedPostgres {
+  /** The new database, on the base URL's server and credentials. */
+  readonly url: string;
+  /** Drop it, ending any connection still open. Runs after the file on its own; safe to call twice. */
+  drop(): Promise<void>;
+}
+
+/**
+ * Create a uniquely named database on the server `OKE_TEST_POSTGRES_URL` points at,
+ * and drop it when the calling test file ends. Call it at the top of a suite that
+ * leaves tables behind or drops the `public` schema, so files never see each
+ * other's tables. `undefined` without a server (the suite skips).
+ *
+ * @param baseUrl - Server to create the database on
+ */
+export async function isolatedPostgres(
+  baseUrl: string | undefined = OKE_TEST_POSTGRES_URL,
+): Promise<IsolatedPostgres | undefined> {
+  if (baseUrl === undefined) return undefined;
+  const name = `oke_test_${process.pid}_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
+  const onServer = async (statement: string) => {
+    const admin = new Bun.SQL(baseUrl, { max: 1 });
+    try {
+      await admin.unsafe(statement);
+    } finally {
+      await admin.close();
+    }
+  };
+  await onServer(`CREATE DATABASE "${name}"`);
+  const url = new URL(baseUrl);
+  url.pathname = `/${name}`;
+  let dropped: Promise<void> | undefined;
+  const drop = () => (dropped ??= onServer(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`));
+  afterAll(drop);
+  return { url: url.toString(), drop };
+}
 
 /** One database an engine-state suite runs on. */
 export interface OkeModelVariant {

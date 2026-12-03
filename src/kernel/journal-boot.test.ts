@@ -28,14 +28,12 @@ import type { JournalRuntime } from "./boot-bind/journal.ts";
 import { flow, resetFlowSeq, type AnyFlowDef } from "./flow.ts";
 import type { Binding } from "./on.ts";
 import { http } from "./triggers.ts";
+import { isolatedPostgres } from "../tables/test-helpers.ts";
 
 const childPath = join(import.meta.dir, "../elements/clock/chaos-child.ts");
 
-const LIVE_URL =
-  process.env.OKE_TEST_POSTGRES_URL?.trim() ||
-  (process.env.OKE_TEST_POSTGRES === "1"
-    ? (process.env.DATABASE_URL ?? process.env.OKE_STORE_SQL_URL)?.trim()
-    : undefined);
+/** This file's own database; the suites below skip without a server. */
+const LIVE_URL = (await isolatedPostgres())?.url;
 
 function journalRuntime(
   store: PostgresJournalStore,

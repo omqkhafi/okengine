@@ -23,12 +23,6 @@ import {
   type PostgresChannelLedger,
 } from "./sql-ledger.ts";
 
-const LIVE_URL =
-  process.env.OKE_TEST_POSTGRES_URL?.trim() ||
-  (process.env.OKE_TEST_POSTGRES === "1"
-    ? (process.env.DATABASE_URL ?? process.env.OKE_STORE_SQL_URL)?.trim()
-    : undefined);
-
 interface StoredReceipt {
   readonly id: string;
   readonly body: string;
@@ -784,9 +778,9 @@ describe.skipIf(!OKE_TEST_POSTGRES_URL)("okmodel channel ledger — two postgres
   });
 });
 
-describe.skipIf(!LIVE_URL)("channel ledger — two postgres connections", () => {
+describe.skipIf(!OKE_TEST_POSTGRES_URL)("channel ledger — two postgres connections", () => {
   test("a ledger that has not reloaded still updates the stored receipt", async () => {
-    const sql = asChannelSql(sharedPostgresClient(LIVE_URL!));
+    const sql = asChannelSql(sharedPostgresClient(OKE_TEST_POSTGRES_URL!));
     // The legacy ledger creates its tables on open. Drop the ones this test created, so
     // a later suite that applies the engine tables (okmodel `testing`) finds none.
     const ledgerTables = ["oke_channel_consent", "oke_channel_bounce", "oke_channel_receipt"];
@@ -846,8 +840,8 @@ describe.skipIf(!LIVE_URL)("channel ledger — two postgres connections", () => 
   });
 });
 
-if (!LIVE_URL) {
+if (!OKE_TEST_POSTGRES_URL) {
   test("skip: channel ledger live postgres (set OKE_TEST_POSTGRES_URL or OKE_TEST_POSTGRES=1 + DATABASE_URL)", () => {
-    expect(LIVE_URL).toBeUndefined();
+    expect(OKE_TEST_POSTGRES_URL).toBeUndefined();
   });
 }
