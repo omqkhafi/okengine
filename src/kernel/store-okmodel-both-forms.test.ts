@@ -4,7 +4,7 @@
  * with the OKModel client closed.
  */
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { schema, table, t } from "okmodel/pg";
 import { columnTenancy, global } from "okmodel/tenancy";
 import { z } from "zod";
@@ -15,6 +15,12 @@ import { oke } from "./app.ts";
 import { flow, resetFlowSeq } from "./flow.ts";
 import { on, resetBindings } from "./on.ts";
 import { http } from "./triggers.ts";
+
+beforeEach(() => {
+  resetBindings();
+  resetFlowSeq();
+  resetStores();
+});
 
 afterEach(() => {
   resetBindings();
