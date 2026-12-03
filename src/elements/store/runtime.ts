@@ -3,7 +3,7 @@
  * the handles `fx.store(...)` returns.
  */
 
-import type { DomainDdlMode } from "../../config/index.ts";
+import type { DbDriverId, DomainDdlMode } from "../../config/index.ts";
 import type { Effects, ResourceRef } from "../../manifest/types.ts";
 import type {
   ClassificationMap,
@@ -45,6 +45,8 @@ import type {
   StoreDecl,
 } from "./declare.ts";
 import { openSqlKvNamespace } from "./kv-sql.ts";
+import type { ModelLifecycle, ModelTarget, StoreModelClient } from "./okmodel.ts";
+import { isOkModelSchema, type OkModelSchemaLike } from "./okmodel-schema.ts";
 import { withStoreErrorMap } from "./store-errors.ts";
 import { createGatedFilesStoreHandle, type GatedFilesFxBridge } from "./files-fx.ts";
 import {
@@ -111,6 +113,11 @@ export interface CreateStoreRuntimeOptions {
    * Boot sets `off` for docker/prod and local+autoPush.
    */
   readonly domainDdl?: DomainDdlMode;
+  /**
+   * OKModel adapter (`db.driver`) for stores whose `schema` is an OKModel
+   * schema. Without it such a store cannot start.
+   */
+  readonly modelAdapter?: DbDriverId;
   /**
    * Shared SQL URL for durable KV (and apps with no `store.sql()` decl).
    * Durable namespaces open via `sharedSqlConn`, never a second Redis.
@@ -285,6 +292,19 @@ export interface StoreRuntime {
     dimsByResource?: Readonly<Record<string, readonly string[]>>,
     ttlMs?: number | null,
   ): string[];
+  /**
+   * Open the OKModel client of every OKModel-schema `store.sql`. Concurrent
+   * calls share one start. A database that is behind rejects with OKM1520.
+   */
+  startModels(): Promise<void>;
+  /** Close the OKModel clients, waiting out a start in flight. */
+  stopModels(): Promise<void>;
+  /**
+   * Open OKModel client of a store, once {@link startModels} resolved.
+   *
+   * @param name - `store.sql` declaration name
+   */
+  model(name: string): StoreModelClient | undefined;
   /** Close all open connections. */
   close(): Promise<void>;
   /**
@@ -342,6 +362,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
   const kvNs = new Map<string, KvNamespace>();
   const fileBuckets = new Map<string, FilesBucket>();
   const indexes = new Map<string, IndexStore>();
+  let models: ModelLifecycle | undefined;
   const clientIds = new WeakMap<object, number>();
   let nextClientId = 0;
 
@@ -361,7 +382,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
       string,
       Record<string, import("../../manifest/types.ts").ColumnClassification>
     > = { ...(decl.classify ?? {}) };
-    if (decl.schema) {
+    if (decl.schema && !isOkModelSchema(decl.schema)) {
       for (const value of Object.values(decl.schema)) {
         if (value && typeof value === "object" && "columns" in value) {
           const table = value as TableHandle;
@@ -373,6 +394,46 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
       }
     }
     return buildClassificationMap(nested);
+  }
+
+  /** `store.sql` declarations whose schema is an OKModel schema. */
+  function modelDecls(): Array<SqlStoreDecl & { readonly schema: OkModelSchemaLike }> {
+    return [...declarations.values()].filter(
+      (decl): decl is SqlStoreDecl & { readonly schema: OkModelSchemaLike } =>
+        decl.facet === "sql" && isOkModelSchema(decl.schema),
+    );
+  }
+
+  /** The OKModel-schema stores and the URL each connects to. */
+  function modelTargets(): ModelTarget[] {
+    const targets: ModelTarget[] = [];
+    for (const decl of modelDecls()) {
+      const primary = options.sql?.[decl.name]?.primary;
+      const url = primary?.url ?? options.sqlUrl;
+      if (url === undefined || options.drivers.sql?.id === "memory") {
+        throw new Error(
+          `oke store: sql store "${decl.name}" declares an OKModel schema and needs a postgres or pglite database (drivers.store.sql)`,
+        );
+      }
+      const poolMax = primary?.pool?.max;
+      targets.push({
+        name: decl.name,
+        schema: decl.schema,
+        url,
+        ...(poolMax !== undefined ? { poolMax } : {}),
+      });
+    }
+    return targets;
+  }
+
+  /** Lifecycle for the OKModel clients; its module loads on first use. */
+  async function modelLifecycle(): Promise<ModelLifecycle> {
+    if (models) return models;
+    const { createModelLifecycle } = await import("./okmodel.ts");
+    const adapter =
+      options.modelAdapter ?? (options.drivers.sql?.id === "pglite" ? "pglite" : "bun");
+    models ??= createModelLifecycle(adapter, modelTargets);
+    return models;
   }
 
   async function openSql(decl: SqlStoreDecl, ctx: StoreInvokeContext): Promise<SqlStoreHandle> {
@@ -623,8 +684,19 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     async pollCacheInvalidations() {
       if (pollInvalidation) await pollInvalidation();
     },
+    async startModels() {
+      if (modelDecls().length === 0) return;
+      await (await modelLifecycle()).start();
+    },
+    async stopModels() {
+      await models?.stop();
+    },
+    model(name) {
+      return models?.client(name);
+    },
     async close() {
       if (stopInvalidation) await stopInvalidation();
+      await models?.stop();
       for (const c of sqlConns.values()) await c.close();
       for (const n of kvNs.values()) await n.close();
       for (const b of fileBuckets.values()) await b.close();

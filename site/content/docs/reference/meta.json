@@ -12,6 +12,7 @@
     "security",
     "i18n",
     "plugins",
-    "okid"
+    "okid",
+    "engine-tables"
   ]
 }

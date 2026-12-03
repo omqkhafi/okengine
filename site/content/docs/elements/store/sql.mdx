@@ -232,11 +232,11 @@ Factories mirror Drizzle pg-core names. Chain modifiers after the factory:
 Bind tables once with `store.sql(name, options)`. The name becomes the resource
 suffix (`sql:app`).
 
-| Option        | Type                    | Default    | Meaning                                             |
-| ------------- | ----------------------- | ---------- | --------------------------------------------------- |
-| `schema`      | table map or module     | _(omit)_   | Tables for push / migrate / `fx.store`              |
-| `classify`    | `table → column → tags` | `{}`       | Explicit tags; wins over schema-derived on conflict |
-| `description` | `string`                | store name | Console / docs label                                |
+| Option        | Type                                     | Default    | Meaning                                                                              |
+| ------------- | ---------------------------------------- | ---------- | ------------------------------------------------------------------------------------ |
+| `schema`      | table map, module, or OKModel `schema()` | _(omit)_   | Tables for push / migrate / `fx.store` (table map); an OKModel schema opens a client |
+| `classify`    | `table → column → tags`                  | `{}`       | Explicit tags; wins over schema-derived on conflict                                  |
+| `description` | `string`                                 | store name | Console / docs label                                                                 |
 
 Pick **one** layout. `oke db` discovers `schema.ts` first, else `schema/index.ts`.
 `schema.decl.ts` still resolves. `db.declare` overrides.
@@ -878,6 +878,21 @@ export const onStatus = on(
 
 **Consequence:** writes must go through `fx.store`. A raw SQL client bypasses
 the CDC sink, so no consumer runs.
+
+## OKModel schema
+
+`schema` also accepts the result of OKModel's `schema()`. The runtime opens one OKModel client for that store at start and closes it at stop. The adapter is `db.driver` in `oke.config.ts` (`bun` by default; `pglite` when the SQL driver is `pglite`). One app can hold both forms: a table-map store and an OKModel store side by side.
+
+| Behavior                      | Result                                                                                                |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `okmodel` not installed       | Start fails: `db.driver "bun" needs the optional peer "okmodel" (bun add okmodel)`                    |
+| Database behind the app       | Start fails with OKM1520 naming the migration; no client stays open                                   |
+| `memory` SQL driver           | Start fails: `declares an OKModel schema and needs a postgres or pglite database (drivers.store.sql)` |
+| Stop while a start is pending | The pending client is closed; no connection stays open                                                |
+
+Flows do not read an OKModel store through `fx.store` yet; the table-map form keeps serving them. With `pglite`, the OKModel client is a second in-process PGlite, so an in-memory URL gives it a separate database. Use PostgreSQL for OKModel stores.
+
+The engine's own tables are available as OKModel tables in [`okengine/tables`](/docs/reference/engine-tables).
 
 ## Drivers
 

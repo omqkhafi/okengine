@@ -6,6 +6,7 @@
 
 import type { ColumnClassification, ResourceRef, StoreFacet } from "../../manifest/types.ts";
 import { storeRegistry } from "../../kernel/element-registries.ts";
+import type { OkModelSchemaLike } from "./okmodel-schema.ts";
 import { resource } from "./resource.ts";
 import { schema } from "./schema-decl.ts";
 import { resolveTableName, type TableHandle } from "./table.ts";
@@ -44,10 +45,11 @@ export interface SqlStoreOptions {
   /** Optional human description for Console / docs (falls back to the store name). */
   readonly description?: string;
   /**
-   * Schema tables — okengine {@link TableHandle}s and/or Drizzle tables.
+   * Schema tables — okengine {@link TableHandle}s and/or Drizzle tables, or an
+   * OKModel `schema()` (its client opens at start, closes at stop).
    * Classification is read from TableHandle columns when present.
    */
-  readonly schema?: Readonly<Record<string, TableHandle | unknown>>;
+  readonly schema?: Readonly<Record<string, TableHandle | unknown>> | OkModelSchemaLike;
   /**
    * Explicit classifications: `table → column → tags`.
    * Merged with schema-derived tags; wins on conflict for the same column.

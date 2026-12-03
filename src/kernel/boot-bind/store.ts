@@ -204,6 +204,7 @@ export function bindStore(
     ...(cacheBus ? { cacheBus } : {}),
     domainDdl,
     sqlUrl,
+    ...(options.config?.db?.driver !== undefined ? { modelAdapter: options.config.db.driver } : {}),
   });
   for (const decl of options.stores ?? []) {
     store.register?.(decl);
