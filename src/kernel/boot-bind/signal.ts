@@ -23,6 +23,7 @@ import type { SignalRedisClientLike } from "../../drivers/signal-types.ts";
 import { createSignalRuntime, type SignalRuntime } from "../../elements/signal.ts";
 import { resolveInstanceId } from "../instance-id.ts";
 import type { BootOptions } from "../boot.ts";
+import { engineStateOf, type EngineModelSource } from "./engine-state.ts";
 
 /**
  * Resolve `drivers.signal` for the active env (default `memory`).
@@ -72,19 +73,23 @@ export function asSignalSql(client: PostgresClientLike): PostgresSignalSql {
 /**
  * Construct a Signal runtime, register decls / binding names, start the bus.
  *
- * Supported ids: `memory` · `redis` · `postgres`. `nats` fails loud until a
+ * Supported ids: `memory` · `redis` · `postgres`. The `postgres` queue is the
+ * OKModel one (`oke_signal_messages`) when a `store.sql` schema carries the
+ * engine tables, and needs no URL then. `nats` fails loud until a
  * native client can be constructed (never silently bind memory).
  *
  * @param options - Boot options
  * @param env - Active environment
  * @param now - Clock
  * @param docker - Docker mode
+ * @param source - Store runtime, asked for the engine's OKModel client
  */
 export async function bindSignal(
   options: BootOptions,
   env: ConfigEnv,
   now: () => number,
   docker = false,
+  source?: EngineModelSource,
 ): Promise<SignalRuntime> {
   const signalId = resolveSignalDriverId(options, env);
   const injectedRedis = options.clients?.signalRedis as SignalRedisClientLike | undefined;
@@ -110,6 +115,17 @@ export async function bindSignal(
     }
     case "postgres": {
       const injected = options.clients?.signalSql;
+      const engine = injected ? undefined : await engineStateOf(source);
+      if (engine) {
+        // A `store.sql` schema carries the engine tables: the queue is in
+        // that store, and the wake-ups ride its client.
+        signal = createSignalRuntime({
+          driver: engine.signalDriver(),
+          now,
+          pollMs: 1_000,
+        });
+        break;
+      }
       const url = process.env.DATABASE_URL ?? process.env.OKE_STORE_SQL_URL ?? undefined;
       if (!injected && !url) {
         throw new Error(

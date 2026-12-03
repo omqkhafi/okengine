@@ -29,10 +29,17 @@ const partial = schema({
 });
 
 describe("engine table selection", () => {
-  test("every table the six stores use is declared by okeTables", () => {
-    const declared = new Set<string>(okeTables.map((tbl) => tbl.name));
-    expect(ENGINE_STATE_TABLES.filter((name) => !declared.has(name))).toEqual([]);
+  test("the required tables are exactly the tables of okeTables", () => {
+    expect([...ENGINE_STATE_TABLES].sort()).toEqual(okeTables.map((tbl) => tbl.name).sort());
   });
+
+  test.each(["oke_journal_runs", "oke_idempotency", "oke_crons", "oke_signal_messages"])(
+    "a schema without %s does not carry the engine",
+    (missing) => {
+      const without = schema({ tables: okeTables.filter((tbl) => tbl.name !== missing), tenancy });
+      expect(carriesEngineTables(without)).toBe(false);
+    },
+  );
 
   test("a schema carries the engine tables only when it has all of them", () => {
     expect(carriesEngineTables(appOnly)).toBe(false);

@@ -17,6 +17,14 @@ type EngineClient = ReturnType<typeof connect<EngineSchema>>;
  */
 export type EngineDb = Pick<
   EngineClient,
+  | "tx"
+  | "watch"
+  | "oke_journal_runs"
+  | "oke_journal_entries"
+  | "oke_idempotency"
+  | "oke_signal_messages"
+  | "oke_signal_writes"
+  | "oke_crons"
   | "oke_instances"
   | "oke_kv"
   | "oke_runs"
@@ -29,6 +37,28 @@ export type EngineDb = Pick<
   | "oke_agent_run"
   | "oke_agent_event"
 >;
+
+/**
+ * The client inside `db.tx(...)`. A caller that already holds a transaction
+ * (the application's own) passes it to the writes that belong to one logical
+ * step, so they commit or roll back with it.
+ */
+export type EngineTx = Parameters<Parameters<EngineClient["tx"]>[1]>[0];
+
+/**
+ * Run `work` in the caller's transaction, or in a fresh one when none is given.
+ *
+ * @param db - The engine client
+ * @param tx - The caller's transaction, if any
+ * @param work - The statements of one logical step
+ */
+export function inTx<T>(
+  db: EngineDb,
+  tx: EngineTx | undefined,
+  work: (tx: EngineTx) => Promise<T>,
+): Promise<T> {
+  return tx === undefined ? mapped(() => db.tx(work)) : mapped(() => work(tx));
+}
 
 /**
  * `limit` for a read of every row. OKModel requires a limit on `find`; a table

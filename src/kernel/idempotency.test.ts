@@ -2,7 +2,8 @@
  * HTTP idempotency — claim, replay, lease reclaim, and the client timeout path.
  */
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { gte } from "okmodel/pg";
 import { z } from "zod";
 import { createClient } from "../client/create.ts";
 import type { AppOf } from "../client/types.ts";
@@ -18,7 +19,15 @@ import { createMemoryJournalStore, type JournalStore } from "./journal.ts";
 import type { JournalRuntime } from "./boot-bind/journal.ts";
 import type { Binding } from "./on.ts";
 import { resetBindings } from "./on.ts";
-import { decideClaim, IDEMPOTENCY_LEASE_MS } from "./idempotency-store.ts";
+import {
+  decideClaim,
+  IDEMPOTENCY_LEASE_MS,
+  type ClaimInput,
+  type IdempotencyStore,
+} from "./idempotency-store.ts";
+import { engineDb } from "../engine-state/db.ts";
+import { createModelIdempotencyStore } from "../engine-state/idempotency.ts";
+import { okeModelVariants } from "../tables/test-helpers.ts";
 import { http } from "./triggers.ts";
 
 const KEY = "idem-key-0123456789";
@@ -106,41 +115,159 @@ describe("idempotency store", () => {
     expect(decideClaim(row, { ...input, fingerprint: "bbb" }, new Set()).op).toBe("mismatch");
     expect(decideClaim({ ...row, leaseExpiresAt: 0 }, input, new Set()).op).toBe("reclaim");
   }, 30_000);
-
-  test("postgres fake replays one claim and rejects a second payload", async () => {
-    const journal = await createPostgresJournalStore({ sql: createPostgresJournalFake() });
-    const idem = journal.idempotency!;
-    const scope = { tenant: "", principal: "anon", flow: "pay.charge", key: KEY };
-    const first = await idem.claim({
-      scope,
-      fingerprint: "aaa",
-      claimToken: "t1",
-      now: 1_000,
-      leaseMs: 30_000,
-      ttlMs: 5_000,
-    });
-    expect(first.kind).toBe("claimed");
-    await idem.complete(scope, "t1", { status: 200, body: '{"data":1}' });
-    const again = await idem.claim({
-      scope,
-      fingerprint: "aaa",
-      claimToken: "t2",
-      now: 1_100,
-      leaseMs: 30_000,
-      ttlMs: 5_000,
-    });
-    expect(again.kind).toBe("replay");
-    const reused = await idem.claim({
-      scope,
-      fingerprint: "bbb",
-      claimToken: "t3",
-      now: 1_100,
-      leaseMs: 30_000,
-      ttlMs: 5_000,
-    });
-    expect(reused.kind).toBe("mismatch");
-  }, 30_000);
 });
+
+/** The stores that keep claims in SQL: the driver over its fake, and OKModel on each database. */
+const sqlIdempotencyVariants: ReadonlyArray<{
+  readonly name: string;
+  readonly concurrent: boolean;
+  open(): Promise<{
+    readonly store: IdempotencyStore;
+    reset(): Promise<void>;
+    close(): Promise<void>;
+  }>;
+}> = [
+  {
+    name: "sql driver (fake)",
+    concurrent: true,
+    async open() {
+      const make = async () =>
+        (await createPostgresJournalStore({ sql: createPostgresJournalFake() })).idempotency!;
+      let current = await make();
+      return {
+        get store() {
+          return current;
+        },
+        reset: async () => {
+          current = await make();
+        },
+        close: async () => {},
+      };
+    },
+  },
+  ...okeModelVariants().map((variant) => ({
+    name: `okmodel (${variant.name})`,
+    concurrent: variant.name === "postgres",
+    async open() {
+      const harness = await variant.open();
+      const db = engineDb(harness.db);
+      const store = createModelIdempotencyStore(db);
+      return {
+        store,
+        reset: async () => {
+          await db.oke_idempotency.delete({ where: { createdAt: gte(0) } });
+        },
+        close: () => harness.close(),
+      };
+    },
+  })),
+];
+
+const claimInput = (over: Partial<ClaimInput> & Pick<ClaimInput, "claimToken">): ClaimInput => ({
+  scope: { tenant: "", principal: "anon", flow: "pay.charge", key: KEY },
+  fingerprint: "aaa",
+  now: 1_000,
+  leaseMs: 30_000,
+  ttlMs: 5_000,
+  ...over,
+});
+
+for (const variant of sqlIdempotencyVariants) {
+  describe(`idempotency claims — ${variant.name}`, () => {
+    let opened: Awaited<ReturnType<(typeof variant)["open"]>>;
+    beforeAll(async () => {
+      opened = await variant.open();
+    }, 60_000);
+    afterAll(async () => {
+      await opened.close();
+    });
+    beforeEach(async () => {
+      await opened.reset();
+    });
+    const racing = test.skipIf(!variant.concurrent);
+    const scope = claimInput({ claimToken: "x" }).scope;
+
+    test("replays one claim and rejects a second payload", async () => {
+      const idem = opened.store;
+      expect((await idem.claim(claimInput({ claimToken: "t1" }))).kind).toBe("claimed");
+      expect(await idem.complete(scope, "t1", { status: 200, body: '{"data":1}' })).toBe(true);
+      const again = await idem.claim(claimInput({ claimToken: "t2", now: 1_100 }));
+      expect(again.kind).toBe("replay");
+      if (again.kind === "replay") {
+        expect(again.row.responseStatus).toBe(200);
+        expect(again.row.responseBody).toBe('{"data":1}');
+      }
+      const reused = await idem.claim(
+        claimInput({ claimToken: "t3", now: 1_100, fingerprint: "bbb" }),
+      );
+      expect(reused.kind).toBe("mismatch");
+    }, 30_000);
+
+    test("a live claim is busy; a lapsed one is reclaimed and the old token is fenced out", async () => {
+      const idem = opened.store;
+      await idem.claim(claimInput({ claimToken: "t1" }));
+      const busy = await idem.claim(claimInput({ claimToken: "t2", now: 2_000 }));
+      expect(busy).toEqual({ kind: "in_progress", retryAfterSeconds: 29 });
+      expect(await idem.forfeit(scope, "t1")).toBe(true);
+      const reclaimed = await idem.claim(claimInput({ claimToken: "t3", now: 2_000 }));
+      expect(reclaimed.kind).toBe("reclaimed");
+      expect(await idem.renew(scope, "t1", 99_000)).toBe(false);
+      expect(await idem.complete(scope, "t1", { status: 200, body: "stale" })).toBe(false);
+      expect(await idem.renew(scope, "t3", 99_000)).toBe(true);
+      expect((await idem.read(scope))?.leaseExpiresAt).toBe(99_000);
+      expect(await idem.attachRun(scope, "t3", "run-1")).toBe(true);
+      expect(
+        await idem.complete(scope, "t3", {
+          status: 201,
+          body: "ok",
+          contentType: "application/json",
+          location: "/charge/1",
+        }),
+      ).toBe(true);
+      const row = await idem.read(scope);
+      expect(row).toMatchObject({
+        status: "completed",
+        runId: "run-1",
+        responseStatus: 201,
+        responseBody: "ok",
+        responseHeaders: { contentType: "application/json", location: "/charge/1" },
+      });
+    }, 30_000);
+
+    test("remove frees the key for the holder only; an expired row is replaced", async () => {
+      const idem = opened.store;
+      await idem.claim(claimInput({ claimToken: "t1" }));
+      expect(await idem.remove(scope, "other")).toBe(false);
+      expect(await idem.remove(scope, "t1")).toBe(true);
+      expect(await idem.read(scope)).toBeUndefined();
+      await idem.claim(claimInput({ claimToken: "t2", ttlMs: 100 }));
+      const next = await idem.claim(
+        claimInput({ claimToken: "t3", now: 1_200, fingerprint: "bbb" }),
+      );
+      expect(next.kind).toBe("claimed");
+      expect((await idem.read(scope))?.fingerprint).toBe("bbb");
+      await idem.purgeExpired(1_000_000);
+      expect(await idem.read(scope)).toBeUndefined();
+    }, 30_000);
+
+    racing(
+      "two claims on one key at once: one wins, the other is busy",
+      async () => {
+        const idem = opened.store;
+        for (let round = 0; round < 10; round++) {
+          const key = `${KEY}-${round}`;
+          const input = (token: string) =>
+            claimInput({ claimToken: token, scope: { ...scope, key } });
+          const kinds = (await Promise.all([idem.claim(input("a")), idem.claim(input("b"))]))
+            .map((result) => result.kind)
+            .sort();
+          expect(kinds).toEqual(["claimed", "in_progress"]);
+        }
+      },
+      30_000,
+    );
+  });
+}
 
 describe("HTTP idempotency", () => {
   test("the same key runs once and the second response is a replay", async () => {

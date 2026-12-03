@@ -5,11 +5,11 @@
 import { describe, expect, test } from "bun:test";
 import { startupRedisUrl } from "../test/reset-element-registries.ts";
 import { signal } from "../elements/signal.ts";
+import { signalVariants } from "../engine-state/signals-test-helpers.ts";
 import {
   openPostgresChannelLedger,
   type ChannelLedgerSql,
 } from "../elements/channel/sql-ledger.ts";
-import { createPostgresSignalFake, openPostgresSignal } from "./signal-postgres.ts";
 import {
   createBunSignalRedisClient,
   createSignalRedisFake,
@@ -25,28 +25,32 @@ function decls(name: string, retries = 3) {
   return new Map([[decl.name, decl]]);
 }
 
-describe("postgres signal competing consumers", () => {
-  test("one message is delivered once across two buses", async () => {
-    const sql = createPostgresSignalFake();
-    const name = "order-placed";
-    const a = await openPostgresSignal({ signals: decls(name), sql });
-    const b = await openPostgresSignal({ signals: decls(name), sql });
-    const got: string[] = [];
-    await a.subscribe(name, "a", async () => {
-      got.push("a");
+for (const variant of signalVariants()) {
+  describe(`signal competing consumers · ${variant.name}`, () => {
+    test("one message is delivered once across two buses", async () => {
+      const harness = await variant.open();
+      try {
+        const name = "order-placed";
+        const a = await harness.open({ signals: decls(name) });
+        const b = await harness.open({ signals: decls(name) });
+        const got: string[] = [];
+        await a.subscribe(name, "a", async () => {
+          got.push("a");
+        });
+        await b.subscribe(name, "b", async () => {
+          got.push("b");
+        });
+        await a.emit(name, { id: "1" });
+        await Bun.sleep(5);
+        await a.drain();
+        await b.drain();
+        expect(got).toHaveLength(1);
+      } finally {
+        await harness.close();
+      }
     });
-    await b.subscribe(name, "b", async () => {
-      got.push("b");
-    });
-    await a.emit(name, { id: "1" });
-    await Bun.sleep(5);
-    await a.drain();
-    await b.drain();
-    expect(got).toHaveLength(1);
-    await a.close();
-    await b.close();
   });
-});
+}
 
 describe("redis streams competing consumers", () => {
   test("one message is delivered once across two groups", async () => {

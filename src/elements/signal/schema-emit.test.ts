@@ -12,6 +12,7 @@ import {
   type SignalBus,
   type SignalDriver,
 } from "../../drivers/index.ts";
+import { modelSignalDrivers } from "../../engine-state/signals-test-helpers.ts";
 import { OkeError, OKE_ERRORS } from "../../kernel/errors.ts";
 import { signal, type SignalDecl } from "./declare.ts";
 
@@ -45,6 +46,7 @@ const drivers: Array<{
     driver: postgresSignalDriver,
     setup: () => ({ sql: createPostgresSignalFake() }),
   },
+  ...modelSignalDrivers(),
 ];
 
 for (const { label, driver, setup } of drivers) {

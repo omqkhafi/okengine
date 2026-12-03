@@ -8,36 +8,20 @@
  * boot scheduler polls `drain`.
  */
 
-import type { SignalDecl } from "../elements/signal/declare.ts";
 import type { SignalDelivery } from "../manifest/types.ts";
-import { okid } from "../okid.ts";
-import { DryRunWriteIsolationError, setDryRunMessageId, withDryRun } from "../kernel/dry-run.ts";
-import { OkeError, OKE_ERRORS } from "../kernel/errors.ts";
-import { LIVE_RESUME_GAP } from "../kernel/errors-live-resume.ts";
-import {
-  SIGNAL_DEFAULT_LEASE_MS,
-  validateSignalEmitPayload,
-  type DeadLetter,
-  type LiveEvent,
-  type LiveHandler,
-  type SignalBus,
-  type SignalDiscardOptions,
-  type SignalDriver,
-  type SignalEmitOptions,
-  type SignalFailureReason,
-  type SignalHandler,
-  type SignalMessage,
-  type SignalOpenOptions,
-  type SignalReplayOptions,
-  type SignalReplayResult,
-  type SignalStats,
-  type SignalTransaction,
-  type SignalUnsubscribe,
-  type LiveSubscribeOptions,
-} from "./signal-types.ts";
 import { lockRelation, PG_DDL_LOCK } from "./pg-ddl.ts";
-import { createLiveIterable } from "./signal-live-iter.ts";
-import { liveIdsToPrune, skipAfterId } from "./signal-retention.ts";
+import {
+  createTableSignalBus,
+  POSTGRES_SIGNAL_DEFAULT_LAG_MS,
+  SIGNAL_CHANNEL,
+  type NewSignalMessage,
+  type SignalRow,
+  type SignalTable,
+  type TableSignalBus,
+} from "./signal-table-bus.ts";
+import type { SignalBus, SignalDriver, SignalOpenOptions } from "./signal-types.ts";
+
+export { POSTGRES_SIGNAL_DEFAULT_LAG_MS };
 
 /** Row shape in `oke_signal_messages`. */
 interface MsgRow {
@@ -87,19 +71,11 @@ export interface PostgresSignalSql {
   close(): Promise<void>;
 }
 
-const CHANNEL = "oke_signal";
-
 /** Claim next once-row: pending/unlocked or lease-expired, blocked by same-key inflight. */
 const CLAIM_ONCE_SQL = `SELECT * FROM oke_signal_messages WHERE signal=? AND delivery='once' AND available_at<=? AND ((status='pending' AND locked_by IS NULL) OR (status='inflight' AND lease_expires_at IS NOT NULL AND lease_expires_at<=?)) AND (ordering_key IS NULL OR NOT EXISTS (SELECT 1 FROM oke_signal_messages h WHERE h.signal=oke_signal_messages.signal AND h.ordering_key=oke_signal_messages.ordering_key AND h.id<>oke_signal_messages.id AND h.status='inflight' AND h.lease_expires_at IS NOT NULL AND h.lease_expires_at>?)) ORDER BY created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED`;
 
 /** `clock_timestamp()` in milliseconds. Stamped in SQL, not from the app clock. */
 const DB_CLOCK_MS_SQL = `(extract(epoch from clock_timestamp())*1000)::bigint`;
-
-/**
- * Default overlap window for postgres broadcast and live polls (ms).
- * A commit that lands more than this long after its `db_at` can be missed.
- */
-export const POSTGRES_SIGNAL_DEFAULT_LAG_MS = 30_000;
 
 /**
  * Broadcast/live statements the in-memory fake routes to one dedicated branch.
@@ -720,30 +696,6 @@ async function ensureSchema(sql: PostgresSignalSql): Promise<void> {
   });
 }
 
-function rowToMessage(row: Record<string, unknown>): SignalMessage {
-  const key =
-    row.ordering_key === undefined || row.ordering_key === null || row.ordering_key === ""
-      ? undefined
-      : String(row.ordering_key);
-  const parentRunId =
-    row.parent_run_id === undefined || row.parent_run_id === null || row.parent_run_id === ""
-      ? undefined
-      : String(row.parent_run_id);
-  return {
-    id: String(row.id),
-    signal: String(row.signal),
-    payload: JSON.parse(String(row.payload)),
-    ...(key !== undefined ? { key } : {}),
-    ...(parentRunId !== undefined ? { parentRunId } : {}),
-    delivery: row.delivery as SignalDelivery,
-    attempts: Number(row.attempts),
-    failures: JSON.parse(String(row.failures ?? "[]")) as SignalFailureReason[],
-    createdAt: Number(row.created_at),
-    availableAt: Number(row.available_at),
-    status: row.status as SignalMessage["status"],
-  };
-}
-
 /**
  * Options for {@link openPostgresSignal}.
  */
@@ -756,19 +708,186 @@ export interface PostgresSignalOpenOptions extends SignalOpenOptions {
   readonly lagMs?: number;
 }
 
+const LIVE_HISTORY_SQL = `SELECT * FROM oke_signal_messages WHERE signal = ? AND delivery = 'live' ORDER BY created_at ASC`;
+
+/** A snake-case result row as a {@link SignalRow}. */
+function signalRowFromSql(row: Record<string, unknown>): SignalRow {
+  const optText = (v: unknown): string | null => (v === undefined || v === null ? null : String(v));
+  const optNum = (v: unknown): number | null =>
+    v === undefined || v === null || v === "" ? null : Number(v);
+  return {
+    id: String(row.id),
+    signal: String(row.signal),
+    payload: String(row.payload),
+    orderingKey: optText(row.ordering_key),
+    delivery: row.delivery as SignalDelivery,
+    attempts: Number(row.attempts),
+    failures: String(row.failures ?? "[]"),
+    createdAt: Number(row.created_at),
+    availableAt: Number(row.available_at),
+    status: row.status as SignalRow["status"],
+    lockedBy: optText(row.locked_by),
+    leaseExpiresAt: optNum(row.lease_expires_at),
+    deliveredTo: String(row.delivered_to ?? "[]"),
+    parentRunId: optText(row.parent_run_id),
+    dbAt: optNum(row.db_at),
+  };
+}
+
+function insertParams(m: NewSignalMessage): unknown[] {
+  return [
+    m.id,
+    m.signal,
+    m.payload,
+    m.orderingKey,
+    m.delivery,
+    0,
+    "[]",
+    m.createdAt,
+    m.availableAt,
+    "pending",
+    null,
+    null,
+    "[]",
+    m.parentRunId,
+  ];
+}
+
+/** The signal tables as seen through a {@link PostgresSignalSql}. */
+function sqlSignalTable(sql: PostgresSignalSql): SignalTable<PostgresSignalSql> {
+  const rows = async (text: string, params: readonly unknown[]) =>
+    (await sql.query(text, params)).map(signalRowFromSql);
+  return {
+    async readFanout(lower) {
+      const raw = await sql.query(POSTGRES_SIGNAL_FANOUT_SQL.poll, [lower]);
+      let dbNow = Number.NaN;
+      const out: SignalRow[] = [];
+      for (const row of raw) {
+        if (Number.isNaN(dbNow)) dbNow = Number(row.db_now);
+        if (row.id == null) continue;
+        out.push(signalRowFromSql(row));
+      }
+      if (!Number.isFinite(dbNow)) {
+        throw new Error("postgres signal: fanout poll did not return db_now");
+      }
+      return { rows: out, dbNow };
+    },
+    claimOnce(signal, now, subscriberId, leaseMs) {
+      return sql.begin(async (tx) => {
+        const claimed = await tx.query(CLAIM_ONCE_SQL, [signal, now, now, now]);
+        const hit = claimed[0];
+        if (!hit) return undefined;
+        const attempts = Number(hit.attempts) + 1;
+        const leaseExpiresAt = now + leaseMs;
+        await tx.exec(
+          `UPDATE oke_signal_messages SET status = 'inflight', locked_by = ?, attempts = ?, lease_expires_at = ? WHERE id = ?`,
+          [subscriberId, attempts, leaseExpiresAt, hit.id],
+        );
+        return signalRowFromSql({
+          ...hit,
+          locked_by: subscriberId,
+          attempts,
+          status: "inflight",
+          lease_expires_at: leaseExpiresAt,
+        });
+      });
+    },
+    async commit(writes, messages) {
+      await sql.begin(async (tx) => {
+        for (const [k, v] of writes) {
+          await tx.exec(`INSERT INTO oke_signal_writes (key, value) VALUES (?, ?)`, [k, v]);
+        }
+        for (const m of messages) {
+          await tx.exec(POSTGRES_SIGNAL_FANOUT_SQL.insert, insertParams(m));
+        }
+      });
+      if (typeof sql.notify === "function") {
+        await sql.notify(SIGNAL_CHANNEL, "commit");
+      }
+    },
+    async enqueue(tx, messages) {
+      for (const m of messages) {
+        await tx.exec(POSTGRES_SIGNAL_FANOUT_SQL.insert, insertParams(m));
+      }
+    },
+    async settle(id, s) {
+      const sets = ["status = ?", "locked_by = NULL", "lease_expires_at = NULL"];
+      const params: unknown[] = [s.status];
+      if (s.failures !== undefined) {
+        sets.push("failures = ?");
+        params.push(s.failures);
+      }
+      if (s.availableAt !== undefined) {
+        sets.push("available_at = ?");
+        params.push(s.availableAt);
+      }
+      await sql.exec(`UPDATE oke_signal_messages SET ${sets.join(", ")} WHERE id = ?`, [
+        ...params,
+        id,
+      ]);
+    },
+    async setFailures(id, failures) {
+      await sql.exec(`UPDATE oke_signal_messages SET failures = ? WHERE id = ?`, [failures, id]);
+    },
+    liveHistory: (signal) => rows(LIVE_HISTORY_SQL, [signal]),
+    async deleteLive(id) {
+      await sql.exec(`DELETE FROM oke_signal_messages WHERE id = ? AND delivery = 'live'`, [id]);
+    },
+    rowsOf: (signal) => rows(`SELECT * FROM oke_signal_messages WHERE signal = ?`, [signal]),
+    deadRows: (signal) =>
+      rows(`SELECT * FROM oke_signal_messages WHERE signal = ? AND status = ?`, [signal, "dead"]),
+    async byId(id) {
+      return (await rows(`SELECT * FROM oke_signal_messages WHERE id = ?`, [id]))[0];
+    },
+    async setPayload(id, payload) {
+      await sql.exec(`UPDATE oke_signal_messages SET payload = ? WHERE id = ?`, [payload, id]);
+    },
+    async requeue(id, availableAt, deliveredTo) {
+      await sql.exec(
+        `UPDATE oke_signal_messages SET status = 'pending', locked_by = NULL, lease_expires_at = NULL, attempts = 0, available_at = ?, delivered_to = ? WHERE id = ?`,
+        [availableAt, deliveredTo, id],
+      );
+    },
+    async discardDead(id, signal) {
+      const result = await sql.exec(
+        `DELETE FROM oke_signal_messages WHERE id = ? AND signal = ? AND status = 'dead'`,
+        [id, signal],
+      );
+      return result.changes;
+    },
+    async readWrite(key) {
+      const found = await sql.query(`SELECT value FROM oke_signal_writes WHERE key = ?`, [key]);
+      return found[0] ? String(found[0].value) : undefined;
+    },
+    async deleteBroadcastBefore(cutoff) {
+      await sql.exec(BROADCAST_TTL_DELETE_SQL, [cutoff]);
+    },
+    ...(typeof sql.listen === "function"
+      ? {
+          listen: async (onWake: () => void) => {
+            const stop = await sql.listen!(SIGNAL_CHANNEL, () => onWake());
+            return () => {
+              stop();
+            };
+          },
+        }
+      : {}),
+    close: () => sql.close(),
+  };
+}
+
 /**
  * Open a postgres-backed signal bus.
  *
  * @param options - Declarations / sql fake / clock / lag window
  */
-export async function openPostgresSignal(options: PostgresSignalOpenOptions): Promise<SignalBus> {
+export async function openPostgresSignal(options: PostgresSignalOpenOptions): Promise<
+  SignalBus & {
+    emitInTransaction: TableSignalBus<PostgresSignalSql>["emitInTransaction"];
+    sql: PostgresSignalSql;
+  }
+> {
   const now = options.now ?? (() => Date.now());
-  const signals = options.signals;
-  const leaseMs = options.leaseMs ?? SIGNAL_DEFAULT_LEASE_MS;
-  const lagMs = options.lagMs ?? POSTGRES_SIGNAL_DEFAULT_LAG_MS;
-  // Broadcast retention stays strictly longer than the overlap window.
-  // Live retention stays on pruneLive (default unbounded).
-  const broadcastTtlMs = lagMs + 1_000;
   const sql =
     (options.sql as PostgresSignalSql | undefined) ??
     createPostgresSignalFake({
@@ -781,719 +900,14 @@ export async function openPostgresSignal(options: PostgresSignalOpenOptions): Pr
   }
   await ensureSchema(sql);
 
-  // Best-effort within lagMs. A transaction that commits more than lagMs
-  // after its db_at can be missed. Not gap-free ordering. No persisted cursor table.
-  let fanoutCursor = 0;
-  const fanoutSeen = new Map<string, number>();
-
-  async function readFanout(lower: number): Promise<{
-    rows: Record<string, unknown>[];
-    dbNow: number;
-  }> {
-    const raw = await sql.query(POSTGRES_SIGNAL_FANOUT_SQL.poll, [lower]);
-    let dbNow = Number.NaN;
-    const rows: Record<string, unknown>[] = [];
-    for (const row of raw) {
-      if (Number.isNaN(dbNow)) dbNow = Number(row.db_now);
-      if (row.id == null) continue;
-      rows.push(row);
-    }
-    if (!Number.isFinite(dbNow)) {
-      throw new Error("postgres signal: fanout poll did not return db_now");
-    }
-    return { rows, dbNow };
-  }
-
-  // Start at the current database time so messages committed while this
-  // instance was offline are already behind the cursor.
-  const bootSnap = await readFanout(Number.MIN_SAFE_INTEGER);
-  fanoutCursor = bootSnap.dbNow;
-  for (const row of bootSnap.rows) {
-    fanoutSeen.set(String(row.id), bootSnap.dbNow);
-  }
-
-  const consumers: Array<{
-    signal: string;
-    subscriberId: string;
-    handler: SignalHandler;
-  }> = [];
-  const liveHandlers = new Map<string, Set<LiveHandler>>();
-  const deliveredAt: number[] = [];
-  const recentLive = new Map<string, unknown[]>();
-  const subscriberErrors = new Map<string, number>();
-  let unlisten: (() => void) | null = null;
-  let draining: Promise<void> | null = null;
-
-  function failureFromError(err: unknown, attempt: number): SignalFailureReason {
-    const code =
-      err &&
-      typeof err === "object" &&
-      "code" in err &&
-      typeof (err as { code: unknown }).code === "string"
-        ? (err as { code: string }).code
-        : err instanceof Error && err.name !== "Error"
-          ? err.name
-          : "handler_error";
-    return {
-      code,
-      message: err instanceof Error ? err.message : String(err),
-      at: now(),
-      attempt,
-    };
-  }
-
-  function noteDelivered(): void {
-    const t = now();
-    deliveredAt.push(t);
-    while (deliveredAt.length > 0 && deliveredAt[0]! < t - 1_000) {
-      deliveredAt.shift();
-    }
-  }
-
-  function throughputPerSec(): number {
-    const t = now();
-    let n = 0;
-    for (let i = deliveredAt.length - 1; i >= 0; i--) {
-      if (deliveredAt[i]! < t - 1_000) break;
-      n += 1;
-    }
-    return n;
-  }
-
-  if (typeof sql.listen === "function") {
-    unlisten = await sql.listen(CHANNEL, () => {
-      void drainQuiet();
-    });
-  } else if ((options.pollMs ?? 0) > 0) {
-    const timer = setInterval(() => {
-      void drainQuiet();
-    }, options.pollMs);
-    unlisten = () => {
-      clearInterval(timer);
-    };
-  }
-
-  function requireDecl(name: string): SignalDecl {
-    const decl = signals.get(name);
-    if (!decl) throw new Error(`Unknown signal: ${name}`);
-    return decl;
-  }
-
-  function hasSubscriber(name: string): boolean {
-    if (consumers.some((c) => c.signal === name)) return true;
-    const live = liveHandlers.get(name);
-    return live !== undefined && live.size > 0;
-  }
-
-  function assertEmitAllowed(name: string): void {
-    const decl = requireDecl(name);
-    if (decl.optional) return;
-    if (hasSubscriber(name)) return;
-    throw new OkeError(OKE_ERRORS.ORPHAN_EMIT, {
-      flow: "unknown",
-      resource: name,
-    });
-  }
-
-  async function insertEmit(
-    tx: PostgresSignalSql,
-    signal: string,
-    payload: unknown,
-    options?: SignalEmitOptions,
-  ): Promise<void> {
-    const decl = requireDecl(signal);
-    const t = now();
-    const orderingKey =
-      typeof options?.key === "string" && options.key.length > 0 ? options.key : null;
-    const parentRunId =
-      typeof options?.parentRunId === "string" && options.parentRunId.length > 0
-        ? options.parentRunId
-        : null;
-    await tx.exec(POSTGRES_SIGNAL_FANOUT_SQL.insert, [
-      okid(),
-      signal,
-      JSON.stringify(payload ?? null),
-      orderingKey,
-      decl.delivery,
-      0,
-      "[]",
-      t,
-      t,
-      "pending",
-      null,
-      null,
-      "[]",
-      parentRunId,
-    ]);
-  }
-
-  async function begin(): Promise<SignalTransaction> {
-    let finished = false;
-    // Defer the real SQL begin until commit so staging is local,
-    // then enrol everything in one postgres transaction.
-    const stagedEmits: Array<{
-      signal: string;
-      payload: unknown;
-      options?: SignalEmitOptions;
-    }> = [];
-    const stagedWrites = new Map<string, unknown>();
-
-    return {
-      async write(key, value) {
-        if (finished) throw new Error("transaction finished");
-        stagedWrites.set(key, value);
-      },
-      async emit(signal, payload, options) {
-        if (finished) throw new Error("transaction finished");
-        assertEmitAllowed(signal);
-        // Validate before staging so commit never sees an invalid payload.
-        const value = await validateSignalEmitPayload(signal, requireDecl(signal), payload);
-        stagedEmits.push({ signal, payload: value, options });
-      },
-      async commit() {
-        if (finished) throw new Error("transaction finished");
-        finished = true;
-        await sql.begin(async (tx) => {
-          for (const [k, v] of stagedWrites) {
-            await tx.exec(`INSERT INTO oke_signal_writes (key, value) VALUES (?, ?)`, [
-              k,
-              JSON.stringify(v),
-            ]);
-          }
-          for (const e of stagedEmits) {
-            await insertEmit(tx, e.signal, e.payload, e.options);
-          }
-        });
-        if (typeof sql.notify === "function") {
-          await sql.notify(CHANNEL, "commit");
-        }
-      },
-      async rollback() {
-        if (finished) throw new Error("transaction finished");
-        finished = true;
-        stagedEmits.length = 0;
-        stagedWrites.clear();
-      },
-    };
-  }
-
-  /**
-   * Enrol emit in an already-open SQL transaction (dual-write fix).
-   *
-   * @param tx - Caller's postgres transaction
-   * @param signal - Signal name
-   * @param payload - Payload
-   * @param options - Optional emit options
-   */
-  async function emitInTransaction(
-    tx: PostgresSignalSql,
-    signal: string,
-    payload?: unknown,
-    options?: SignalEmitOptions,
-  ): Promise<void> {
-    assertEmitAllowed(signal);
-    const value = await validateSignalEmitPayload(signal, requireDecl(signal), payload);
-    await insertEmit(tx, signal, value, options);
-  }
-
-  async function emit(
-    signal: string,
-    payload?: unknown,
-    options?: SignalEmitOptions,
-  ): Promise<void> {
-    const tx = await begin();
-    await tx.emit(signal, payload, options);
-    await tx.commit();
-  }
-
-  async function subscribe(
-    signal: string,
-    subscriberId: string,
-    handler: SignalHandler,
-  ): Promise<SignalUnsubscribe> {
-    requireDecl(signal);
-    const entry = { signal, subscriberId, handler };
-    consumers.push(entry);
-    return () => {
-      const i = consumers.indexOf(entry);
-      if (i >= 0) consumers.splice(i, 1);
-    };
-  }
-
-  function live(signal: string, opts?: LiveSubscribeOptions): AsyncIterable<LiveEvent> {
-    const decl = requireDecl(signal);
-    if (decl.delivery !== "live") {
-      throw new Error(`signal "${signal}" is not delivery: "live"`);
-    }
-    const afterId = opts?.afterId;
-    return createLiveIterable(async (emit) => {
-      await pruneLive(signal);
-      const historyRows = await sql.query(
-        `SELECT * FROM oke_signal_messages WHERE signal = ? AND delivery = 'live' ORDER BY created_at ASC`,
-        [signal],
-      );
-      const history: LiveEvent[] = historyRows.map((row) => ({
-        id: String(row.id),
-        payload: JSON.parse(String(row.payload)),
-      }));
-      const skipped = skipAfterId(history, afterId);
-      if (afterId !== undefined && afterId.length > 0 && !skipped.found) {
-        throw new OkeError(LIVE_RESUME_GAP, { signal, afterId });
-      }
-      let set = liveHandlers.get(signal);
-      if (!set) {
-        set = new Set();
-        liveHandlers.set(signal, set);
-      }
-      const handler: LiveHandler = (event) => {
-        emit(event);
-      };
-      set.add(handler);
-      for (const event of skipped.rest) {
-        emit(event);
-      }
-      return () => {
-        set.delete(handler);
-      };
-    });
-  }
-
-  async function checkLiveResume(signal: string, afterId: string): Promise<void> {
-    requireDecl(signal);
-    await pruneLive(signal);
-    const history = await sql.query(
-      `SELECT * FROM oke_signal_messages WHERE signal = ? AND delivery = 'live' ORDER BY created_at ASC`,
-      [signal],
-    );
-    if (!history.some((row) => String(row.id) === afterId)) {
-      throw new OkeError(LIVE_RESUME_GAP, { signal, afterId });
-    }
-  }
-
-  async function pruneLive(signal: string): Promise<void> {
-    const decl = signals.get(signal);
-    if (decl?.retention === undefined) return;
-    const history = await sql.query(
-      `SELECT * FROM oke_signal_messages WHERE signal = ? AND delivery = 'live' ORDER BY created_at ASC`,
-      [signal],
-    );
-    const drop = liveIdsToPrune(
-      history.map((row) => ({ id: String(row.id), createdAt: Number(row.created_at) })),
-      decl.retention,
-      now(),
-    );
-    for (const id of drop) {
-      await sql.exec(`DELETE FROM oke_signal_messages WHERE id = ? AND delivery = 'live'`, [id]);
-    }
-  }
-
-  async function deliverOnce(
-    row: Record<string, unknown>,
-    consumer: { subscriberId: string; handler: SignalHandler },
-  ): Promise<void> {
-    const decl = requireDecl(String(row.signal));
-    const msg = rowToMessage(row);
-    try {
-      await consumer.handler(msg);
-      await sql.exec(
-        `UPDATE oke_signal_messages SET status = ?, locked_by = NULL, lease_expires_at = NULL WHERE id = ?`,
-        ["delivered", msg.id],
-      );
-      noteDelivered();
-    } catch (err) {
-      const failures = [...msg.failures, failureFromError(err, msg.attempts)];
-      if (msg.attempts > decl.retries) {
-        await sql.exec(
-          `UPDATE oke_signal_messages SET status = ?, locked_by = NULL, lease_expires_at = NULL, failures = ? WHERE id = ?`,
-          [decl.deadLetter ? "dead" : "delivered", JSON.stringify(failures), msg.id],
-        );
-      } else {
-        await sql.exec(
-          `UPDATE oke_signal_messages SET status = ?, locked_by = NULL, lease_expires_at = NULL, failures = ?, available_at = ? WHERE id = ?`,
-          ["pending", JSON.stringify(failures), now(), msg.id],
-        );
-      }
-    }
-  }
-
-  async function drainQuiet(): Promise<void> {
-    try {
-      await drain();
-    } catch {
-      /* ignore during teardown */
-    }
-  }
-
-  async function drainOncePass(): Promise<boolean> {
-    let progress = false;
-    const t = now();
-    for (const consumer of consumers) {
-      const decl = signals.get(consumer.signal);
-      if (decl?.delivery !== "once") continue;
-      const row = await sql.begin(async (tx) => {
-        const claimed = await tx.query(CLAIM_ONCE_SQL, [consumer.signal, t, t, t]);
-        const hit = claimed[0];
-        if (!hit) return undefined;
-        const attempts = Number(hit.attempts) + 1;
-        const leaseExpiresAt = t + leaseMs;
-        await tx.exec(
-          `UPDATE oke_signal_messages SET status = 'inflight', locked_by = ?, attempts = ?, lease_expires_at = ? WHERE id = ?`,
-          [consumer.subscriberId, attempts, leaseExpiresAt, hit.id],
-        );
-        hit.locked_by = consumer.subscriberId;
-        hit.attempts = attempts;
-        hit.status = "inflight";
-        hit.lease_expires_at = leaseExpiresAt;
-        return hit;
-      });
-      if (row) {
-        progress = true;
-        await deliverOnce(row, consumer);
-      }
-    }
-    return progress;
-  }
-
-  async function drainFanoutPass(): Promise<boolean> {
-    let progress = false;
-    const snap = await readFanout(fanoutCursor - lagMs);
-    const liveSignals = new Set<string>();
-    for (const row of snap.rows) {
-      const id = String(row.id);
-      if (fanoutSeen.has(id)) continue;
-      const delivery = String(row.delivery);
-      if (delivery === "broadcast") {
-        const name = String(row.signal);
-        const subs = consumers.filter((c) => c.signal === name);
-        if (subs.length === 0) continue;
-        fanoutSeen.set(id, snap.dbNow);
-        progress = true;
-        const msg = rowToMessage(row);
-        for (const consumer of subs) {
-          try {
-            await consumer.handler(msg);
-            noteDelivered();
-          } catch (err) {
-            const failures = [...msg.failures, failureFromError(err, msg.attempts + 1)];
-            const key = `${name}::${consumer.subscriberId}`;
-            subscriberErrors.set(key, (subscriberErrors.get(key) ?? 0) + 1);
-            await sql.exec(`UPDATE oke_signal_messages SET failures = ? WHERE id = ?`, [
-              JSON.stringify(failures),
-              id,
-            ]);
-          }
-        }
-      } else if (delivery === "live") {
-        fanoutSeen.set(id, snap.dbNow);
-        progress = true;
-        const name = String(row.signal);
-        liveSignals.add(name);
-        const handlers = liveHandlers.get(name);
-        const payload = JSON.parse(String(row.payload));
-        if (handlers) {
-          const event: LiveEvent = { id, payload };
-          for (const h of handlers) await h(event);
-        }
-        let list = recentLive.get(name);
-        if (!list) {
-          list = [];
-          recentLive.set(name, list);
-        }
-        list.push(payload);
-        while (list.length > 50) list.shift();
-        noteDelivered();
-      }
-    }
-    const pruneBefore = snap.dbNow - lagMs;
-    for (const [id, seenAt] of fanoutSeen) {
-      if (seenAt < pruneBefore) fanoutSeen.delete(id);
-    }
-    fanoutCursor = snap.dbNow;
-    await sql.exec(BROADCAST_TTL_DELETE_SQL, [snap.dbNow - broadcastTtlMs]);
-    for (const name of liveSignals) {
-      await pruneLive(name);
-    }
-    return progress;
-  }
-
-  async function drain(): Promise<void> {
-    if (draining) {
-      await draining;
-      return;
-    }
-    draining = (async () => {
-      for (let i = 0; i < 1000; i++) {
-        const a = await drainOncePass();
-        const b = await drainFanoutPass();
-        if (!a && !b) break;
-      }
-    })();
-    try {
-      await draining;
-    } finally {
-      draining = null;
-    }
-  }
-
-  async function deadLetters(signal: string): Promise<readonly DeadLetter[]> {
-    const rows = await sql.query(
-      `SELECT * FROM oke_signal_messages WHERE signal = ? AND status = ?`,
-      [signal, "dead"],
-    );
-    return rows.map((r) => ({ ...rowToMessage(r), status: "dead" as const }));
-  }
-
-  async function statsFor(name: string): Promise<SignalStats | null> {
-    const decl = signals.get(name);
-    if (!decl) return null;
-    const rows = await sql.query(`SELECT * FROM oke_signal_messages WHERE signal = ?`, [name]);
-    let pending = 0;
-    let inflight = 0;
-    let dead = 0;
-    let delivered = 0;
-    let oldestPending: number | null = null;
-    const deadList: DeadLetter[] = [];
-    for (const row of rows) {
-      const status = String(row.status);
-      if (status === "pending") {
-        pending += 1;
-        const created = Number(row.created_at);
-        if (oldestPending === null || created < oldestPending) {
-          oldestPending = created;
-        }
-      } else if (status === "inflight") {
-        inflight += 1;
-        const created = Number(row.created_at);
-        if (oldestPending === null || created < oldestPending) {
-          oldestPending = created;
-        }
-      } else if (status === "dead") {
-        dead += 1;
-        deadList.push({ ...rowToMessage(row), status: "dead" });
-      } else if (status === "delivered") {
-        delivered += 1;
-      }
-    }
-    const subs = consumers.filter((c) => c.signal === name);
-    const subscribers = subs.map((c) => {
-      let lag = 0;
-      for (const row of rows) {
-        if (row.delivery !== "broadcast") continue;
-        if (row.status === "dead") continue;
-        if (fanoutSeen.has(String(row.id))) continue;
-        lag += 1;
-      }
-      return {
-        id: c.subscriberId,
-        lag,
-        errorCount: subscriberErrors.get(`${name}::${c.subscriberId}`) ?? 0,
-      };
-    });
-    return {
-      signal: name,
-      delivery: decl.delivery,
-      pending,
-      inflight,
-      dead,
-      delivered,
-      retries: decl.retries,
-      deadLetterEnabled: decl.deadLetter,
-      outboxLagMs: oldestPending === null ? null : Math.max(0, now() - oldestPending),
-      subscribers,
-      connections: liveHandlers.get(name)?.size ?? 0,
-      throughputPerSec: throughputPerSec(),
-      schema: decl.schema,
-      recentLive: [...(recentLive.get(name) ?? [])],
-      deadLetters: deadList,
-    };
-  }
-
-  async function inspect(signal?: string): Promise<readonly SignalStats[]> {
-    if (signal) {
-      const one = await statsFor(signal);
-      return one ? [one] : [];
-    }
-    const out: SignalStats[] = [];
-    for (const name of signals.keys()) {
-      const s = await statsFor(name);
-      if (s) out.push(s);
-    }
-    return out;
-  }
-
-  async function replay(options: SignalReplayOptions): Promise<SignalReplayResult> {
-    requireDecl(options.signal);
-    const rate = Math.max(1, options.ratePerSec);
-    const intervalMs = Math.floor(1_000 / rate);
-    const dead = await deadLetters(options.signal);
-    const ids =
-      options.messageIds && options.messageIds.length > 0 ? new Set(options.messageIds) : null;
-    const targets = dead.filter((m) => ids === null || ids.has(m.id));
-    const results: SignalReplayResult["results"][number][] = [];
-    const wouldHaveFired: SignalReplayResult["wouldHaveFired"][number][] = [];
-    let succeeded = 0;
-    let failed = 0;
-
-    for (let i = 0; i < targets.length; i++) {
-      if (i > 0 && intervalMs > 0) {
-        await new Promise((r) => setTimeout(r, intervalMs));
-      }
-      const m = targets[i]!;
-      const payload = options.payloads?.[m.id] !== undefined ? options.payloads[m.id] : m.payload;
-      if (options.payloads?.[m.id] !== undefined && !options.dryRun) {
-        await sql.exec(`UPDATE oke_signal_messages SET payload = ? WHERE id = ?`, [
-          JSON.stringify(payload),
-          m.id,
-        ]);
-      }
-
-      const handlers = consumers.filter((c) => {
-        if (c.signal !== m.signal) return false;
-        if (options.subscriberId) return c.subscriberId === options.subscriberId;
-        return true;
-      });
-
-      if (handlers.length === 0) {
-        results.push({
-          id: m.id,
-          ok: false,
-          error: {
-            code: "no_consumer",
-            message: "No consumer registered for replay",
-          },
-        });
-        failed += 1;
-        continue;
-      }
-
-      let ok = true;
-      let lastErr: { code: string; message: string } | undefined;
-      for (const h of handlers) {
-        try {
-          const msg = { ...m, payload };
-          if (options.dryRun) {
-            const stubbed = await withDryRun(async () => {
-              setDryRunMessageId(m.id);
-              await h.handler(msg);
-            });
-            for (const w of stubbed.wouldHaveFired) {
-              wouldHaveFired.push({
-                kind: w.kind,
-                resource: w.resource,
-                messageId: w.messageId ?? m.id,
-              });
-            }
-          } else {
-            await h.handler(msg);
-          }
-        } catch (err) {
-          if (options.dryRun && err instanceof DryRunWriteIsolationError) {
-            return {
-              attempted: 0,
-              succeeded: 0,
-              failed: 0,
-              dryRun: true,
-              results: [],
-              wouldHaveFired: [],
-              refused: {
-                code: "dry_run_unsafe",
-                reason: err.message,
-              },
-            };
-          }
-          ok = false;
-          const reason = failureFromError(err, m.attempts + 1);
-          lastErr = { code: reason.code, message: reason.message };
-          if (!options.dryRun) {
-            const failures = [...m.failures, reason];
-            await sql.exec(`UPDATE oke_signal_messages SET failures = ? WHERE id = ?`, [
-              JSON.stringify(failures),
-              m.id,
-            ]);
-          }
-        }
-      }
-
-      if (ok) {
-        succeeded += 1;
-        results.push({ id: m.id, ok: true });
-        if (!options.dryRun) {
-          if (options.subscriberId && m.delivery === "broadcast") {
-            const row = (
-              await sql.query(`SELECT * FROM oke_signal_messages WHERE id = ?`, [m.id])
-            )[0];
-            const deliveredTo = new Set(JSON.parse(String(row?.delivered_to ?? "[]")) as string[]);
-            deliveredTo.delete(options.subscriberId);
-            await sql.exec(
-              `UPDATE oke_signal_messages SET status = 'pending', locked_by = NULL, lease_expires_at = NULL, attempts = 0, available_at = ?, delivered_to = ? WHERE id = ?`,
-              [now(), JSON.stringify([...deliveredTo]), m.id],
-            );
-          } else {
-            await sql.exec(
-              `UPDATE oke_signal_messages SET status = 'pending', locked_by = NULL, lease_expires_at = NULL, attempts = 0, available_at = ?, delivered_to = '[]' WHERE id = ?`,
-              [now(), m.id],
-            );
-          }
-        }
-      } else {
-        failed += 1;
-        results.push({ id: m.id, ok: false, error: lastErr });
-      }
-    }
-
-    return {
-      attempted: targets.length,
-      succeeded,
-      failed,
-      dryRun: options.dryRun,
-      results,
-      wouldHaveFired,
-    };
-  }
-
-  async function discard(options: SignalDiscardOptions): Promise<{ readonly discarded: number }> {
-    let discarded = 0;
-    for (const id of options.messageIds) {
-      const result = await sql.exec(
-        `DELETE FROM oke_signal_messages WHERE id = ? AND signal = ? AND status = 'dead'`,
-        [id, options.signal],
-      );
-      discarded += result.changes;
-    }
-    return { discarded };
-  }
-
-  async function getWrite(key: string): Promise<unknown> {
-    const rows = await sql.query(`SELECT value FROM oke_signal_writes WHERE key = ?`, [key]);
-    if (!rows[0]) return undefined;
-    return JSON.parse(String(rows[0].value));
-  }
-
-  const bus: SignalBus & {
-    emitInTransaction: typeof emitInTransaction;
-    sql: PostgresSignalSql;
-  } = {
-    driverId: "postgres",
-    emit,
-    begin,
-    subscribe,
-    live,
-    checkLiveResume,
-    drain,
-    deadLetters,
-    inspect,
-    replay,
-    discard,
-    getWrite,
-    async close() {
-      unlisten?.();
-      await sql.close();
-    },
-    emitInTransaction,
-    sql,
-  };
-
-  return bus;
+  const bus = await createTableSignalBus(sqlSignalTable(sql), {
+    signals: options.signals,
+    now,
+    leaseMs: options.leaseMs,
+    lagMs: options.lagMs,
+    pollMs: options.pollMs,
+  });
+  return Object.assign(bus, { sql });
 }
 
 /** Protocol-named postgres signal driver. */

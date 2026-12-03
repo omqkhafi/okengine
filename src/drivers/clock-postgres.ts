@@ -6,8 +6,9 @@
  * lazily on the next claim attempt (no sweeper).
  */
 
-import type { CronRow, CronStatus, CronStore } from "../elements/clock/reconcile.ts";
+import type { CronRow, CronStore } from "../elements/clock/reconcile.ts";
 import { affectedRows } from "./affected-rows.ts";
+import { cronFromStored, cronToStored, storedCronFromSql } from "./clock-rows.ts";
 import { lockRelation, PG_DDL_LOCK } from "./pg-ddl.ts";
 import {
   resolvePostgresUrl,
@@ -98,59 +99,28 @@ function wrapBunClient(client: PostgresClientLike): PostgresCronSql {
   return api;
 }
 
-function strOrUndef(v: unknown): string | undefined {
-  if (v === undefined || v === null || v === "") return undefined;
-  return String(v);
-}
-
-function numOrUndef(v: unknown): number | undefined {
-  if (v === undefined || v === null || v === "") return undefined;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : undefined;
-}
-
 function rowToCron(row: Record<string, unknown>): CronRow {
-  const dstRaw = row.dst_ambiguity;
-  let dstAmbiguity: CronRow["dstAmbiguity"];
-  if (typeof dstRaw === "string" && dstRaw.trim()) {
-    dstAmbiguity = JSON.parse(dstRaw) as CronRow["dstAmbiguity"];
-  }
-  return {
-    name: String(row.name),
-    declaredCron: strOrUndef(row.declared_cron),
-    declaredEvery: strOrUndef(row.declared_every),
-    overrideCron: strOrUndef(row.override_cron),
-    overrideEvery: strOrUndef(row.override_every),
-    effectiveCron: strOrUndef(row.effective_cron),
-    effectiveEvery: strOrUndef(row.effective_every),
-    timezone: String(row.timezone ?? "UTC"),
-    overridable: Boolean(row.overridable),
-    status: String(row.status) as CronStatus,
-    leaderInstanceId: strOrUndef(row.locked_by),
-    leaderLeaseUntil: numOrUndef(row.lease_expires_at),
-    lastRunAt: numOrUndef(row.last_run_at),
-    nextRunAt: numOrUndef(row.next_run_at),
-    dstAmbiguity,
-  };
+  return cronFromStored(storedCronFromSql(row));
 }
 
 function cronToParams(row: CronRow): unknown[] {
+  const stored = cronToStored(row);
   return [
-    row.name,
-    row.declaredCron ?? null,
-    row.declaredEvery ?? null,
-    row.overrideCron ?? null,
-    row.overrideEvery ?? null,
-    row.effectiveCron ?? null,
-    row.effectiveEvery ?? null,
-    row.timezone,
-    row.overridable,
-    row.status,
-    row.leaderInstanceId ?? null,
-    row.leaderLeaseUntil ?? null,
-    row.lastRunAt ?? null,
-    row.nextRunAt ?? null,
-    row.dstAmbiguity ? JSON.stringify(row.dstAmbiguity) : null,
+    stored.name,
+    stored.declaredCron,
+    stored.declaredEvery,
+    stored.overrideCron,
+    stored.overrideEvery,
+    stored.effectiveCron,
+    stored.effectiveEvery,
+    stored.timezone,
+    stored.overridable,
+    stored.status,
+    stored.lockedBy,
+    stored.leaseExpiresAt,
+    stored.lastRunAt,
+    stored.nextRunAt,
+    stored.dstAmbiguity,
   ];
 }
 

@@ -313,7 +313,7 @@ export interface StoreRuntime {
   model(name: string): StoreModelClient | undefined;
   /**
    * The OKModel client of the one `store.sql` whose schema carries the engine
-   * tables (`okeTables`), started and connected. The six engine-state stores
+   * tables (`okeTables`), started and connected. The engine-state stores
    * take their client from it. `undefined` when no store carries them, so each
    * keeps its own implementation. Concurrent calls share one start.
    *

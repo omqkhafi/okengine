@@ -44,7 +44,10 @@ export interface IdempotencyRow {
   leaseExpiresAt: number;
   runId?: string;
   responseStatus?: number;
-  responseHeaders?: { readonly contentType?: string; readonly location?: string };
+  responseHeaders?: {
+    readonly contentType?: string;
+    readonly location?: string;
+  };
   responseBody?: string;
   createdAt: number;
   expiresAt: number;
@@ -131,7 +134,26 @@ export const IDEM_ATTACH_SQL = `UPDATE oke_idempotency SET run_id=? WHERE tenant
 /** Expire the lease. The in-process holder set is cleared by the caller. */
 export const IDEM_FORFEIT_SQL = `UPDATE oke_idempotency SET claim_token=?, lease_expires_at=0 WHERE tenant=? AND principal=? AND flow=? AND key=? AND claim_token=? AND status='in_progress' RETURNING claim_token`;
 
-const PURGE_INTERVAL_MS = 60_000;
+/** Expired rows are swept at most this often from `claim`. */
+export const IDEMPOTENCY_PURGE_INTERVAL_MS = 60_000;
+const PURGE_INTERVAL_MS = IDEMPOTENCY_PURGE_INTERVAL_MS;
+
+/**
+ * Run async calls one at a time, in arrival order. A failure does not stop the
+ * calls behind it. Keeps a process's own claims atomic against its in-process
+ * holder set.
+ */
+export function serial(): <T>(fn: () => Promise<T>) => Promise<T> {
+  let tail: Promise<void> = Promise.resolve();
+  return <T>(fn: () => Promise<T>): Promise<T> => {
+    const run = tail.then(fn, fn);
+    tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
+}
 
 /**
  * In-memory idempotency store. One mutex keeps same-process claims atomic.
@@ -173,16 +195,7 @@ export function createFileIdempotencyStore(path: string): IdempotencyStore {
 export function createPostgresIdempotencyStore(sql: IdempotencySql): IdempotencyStore {
   const held = new Set<string>();
   let lastPurge = 0;
-  let tail: Promise<void> = Promise.resolve();
-
-  const exclusive = <T>(fn: () => Promise<T>): Promise<T> => {
-    const run = tail.then(fn, fn);
-    tail = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
-  };
+  const exclusive = serial();
 
   const scopeParams = (scope: IdempotencyScope): readonly string[] => [
     scope.tenant,
@@ -211,13 +224,9 @@ export function createPostgresIdempotencyStore(sql: IdempotencySql): Idempotency
     },
     complete(scope, token, response, runId) {
       return exclusive(async () => {
-        const headers = JSON.stringify({
-          ...(response.contentType !== undefined ? { contentType: response.contentType } : {}),
-          ...(response.location !== undefined ? { location: response.location } : {}),
-        });
         const result = await sql.exec(IDEM_COMPLETE_SQL, [
           response.status,
-          headers,
+          storedResponseHeaders(response),
           response.body,
           runId ?? null,
           ...scopeParams(scope),
@@ -317,15 +326,7 @@ function createMapStoreAsync(
 ): IdempotencyStore {
   const held = new Set<string>();
   let lastPurge = 0;
-  let tail: Promise<void> = Promise.resolve();
-  const exclusive = <T>(fn: () => Promise<T>): Promise<T> => {
-    const run = tail.then(fn, fn);
-    tail = run.then(
-      () => undefined,
-      () => undefined,
-    );
-    return run;
-  };
+  const exclusive = serial();
 
   return {
     claim(input) {
@@ -351,7 +352,10 @@ function createMapStoreAsync(
         if (decision.op === "replay")
           return { kind: "replay" as const, row: cloneRow(decision.row) };
         if (decision.op === "busy") {
-          return { kind: "in_progress" as const, retryAfterSeconds: decision.retryAfterSeconds };
+          return {
+            kind: "in_progress" as const,
+            retryAfterSeconds: decision.retryAfterSeconds,
+          };
         }
         const row = decision.row;
         held.delete(row.claimToken);
@@ -463,7 +467,10 @@ async function applyDecision(
   if (decision.op === "mismatch") return { kind: "mismatch" };
   if (decision.op === "replay") return { kind: "replay", row: decision.row };
   if (decision.op === "busy") {
-    return { kind: "in_progress", retryAfterSeconds: decision.retryAfterSeconds };
+    return {
+      kind: "in_progress",
+      retryAfterSeconds: decision.retryAfterSeconds,
+    };
   }
   const updated = await sql.exec(IDEM_RECLAIM_SQL, [
     input.claimToken,
@@ -487,7 +494,12 @@ async function applyDecision(
   };
 }
 
-function freshRow(input: ClaimInput): IdempotencyRow {
+/**
+ * The row a successful claim inserts.
+ *
+ * @param input - This attempt
+ */
+export function freshRow(input: ClaimInput): IdempotencyRow {
   return {
     tenant: input.scope.tenant,
     principal: input.scope.principal,
@@ -517,36 +529,93 @@ function insertParams(input: ClaimInput): readonly unknown[] {
   ];
 }
 
-function postgresRow(raw: Record<string, unknown>): IdempotencyRow {
-  const headers = parseHeaders(raw.response_headers);
+/** One `oke_idempotency` row as stored: camel-case fields, nulls for absent values. */
+export interface StoredIdempotency {
+  readonly tenant: string;
+  readonly principal: string;
+  readonly flow: string;
+  readonly key: string;
+  readonly fingerprint: string;
+  readonly status: string;
+  readonly claimToken: string;
+  readonly leaseExpiresAt: number;
+  readonly runId: string | null;
+  readonly responseStatus: number | null;
+  readonly responseHeaders: string | null;
+  readonly responseBody: string | null;
+  readonly createdAt: number;
+  readonly expiresAt: number;
+}
+
+/**
+ * The row a stored record describes.
+ *
+ * @param raw - Stored record
+ */
+export function idempotencyRowFromStored(raw: StoredIdempotency): IdempotencyRow {
+  const headers = parseHeaders(raw.responseHeaders);
   return {
+    tenant: raw.tenant,
+    principal: raw.principal,
+    flow: raw.flow,
+    key: raw.key,
+    fingerprint: raw.fingerprint,
+    status: raw.status === "completed" ? "completed" : "in_progress",
+    claimToken: raw.claimToken,
+    leaseExpiresAt: Number(raw.leaseExpiresAt),
+    ...(raw.runId !== null ? { runId: raw.runId } : {}),
+    ...(raw.responseStatus !== null ? { responseStatus: Number(raw.responseStatus) } : {}),
+    ...(headers !== undefined ? { responseHeaders: headers } : {}),
+    ...(raw.responseBody !== null ? { responseBody: raw.responseBody } : {}),
+    createdAt: Number(raw.createdAt),
+    expiresAt: Number(raw.expiresAt),
+  };
+}
+
+/**
+ * The `response_headers` text of a stored response.
+ *
+ * @param response - Buffered response
+ */
+export function storedResponseHeaders(response: StoredResponse): string {
+  return JSON.stringify({
+    ...(response.contentType !== undefined ? { contentType: response.contentType } : {}),
+    ...(response.location !== undefined ? { location: response.location } : {}),
+  });
+}
+
+function postgresRow(raw: Record<string, unknown>): IdempotencyRow {
+  const text = (value: unknown): string | null =>
+    value === null || value === undefined ? null : String(value);
+  const num = (value: unknown): number | null =>
+    value === null || value === undefined ? null : Number(value);
+  return idempotencyRowFromStored({
     tenant: String(raw.tenant ?? ""),
     principal: String(raw.principal ?? ""),
     flow: String(raw.flow ?? ""),
     key: String(raw.key ?? ""),
     fingerprint: String(raw.fingerprint ?? ""),
-    status: raw.status === "completed" ? "completed" : "in_progress",
+    status: String(raw.status),
     claimToken: String(raw.claim_token ?? ""),
     leaseExpiresAt: Number(raw.lease_expires_at ?? 0),
-    ...(raw.run_id !== null && raw.run_id !== undefined ? { runId: String(raw.run_id) } : {}),
-    ...(raw.response_status !== null && raw.response_status !== undefined
-      ? { responseStatus: Number(raw.response_status) }
-      : {}),
-    ...(headers !== undefined ? { responseHeaders: headers } : {}),
-    ...(raw.response_body !== null && raw.response_body !== undefined
-      ? { responseBody: String(raw.response_body) }
-      : {}),
+    runId: text(raw.run_id),
+    responseStatus: num(raw.response_status),
+    responseHeaders: text(raw.response_headers),
+    responseBody: text(raw.response_body),
     createdAt: Number(raw.created_at ?? 0),
     expiresAt: Number(raw.expires_at ?? 0),
-  };
+  });
 }
 
 function parseHeaders(
-  value: unknown,
+  value: string | null,
 ): { readonly contentType?: string; readonly location?: string } | undefined {
-  if (typeof value !== "string" || value.length === 0) return undefined;
+  if (value === null || value.length === 0) return undefined;
   try {
-    const parsed = JSON.parse(value) as { contentType?: unknown; location?: unknown };
+    const parsed = JSON.parse(value) as {
+      contentType?: unknown;
+      location?: unknown;
+    };
     return {
       ...(typeof parsed.contentType === "string" ? { contentType: parsed.contentType } : {}),
       ...(typeof parsed.location === "string" ? { location: parsed.location } : {}),
