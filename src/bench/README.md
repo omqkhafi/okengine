@@ -8,9 +8,10 @@ file per group emits a disclaimer-stamped JSON artifact into
 
 > **Disclaimer (applies to every artifact):** these numbers are for
 > **regression trend analysis on this hardware** — not production SLA
-> targets. macOS/Bun/JSC behavior differs from Linux production (kernel
-> scheduler, TCP stack, memory allocator). Use them to detect relative
-> regressions between commits, not to size prod capacity.
+> targets. Kernel scheduler, TCP stack and allocator differ from machine to
+> machine. Use them to detect relative regressions between commits, not to size
+> prod capacity. Every artifact stamps the machine it ran on (`machineInfo()` in
+> `lib/report.ts`).
 
 ## Prerequisites
 
@@ -24,6 +25,14 @@ export OKE_TEST_REDIS_URL=redis://127.0.0.1:16850
 
 Credentials are read from the environment at runtime — never hardcode or
 print them (`examples/keel/.env.local` is the local source).
+
+The groups that need only PostgreSQL (G2, G3a, G8, G9, G17 and the paired groups
+below) also run on a plain container, which is how `BASELINE-0.25.md` was taken:
+
+```bash
+docker run -d --name oke-bench-pg --network host -e POSTGRES_PASSWORD=postgres postgres:16 -c max_connections=300
+export OKE_BENCH=1 OKE_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres
+```
 
 ## Env gating
 
@@ -50,6 +59,24 @@ G13 → G3 (re-verifies G12 fd estimate) → G5 → G6 → G10 → G11 → G14 �
 
 - **G16** — Live query fan-out (subscribers × stamped EXISTS).
 
+### Baseline groups (0.24 SQL path against OKModel)
+
+`BASELINE-0.25.md` records one run of these, taken before the 0.24 SQL path was
+removed. Legacy and OKModel use the same tables on one server (see
+`lib/engine-pair.ts`), arms alternate run by run, and a number is the median of
+10 runs after a discarded warm-up (`lib/pair.ts`).
+
+| File                     | Measures                                                                                                |
+| ------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `g18-engine-state-pair`  | durable KV, runs, journal, cron lease, idempotency, channel ledger — both paths                         |
+| `g18-signal-pair`        | signal publish-to-deliver, `once` throughput, `broadcast` fan-out — both paths                          |
+| `g08-store-sql`          | store CRUD on the 0.24 path: insert, update, select, 20-row select, mixed                               |
+| `g19-okmodel-store-crud` | the same operations through a bare OKModel client: insert, update, `one`, `find`, `page`                |
+| `g20-cold-start-store`   | boot, first request, RSS: no store, a 0.24 store, an OKModel store of 33 tables                         |
+| `g21-package-weight`     | `npm pack` as the release does it: tarball and unpacked size, files, what ships that isn't library code |
+
+`OKE_BENCH_CAL=1` shrinks any of them for a calibration pass.
+
 ### Manual child modes
 
 ```bash
@@ -73,11 +100,17 @@ large/risky (e.g. pooling redesign): stop and report explicitly.
 ## Layout
 
 ```
-lib/report.ts         artifact writer + percentile helpers
-lib/infra.ts          live-env resolution, waitForFile, jsonl loader
+lib/report.ts         artifact writer, machine stamp, percentile / median / phase helpers
+lib/phase.ts          one sequential timed phase merged into an artifact's metrics
+lib/pair.ts           legacy-vs-OKModel alternation: median of 10 runs, warm-up discarded
+lib/engine-pair.ts    both engine-state paths opened on one database
+lib/app-schema.ts     the 33-table OKModel schema of the cold-start app
+lib/infra.ts          live-env resolution (one PostgreSQL URL shared with the test suites), waitFor
 lib/rss-sampler.ts    RSS/open-fd sampler + leak slope
 lib/event-loop-lag.ts setInterval-drift probe
 load-app.ts           the served app (all bench routes)
 load-child.ts         multi-mode entrypoint (serve / flood-sse / sustained / shutdown-test)
+cold-start-probe.ts   one fresh-process boot of a bench app (G20)
+BASELINE-0.25.md      committed record of the 0.24-vs-OKModel baseline
 results/              JSON artifacts (gitignored)
 ```

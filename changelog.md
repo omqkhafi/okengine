@@ -32,6 +32,11 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - `oke diff` classes: a changed `catalogHash` is `no-impact`; a raised `minPostgres`, an added extension, or a removed engine table is `contract-breaking`; a lowered floor or a removed extension is `no-impact`.
 - The tenant-safe, live-query, and search checks skip an OKModel store on purpose: its tenancy is declared on the schema, live queries run on the table-map store, and the facts carry no search declarations. A table-map store in the same app is checked as before.
 
+#### Dev, Keel & create-oke
+
+- `src/bench/` takes the 0.24 baseline before the SQL path is removed, on one PostgreSQL 16 server: engine state and signals on the 0.24 path against OKModel (`g18-engine-state-pair`, `g18-signal-pair`; same tables, arms alternated, median of 10 runs), store CRUD on a bare OKModel client (`g19-okmodel-store-crud`) beside the 0.24 store bench (`g08-store-sql` now times selects too), cold start and memory of an app with an OKModel store of 33 tables (`g20-cold-start-store`), and package weight packed as the release packs it (`g21-package-weight`). `src/bench/BASELINE-0.25.md` records the machine, method, numbers, and which of them are indicative. Benches only; no engine code changed.
+- Bench artifacts stamp the machine they ran on (CPU, cores, memory, OS, Bun) instead of a fixed "Apple M4", and the groups share one PostgreSQL URL with the test suites (`OKE_TEST_POSTGRES_URL`) and one timed-phase helper.
+
 ### 💥 Breaking Changes
 
 - Bun `>=1.4.5` is required (`engines.bun`, `packageManager`, CI, and the create-oke starters). Migration: run `bun upgrade`, then `bun --version`; in CI set `bun-version: "1.4.5"` or newer.

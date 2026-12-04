@@ -16,7 +16,8 @@ import { kv } from "../elements/store/declare.ts";
 import type { KvStoreFxHandle } from "../elements/store/runtime.ts";
 import { createStoreRuntime } from "../elements/store/runtime.ts";
 import { LIVE_PG } from "./lib/infra.ts";
-import { DISCLAIMER, HARDWARE, percentile, writeArtifact } from "./lib/report.ts";
+import { runPhase } from "./lib/phase.ts";
+import { DISCLAIMER, HARDWARE, writeArtifact } from "./lib/report.ts";
 
 const CAL = process.env.OKE_BENCH_CAL === "1";
 const OPS = CAL ? 200 : 2_000;
@@ -27,64 +28,44 @@ const ns = kv("bench-g8-kv", { durable: true, tenantScoped: true });
 let runtime: ReturnType<typeof createStoreRuntime>;
 let handle: KvStoreFxHandle;
 
-beforeAll(async () => {
-  if (!LIVE_PG) throw new Error("G8 needs live Postgres: set OKE_TEST_POSTGRES=1 + DATABASE_URL");
-  runtime = createStoreRuntime({
-    drivers: { sql: postgresDriver },
-    sqlUrl: LIVE_PG,
-    now: () => Date.now(),
-  });
-  runtime.register(ns);
-  // Durable decl → openDurableKv → sharedSqlConn → oke_kv table.
-  handle = (await runtime.open(ns, { effects: {} })) as KvStoreFxHandle;
-  expect(handle.driverId).toBe("postgres");
-}, 20_000);
-
-afterAll(async () => {
-  try {
-    const conn = await runtime?.primarySql();
-    // Only our own namespace.
-    await conn?.exec(`DELETE FROM oke_kv WHERE namespace = ?`, [ns.ref.slice(3)]);
-  } catch {
-    /* best-effort cleanup */
-  }
-  await runtime?.close();
-});
-
 function tenantKey(tenant: string, i: number): string {
   // Same prefix shape rewriteKvArgs produces for tenant-scoped namespaces.
   return `${tenant}:k${i}`;
 }
 
 describe.skipIf(!process.env.OKE_BENCH || !LIVE_PG)("G8b — durable KV (openDurableKv)", () => {
+  beforeAll(async () => {
+    if (!LIVE_PG) throw new Error("G8 needs live Postgres: set OKE_TEST_POSTGRES=1 + DATABASE_URL");
+    runtime = createStoreRuntime({
+      drivers: { sql: postgresDriver },
+      sqlUrl: LIVE_PG,
+      now: () => Date.now(),
+    });
+    runtime.register(ns);
+    // Durable decl → openDurableKv → sharedSqlConn → oke_kv table.
+    handle = (await runtime.open(ns, { effects: {} })) as KvStoreFxHandle;
+    expect(handle.driverId).toBe("postgres");
+  }, 20_000);
+
+  afterAll(async () => {
+    try {
+      const conn = await runtime?.primarySql();
+      // Only our own namespace.
+      await conn?.exec(`DELETE FROM oke_kv WHERE namespace = ?`, [ns.ref.slice(3)]);
+    } catch {
+      /* best-effort cleanup */
+    }
+    await runtime?.close();
+  });
+
   test(
     "tenant-prefixed get/set/delete ops/sec on oke_kv",
     async () => {
       const metrics: Record<string, number> = {};
       const tenants = Array.from({ length: TENANTS }, (_, i) => `g8tenant${i}`);
 
-      const phase = async (
-        label: string,
-        op: (tenant: string, i: number) => Promise<unknown>,
-      ): Promise<number[]> => {
-        const latencies: number[] = [];
-        const t0 = performance.now();
-        for (let i = 0; i < OPS; i++) {
-          const s = performance.now();
-          await op(tenants[i % tenants.length]!, i);
-          latencies.push(performance.now() - s);
-        }
-        const wallS = (performance.now() - t0) / 1000;
-        metrics[`${label}.ops`] = latencies.length;
-        metrics[`${label}.p50Ms`] = Number(percentile(latencies, 50).toFixed(3));
-        metrics[`${label}.p99Ms`] = Number(percentile(latencies, 99).toFixed(3));
-        metrics[`${label}.opsPerSec`] = Number((latencies.length / wallS).toFixed(1));
-        console.log(
-          `[G8b] ${label}: p50=${metrics[`${label}.p50Ms`]}ms p99=${metrics[`${label}.p99Ms`]}ms ` +
-            `${metrics[`${label}.opsPerSec`]}/s`,
-        );
-        return latencies;
-      };
+      const phase = (label: string, op: (tenant: string, i: number) => Promise<unknown>) =>
+        runPhase(metrics, "[G8b]", label, OPS, (i) => op(tenants[i % tenants.length]!, i));
 
       await phase("set", (t, i) => handle.set(tenantKey(t, i), { v: i, t: Date.now() }));
       await phase("get-hit", async (t, i) => {
