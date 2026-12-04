@@ -43,6 +43,8 @@ Compose comes up (pull / create / start progress streams into the boot status
 lines), the backend listens on **6530**, Console on **6533**, app MCP on **6535**,
 docs MCP on **6536**. Open `http://localhost:6533`. Quit with **Ctrl+C**.
 
+On an [OKModel](/docs/reference/schema-facts) app the schema push is `okm push` (see [`oke dev` on OKModel](#oke-dev-on-okmodel)); on a legacy app it is drizzle-kit.
+
 On a TTY, after schema push, `oke dev` also:
 
 1. Prompts one-by-one for any Vault boot gaps (writes `.env.local`) — e.g.
@@ -64,7 +66,7 @@ On a TTY, after schema push, `oke dev` also:
 ```bash
 oke dev                 # watch · Console · client types · Docker Compose
 oke test                # bun test with PGLite posture
-oke doctor              # secrets · ports · schema drift
+oke doctor              # secrets · ports · schema drift (OKModel: + database checks)
 oke doctor --diff       # CI gate: undeclared contract breaks
 ```
 
@@ -76,11 +78,13 @@ oke doctor --diff       # CI gate: undeclared contract breaks
 oke db push             # sync domain schema (dev; auto under oke dev)
 oke db generate         # versioned SQL under drizzle/
 oke db migrate          # apply migrations (prod)
+oke db status           # OKModel: pending migrations, drift inputs
+oke db check            # OKModel: lint the schema, compare with the database
 oke schema generate     # core + plugin stub → .oke/schema/oke.ts
 ```
 
 **Consequence:** `oke schema generate` is not `oke db generate`. The first writes the
-framework stub; the second emits your app's Drizzle migrations.
+framework stub; the second emits your app's migrations (OKModel SQL under `migrations/`, or Drizzle SQL on a legacy app).
 
 </Tab>
 
@@ -125,11 +129,11 @@ Override app / console / mcp listen ports in `oke.config.ts` `ports` — see
 | `dev`        | Watch · hot reload · Console · client types (Docker Compose) | `--docker\|-d [roles]`, `--no-db-push`, `--entry\|-e`                                                                                                     |
 | `test`       | Run bun test with PGLite test posture                        |                                                                                                                                                           |
 | `start`      | Production entry (Docker CMD)                                | `--entry\|-e`, `--port\|-p`                                                                                                                               |
-| `doctor`     | Secrets · ports · stub/domain schema drift                   | `--manifest`, `--diff`, `--before`, `--after`, `--base`, `--json`                                                                                         |
-| `check`      | Offline OKModel schema checks                                | `--manifest`, `--env`, `--json`; exit `0` clean · `1` findings · `2` could not run                                                                        |
+| `doctor`     | Secrets · ports · schema drift · OKModel database checks     | `--manifest`, `--env`, `--target`, `--diff`, `--before`, `--after`, `--base`, `--json`                                                                    |
+| `check`      | OKModel schema checks (offline; `--okm` adds `okm check`)    | `--manifest`, `--env`, `--okm`, `--target`, `--json`; exit `0` clean · `1` findings · `2` could not run                                                   |
 | `stack`      | Preview images / tags / ports (writes nothing)               | `--config`, `--json`                                                                                                                                      |
 | `schema`     | Core + plugin tables → `.oke/schema/oke.ts`                  | `generate` (`--check`, `--manifest`, `--out`)                                                                                                             |
-| `db`         | Domain schema                                                | `push` · `generate` · `migrate` · `seed` · `studio` · `search-backfill`                                                                                   |
+| `db`         | Domain schema                                                | `push` · `generate` · `migrate` · `status` · `check` · `seed` · `studio` · `search-backfill`                                                              |
 | `client`     | Ambient types for a separate frontend repo                   | `add <url>` (`--out`)                                                                                                                                     |
 | `vault`      | Secrets                                                      | `set` · `list` · `import` · `key` · `init` · `status` · `seal` · `unseal` · `rotate` · `rotate-master` · `audit` · `purge-expired` · `backup` · `restore` |
 | `docker`     | Derive compose · clean leftover stacks                       | `--prod\|-p`, `--out`, `--config`, `--manifest`; sub `clean`                                                                                              |
@@ -161,6 +165,85 @@ oke db migrate --env prod
 oke db seed --force
 oke db search-backfill notes --batch 500
 ```
+
+### `oke db` on OKModel
+
+An app with an `okmodel.config.ts` and an OKModel schema runs `push`, `generate`, `migrate`, `status` and `check` on OKModel: no drizzle-kit, no run-time DDL. A legacy app keeps drizzle-kit for `push`, `generate` and `migrate`, and refuses the OKModel-only flags and subcommands in the words it always used. `seed` and `studio` are unchanged.
+
+| Command    | Runs                                        | Why                                                                                    |
+| ---------- | ------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `generate` | `okm generate` as a child                   | It loads your schema module and writes migration files: no database, no state to keep. |
+| `push`     | `okm push --json` as a child                | The guard flags and the rename and data-loss decisions are `okm`'s own.                |
+| `check`    | `okm check --json` as a child               | The findings are `okm`'s own; the child's envelope is the report.                      |
+| `migrate`  | `apply()` of `okmodel/migrate`, in process  | One call with a typed result; the migration files are what the database needs.         |
+| `status`   | `status()` of `okmodel/migrate`, in process | Same call, read-only; one result per target.                                           |
+
+Flags after the shared ones:
+
+| Flag                                                                        | Meaning                                                                                                                             |
+| --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `--target\|-t name`                                                         | A database target of `okmodel.config.ts`. With several targets `--env dev` uses the one named `dev`; `test` and `prod` never guess. |
+| `--json\|-j`                                                                | One JSON document on stdout, nothing else.                                                                                          |
+| `--allow-protected` `--allow-pooler` `--allow-blocking` `--allow-data-loss` | The OKModel flags of the same names (`push`, `migrate`, `check`; `--allow-data-loss` is `push` only).                               |
+| `generate [name]`                                                           | Names the migration. Arguments after `--` go to `okm` as they are.                                                                  |
+
+```bash
+oke db generate init
+oke db migrate --env dev
+oke db status --json
+oke db check --target staging
+oke db push --allow-data-loss
+```
+
+`--env dev` reads `DATABASE_URL` from `.env.local` (the Compose overlay) when the process has none; a variable already in the environment wins. The process environment is put back after the command.
+
+**Exit codes.** `0` done, `1` usage (or `check` found problems), `2` failed or could not run. An `okm` exit of `3` (a decision it will not take for you, such as a rename) or `4` (a refusal) is exit `2` here; the `okm` code stays in `okmExit`.
+
+**`--json`.** One object, the same for every subcommand:
+
+```json
+{
+  "ok": true,
+  "command": "status",
+  "engine": "okmodel/migrate",
+  "exit": 0,
+  "target": "default",
+  "data": { "targets": [{ "target": "default", "compatibility": "up to date", "pending": [] }] },
+  "errors": [],
+  "warnings": []
+}
+```
+
+`engine` says what ran (`okmodel/migrate` or `okm`). For a child, `okmExit` is its exit code. For `check`, `errors` holds the findings: `OKM1520` is drift between the schema and the database.
+
+<Callout type="warn">
+  No output carries a database URL: not the human text, not `--json`, not an error. A failure names
+  the `OKM` code or the connection error code instead.
+</Callout>
+
+### `oke doctor` on OKModel
+
+For an OKModel app `oke doctor` adds database checks for one target (`--target name`; `--env dev` reads `DATABASE_URL` from `.env.local`). It opens one connection with a five-second timeout and prints `okmodel (target default): PostgreSQL 16 · schema needs 15 or later · extensions: none`.
+
+| Finding code     | Severity     | Meaning                                                                                           |
+| ---------------- | ------------ | ------------------------------------------------------------------------------------------------- |
+| `okmodel_schema` | error        | The schema module throws; the message names the file. No database check runs.                     |
+| `okmodel_target` | error        | No target, an unknown `--target`, or `okmodel.config.ts` does not load.                           |
+| `okmodel_target` | warn         | Several targets and no `--target` (outside `dev`): the database is not checked.                   |
+| `db_unreachable` | error        | No URL for the target, or the connection failed. The message names the error code only.           |
+| `pg_version`     | error        | The server major is older than the schema's PostgreSQL floor.                                     |
+| `pg_extension`   | error        | A required extension is neither installed nor available on the server.                            |
+| `db_drift`       | error        | `OKM1520`: the database differs from the schema, by OKModel's own comparison.                     |
+| `okmodel_check`  | error / warn | Another finding of `okm check`.                                                                   |
+| `engine_state`   | warn / error | The engine-state selection of [`oke check`](/docs/reference/check) (several stores is the error). |
+
+`--json` adds an `okmodel` key: `{ target, serverVersion, minPostgres, extensions }`. Exit codes are unchanged: `0` clean, `2` when an error finding exists. A legacy app keeps the stub and drizzle drift checks and gets none of this.
+
+### `oke dev` on OKModel
+
+`oke dev` runs `okm push --json` on boot and again when a file the schema module imports changes (the same debounce and runner as before). `oke dev` also never writes a `drizzle.config.ts` for an OKModel app.
+
+A failing push is one status line naming the file, for example `okm push (schema change) failed — src/db/schema.ts: …`. The session keeps running, the database and the last good facts file stay as they were, and the next save pushes again. `--no-db-push` turns the push off.
 
 ## `create-oke`
 
@@ -240,6 +323,17 @@ inside the project (`o1`), not the parent `oke` directory.
   `oke mode` is deprecated. `oke dev` always starts Docker Compose. There is no soft-compat for old
   `local` / `docker` env map keys — rename to `dev` / `test` / `prod` in
   [Configuration](/docs/reference/configuration).
+</Accordion>
+
+<Accordion title="oke db check or oke doctor reports OKM1520">
+  The database has drifted past what an expand migration can repair (a column added by hand, a
+  missed migration). Inspect the diff and repair the database, or generate a migration that matches
+  the drift. In dev, `oke db push` restores the schema.
+</Accordion>
+
+<Accordion title="oke db push exits 2 with OKM1530">
+  A rename could match more than one object and OKModel will not guess. Declare the rename
+  explicitly so the plan has one pairing. The database is untouched; `okmExit` is `3` in `--json`.
 </Accordion>
 
 <Accordion title="OKE1110 after deploy">

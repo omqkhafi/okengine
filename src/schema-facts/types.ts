@@ -82,3 +82,16 @@ export interface SchemaFactsInput {
   /** From a loaded schema, by `store.sql` name. */
   readonly stores?: Readonly<Record<string, SchemaFacts>>;
 }
+
+/** Failure codes of the facts step that mean "this app's schema module is not an OKModel schema". */
+const NOT_OKMODEL: ReadonlySet<string> = new Set(["no-config", "no-schema", "no-export"]);
+
+/**
+ * Whether a failure of the facts step says the app is not on OKModel (no config,
+ * no `schema` path, no OKModel export) rather than that its schema has an error.
+ *
+ * @param code - Failure code of the facts step
+ */
+export function isNotOkModelFailure(code: string): boolean {
+  return NOT_OKMODEL.has(code);
+}

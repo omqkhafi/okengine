@@ -20,6 +20,7 @@ import { loadManifest, loadOkeConfig } from "./load-config.ts";
 import { OUTBOX_PRUNE_INTERVAL_MS } from "../drivers/cdc-outbox.ts";
 import { isPortInUse } from "./ports.ts";
 import { schemaFingerprint, readSchemaFingerprint } from "./schema.ts";
+import { findOkModelConfig } from "../schema-facts/read.ts";
 
 export { isPortInUse } from "./ports.ts";
 
@@ -87,6 +88,26 @@ function formatDriversSummary(drivers: EffectiveDriversConfig, configEnv: Config
   return lines.join("\n");
 }
 
+/**
+ * The OKModel line of the human report: the target, the server, and what the schema needs.
+ *
+ * @param summary - From the OKModel doctor
+ */
+function formatOkModelSummary(
+  summary: import("./okmodel/doctor.ts").OkModelDoctorResult["summary"],
+): string {
+  const server =
+    summary.serverVersion === undefined
+      ? "not read"
+      : `PostgreSQL ${String(summary.serverVersion)}`;
+  const needs =
+    summary.minPostgres === undefined
+      ? ""
+      : ` · schema needs ${String(summary.minPostgres)} or later`;
+  const extensions = summary.extensions.length === 0 ? "none" : summary.extensions.join(", ");
+  return `okmodel${summary.target !== undefined ? ` (target ${summary.target})` : ""}: ${server}${needs} · extensions: ${extensions}`;
+}
+
 /** One doctor finding. */
 export interface DoctorFinding {
   readonly code:
@@ -103,7 +124,15 @@ export interface DoctorFinding {
     | "cdc_outbox_retention"
     | "live_subscriber_pressure"
     | "live_fanout_queue_saturated"
-    | "search_backfill_required";
+    | "search_backfill_required"
+    // An app on OKModel (`./okmodel/doctor.ts`).
+    | "okmodel_schema"
+    | "okmodel_target"
+    | "okmodel_check"
+    | "engine_state"
+    | "db_unreachable"
+    | "pg_version"
+    | "pg_extension";
   readonly severity: "error" | "warn";
   readonly message: string;
 }
@@ -133,8 +162,15 @@ export interface DoctorOptions {
     readonly drifted: boolean;
     readonly detail?: string;
   }>;
-  /** Skip live DB drift probe (default false). */
+  /** Skip live DB drift probe (default false). For an OKModel app, every live check. */
   readonly skipDbDrift?: boolean;
+  /** OKModel database target (`--target`). */
+  readonly target?: string;
+  /** Test seams for an OKModel app. */
+  readonly okmodel?: Pick<
+    import("./okmodel/doctor.ts").OkModelDoctorOptions,
+    "refresh" | "probe" | "spawn"
+  >;
   /**
    * Inject the `drivers` block directly (tests) — skips loading
    * `oke.config.ts` from disk. When omitted, `oke doctor` best-effort loads
@@ -361,15 +397,31 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
     }
   }
 
+  // An app on OKModel: its own checks, and no drizzle-kit probe.
+  let okmodel: import("./okmodel/doctor.ts").OkModelDoctorResult | undefined;
+  if (findOkModelConfig(cwd) !== undefined) {
+    const { okModelDoctor } = await import("./okmodel/doctor.ts");
+    okmodel = await okModelDoctor({
+      cwd,
+      env: configEnv,
+      offline: options.skipDbDrift === true,
+      ...(options.target !== undefined ? { target: options.target } : {}),
+      ...options.okmodel,
+    });
+    if (okmodel !== undefined) findings.push(...okmodel.findings);
+  }
+
   const current =
     options.currentSchemaFingerprint !== undefined
       ? options.currentSchemaFingerprint
       : await readSchemaFingerprint(cwd);
   // Only compare when a schema artefact exists or the caller injects fingerprints.
+  // An app on OKModel has no `.oke/schema/oke.ts` (the drizzle stub schema) to compare.
   if (
-    current !== null ||
-    options.expectedSchemaFingerprint !== undefined ||
-    options.currentSchemaFingerprint !== undefined
+    okmodel === undefined &&
+    (current !== null ||
+      options.expectedSchemaFingerprint !== undefined ||
+      options.currentSchemaFingerprint !== undefined)
   ) {
     const expected =
       options.expectedSchemaFingerprint ?? (await schemaFingerprint(cwd).catch(() => null));
@@ -390,7 +442,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
   }
 
   // Domain schema ↔ live DB — drizzle-kit is the single source of truth.
-  if (!options.skipDbDrift) {
+  if (okmodel === undefined && !options.skipDbDrift) {
     const drizzleConfig = Bun.file(resolve(cwd, "drizzle.config.ts"));
     if (options.detectDbDrift || (await drizzleConfig.exists())) {
       const { detectDbDrift } = await import("./db.ts");
@@ -435,7 +487,16 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
 
   if (json) {
     write(
-      `${JSON.stringify({ ok, findings, drivers: { env: configEnv, resolved: effectiveDrivers } }, null, 2)}\n`,
+      `${JSON.stringify(
+        {
+          ok,
+          findings,
+          drivers: { env: configEnv, resolved: effectiveDrivers },
+          ...(okmodel !== undefined ? { okmodel: okmodel.summary } : {}),
+        },
+        null,
+        2,
+      )}\n`,
     );
     if (!ok) {
       writeErr("Hint: fix error-severity findings, then re-run oke doctor.\n");
@@ -443,8 +504,10 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
     return { code, findings };
   }
 
+  const okmodelLine = okmodel === undefined ? "" : `${formatOkModelSummary(okmodel.summary)}\n`;
   if (findings.length === 0) {
     write("oke doctor: ok\n");
+    write(okmodelLine);
     write(`${formatDriversSummary(effectiveDrivers, configEnv)}\n`);
     return { code: EXIT_OK, findings };
   }
@@ -453,6 +516,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
   for (const f of findings) {
     write(`  [${f.severity}] ${f.code}: ${f.message}\n`);
   }
+  write(okmodelLine);
   write(`${formatDriversSummary(effectiveDrivers, configEnv)}\n`);
   return { code, findings };
 }
@@ -470,10 +534,12 @@ export async function doctorCli(args: readonly string[]): Promise<number> {
 
   let manifestPath: string | undefined;
   let configEnv: ConfigEnv | undefined;
+  let target: string | undefined;
   const json = wantsJson(args);
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     if (a === "--manifest" || a === "-m") manifestPath = args[++i];
+    else if (a === "--target" || a === "-t") target = args[++i];
     else if (a === "--env" || a === "-e") {
       const value = args[++i];
       if (value === "dev" || value === "test" || value === "prod") {
@@ -484,7 +550,7 @@ export async function doctorCli(args: readonly string[]): Promise<number> {
         configEnv = "dev";
       }
     } else if (a === "--help" || a === "-h") {
-      console.log(`oke doctor [--manifest|-m path] [--env|-e dev|test|prod] [--json|-j]
+      console.log(`oke doctor [--manifest|-m path] [--env|-e dev|test|prod] [--target|-t name] [--json|-j]
 oke doctor --diff|-d [--before|-b <path> --after|-a <path>] [--base|-B <branch>]
 
 Verify secrets, ports, schema drift, and PII→model egress before serving.
@@ -497,11 +563,22 @@ for the active env, from oke.config.ts.
         Default baseline is git merge-base (main/master) vs the working
         tree; pass --before/--after for an explicit comparison.
 
+--target  OKModel apps: the database target of okmodel.config.ts to check.
+         OKModel apps also get the database checks: reachable, server version
+         against the schema's PostgreSQL floor, required extensions, drift
+         (okm check), and the engine-state selection of \`oke check\`.
+         --env dev reads DATABASE_URL from .env.local.
+
 --json  Machine-parseable JSON on stdout; hints on stderr.
 `);
       return EXIT_OK;
     }
   }
-  const { code } = await runDoctor({ manifestPath, configEnv, json });
+  const { code } = await runDoctor({
+    manifestPath,
+    configEnv,
+    json,
+    ...(target !== undefined ? { target } : {}),
+  });
   return code;
 }

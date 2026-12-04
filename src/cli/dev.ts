@@ -1044,6 +1044,14 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
     setProcessEnv("OKE_AUTH_SECRET", await ensureDevAuthSecret(cwd));
   }
 
+  // OKModel schema facts: written before the Manifest is extracted, and again
+  // whenever a file of the schema changes (see refreshManifestInto). The first
+  // run also says which push the session uses: `okm push` for an OKModel app,
+  // drizzle-kit for every other.
+  const schemaFacts = createDevSchemaFacts(cwd, (message) => write(formatStatusLine(message)));
+  if (options.manifest === undefined) await schemaFacts.refresh();
+  let schemaDirty = false;
+
   // One-shot schema sync for the compose (`dev`) profile: emits
   // drizzle/ for the active dialect, then pushes via drizzle-kit.
   let schemaPushOk = options.noDbPush === true;
@@ -1056,11 +1064,18 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
         write: chromeWrite,
         quietComposeReady: true,
         ...(injectedPush ? { pushFn: async (projectCwd: string) => injectedPush(projectCwd) } : {}),
+        ...(schemaFacts.okmodel() ? { okmodel: { schemaFile: schemaFacts.file } } : {}),
       });
       write(
-        formatStatusLine(
-          `oke db push (dev · ${result.dialect}) ${result.code === 0 ? "ok" : "failed"}`,
-        ),
+        result.line !== undefined
+          ? formatStatusLine(
+              result.line,
+              termColorEnabled(),
+              result.code === 0 ? undefined : "error",
+            )
+          : formatStatusLine(
+              `oke db push (dev · ${result.dialect}) ${result.code === 0 ? "ok" : "failed"}`,
+            ),
       );
       schemaPushOk = result.code === 0;
     } catch (err) {
@@ -1135,12 +1150,6 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
   setProcessEnv("OKE_DEV_REQUEST_LOG", "1");
 
   const startApp = options.startApp ?? ((entryPath, appEnv) => startAppHot(cwd, entryPath, appEnv));
-
-  // OKModel schema facts: written before the Manifest is extracted, and again
-  // whenever a file of the schema changes (see refreshManifestInto).
-  const schemaFacts = createDevSchemaFacts(cwd, (message) => write(formatStatusLine(message)));
-  if (options.manifest === undefined) await schemaFacts.refresh();
-  let schemaDirty = false;
 
   const seedManifest =
     options.manifest !== undefined ? options.manifest : await tryLoadProjectManifest(cwd);
@@ -1375,11 +1384,24 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
         env: "dev",
       });
     });
+  // An OKModel app pushes through `okm push`, one status line per push (an
+  // injected `dbPush` still wins, as for every app).
+  const okmodelPush = schemaFacts.okmodel()
+    ? (await import("./okmodel/dev-push.ts")).createOkModelDevPush({
+        cwd,
+        schemaFile: schemaFacts.file,
+      })
+    : undefined;
 
   let lastSchemaFilename = "";
   const autoPushRunner = createDebouncedRunner(async () => {
     if (!autoPushEnabled) return;
     options.onDbAutoPush?.(lastSchemaFilename);
+    if (okmodelPush !== undefined && options.dbPush === undefined && schemaFacts.okmodel()) {
+      const result = await okmodelPush("okm push (schema change)");
+      write(formatStatusLine(result.line, termColorEnabled(), result.ok ? undefined : "error"));
+      return;
+    }
     write(formatStatusLine("oke db push (schema change)"));
     try {
       await dbPush(cwd);
@@ -1465,7 +1487,12 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
       if (schemaFacts.touches(`src/${rel}`)) schemaDirty = true;
       manifestRefresh.trigger();
     }
-    if (autoPushEnabled && isDomainSchemaWatchPath(filename?.toString())) {
+    // An OKModel app pushes when its schema module (or a file beside it) changes;
+    // every other app on the drizzle schema file names.
+    const pushes = schemaFacts.okmodel()
+      ? schemaFacts.touches(`src/${rel}`)
+      : isDomainSchemaWatchPath(filename?.toString());
+    if (autoPushEnabled && pushes) {
       lastSchemaFilename = filename?.toString() ?? "schema.ts";
       autoPushRunner.trigger();
     }
@@ -1475,9 +1502,13 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
   const schemaWatcher =
     schemaDir === undefined
       ? undefined
-      : watchFs(schemaDir, { recursive: true }, () => {
+      : watchFs(schemaDir, { recursive: true }, (_event, filename) => {
           schemaDirty = true;
           manifestRefresh.trigger();
+          if (autoPushEnabled && schemaFacts.okmodel()) {
+            lastSchemaFilename = filename?.toString() ?? "schema.ts";
+            autoPushRunner.trigger();
+          }
         });
   const { watchDecisionLockfile } = await import("./decision-lock-watch.ts");
   const decisionLockWatch = watchDecisionLockfile(cwd);

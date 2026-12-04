@@ -1,16 +1,17 @@
 ---
 title: "oke check"
-description: "Offline checks of your OKModel schema: catalog hash against the Manifest, table lists an enabled element needs, the engine-state store, and the PostgreSQL floor and extensions."
+description: "Checks of your OKModel schema: catalog hash against the Manifest, table lists an enabled element needs, the engine-state store, the PostgreSQL floor and extensions, and with --okm the findings of okm check against a database."
 icon: "Terminal"
 source: "docs/spec/unified-theory.md"
 ---
 
-`oke check` runs your schema module and checks what the Manifest and your elements expect of it. It opens no database connection.
+`oke check` runs your schema module and checks what the Manifest and your elements expect of it. By default it opens no database connection; `--okm` is the one flag that does.
 
 ```bash
 oke check
 oke check --json
 oke check --manifest dist/oke.manifest.json --env prod
+oke check --okm --env dev
 ```
 
 It runs the [schema facts step](/docs/reference/schema-facts) first (a child process runs the module named by `okmodel.config.ts`), reads the Manifest with those facts, and reports:
@@ -26,13 +27,24 @@ It also prints the lowest PostgreSQL major and the extensions the schema declare
 
 The Manifest it compares with is `--manifest`, or `oke.manifest.json`, or `manifest.oke.json` under the app root. With none, the hash comparison is skipped. Which elements are on follows `oke.config.ts` for `--env` (`prod` by default).
 
+## With a database: `--okm`
+
+`oke check --okm` also runs `okm check --json` (the same engine as [`oke db check`](/docs/reference/cli#oke-db-on-okmodel)) against one database target and adds its findings to the list.
+
+| Flag                | Meaning                                                                                                                          |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `--okm`             | Run `okm check` too. It needs a database, so it is never on by default.                                                          |
+| `--target\|-t name` | The database target of `okmodel.config.ts`. `--env dev` reads `DATABASE_URL` from `.env.local` and picks the target named `dev`. |
+
+Each `okm check` error (`OKM1520` for drift, for example) is one finding with its `OKM` code. Its warnings are listed under `warnings` and do not change the exit code. If `okm` cannot reach the database, `oke check --okm` exits `2`, not `1`. No output carries the database URL.
+
 ## Exit codes
 
-| Code | Meaning                                                                                                                                                 |
-| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `0`  | Clean.                                                                                                                                                  |
-| `1`  | Findings.                                                                                                                                               |
-| `2`  | Could not run: no `okmodel.config.ts`, the schema module throws (the file is named), the facts file is of another version, or the app does not extract. |
+| Code | Meaning                                                                                                                                                                                                    |
+| ---- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`  | Clean.                                                                                                                                                                                                     |
+| `1`  | Findings.                                                                                                                                                                                                  |
+| `2`  | Could not run: no `okmodel.config.ts`, the schema module throws (the file is named), the facts file is of another version, the app does not extract, or with `--okm` the database or `okm` is unavailable. |
 
 ## JSON
 
@@ -53,6 +65,4 @@ The Manifest it compares with is `--manifest`, or `oke.manifest.json`, or `manif
 }
 ```
 
-When it could not run, `ok` is `false`, `findings` is empty, `minPostgres` is `null`, and `error` holds `{ code, message, file? }`.
-
-`oke check` reports the findings above. The `okm check` findings arrive in a later step.
+When it could not run, `ok` is `false`, `findings` is empty, `minPostgres` is `null`, and `error` holds `{ code, message, file? }`. With `--okm`, `warnings` is a list of `{ code, message }` from `okm check`.
