@@ -523,7 +523,8 @@ describe.skipIf(URL_ === undefined)(
 
     test("oke_signal_messages / oke_signal_writes: each store delivers what the other queued", async () => {
       const shared = asSignalSql(sharedPostgresClient(URL_!));
-      const once = signal.once("compat-order", { retries: 1, deadLetter: true });
+      // `optional`: a bus may emit while only the other store has a consumer.
+      const once = signal.once("compat-order", { retries: 1, deadLetter: true, optional: true });
       const news = signal.broadcast("compat-news", { optional: true });
       const signals = new Map<string, SignalDecl>([
         [once.name, once],
