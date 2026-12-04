@@ -94,9 +94,17 @@ Instances coordinate through the rows, so two of them never act on the same thin
 
 A signal emitted on one instance wakes the others through `NOTIFY` when the connection can listen, and every instance still polls once a second, so a missed wake-up delays delivery and never loses it.
 
+### What a call costs
+
+A call that is one step is one statement on the OKModel path: no `BEGIN`, no `COMMIT`, no connection held around it. That covers KV `get`, `set` and `delete`, a run's lease claim, its fenced entry writes and lease renewal, a cron lease claim, a fresh idempotency claim, and emitting one signal message. A step that needs several statements (writing a run together with its entries) still runs in one transaction, and a caller's own transaction still carries the step when you pass it.
+
+Expired KV rows are never visible, so purging them only reclaims space. A namespace purges when it opens, then from the first `set` after each second, instead of before every write.
+
 <Callout type="warn" title="Runs query dialect">
   On the OKModel path `runs.query` reads the stored events and runs DuckDB over them as `FROM runs`.
-  The 0.24 PostgreSQL path accepted `FROM oke_runs`.
+  The 0.24 PostgreSQL path accepted `FROM oke_runs`. The store keeps its DuckDB session between
+  queries and loads only the events it has not seen; it closes the session after 30 seconds without
+  a query, and a query that writes to `runs` is discarded before the next one.
 </Callout>
 
 The `test` environment still skips the fleet census and the channel ledger, as before.

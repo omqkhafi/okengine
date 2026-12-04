@@ -4,16 +4,13 @@
  * Uses DuckDB so queries match the `files` driver dialect (`FROM runs`).
  */
 
-import type { DuckDBConnection } from "@duckdb/node-api";
-
 import {
-  duckLiteral,
   duckQuery,
   duckQueryWithTimeout,
   openDuckDB,
   type DuckSession,
 } from "../duckdb.ts";
-import { wideEventToRow, type ParquetRow } from "../parquet.ts";
+import { createRunsTable, type RunsTable } from "../runs-table.ts";
 import type {
   RunsDriver,
   RunsOpenOptions,
@@ -31,10 +28,38 @@ export const memoryRunsDriver: RunsDriver = {
   async open(_options: RunsOpenOptions = {}): Promise<RunsStore> {
     const events: WideEvent[] = [];
     let session: DuckSession | undefined;
+    let table: RunsTable | undefined;
+    // One query at a time: the table is synced, and the sandbox flag toggled, on one connection.
+    let tail: Promise<unknown> = Promise.resolve();
 
-    async function ensureConn(): Promise<DuckSession["conn"]> {
+    async function runQuery(sql: string, options?: RunsQueryOptions): Promise<RunsRow[]> {
       session ??= await openDuckDB();
-      return session.conn;
+      const conn = session.conn;
+      table ??= createRunsTable(conn);
+      await table.sync(events);
+      if (options?.sandbox === true) {
+        await conn.run("SET enable_external_access = false");
+      }
+      try {
+        const rows =
+          options?.timeoutMs !== undefined
+            ? await duckQueryWithTimeout(conn, sql, options.timeoutMs)
+            : await duckQuery(conn, sql);
+        if (options?.maxRows !== undefined && rows.length > options.maxRows) {
+          return rows.slice(0, options.maxRows);
+        }
+        return rows;
+      } finally {
+        // A statement that is not a read may have changed the table: the next query rebuilds it.
+        if (!READ_ONLY.test(sql)) table.invalidate();
+        if (options?.sandbox === true) {
+          try {
+            await conn.run("SET enable_external_access = true");
+          } catch {
+            /* ignore */
+          }
+        }
+      }
     }
 
     return {
@@ -45,72 +70,23 @@ export const memoryRunsDriver: RunsDriver = {
       async flush(): Promise<void> {
         /* nothing buffered */
       },
-      async query(sql: string, options?: RunsQueryOptions): Promise<RunsRow[]> {
-        const conn = await ensureConn();
-        await materialiseRunsTable(conn, events);
-        if (options?.sandbox === true) {
-          await conn.run("SET enable_external_access = false");
-        }
-        try {
-          const rows =
-            options?.timeoutMs !== undefined
-              ? await duckQueryWithTimeout(conn, sql, options.timeoutMs)
-              : await duckQuery(conn, sql);
-          if (options?.maxRows !== undefined && rows.length > options.maxRows) {
-            return rows.slice(0, options.maxRows);
-          }
-          return rows;
-        } finally {
-          if (options?.sandbox === true) {
-            try {
-              await conn.run("SET enable_external_access = true");
-            } catch {
-              /* ignore */
-            }
-          }
-        }
+      query(sql: string, options?: RunsQueryOptions): Promise<RunsRow[]> {
+        const run = tail.then(() => runQuery(sql, options));
+        tail = run.catch(() => undefined);
+        return run;
       },
       async all(): Promise<WideEvent[]> {
         return [...events];
       },
       async close(): Promise<void> {
         events.length = 0;
+        table = undefined;
         session?.close();
+        session = undefined;
       },
     };
   },
 };
 
-/**
- * Build / replace the `runs` table from wide events.
- *
- * @param conn - DuckDB connection
- * @param events - Events to materialise
- */
-export async function materialiseRunsTable(
-  conn: DuckDBConnection,
-  events: readonly WideEvent[],
-): Promise<void> {
-  await conn.run(`DROP TABLE IF EXISTS runs`);
-  if (events.length === 0) {
-    await conn.run(`CREATE TABLE runs AS SELECT * FROM (SELECT 1 AS id WHERE FALSE)`);
-    return;
-  }
-  // JSONL path avoids VALUES type-inference issues for mixed columns.
-  const rows = events.map(wideEventToRow);
-  const cols = unionKeys(rows);
-  // For small test sets, VALUES is fine and keeps the driver dependency-light.
-  const colList = cols.map((c) => `"${c.replaceAll('"', '""')}"`).join(", ");
-  const values = rows
-    .map((r) => `(${cols.map((c) => duckLiteral(r[c] ?? null)).join(", ")})`)
-    .join(",\n");
-  await conn.run(`CREATE TABLE runs AS SELECT * FROM (VALUES ${values}) AS t(${colList})`);
-}
-
-function unionKeys(rows: readonly ParquetRow[]): string[] {
-  const keys = new Set<string>();
-  for (const r of rows) {
-    for (const k of Object.keys(r)) keys.add(k);
-  }
-  return [...keys];
-}
+/** Statements that read: after any other, the `runs` table is rebuilt before the next query. */
+const READ_ONLY = /^\s*(?:\(\s*)*(?:select|with|from|describe|summarize|explain|show)\b/i;

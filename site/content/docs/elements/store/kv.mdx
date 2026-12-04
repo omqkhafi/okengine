@@ -445,7 +445,7 @@ export const save = on(
 | ------------------------ | ------------------------------------------------------------------------------------- |
 | Connection               | Shared primary SQL URL (`DATABASE_URL` / project SQL)                                 |
 | `driverId` on the handle | `postgres` or `pglite` (the SQL driver), not `redis`                                  |
-| TTL                      | `expires_at` filtered on `get` / `list` / `ttlMs`; expired rows purged on write paths |
+| TTL                      | `expires_at` filtered on `get` / `list` / `ttlMs`; expired rows purged on write paths (on an OKModel store: when the namespace opens, then from the first `set` after each second, and by `purgeExpired()`) |
 | Distinct from            | Flow `durable: true` (step journaling)                                                |
 
 </Accordion>

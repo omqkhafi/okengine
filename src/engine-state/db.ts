@@ -4,6 +4,7 @@
  * `store.sql`, so `okmodel` never joins the startup graph.
  */
 import { OkmError } from "okmodel";
+import { raw, trusted } from "okmodel/pg";
 import type { connect } from "okmodel/pg/bun";
 
 import type { okeTestSchema } from "../tables/test-helpers.ts";
@@ -44,6 +45,53 @@ export type EngineDb = Pick<
  * step, so they commit or roll back with it.
  */
 export type EngineTx = Parameters<Parameters<EngineClient["tx"]>[1]>[0];
+
+/** The table handles of the engine client, or of a transaction on it. */
+export type EngineTables = Omit<EngineDb, "tx" | "watch">;
+
+/**
+ * The handle for a step that is one statement: the caller's transaction when it
+ * has one (the statement commits with it), else the client itself, so the
+ * statement runs on its own with no BEGIN, COMMIT, or connection release around it.
+ *
+ * A step of several statements that must stand or fall together uses {@link inTx}.
+ *
+ * @param db - The engine client
+ * @param tx - The caller's transaction, if any
+ */
+export function sole(db: EngineDb, tx: EngineTx | undefined): EngineTables {
+  return tx ?? db;
+}
+
+/** Result row of a raw write that ends in `RETURNING 1 AS n`. */
+class Touched {
+  n = 0;
+}
+
+const trustedHandles = new WeakMap<object, object>();
+
+/**
+ * Run one raw write on a table handle and count the rows it touched. The
+ * statement must end in `RETURNING 1 AS n`.
+ *
+ * OKModel's typed writes take no sub-select, no `SKIP LOCKED`, and no
+ * `COALESCE(x, 0) + 1`; the statements that need them (a fenced insert, a lease
+ * claim, a token bump) are the same single statements the 0.24 path sent. They
+ * name the engine's own tables, so the tenant check does not apply.
+ *
+ * @param handle - A table handle of the client or of a transaction
+ * @param source - A `fragment` template ending in `RETURNING 1 AS n`
+ * @returns Rows touched
+ */
+export async function rawWrite(handle: object, source: unknown): Promise<number> {
+  let allowed = trustedHandles.get(handle);
+  if (allowed === undefined) {
+    allowed = trusted(handle, "engine state: one statement on the engine's own tables");
+    trustedHandles.set(handle, allowed);
+  }
+  const rows = await mapped(() => raw(allowed, Touched, "write", source));
+  return rows.length;
+}
 
 /**
  * Run `work` in the caller's transaction, or in a fresh one when none is given.

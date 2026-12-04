@@ -1,13 +1,27 @@
 /**
  * Durable KV on the OKModel client — `oke_kv`, JSONB values with an optional
- * expiry. Same rows, expiry, and purge as `elements/store/kv-sql.ts`.
+ * expiry. Same rows and expiry as `elements/store/kv-sql.ts`; the purge of
+ * expired rows runs on {@link KV_PURGE_INTERVAL_MS} instead of before every write.
  */
-import { like, lte } from "okmodel/pg";
+import { gt, like, lte, or } from "okmodel/pg";
 
 import type { KvNamespace } from "../drivers/types.ts";
 import { parseTtlMs } from "../elements/store/cache.ts";
 import type { SqlKvNamespace } from "../elements/store/kv-sql.ts";
 import { ALL_ROWS, mapped, type EngineDb } from "./db.ts";
+
+/**
+ * How long a namespace waits between purges of expired rows (ms), counted on its clock.
+ *
+ * A purge only reclaims space. Every read already hides an expired row (`get`,
+ * `ttlMs` and `list` compare `expires_at` with the clock), and `set` overwrites
+ * one, so no caller can see an expired key whether or not a purge has run. A
+ * namespace purges when it opens, then from the first `set` after this long
+ * (so a busy namespace sends one purge a second, not one per write), and on
+ * `purgeExpired()`. One second keeps an expired row from outliving the next
+ * write by more than that, as it did when every write purged.
+ */
+export const KV_PURGE_INTERVAL_MS = 1_000;
 
 /** Options for {@link createModelKvNamespace}. */
 export interface ModelKvOptions {
@@ -73,7 +87,8 @@ export async function createModelKvNamespace(options: ModelKvOptions): Promise<S
     return row;
   }
 
-  await purge(now());
+  let lastPurge = now();
+  await purge(lastPurge);
 
   return {
     driverId: options.driverId ?? "postgres",
@@ -82,8 +97,11 @@ export async function createModelKvNamespace(options: ModelKvOptions): Promise<S
       return row === null ? undefined : decodeJsonb(row.value);
     },
     async set(key, value, ttl) {
-      await purge(now());
       const t = now();
+      if (t - lastPurge >= KV_PURGE_INTERVAL_MS) {
+        lastPurge = t;
+        await purge(t);
+      }
       const expiresAt = ttlExpiresAt(ttl, t);
       // The cell holds the JSON text of the value, byte for byte what the 0.24 SQL path wrote,
       // so a 0.24 instance reads these rows. A value with no JSON form (`undefined`) is left
@@ -101,17 +119,18 @@ export async function createModelKvNamespace(options: ModelKvOptions): Promise<S
       return result.count > 0;
     },
     async list(prefix = "") {
+      const t = now();
       const rows = await mapped(() =>
         table.find({
-          where: { namespace, key: like(`${prefix}%`) },
+          where: or([
+            { namespace, key: like(`${prefix}%`), expiresAt: null },
+            { namespace, key: like(`${prefix}%`), expiresAt: gt(t) },
+          ]),
           orderBy: { key: "asc" },
           limit: ALL_ROWS,
         }),
       );
-      const t = now();
-      return rows
-        .filter((row) => row.expiresAt === null || row.expiresAt > t)
-        .map((row) => row.key);
+      return rows.map((row) => row.key);
     },
     async ttlMs(key) {
       const row = await live(key);

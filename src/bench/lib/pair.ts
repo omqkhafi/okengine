@@ -103,6 +103,53 @@ export async function alternate(
   };
 }
 
+/** One arm's numbers in a run of more than two implementations. */
+export interface ManyResult<A extends string> {
+  readonly runs: number;
+  readonly opsPerRun: number;
+  readonly arms: Readonly<Record<A, ArmResult>>;
+}
+
+/**
+ * {@link alternate} for any set of arms (a third one, the bare driver, as the floor of
+ * the other two). Arms rotate run by run so none always goes first.
+ *
+ * @param names - The arms, in order
+ * @param ops - The operation of each arm
+ * @param options - Runs and operations per run
+ */
+export async function alternateMany<A extends string>(
+  names: readonly A[],
+  ops: Record<A, (i: number) => Promise<unknown>>,
+  options: PairOptions,
+): Promise<ManyResult<A>> {
+  const { opsPerRun } = options;
+  const runs = options.runs ?? DEFAULT_RUNS;
+  const wall = Object.fromEntries(names.map((n) => [n, [] as number[]])) as Record<A, number[]>;
+  const lat = Object.fromEntries(names.map((n) => [n, [] as number[]])) as Record<A, number[]>;
+  const next = Object.fromEntries(names.map((n) => [n, 0])) as Record<A, number>;
+
+  for (let run = -1; run < runs; run++) {
+    const turn = Math.max(run, 0) % names.length;
+    for (const name of [...names.slice(turn), ...names.slice(0, turn)]) {
+      const t0 = performance.now();
+      const latencies: number[] = [];
+      for (let k = 0; k < opsPerRun; k++) {
+        const s = performance.now();
+        await ops[name](next[name]++);
+        latencies.push(performance.now() - s);
+      }
+      if (run < 0) continue;
+      wall[name].push(performance.now() - t0);
+      lat[name].push(...latencies);
+    }
+  }
+  const arms = Object.fromEntries(
+    names.map((n) => [n, arm(wall[n], opsPerRun, lat[n])]),
+  ) as Record<A, ArmResult>;
+  return { runs, opsPerRun, arms };
+}
+
 /**
  * Time whole batches (emit-to-deliver, a write burst plus its flush). Each call
  * does one run's work and returns how many items it handled.

@@ -108,6 +108,100 @@ for (const variant of okeModelVariants()) {
       }
     });
 
+    test("queries keep their session and read only the events they have not seen", async () => {
+      const model = await variant.open();
+      try {
+        const store = createEngineState(model.db).runs();
+        for (let i = 0; i < 20; i++) await store.append(event(`e${i}`, "f", i));
+        expect(Number((await store.query("SELECT count(*) AS n FROM runs"))[0]!.n)).toBe(20);
+        // Count what the next query fetches: the payloads of the one new event, not all 21.
+        const finds: number[] = [];
+        const table = model.db.oke_runs;
+        const find = table.find.bind(table);
+        (table as { find: unknown }).find = (args: { limit: number; select?: string[] }) => {
+          if (args.select === undefined) finds.push(args.limit);
+          return find(args as never);
+        };
+        await store.append(event("e20", "f", 20));
+        expect(Number((await store.query("SELECT count(*) AS n FROM runs"))[0]!.n)).toBe(21);
+        expect(finds).toEqual([1]);
+        await store.close();
+      } finally {
+        await model.close();
+      }
+    });
+
+    test("a query in flight and appends from another store never lose or double an event", async () => {
+      const model = await variant.open();
+      try {
+        const engine = createEngineState(model.db);
+        const reader = engine.runs();
+        const writer = engine.runs();
+        await writer.append(event("seed", "f", 0));
+        let appended = 1;
+        const writes = (async () => {
+          for (let i = 0; i < 40; i++) {
+            await writer.append(event(`w${i}`, "f", i + 1));
+            appended++;
+          }
+        })();
+        const counts: number[] = [];
+        // Queries interleave with the appends; each sees a whole number of events, and never fewer than the last.
+        for (let i = 0; i < 12; i++) {
+          const rows = await reader.query("SELECT count(*) AS n, count(DISTINCT id) AS d FROM runs");
+          const n = Number(rows[0]!.n);
+          expect(Number(rows[0]!.d)).toBe(n);
+          counts.push(n);
+        }
+        await writes;
+        expect(counts).toEqual([...counts].sort((a, b) => a - b));
+        const settled = await reader.query("SELECT count(*) AS n FROM runs");
+        expect(Number(settled[0]!.n)).toBe(appended);
+        // Concurrent queries on one store are answered one after the other, each whole.
+        await writer.append(event("late", "f", 99));
+        const both = await Promise.all([
+          reader.query("SELECT count(*) AS n FROM runs"),
+          reader.query("SELECT max(started_at) AS m FROM runs"),
+        ]);
+        expect(Number(both[0]![0]!.n)).toBe(appended + 1);
+        expect(Number(both[1]![0]!.m)).toBe(99);
+        await reader.close();
+        await writer.close();
+      } finally {
+        await model.close();
+      }
+    });
+
+    test("an event that leaves the table leaves the query's answer too", async () => {
+      const model = await variant.open();
+      try {
+        const store = createEngineState(model.db).runs();
+        for (const id of ["a", "b", "c"]) await store.append(event(id));
+        expect(Number((await store.query("SELECT count(*) AS n FROM runs"))[0]!.n)).toBe(3);
+        await model.db.oke_runs.delete({ where: { id: "b" } });
+        await store.append(event("d"));
+        const rows = await store.query("SELECT id FROM runs ORDER BY id");
+        expect(rows.map((r) => String(r.id))).toEqual(["a", "c", "d"]);
+        await store.close();
+      } finally {
+        await model.close();
+      }
+    });
+
+    test("a query that writes to the runs table does not leak into the next one", async () => {
+      const model = await variant.open();
+      try {
+        const store = createEngineState(model.db).runs();
+        for (const id of ["a", "b"]) await store.append(event(id));
+        await store.query("DELETE FROM runs WHERE id = 'a'").catch(() => undefined);
+        const rows = await store.query("SELECT id FROM runs ORDER BY id");
+        expect(rows.map((r) => String(r.id))).toEqual(["a", "b"]);
+        await store.close();
+      } finally {
+        await model.close();
+      }
+    });
+
     test("query honours maxRows", async () => {
       const model = await variant.open();
       try {
