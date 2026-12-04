@@ -12,7 +12,7 @@
  * `put`, `appendEntry` and `updateEntry` take an optional OKModel `tx`, so the
  * application can write a journal entry and its own rows in one transaction.
  */
-import { gt, inList, lte, or } from "okmodel/pg";
+import { fragment, gt, inList, lte, or } from "okmodel/pg";
 
 import {
   entryFromRow,
@@ -33,7 +33,16 @@ import {
   type JournalWriteFence,
 } from "../kernel/journal.ts";
 import { createModelAgentEventStore } from "./agent-events.ts";
-import { ALL_ROWS, inTx, mapped, type EngineDb, type EngineTx } from "./db.ts";
+import {
+  ALL_ROWS,
+  inTx,
+  mapped,
+  rawWrite,
+  sole,
+  type EngineDb,
+  type EngineTables,
+  type EngineTx,
+} from "./db.ts";
 import { createModelDecisionLabelStore } from "./decision-labels.ts";
 import { createModelIdempotencyStore, type ModelIdempotencyStore } from "./idempotency.ts";
 
@@ -108,6 +117,27 @@ const entryValues = (row: EntryRow) => ({
   at: row.at,
 });
 
+/** The header insert, or the rewrite of an existing one. `created_at` and a higher `lease_token` stay. */
+const upsertHeader = (handle: EngineTables, row: RunRow) =>
+  rawWrite(
+    handle.oke_journal_runs,
+    fragment`INSERT INTO oke_journal_runs (id, flow, input, status, entries, wake_at, error, output, locked_by, lease_expires_at, created_at, updated_at, tenant, lease_token, code_version) VALUES (${row.id}, ${row.flow}, ${row.input}, ${row.status}, ${row.entries}, ${row.wakeAt}, ${row.error}, ${row.output}, ${row.lockedBy}, ${row.leaseExpiresAt}, ${row.createdAt}, ${row.updatedAt}, ${row.tenant}, ${row.leaseToken}, ${row.codeVersion}) ON CONFLICT (id) DO UPDATE SET flow = EXCLUDED.flow, input = EXCLUDED.input, status = EXCLUDED.status, entries = EXCLUDED.entries, wake_at = EXCLUDED.wake_at, error = EXCLUDED.error, output = EXCLUDED.output, locked_by = EXCLUDED.locked_by, lease_expires_at = EXCLUDED.lease_expires_at, updated_at = EXCLUDED.updated_at, tenant = EXCLUDED.tenant, lease_token = GREATEST(COALESCE(oke_journal_runs.lease_token, 0), COALESCE(EXCLUDED.lease_token, 0)), code_version = EXCLUDED.code_version RETURNING 1 AS n`,
+  );
+
+/** The entry insert, taken only while the caller's fence still holds (share lock on the header). */
+const insertEntryFenced = (handle: EngineTables, row: EntryRow, fence: JournalWriteFence) =>
+  rawWrite(
+    handle.oke_journal_entries,
+    fragment`INSERT INTO oke_journal_entries (run_id, seq, kind, name, resource, value, at) SELECT ${row.runId}::text, ${row.seq}::bigint, ${row.kind}::text, ${row.name}::text, ${row.resource}::text, ${row.value}::text, ${row.at}::bigint WHERE EXISTS (SELECT 1 FROM oke_journal_runs WHERE id = ${row.runId} AND locked_by = ${fence.lockedBy} AND lease_token = ${fence.leaseToken}::bigint AND lease_expires_at > ${fence.now}::bigint FOR SHARE) ON CONFLICT (run_id, seq) DO NOTHING RETURNING 1 AS n`,
+  );
+
+/** The entry rewrite, taken only while the caller's fence still holds (share lock on the header). */
+const updateEntryFenced = (handle: EngineTables, row: EntryRow, fence: JournalWriteFence) =>
+  rawWrite(
+    handle.oke_journal_entries,
+    fragment`UPDATE oke_journal_entries SET kind = ${row.kind}::text, name = ${row.name}::text, resource = ${row.resource}::text, value = ${row.value}::text, at = ${row.at}::bigint WHERE run_id = ${row.runId} AND seq = ${row.seq}::bigint AND EXISTS (SELECT 1 FROM oke_journal_runs WHERE id = ${row.runId} AND locked_by = ${fence.lockedBy} AND lease_token = ${fence.leaseToken}::bigint AND lease_expires_at > ${fence.now}::bigint FOR SHARE) RETURNING 1 AS n`,
+  );
+
 /**
  * Journal store over the engine client, with the idempotency records, decision
  * labels and agent events that live beside it.
@@ -150,16 +180,6 @@ export function createModelJournalStore(db: EngineDb): ModelJournalStore {
     return run;
   };
 
-  /** Throws when the fence no longer holds. Takes a share lock on the header until the transaction ends. */
-  const holdFence = async (tx: EngineTx, runId: string, fence: JournalWriteFence) => {
-    const rows = await tx.oke_journal_runs.find({
-      where: fenceWhere(runId, fence),
-      limit: 1,
-      lock: "share",
-    });
-    return rows.length > 0;
-  };
-
   const stale = (runId: string): never => throwOke("JOURNAL_STALE_LEASE", { runId });
 
   const store: ModelJournalStore = {
@@ -177,8 +197,8 @@ export function createModelJournalStore(db: EngineDb): ModelJournalStore {
       writeBytes += JSON.stringify(run.entries).length;
       const row = runToRow(run);
       if (fence) {
-        const updated = await inTx(db, tx, (t) =>
-          t.oke_journal_runs.update({
+        const updated = await mapped(() =>
+          sole(db, tx).oke_journal_runs.update({
             where: fenceWhere(run.id, fence),
             set: headerSet(row, "[]", fence.leaseToken),
           }),
@@ -186,25 +206,13 @@ export function createModelJournalStore(db: EngineDb): ModelJournalStore {
         if (updated.count === 0) stale(run.id);
         return;
       }
+      if (run.entries.length === 0) {
+        await upsertHeader(sole(db, tx), row);
+        return;
+      }
+      // A header and the entry rows that come with it stand or fall together.
       await inTx(db, tx, async (t) => {
-        const inserted = await t.oke_journal_runs.insert(row, {
-          onConflict: "ignore",
-        });
-        if (inserted === null) {
-          const [existing] = await t.oke_journal_runs.find({
-            where: { id: run.id },
-            limit: 1,
-            lock: "update",
-          });
-          await t.oke_journal_runs.update({
-            where: { id: run.id },
-            set: headerSet(
-              row,
-              row.entries,
-              Math.max(existing?.leaseToken ?? 0, row.leaseToken ?? 0),
-            ),
-          });
-        }
+        await upsertHeader(t, row);
         const rows = run.entries.map((entry, seq) => entryToRow(run.id, seq, entry));
         for (const entry of run.entries) writeBytes += JSON.stringify(entry).length;
         await insertEntries(t, rows);
@@ -219,23 +227,16 @@ export function createModelJournalStore(db: EngineDb): ModelJournalStore {
     ) {
       writeBytes += JSON.stringify(entry).length;
       const row = entryToRow(runId, seq, entry);
-      await inTx(db, tx, async (t) => {
-        if (fence === undefined) {
-          await t.oke_journal_entries.insert(row, { onConflict: "ignore" });
-          return;
-        }
-        if (await holdFence(t, runId, fence)) {
-          const inserted = await t.oke_journal_entries.insert(row, {
-            onConflict: "ignore",
-          });
-          if (inserted !== null) return;
-        }
-        const stored = await t.oke_journal_entries.one({
-          where: { runId, seq },
-        });
-        if (stored !== null && sameEntry(entryFromRow(stored), entry)) return;
-        stale(runId);
-      });
+      const handle = sole(db, tx);
+      if (fence === undefined) {
+        await mapped(() => handle.oke_journal_entries.insert(row, { onConflict: "ignore" }));
+        return;
+      }
+      if ((await insertEntryFenced(handle, row, fence)) > 0) return;
+      // Nothing inserted: the same entry already stored is a replay, anything else a lost lease.
+      const stored = await mapped(() => handle.oke_journal_entries.one({ where: { runId, seq } }));
+      if (stored !== null && sameEntry(entryFromRow(stored), entry)) return;
+      stale(runId);
     },
     async updateEntry(
       runId: string,
@@ -246,14 +247,7 @@ export function createModelJournalStore(db: EngineDb): ModelJournalStore {
     ) {
       writeBytes += JSON.stringify(entry).length;
       const row = entryToRow(runId, seq, entry);
-      await inTx(db, tx, async (t) => {
-        if (!(await holdFence(t, runId, fence))) stale(runId);
-        const updated = await t.oke_journal_entries.update({
-          where: { runId, seq },
-          set: entryValues(row),
-        });
-        if (updated.count === 0) stale(runId);
-      });
+      if ((await updateEntryFenced(sole(db, tx), row, fence)) === 0) stale(runId);
     },
     async list() {
       const rows = await mapped(() => db.oke_journal_runs.find({ limit: ALL_ROWS }));
@@ -262,26 +256,13 @@ export function createModelJournalStore(db: EngineDb): ModelJournalStore {
       return runs;
     },
     async acquireLease(runId, instanceId, now, leaseMs) {
-      return mapped(() =>
-        db.tx(async (tx) => {
-          const [claimed] = await tx.oke_journal_runs.find({
-            where: claimWhere(runId, instanceId, now),
-            limit: 1,
-            lock: "update",
-            wait: "skip",
-          });
-          if (!claimed) return false;
-          await tx.oke_journal_runs.update({
-            where: { id: runId },
-            set: {
-              lockedBy: instanceId,
-              leaseExpiresAt: now + leaseMs,
-              leaseToken: (claimed.leaseToken ?? 0) + 1,
-            },
-          });
-          return true;
-        }),
+      // One statement: the row is taken only if no other claimer holds its lock
+      // (`SKIP LOCKED`) and it is free, ours, or lapsed.
+      const won = await rawWrite(
+        db.oke_journal_runs,
+        fragment`UPDATE oke_journal_runs SET locked_by = ${instanceId}, lease_expires_at = ${now + leaseMs}::bigint, lease_token = COALESCE(lease_token, 0) + 1 WHERE id = (SELECT id FROM oke_journal_runs WHERE id = ${runId} AND (locked_by IS NULL OR locked_by = ${instanceId} OR (lease_expires_at IS NOT NULL AND lease_expires_at <= ${now}::bigint)) FOR UPDATE SKIP LOCKED) RETURNING 1 AS n`,
       );
+      return won > 0;
     },
     async cas(runId, instanceId, now, leaseMs, update) {
       return mapped(() =>
@@ -356,23 +337,11 @@ export function createModelJournalStore(db: EngineDb): ModelJournalStore {
       );
     },
     async renewLeaseExpiry(runId, expiresAt, fence) {
-      return mapped(() =>
-        db.tx(async (tx) => {
-          const [held] = await tx.oke_journal_runs.find({
-            where: fenceWhere(runId, fence),
-            limit: 1,
-            lock: "update",
-          });
-          if (!held) return false;
-          await tx.oke_journal_runs.update({
-            where: { id: runId },
-            set: {
-              leaseExpiresAt: Math.max(held.leaseExpiresAt ?? 0, expiresAt),
-            },
-          });
-          return true;
-        }),
+      const renewed = await rawWrite(
+        db.oke_journal_runs,
+        fragment`UPDATE oke_journal_runs SET lease_expires_at = GREATEST(COALESCE(lease_expires_at, 0), ${expiresAt}::bigint) WHERE id = ${runId} AND locked_by = ${fence.lockedBy} AND lease_token = ${fence.leaseToken}::bigint AND lease_expires_at > ${fence.now}::bigint RETURNING 1 AS n`,
       );
+      return renewed > 0;
     },
     async releaseLease(runId, instanceId) {
       await mapped(() =>
@@ -383,17 +352,18 @@ export function createModelJournalStore(db: EngineDb): ModelJournalStore {
       );
     },
     async claimDueSleep(instanceId, now, leaseMs) {
+      const due = or([
+        { status: "sleeping", wakeAt: lte(now), lockedBy: null },
+        { status: "sleeping", wakeAt: lte(now), leaseExpiresAt: lte(now) },
+      ]);
+      // The scheduler asks every tick and almost always finds nothing: an unlocked
+      // probe answers that without a transaction. A hit is claimed under the row lock below.
+      const probe = await mapped(() => db.oke_journal_runs.find({ where: due, limit: 1 }));
+      if (probe.length === 0) return undefined;
       return mapped(() =>
         db.tx(async (tx) => {
           const [row] = await tx.oke_journal_runs.find({
-            where: or([
-              { status: "sleeping", wakeAt: lte(now), lockedBy: null },
-              {
-                status: "sleeping",
-                wakeAt: lte(now),
-                leaseExpiresAt: lte(now),
-              },
-            ]),
+            where: due,
             orderBy: { wakeAt: "asc" },
             limit: 1,
             lock: "update",

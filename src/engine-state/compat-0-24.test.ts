@@ -523,7 +523,8 @@ describe.skipIf(URL_ === undefined)(
 
     test("oke_signal_messages / oke_signal_writes: each store delivers what the other queued", async () => {
       const shared = asSignalSql(sharedPostgresClient(URL_!));
-      const once = signal.once("compat-order", { retries: 1, deadLetter: true });
+      // `optional`: a bus may emit while only the other store has a consumer.
+      const once = signal.once("compat-order", { retries: 1, deadLetter: true, optional: true });
       const news = signal.broadcast("compat-news", { optional: true });
       const signals = new Map<string, SignalDecl>([
         [once.name, once],
@@ -537,10 +538,18 @@ describe.skipIf(URL_ === undefined)(
 
       const oldGot: unknown[] = [];
       const modelGot: unknown[] = [];
-      await oldBus.subscribe("compat-order", "old", async (m) => void oldGot.push(m.payload));
       await oldBus.subscribe("compat-news", "old", async (m) => void oldGot.push(m.payload));
-      await modelBus.subscribe("compat-order", "model", async (m) => void modelGot.push(m.payload));
       await modelBus.subscribe("compat-news", "model", async (m) => void modelGot.push(m.payload));
+
+      // A `once` message goes to whichever consumer claims it first, and a bus wakes on its own
+      // NOTIFY, so which store claims would be a race between the two. Only the side meant to
+      // claim has a live `compat-order` consumer when the message is written; the other
+      // subscribes after the claim and must not see the message again.
+      const modelOrders = await modelBus.subscribe(
+        "compat-order",
+        "model",
+        async (m) => void modelGot.push(m.payload),
+      );
 
       // Written by the old driver (with a write marker), claimed by the model bus.
       const tx = await oldBus.begin();
@@ -550,10 +559,12 @@ describe.skipIf(URL_ === undefined)(
       await modelBus.drain();
       expect(modelGot).toEqual([{ from: "old" }]);
       expect(await modelBus.getWrite("order:1")).toEqual({ id: 1 });
+      await modelOrders();
+      await oldBus.subscribe("compat-order", "old", async (m) => void oldGot.push(m.payload));
       await oldBus.drain();
       expect(oldGot).toEqual([]); // delivered once: the claim was the model's
 
-      // Written by the model bus, claimed by the old driver.
+      // Written by the model bus, claimed by the old driver (the model bus has no consumer now).
       const tx2 = await modelBus.begin();
       await tx2.write("order:2", { id: 2 });
       await tx2.emit("compat-order", { from: "model" });
@@ -561,6 +572,7 @@ describe.skipIf(URL_ === undefined)(
       await oldBus.drain();
       expect(oldGot).toEqual([{ from: "model" }]);
       expect(await oldBus.getWrite("order:2")).toEqual({ id: 2 });
+      await modelBus.subscribe("compat-order", "model", async (m) => void modelGot.push(m.payload));
       await modelBus.drain();
       expect(modelGot).toEqual([{ from: "old" }]);
 
@@ -572,6 +584,56 @@ describe.skipIf(URL_ === undefined)(
       expect(oldGot.slice(1).sort(byN)).toEqual([{ n: 1 }, { n: 2 }]);
       expect(modelGot.slice(1).sort(byN)).toEqual([{ n: 1 }, { n: 2 }]);
     });
+
+    test("oke_signal_messages: both stores claiming the same once messages at once deliver each exactly once", async () => {
+      const shared = asSignalSql(sharedPostgresClient(URL_!));
+      const race = signal.once("compat-race", { retries: 1, deadLetter: true });
+      const signals = new Map<string, SignalDecl>([[race.name, race]]);
+      const oldBus = await openPostgresSignal({ signals, sql: shared });
+      cleanups.push(() => oldBus.close());
+      const state = openModel();
+      const modelBus = await openModelSignal(state.db, { signals });
+      cleanups.push(() => modelBus.close());
+
+      const delivered: number[] = [];
+      const byOld: number[] = [];
+      const byModel: number[] = [];
+      await oldBus.subscribe("compat-race", "old", async (m) => {
+        const n = (m.payload as { n: number }).n;
+        delivered.push(n);
+        byOld.push(n);
+      });
+      await modelBus.subscribe("compat-race", "model", async (m) => {
+        const n = (m.payload as { n: number }).n;
+        delivered.push(n);
+        byModel.push(n);
+      });
+
+      const ROUNDS = 12;
+      const PER_ROUND = 16;
+      let sent = 0;
+      for (let round = 0; round < ROUNDS; round++) {
+        const ids = Array.from({ length: PER_ROUND }, () => sent++);
+        // Both stores write, then both claim at the same moment: the 0.24 claim and the
+        // single-statement claim run against the same rows.
+        await Promise.all(
+          ids.map((n) => (n % 2 === 0 ? oldBus : modelBus).emit("compat-race", { n })),
+        );
+        const deadline = Date.now() + 10_000;
+        while (delivered.length < sent && Date.now() < deadline) {
+          await Promise.all([oldBus.drain(), modelBus.drain()]);
+        }
+        expect(delivered.length).toBe(sent);
+      }
+      // Once more, so a late duplicate would show.
+      await Promise.all([oldBus.drain(), modelBus.drain()]);
+      expect([...delivered].sort((a, b) => a - b)).toEqual(
+        Array.from({ length: sent }, (_, n) => n),
+      );
+      // The claim was contested: both stores took part (otherwise the race proved nothing).
+      expect(byOld.length).toBeGreaterThan(0);
+      expect(byModel.length).toBeGreaterThan(0);
+    }, 120_000);
 
     test("oke_runs", async () => {
       const raw = new Bun.SQL(URL_!, { max: 2 });

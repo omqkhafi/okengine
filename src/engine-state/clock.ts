@@ -6,11 +6,11 @@
  * a due cron skips the row the other holds; an expired lease is reclaimed
  * lazily on the next claim (no sweeper).
  */
-import { lte, or } from "okmodel/pg";
+import { fragment } from "okmodel/pg";
 
 import { cronFromStored, cronToStored } from "../drivers/clock-rows.ts";
 import type { CronStore } from "../elements/clock/reconcile.ts";
-import { ALL_ROWS, mapped, type EngineDb } from "./db.ts";
+import { ALL_ROWS, mapped, rawWrite, type EngineDb } from "./db.ts";
 
 /** The `oke_crons` columns an upsert rewrites. */
 const UPSERT_COLUMNS = [
@@ -54,26 +54,13 @@ export function createModelCronStore(db: EngineDb): CronStore & { close(): Promi
       return rows.map(cronFromStored);
     },
     async acquireLease(name, instanceId, now, leaseMs) {
-      return mapped(() =>
-        db.tx(async (tx) => {
-          const claimed = await tx.oke_crons.find({
-            where: or([
-              { name, lockedBy: null },
-              { name, lockedBy: instanceId },
-              { name, leaseExpiresAt: lte(now) },
-            ]),
-            limit: 1,
-            lock: "update",
-            wait: "skip",
-          });
-          if (claimed.length === 0) return false;
-          await tx.oke_crons.update({
-            where: { name },
-            set: { lockedBy: instanceId, leaseExpiresAt: now + leaseMs },
-          });
-          return true;
-        }),
+      // One statement: the row is taken only if no other claimer holds its lock
+      // (`SKIP LOCKED`) and it is free, ours, or lapsed.
+      const won = await rawWrite(
+        db.oke_crons,
+        fragment`UPDATE oke_crons SET locked_by = ${instanceId}, lease_expires_at = ${now + leaseMs}::bigint WHERE name = (SELECT name FROM oke_crons WHERE name = ${name} AND (locked_by IS NULL OR locked_by = ${instanceId} OR lease_expires_at <= ${now}::bigint) FOR UPDATE SKIP LOCKED) RETURNING 1 AS n`,
       );
+      return won > 0;
     },
     async update(name, fn) {
       await mapped(() =>

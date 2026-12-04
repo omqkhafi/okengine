@@ -17,7 +17,7 @@
  *   application's own writes, and the wake-up goes out when that transaction
  *   commits.
  */
-import { fragment, gt, gte, inList, lt, lte, notIn, or, raw, trusted } from "okmodel/pg";
+import { fragment, lt, raw, trusted } from "okmodel/pg";
 
 import type { SignalDelivery } from "../manifest/types.ts";
 import {
@@ -29,22 +29,47 @@ import {
   type TableSignalBus,
 } from "../drivers/signal-table-bus.ts";
 import type { SignalBus, SignalOpenOptions } from "../drivers/signal-types.ts";
-import { ALL_ROWS, mapped, type EngineDb, type EngineTx } from "./db.ts";
+import { ALL_ROWS, mapped, type EngineDb, type EngineTables, type EngineTx } from "./db.ts";
 
 /** Result row of the raw message insert (`RETURNING id`). */
 class InsertedMessage {
   id = "";
+  /** `pg_notify(...)` as text, so the wake-up rides in the insert's own statement. */
+  woke = "";
 }
 
-/** Result row of the database-clock read. */
-class DatabaseClock {
+/**
+ * A message row as a raw statement returns it: the columns of
+ * `oke_signal_messages`, aliased in the statement to the table's field names so
+ * each decodes as its field does.
+ */
+class MessageRow {
+  id = "";
+  signal: string | null = "";
+  payload: string | null = "";
+  orderingKey: string | null = null;
+  delivery: string | null = "";
+  attempts: number | null = 0;
+  failures: string | null = "";
+  createdAt: number | null = 0;
+  availableAt: number | null = 0;
+  status: string | null = "";
+  lockedBy: string | null = null;
+  leaseExpiresAt: number | null = null;
+  deliveredTo: string | null = "";
+  parentRunId: string | null = null;
+  dbAt: number | null = null;
+}
+
+/** A fan-out poll row: a message (none, when the table has no match) and the database clock. */
+class FanoutRow extends MessageRow {
   db_now = 0;
 }
 
 /** A stored `oke_signal_messages` row. */
 type StoredMessage = NonNullable<Awaited<ReturnType<EngineDb["oke_signal_messages"]["one"]>>>;
 
-function signalRowFromStored(row: StoredMessage): SignalRow {
+function signalRowFromStored(row: StoredMessage | MessageRow): SignalRow {
   return {
     id: row.id,
     signal: row.signal ?? "",
@@ -70,114 +95,85 @@ export function createModelSignalTable(
   options: { readonly pollMs?: number } = {},
 ): SignalTable<EngineTx> {
   const messages = db.oke_signal_messages;
-  const insertHandle = (tx: EngineTx) =>
+  const insertHandle = (tx: EngineTables) =>
     trusted(tx.oke_signal_messages, "engine state: signal db_at from the database clock");
-  const clock = trusted(messages, "engine state: database clock for the signal fan-out cursor");
+  const readHandle = trusted(
+    messages,
+    "engine state: one-statement fan-out poll and once claim on the signal table",
+  );
 
-  /** Insert one message, stamping `db_at` with the database clock. */
-  const insertMessage = async (tx: EngineTx, m: NewSignalMessage): Promise<void> => {
+  /**
+   * Insert one message, stamping `db_at` with the database clock, and wake the
+   * other instances. One statement: `RETURNING` calls `pg_notify`, and the
+   * `NOTIFY` is delivered when the statement commits, on its own or with the
+   * transaction it runs in.
+   */
+  const insertMessage = async (tx: EngineTables, m: NewSignalMessage): Promise<void> => {
     await raw(
       insertHandle(tx),
       InsertedMessage,
       "write",
-      fragment`INSERT INTO oke_signal_messages (id, signal, payload, ordering_key, delivery, attempts, failures, created_at, available_at, status, locked_by, lease_expires_at, delivered_to, parent_run_id, db_at) VALUES (${m.id}, ${m.signal}, ${m.payload}, ${m.orderingKey}, ${m.delivery}, 0, '[]', ${m.createdAt}, ${m.availableAt}, 'pending', NULL, NULL, '[]', ${m.parentRunId}, (extract(epoch from clock_timestamp())*1000)::bigint) RETURNING id`,
+      fragment`INSERT INTO oke_signal_messages (id, signal, payload, ordering_key, delivery, attempts, failures, created_at, available_at, status, locked_by, lease_expires_at, delivered_to, parent_run_id, db_at) VALUES (${m.id}, ${m.signal}, ${m.payload}, ${m.orderingKey}, ${m.delivery}, 0, '[]', ${m.createdAt}, ${m.availableAt}, 'pending', NULL, NULL, '[]', ${m.parentRunId}, (extract(epoch from clock_timestamp())*1000)::bigint) RETURNING id, pg_notify(${SIGNAL_CHANNEL}, '')::text AS woke`,
     );
   };
 
   return {
     async readFanout(lower) {
-      // The clock is read first, so a row that commits between the two reads
-      // has `db_at` at or after it and shows up on the next pass too.
-      const [now] = await mapped(() =>
+      // One statement, rows and clock together, as the 0.24 path read them. The
+      // `LEFT JOIN` returns the clock even when no row matches.
+      const found = await mapped(() =>
         raw(
-          clock,
-          DatabaseClock,
+          readHandle,
+          FanoutRow,
           "read",
-          fragment`SELECT (extract(epoch from clock_timestamp())*1000)::bigint AS db_now`,
+          fragment`SELECT m.id AS id, m.signal AS signal, m.payload AS payload, m.ordering_key AS "orderingKey", m.delivery AS delivery, m.attempts AS attempts, m.failures AS failures, m.created_at AS "createdAt", m.available_at AS "availableAt", m.status AS status, m.locked_by AS "lockedBy", m.lease_expires_at AS "leaseExpiresAt", m.delivered_to AS "deliveredTo", m.parent_run_id AS "parentRunId", m.db_at AS "dbAt", clock.db_now AS db_now FROM (SELECT (extract(epoch from clock_timestamp())*1000)::bigint AS db_now) AS clock LEFT JOIN oke_signal_messages m ON m.delivery IN ('broadcast', 'live') AND m.db_at >= ${lower}::bigint ORDER BY m.db_at ASC`,
         ),
       );
-      if (now === undefined) {
+      const first = found[0];
+      if (first === undefined) {
         throw new Error("postgres signal: fanout poll did not return db_now");
       }
-      const found = await mapped(() =>
-        messages.find({
-          where: { delivery: inList(["broadcast", "live"]), dbAt: gte(lower) },
-          orderBy: { dbAt: "asc" },
-          limit: ALL_ROWS,
-        }),
-      );
-      return { rows: found.map(signalRowFromStored), dbNow: Number(now.db_now) };
+      return {
+        // The LEFT JOIN yields one row with a null `id` when nothing matched.
+        rows: found.filter((row) => (row.id as string | null) !== null).map(signalRowFromStored),
+        dbNow: Number(first.db_now),
+      };
     },
-    claimOnce(signal, now, subscriberId, leaseMs) {
-      return mapped(() =>
-        db.tx(async (tx) => {
-          // A key with a row in flight under a live lease holds back the rest
-          // of its keyed rows. Unkeyed rows are never held back.
-          const inflight = await tx.oke_signal_messages.find({
-            where: {
-              signal,
-              delivery: "once",
-              status: "inflight",
-              leaseExpiresAt: gt(now),
-            },
-            limit: ALL_ROWS,
-          });
-          const blocked = [
-            ...new Set(
-              inflight.flatMap((row) => (row.orderingKey === null ? [] : [row.orderingKey])),
-            ),
-          ];
-          const due = { signal, delivery: "once", availableAt: lte(now) } as const;
-          const claimable = [
-            { ...due, status: "pending", lockedBy: null },
-            { ...due, status: "inflight", leaseExpiresAt: lte(now) },
-          ] as const;
-          const [hit] = await tx.oke_signal_messages.find({
-            where: or(
-              blocked.length === 0
-                ? [...claimable]
-                : claimable.flatMap((c) => [
-                    { ...c, orderingKey: null },
-                    { ...c, orderingKey: notIn(blocked) },
-                  ]),
-            ),
-            orderBy: { createdAt: "asc" },
-            limit: 1,
-            lock: "update",
-            wait: "skip",
-          });
-          if (!hit) return undefined;
-          const attempts = (hit.attempts ?? 0) + 1;
-          const leaseExpiresAt = now + leaseMs;
-          await tx.oke_signal_messages.update({
-            where: { id: hit.id },
-            set: { status: "inflight", lockedBy: subscriberId, attempts, leaseExpiresAt },
-          });
-          return signalRowFromStored({
-            ...hit,
-            status: "inflight",
-            lockedBy: subscriberId,
-            attempts,
-            leaseExpiresAt,
-          });
-        }),
+    async claimOnce(signal, now, subscriberId, leaseMs) {
+      // One statement. A key with a row in flight under a live lease holds back
+      // the rest of its keyed rows (unkeyed rows are never held back), and a row
+      // another consumer is claiming is skipped, so one row reaches one consumer.
+      const [hit] = await mapped(() =>
+        raw(
+          readHandle,
+          MessageRow,
+          "write",
+          fragment`UPDATE oke_signal_messages SET status = 'inflight', locked_by = ${subscriberId}, attempts = COALESCE(attempts, 0) + 1, lease_expires_at = ${now + leaseMs}::bigint WHERE id = (SELECT m.id FROM oke_signal_messages m WHERE m.signal = ${signal} AND m.delivery = 'once' AND m.available_at <= ${now}::bigint AND ((m.status = 'pending' AND m.locked_by IS NULL) OR (m.status = 'inflight' AND m.lease_expires_at IS NOT NULL AND m.lease_expires_at <= ${now}::bigint)) AND (m.ordering_key IS NULL OR NOT EXISTS (SELECT 1 FROM oke_signal_messages h WHERE h.signal = m.signal AND h.ordering_key = m.ordering_key AND h.id <> m.id AND h.status = 'inflight' AND h.lease_expires_at IS NOT NULL AND h.lease_expires_at > ${now}::bigint)) ORDER BY m.created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id, signal, payload, ordering_key AS "orderingKey", delivery, attempts, failures, created_at AS "createdAt", available_at AS "availableAt", status, locked_by AS "lockedBy", lease_expires_at AS "leaseExpiresAt", delivered_to AS "deliveredTo", parent_run_id AS "parentRunId", db_at AS "dbAt"`,
+        ),
       );
+      return hit === undefined ? undefined : signalRowFromStored(hit);
     },
     async commit(writes, newMessages) {
+      // One message and nothing staged beside it is one statement, no transaction.
+      const [only] = newMessages;
+      if (writes.size === 0 && newMessages.length === 1 && only !== undefined) {
+        await mapped(() => insertMessage(db, only));
+        return;
+      }
       await mapped(() =>
         db.tx(async (tx) => {
           for (const [key, value] of writes) {
             await tx.oke_signal_writes.insert({ key, value });
           }
           for (const m of newMessages) await insertMessage(tx, m);
-          await tx.notify(SIGNAL_CHANNEL);
+          if (newMessages.length === 0) await tx.notify(SIGNAL_CHANNEL);
         }),
       );
     },
     async enqueue(tx, newMessages) {
       await mapped(async () => {
         for (const m of newMessages) await insertMessage(tx, m);
-        await tx.notify(SIGNAL_CHANNEL);
+        if (newMessages.length === 0) await tx.notify(SIGNAL_CHANNEL);
       });
     },
     async settle(id, settlement) {

@@ -72,10 +72,17 @@ removed. Legacy and OKModel use the same tables on one server (see
 | `g18-signal-pair`        | signal publish-to-deliver, `once` throughput, `broadcast` fan-out — both paths                          |
 | `g08-store-sql`          | store CRUD on the 0.24 path: insert, update, select, 20-row select, mixed                               |
 | `g19-okmodel-store-crud` | the same operations through a bare OKModel client: insert, update, `one`, `find`, `page`                |
+| `g18-kv-floor`           | KV `get` hit, `get` miss and `delete` on a raw `Bun.SQL` pool, the 0.24 path, and OKModel — the floor   |
 | `g20-cold-start-store`   | boot, first request, RSS: no store, a 0.24 store, an OKModel store of 33 tables                         |
 | `g21-package-weight`     | `npm pack` as the release does it: tarball and unpacked size, files, what ships that isn't library code |
 
 `OKE_BENCH_CAL=1` shrinks any of them for a calibration pass.
+
+`ADDENDUM-0.25.md` sits beside the baseline and leaves it as taken. It audits the
+statements each call sends, gives the raw `Bun.SQL` floor (`g18-kv-floor`), and
+compares these groups before and after the engine-state performance work: each
+group ran in a checkout of the commit before the work and in this branch, in
+alternating sessions, so the machine's drift reaches both.
 
 ### Manual child modes
 
@@ -112,5 +119,6 @@ load-app.ts           the served app (all bench routes)
 load-child.ts         multi-mode entrypoint (serve / flood-sse / sustained / shutdown-test)
 cold-start-probe.ts   one fresh-process boot of a bench app (G20)
 BASELINE-0.25.md      committed record of the 0.24-vs-OKModel baseline
+ADDENDUM-0.25.md      statement audit, raw floor, and before/after of the engine-state performance work
 results/              JSON artifacts (gitignored)
 ```

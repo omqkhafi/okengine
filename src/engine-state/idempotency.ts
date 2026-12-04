@@ -7,7 +7,8 @@
  *
  * The writes that belong to one logical step take an optional OKModel `tx`, so
  * the application can claim, store the response, and write its own rows in one
- * transaction. Without one each call runs in its own.
+ * transaction. Without one each call is one statement, or a few that each stand
+ * on their own, and opens no transaction.
  */
 import { lte } from "okmodel/pg";
 
@@ -25,7 +26,7 @@ import {
   type IdempotencyStore,
   type StoredResponse,
 } from "../kernel/idempotency-store.ts";
-import { inTx, mapped, type EngineDb, type EngineTx } from "./db.ts";
+import { mapped, sole, type EngineDb, type EngineTables, type EngineTx } from "./db.ts";
 
 /** {@link IdempotencyStore} whose writes can join the caller's transaction. */
 export interface ModelIdempotencyStore extends IdempotencyStore {
@@ -64,12 +65,12 @@ export function createModelIdempotencyStore(db: EngineDb): ModelIdempotencyStore
     key: scope.key,
   });
 
-  const load = async (tx: EngineTx, scope: IdempotencyScope) => {
+  const load = async (tx: EngineTables, scope: IdempotencyScope) => {
     const row = await tx.oke_idempotency.one({ where: where(scope) });
     return row === null ? undefined : idempotencyRowFromStored(row);
   };
 
-  const insert = async (tx: EngineTx, input: ClaimInput): Promise<boolean> => {
+  const insert = async (tx: EngineTables, input: ClaimInput): Promise<boolean> => {
     const row = freshRow(input);
     const inserted = await tx.oke_idempotency.insert(
       {
@@ -91,17 +92,18 @@ export function createModelIdempotencyStore(db: EngineDb): ModelIdempotencyStore
 
   return {
     claim(input, tx) {
+      // Every statement here stands on its own: the key's primary key picks one
+      // winner, and each later write names the row it expects. Only a caller's
+      // transaction makes them one unit.
       return exclusive(() =>
-        inTx(db, tx, async (t) => {
+        mapped(async () => {
+          const t = sole(db, tx);
           if (input.now - lastPurge >= IDEMPOTENCY_PURGE_INTERVAL_MS) {
             lastPurge = input.now;
             await t.oke_idempotency.delete({
               where: { expiresAt: lte(input.now) },
             });
           }
-          await t.oke_idempotency.delete({
-            where: { ...where(input.scope), expiresAt: lte(input.now) },
-          });
           if (await insert(t, input)) {
             held.add(input.claimToken);
             return { kind: "claimed" as const, row: freshRow(input) };
@@ -109,6 +111,10 @@ export function createModelIdempotencyStore(db: EngineDb): ModelIdempotencyStore
           const decision = decideClaim(await load(t, input.scope), input, held);
           switch (decision.op) {
             case "insert":
+              // The row in the way has expired (or just went): clear it, then take the key.
+              await t.oke_idempotency.delete({
+                where: { ...where(input.scope), expiresAt: lte(input.now) },
+              });
               if (await insert(t, input)) {
                 held.add(input.claimToken);
                 return { kind: "claimed" as const, row: freshRow(input) };
@@ -153,8 +159,8 @@ export function createModelIdempotencyStore(db: EngineDb): ModelIdempotencyStore
     },
     complete(scope, token, response, runId, tx) {
       return exclusive(async () => {
-        const updated = await inTx(db, tx, (t) =>
-          t.oke_idempotency.update({
+        const updated = await mapped(() =>
+          sole(db, tx).oke_idempotency.update({
             where: { ...where(scope), claimToken: token },
             set: {
               status: "completed",
@@ -171,8 +177,8 @@ export function createModelIdempotencyStore(db: EngineDb): ModelIdempotencyStore
     },
     remove(scope, token, tx) {
       return exclusive(async () => {
-        const removed = await inTx(db, tx, (t) =>
-          t.oke_idempotency.delete({
+        const removed = await mapped(() =>
+          sole(db, tx).oke_idempotency.delete({
             where: { ...where(scope), claimToken: token },
           }),
         );
@@ -183,8 +189,8 @@ export function createModelIdempotencyStore(db: EngineDb): ModelIdempotencyStore
     renew(scope, token, leaseExpiresAt, tx) {
       return exclusive(async () => {
         if (!held.has(token)) return false;
-        const updated = await inTx(db, tx, (t) =>
-          t.oke_idempotency.update({
+        const updated = await mapped(() =>
+          sole(db, tx).oke_idempotency.update({
             where: {
               ...where(scope),
               claimToken: token,
@@ -198,8 +204,8 @@ export function createModelIdempotencyStore(db: EngineDb): ModelIdempotencyStore
     },
     attachRun(scope, token, runId, tx) {
       return exclusive(async () => {
-        const updated = await inTx(db, tx, (t) =>
-          t.oke_idempotency.update({
+        const updated = await mapped(() =>
+          sole(db, tx).oke_idempotency.update({
             where: { ...where(scope), claimToken: token },
             set: { runId },
           }),
