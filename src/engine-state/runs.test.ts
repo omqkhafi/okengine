@@ -148,7 +148,9 @@ for (const variant of okeModelVariants()) {
         const counts: number[] = [];
         // Queries interleave with the appends; each sees a whole number of events, and never fewer than the last.
         for (let i = 0; i < 12; i++) {
-          const rows = await reader.query("SELECT count(*) AS n, count(DISTINCT id) AS d FROM runs");
+          const rows = await reader.query(
+            "SELECT count(*) AS n, count(DISTINCT id) AS d FROM runs",
+          );
           const n = Number(rows[0]!.n);
           expect(Number(rows[0]!.d)).toBe(n);
           counts.push(n);

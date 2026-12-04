@@ -55,7 +55,9 @@ describe("incremental runs table", () => {
       duckQuery(reference.conn, SNAPSHOT),
     ]);
     expect(mine).toEqual(theirs);
-    expect(await duckQuery(session.conn, COLUMNS)).toEqual(await duckQuery(reference.conn, COLUMNS));
+    expect(await duckQuery(session.conn, COLUMNS)).toEqual(
+      await duckQuery(reference.conn, COLUMNS),
+    );
     return took;
   }
 
@@ -122,7 +124,11 @@ describe("incremental runs table", () => {
     for (let i = 0; i < 60; i++) {
       const pick = next();
       const durationMs =
-        pick < 0.4 ? Math.floor(next() * 50) : pick < 0.8 ? Math.round(next() * 1e4) / 1e2 : next() * 7;
+        pick < 0.4
+          ? Math.floor(next() * 50)
+          : pick < 0.8
+            ? Math.round(next() * 1e4) / 1e2
+            : next() * 7;
       events.push(
         event(`r${i}`, {
           durationMs,

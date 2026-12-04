@@ -8,23 +8,14 @@
  * set) on real PostgreSQL.
  */
 import { describe, expect, test } from "bun:test";
-import { open as openBun } from "okmodel/pg/bun";
-import { open as openPglite } from "okmodel/pg/pglite";
 import { testing } from "okmodel/testing";
 
 import type { JournalEntry, JournalRun } from "../kernel/journal.ts";
-import { OKE_TEST_POSTGRES_URL, okeTestSchema } from "../tables/test-helpers.ts";
+import { okeTestSchema } from "../tables/test-helpers.ts";
 import { signal } from "../elements/signal/declare.ts";
 import { createEngineState } from "./index.ts";
 import { openModelSignal } from "./signals.ts";
-import { counting, type Seen } from "./test-counting.ts";
-
-const variants = [
-  { name: "pglite", driver: () => openPglite() },
-  ...(OKE_TEST_POSTGRES_URL === undefined
-    ? []
-    : [{ name: "postgres", driver: () => openBun({ url: OKE_TEST_POSTGRES_URL! }) }]),
-];
+import { counting, countingVariants, type Seen } from "./test-counting.ts";
 
 const run = (id: string): JournalRun => ({
   id,
@@ -35,13 +26,18 @@ const run = (id: string): JournalRun => ({
   createdAt: 1,
   updatedAt: 1,
 });
-const step = (n: number): JournalEntry => ({ kind: "step", name: `s${n}`, value: { n }, at: n }) as JournalEntry;
+const step = (n: number): JournalEntry =>
+  ({ kind: "step", name: `s${n}`, value: { n }, at: n }) as JournalEntry;
 
-for (const variant of variants) {
+for (const variant of countingVariants) {
   describe(`statements per call — ${variant.name}`, () => {
-    async function withModel(use: (state: ReturnType<typeof createEngineState>, log: Seen[]) => Promise<void>) {
+    async function withModel(
+      use: (state: ReturnType<typeof createEngineState>, log: Seen[]) => Promise<void>,
+    ) {
       const log: Seen[] = [];
-      const model = await testing(okeTestSchema(), { driver: counting(await variant.driver(), log) as never });
+      const model = await testing(okeTestSchema(), {
+        driver: counting(await variant.driver(), log) as never,
+      });
       try {
         await use(createEngineState(model.db), log);
       } finally {
@@ -146,7 +142,14 @@ for (const variant of variants) {
         const idem = state.idempotency();
         const scope = { tenant: "t", principal: "p", flow: "f", key: "k" };
         reset(log);
-        const claimed = await idem.claim({ scope, fingerprint: "fp", claimToken: "tok", now: 1_000, leaseMs: 30_000, ttlMs: 86_400_000 });
+        const claimed = await idem.claim({
+          scope,
+          fingerprint: "fp",
+          claimToken: "tok",
+          now: 1_000,
+          leaseMs: 30_000,
+          ttlMs: 86_400_000,
+        });
         expect(claimed.kind).toBe("claimed");
         expect(shape(log).reserves).toBe(0);
         expect(shape(log).control).toBe(0);

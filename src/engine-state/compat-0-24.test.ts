@@ -627,7 +627,9 @@ describe.skipIf(URL_ === undefined)(
       }
       // Once more, so a late duplicate would show.
       await Promise.all([oldBus.drain(), modelBus.drain()]);
-      expect([...delivered].sort((a, b) => a - b)).toEqual(Array.from({ length: sent }, (_, n) => n));
+      expect([...delivered].sort((a, b) => a - b)).toEqual(
+        Array.from({ length: sent }, (_, n) => n),
+      );
       // The claim was contested: both stores took part (otherwise the race proved nothing).
       expect(byOld.length).toBeGreaterThan(0);
       expect(byModel.length).toBeGreaterThan(0);

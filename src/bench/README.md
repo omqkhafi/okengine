@@ -72,7 +72,7 @@ removed. Legacy and OKModel use the same tables on one server (see
 | `g18-signal-pair`        | signal publish-to-deliver, `once` throughput, `broadcast` fan-out — both paths                          |
 | `g08-store-sql`          | store CRUD on the 0.24 path: insert, update, select, 20-row select, mixed                               |
 | `g19-okmodel-store-crud` | the same operations through a bare OKModel client: insert, update, `one`, `find`, `page`                |
-| `g18-kv-floor`           | KV `get` hit, `get` miss and `delete` on a raw `Bun.SQL` pool, the 0.24 path, and OKModel — the floor    |
+| `g18-kv-floor`           | KV `get` hit, `get` miss and `delete` on a raw `Bun.SQL` pool, the 0.24 path, and OKModel — the floor   |
 | `g20-cold-start-store`   | boot, first request, RSS: no store, a 0.24 store, an OKModel store of 33 tables                         |
 | `g21-package-weight`     | `npm pack` as the release does it: tarball and unpacked size, files, what ships that isn't library code |
 

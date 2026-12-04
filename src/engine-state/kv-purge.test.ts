@@ -5,25 +5,16 @@
  * `OKE_TEST_POSTGRES_URL` is set.
  */
 import { describe, expect, test } from "bun:test";
-import { open as openBun } from "okmodel/pg/bun";
-import { open as openPglite } from "okmodel/pg/pglite";
 import { testing } from "okmodel/testing";
 
-import { OKE_TEST_POSTGRES_URL, okeTestSchema } from "../tables/test-helpers.ts";
+import { okeTestSchema } from "../tables/test-helpers.ts";
 import { KV_PURGE_INTERVAL_MS } from "./kv.ts";
 import { createEngineState } from "./index.ts";
-import { counting, type Seen } from "./test-counting.ts";
-
-const variants = [
-  { name: "pglite", driver: () => openPglite() },
-  ...(OKE_TEST_POSTGRES_URL === undefined
-    ? []
-    : [{ name: "postgres", driver: () => openBun({ url: OKE_TEST_POSTGRES_URL! }) }]),
-];
+import { counting, countingVariants, type Seen } from "./test-counting.ts";
 
 const deletes = (log: Seen[]) => log.filter((s) => /^\s*DELETE\b/i.test(s.text)).length;
 
-for (const variant of variants) {
+for (const variant of countingVariants) {
   describe(`KV purge policy — ${variant.name}`, () => {
     async function withKv(
       use: (

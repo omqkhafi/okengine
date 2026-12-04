@@ -4,12 +4,7 @@
  * Uses DuckDB so queries match the `files` driver dialect (`FROM runs`).
  */
 
-import {
-  duckQuery,
-  duckQueryWithTimeout,
-  openDuckDB,
-  type DuckSession,
-} from "../duckdb.ts";
+import { duckQuery, duckQueryWithTimeout, openDuckDB, type DuckSession } from "../duckdb.ts";
 import { createRunsTable, type RunsTable } from "../runs-table.ts";
 import type {
   RunsDriver,

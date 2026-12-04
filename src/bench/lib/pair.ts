@@ -144,9 +144,10 @@ export async function alternateMany<A extends string>(
       lat[name].push(...latencies);
     }
   }
-  const arms = Object.fromEntries(
-    names.map((n) => [n, arm(wall[n], opsPerRun, lat[n])]),
-  ) as Record<A, ArmResult>;
+  const arms = Object.fromEntries(names.map((n) => [n, arm(wall[n], opsPerRun, lat[n])])) as Record<
+    A,
+    ArmResult
+  >;
   return { runs, opsPerRun, arms };
 }
 

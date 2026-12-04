@@ -30,7 +30,8 @@ function kindOf(duckType: string): ColumnKind | undefined {
   if (duckType === "INTEGER") return { kind: "int", bits: 32 };
   if (duckType === "BIGINT") return { kind: "int", bits: 64 };
   const decimal = DECIMAL.exec(duckType);
-  if (decimal !== null) return { kind: "decimal", width: Number(decimal[1]), scale: Number(decimal[2]) };
+  if (decimal !== null)
+    return { kind: "decimal", width: Number(decimal[1]), scale: Number(decimal[2]) };
   return undefined;
 }
 

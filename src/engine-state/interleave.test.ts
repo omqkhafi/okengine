@@ -31,7 +31,13 @@ const step = (n: number, value = n) => ({ kind: "step" as const, name: `s${n}`, 
 /** True while `work` has not settled after `ms`. */
 async function stillWaiting(work: Promise<unknown>, ms = 150): Promise<boolean> {
   const settled = Symbol("settled");
-  const raced = await Promise.race([work.then(() => settled, () => settled), Bun.sleep(ms).then(() => "waiting")]);
+  const raced = await Promise.race([
+    work.then(
+      () => settled,
+      () => settled,
+    ),
+    Bun.sleep(ms).then(() => "waiting"),
+  ]);
   return raced === "waiting";
 }
 
@@ -44,7 +50,9 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
     let b: EngineDb;
 
     beforeAll(async () => {
-      first = await okeModelVariants().find((v) => v.name === "postgres")!.open();
+      first = await okeModelVariants()
+        .find((v) => v.name === "postgres")!
+        .open();
       second = openOkeSecondClient();
       await second.connected;
       a = engineDb(first.db);
@@ -80,7 +88,13 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
       const waited = await stillWaiting(started as Promise<unknown>);
       release();
       await holder;
-      return { started: await started.then((v) => v, (e: unknown) => e as T), waited };
+      return {
+        started: await started.then(
+          (v) => v,
+          (e: unknown) => e as T,
+        ),
+        waited,
+      };
     }
 
     const takeOver = (id: string) => async (tx: Parameters<Parameters<EngineDb["tx"]>[1]>[0]) => {
@@ -98,9 +112,21 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
       const fence = { lockedBy: "A", leaseToken: 1, now: 1_100 };
 
       const writes: Record<string, () => Promise<unknown>> = {
-        append: () => journal.appendEntry("taken", 1, step(1), fence).then(() => "ok", (e: unknown) => (e as Error).name),
-        update: () => journal.updateEntry("taken", 0, step(0, 9), fence).then(() => "ok", (e: unknown) => (e as Error).name),
-        put: () => journal.put({ ...run("taken"), status: "completed" }, fence).then(() => "ok", (e: unknown) => (e as Error).name),
+        append: () =>
+          journal.appendEntry("taken", 1, step(1), fence).then(
+            () => "ok",
+            (e: unknown) => (e as Error).name,
+          ),
+        update: () =>
+          journal.updateEntry("taken", 0, step(0, 9), fence).then(
+            () => "ok",
+            (e: unknown) => (e as Error).name,
+          ),
+        put: () =>
+          journal.put({ ...run("taken"), status: "completed" }, fence).then(
+            () => "ok",
+            (e: unknown) => (e as Error).name,
+          ),
         renew: () => journal.renewLeaseExpiry("taken", 9_999, fence),
       };
       const outcomes: Record<string, unknown> = {};
@@ -114,7 +140,12 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
           set: { lockedBy: "A", leaseExpiresAt: 1_500, leaseToken: 1 },
         });
       }
-      expect(outcomes).toEqual({ append: "OkeError", update: "OkeError", put: "OkeError", renew: false });
+      expect(outcomes).toEqual({
+        append: "OkeError",
+        update: "OkeError",
+        put: "OkeError",
+        renew: false,
+      });
       const row = await journal.get("taken");
       expect(row?.entries).toHaveLength(1);
       expect(row?.entries[0]).toMatchObject({ value: 0 });
@@ -129,7 +160,11 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
       const { started, waited } = await holdRow(
         "kept",
         async () => undefined,
-        () => journal.appendEntry("kept", 0, step(0), fence).then(() => "ok", (e: unknown) => (e as Error).name),
+        () =>
+          journal.appendEntry("kept", 0, step(0), fence).then(
+            () => "ok",
+            (e: unknown) => (e as Error).name,
+          ),
       );
       expect(waited).toBe(true);
       expect(started).toBe("ok");

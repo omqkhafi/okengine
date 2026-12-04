@@ -4,6 +4,10 @@
  * Wraps an OKModel driver so every statement, atomic batch, and reserved
  * connection (a transaction) it is asked for lands in a log the test reads.
  */
+import { open as openBun } from "okmodel/pg/bun";
+import { open as openPglite } from "okmodel/pg/pglite";
+
+import { OKE_TEST_POSTGRES_URL } from "../tables/test-helpers.ts";
 
 /** One thing the driver was asked to do. */
 export interface Seen {
@@ -63,3 +67,14 @@ export function counting<D extends object>(driver: D, log: Seen[]): D {
   }
   return wrapPool(driver as Record<string, unknown>) as unknown as D;
 }
+
+/** The databases the statement-counting suites run on: PGlite always, PostgreSQL when `OKE_TEST_POSTGRES_URL` is set. */
+export const countingVariants: readonly {
+  readonly name: string;
+  readonly driver: () => object | Promise<object>;
+}[] = [
+  { name: "pglite", driver: () => openPglite() },
+  ...(OKE_TEST_POSTGRES_URL === undefined
+    ? []
+    : [{ name: "postgres", driver: () => openBun({ url: OKE_TEST_POSTGRES_URL! }) }]),
+];
