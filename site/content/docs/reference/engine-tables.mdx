@@ -96,13 +96,13 @@ A signal emitted on one instance wakes the others through `NOTIFY` when the conn
 
 ### What a call costs
 
-| Call | Statements on the OKModel path |
-| ---- | ------------------------------ |
-| KV `get`, `set`, `delete` | One, with no `BEGIN`, `COMMIT`, or held connection |
-| A run's lease claim, fenced entry write, lease renewal | One |
-| A cron lease claim, a fresh idempotency claim | One |
-| Emitting one signal message | One; the wake-up rides in the same statement |
-| Writing a run together with its entries | Several, in one transaction |
+| Call                                                   | Statements on the OKModel path                     |
+| ------------------------------------------------------ | -------------------------------------------------- |
+| KV `get`, `set`, `delete`                              | One, with no `BEGIN`, `COMMIT`, or held connection |
+| A run's lease claim, fenced entry write, lease renewal | One                                                |
+| A cron lease claim, a fresh idempotency claim          | One                                                |
+| Emitting one signal message                            | One; the wake-up rides in the same statement       |
+| Writing a run together with its entries                | Several, in one transaction                        |
 
 A caller's own transaction still carries a step when you pass it. Expired KV rows are never visible, so purging them only reclaims space: a namespace purges when it opens, then from the first `set` after each second, not before every write.
 

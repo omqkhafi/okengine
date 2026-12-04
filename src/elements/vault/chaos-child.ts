@@ -314,13 +314,15 @@ if (mode === "rotate-race") {
       db: sqlConnectionAsExec(conn),
       kekRewrapBatchSize: 2,
     });
-    await adapter.unseal(masterKey);
-    // Ensure enough DEKs exist (idempotent if the seeder already wrote them).
-    for (let i = 0; i < secretCount; i += 1) {
-      const existing = await adapter.get(`chaos/race-${i}`);
-      if (!existing) await adapter.set(`chaos/race-${i}`, `race-${i}`);
-    }
     try {
+      await adapter.unseal(masterKey);
+      // Ensure enough DEKs exist (idempotent if the seeder already wrote them). Inside the
+      // `try`: a racer that starts after the other has rotated holds the old master key and
+      // cannot unwrap, and that is a loud loss to record, not a crash with no result line.
+      for (let i = 0; i < secretCount; i += 1) {
+        const existing = await adapter.get(`chaos/race-${i}`);
+        if (!existing) await adapter.set(`chaos/race-${i}`, `race-${i}`);
+      }
       const progress = await adapter.rotateMaster();
       const line = `${JSON.stringify({
         instanceId,
@@ -330,8 +332,9 @@ if (mode === "rotate-race") {
         masterKey: progress.masterKey,
         at: Date.now(),
       })}\n`;
-      const prev = (await Bun.file(resultPath).exists()) ? await Bun.file(resultPath).text() : "";
-      await Bun.write(resultPath, prev + line);
+      // Append, never read-then-write: both racers finish within milliseconds of each other,
+      // and a read-modify-write would let one line overwrite the other's.
+      await appendFile(resultPath, line);
       process.exit(0);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -341,8 +344,9 @@ if (mode === "rotate-race") {
         error: message,
         at: Date.now(),
       })}\n`;
-      const prev = (await Bun.file(resultPath).exists()) ? await Bun.file(resultPath).text() : "";
-      await Bun.write(resultPath, prev + line);
+      // Append, never read-then-write: both racers finish within milliseconds of each other,
+      // and a read-modify-write would let one line overwrite the other's.
+      await appendFile(resultPath, line);
       process.exit(0);
     }
   } finally {
