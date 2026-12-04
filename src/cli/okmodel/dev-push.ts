@@ -20,7 +20,7 @@ export interface DevPushResult {
 }
 
 /** Options for {@link createOkModelDevPush}. */
-export interface DevPushOptions extends Pick<OkModelDbOptions, "spawn"> {
+export interface DevPushOptions extends Pick<OkModelDbOptions, "spawn" | "limits"> {
   readonly cwd: string;
   /** The schema file to name when the failure does not (relative to `cwd`). */
   readonly schemaFile?: () => string | undefined;
@@ -60,9 +60,33 @@ export function pushLine(report: DbReport, fallback: string | undefined, label: 
     return `${label}: ${result === "" ? "ok" : result}`;
   }
   const issue = report.errors[0];
-  const why = issue === undefined ? "failed" : `${issue.code}: ${issue.message}`;
-  const line = `${label} failed — ${failedPushFile(report, fallback)}: ${why} (the database and the last good state are unchanged)`;
-  return line.length > MAX_LINE ? `${line.slice(0, MAX_LINE - 1)}…` : line;
+  const stopped = report.data.timedOut !== undefined;
+  const why =
+    issue === undefined ? "failed" : stopped ? issue.message : `${issue.code}: ${issue.message}`;
+  // "Unchanged" is said only of a run that finished and printed a document that
+  // lists nothing applied; a stopped, crashed, or partly applied run says where to look.
+  const note = stopped
+    ? ""
+    : databaseUnchanged(report)
+      ? " (the database and the last good state are unchanged)"
+      : " (what it changed is not known: check the database with `oke db status`)";
+  const head = `${label} ${stopped ? "stopped" : "failed"} — ${failedPushFile(report, fallback)}: `;
+  // The note is the part that must survive: the reason is what gets cut.
+  const room = Math.max(MAX_LINE - head.length - note.length, 40);
+  return `${head}${why.length > room ? `${why.slice(0, room - 1)}…` : why}${note}`;
+}
+
+/**
+ * Whether a failed push's own document says it applied nothing: `okm` finished,
+ * printed a document, listed no `applied` step, and did not stop in a migration
+ * step (`OKM1553` to `OKM1558`, which can leave a step half done).
+ *
+ * @param report - The failed push
+ */
+function databaseUnchanged(report: DbReport): boolean {
+  if (report.data.noDocument === true) return false;
+  const text = typeof report.data.text === "string" ? report.data.text : "";
+  return !/\bapplied\b/.test(text) && !report.errors.some((e) => /^OKM155[3-8]$/.test(e.code));
 }
 
 /**
@@ -86,6 +110,7 @@ export function createOkModelDevPush(
         env: "dev",
         write: () => {},
         ...(options.spawn !== undefined ? { spawn: options.spawn } : {}),
+        ...(options.limits !== undefined ? { limits: options.limits } : {}),
       });
       return {
         ok: report.ok,

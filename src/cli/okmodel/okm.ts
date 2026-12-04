@@ -44,14 +44,35 @@ export interface OkmRun {
   readonly envelope?: OkmEnvelope;
   /** Why there is no envelope, scrubbed. */
   readonly failure?: string;
+  /**
+   * Set when the time limit ran out: the child was `"stopped"` (it exited after
+   * `kill`), or is `"running"` still (it outlived `SIGKILL` and the grace). What
+   * it did to the database before that is not known.
+   */
+  readonly timedOut?: "stopped" | "running";
 }
 
-/** Runs `[script, ...args]` under Bun. Injected by tests. */
+/** What a finished child gave. */
+export interface OkmChildResult {
+  readonly exit: number;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+/** A running child: its result, and a way to stop it. */
+export interface OkmChild {
+  /** Resolves when the process has exited. */
+  readonly exited: Promise<OkmChildResult>;
+  /** Signal the process (`SIGTERM` by default). A process that already exited ignores it. */
+  kill(signal?: "SIGTERM" | "SIGKILL"): void;
+}
+
+/** Starts `[script, ...args]` under Bun. Injected by tests. */
 export type OkmSpawn = (
   script: string,
   args: readonly string[],
   options: { readonly cwd: string; readonly env: Record<string, string> },
-) => Promise<{ readonly exit: number; readonly stdout: string; readonly stderr: string }>;
+) => OkmChild;
 
 /** Options for {@link runOkm}. */
 export interface RunOkmOptions {
@@ -59,6 +80,8 @@ export interface RunOkmOptions {
   readonly overlay?: Readonly<Record<string, string>>;
   /** Stop a child that runs longer (default 120 s). */
   readonly timeoutMs?: number;
+  /** How long a stopped child gets to exit, per signal (default 3 s). */
+  readonly graceMs?: number;
   /** Child launcher (default: `Bun.spawn` of the running Bun). */
   readonly spawn?: OkmSpawn;
 }
@@ -103,7 +126,8 @@ export function secretsOf(values: readonly (string | undefined)[]): string[] {
   return [...out];
 }
 
-const defaultSpawn: OkmSpawn = async (script, args, options) => {
+/** The real launcher: `Bun.spawn` of the running Bun on the `okm` script. */
+export const spawnOkm: OkmSpawn = (script, args, options) => {
   const proc = Bun.spawn([process.execPath, script, ...args], {
     cwd: options.cwd,
     env: options.env,
@@ -111,16 +135,69 @@ const defaultSpawn: OkmSpawn = async (script, args, options) => {
     stderr: "pipe",
     stdin: "ignore",
   });
-  const [stdout, stderr, exit] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  return { exit, stdout, stderr };
+  return {
+    exited: Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ]).then(([stdout, stderr, exit]) => ({ exit, stdout, stderr })),
+    kill: (signal = "SIGTERM") => proc.kill(signal),
+  };
 };
 
+/** Where the next run waits: `okm` runs one at a time, a stopped one included. */
+let queue: Promise<unknown> = Promise.resolve();
+/** Set while a child that outlived `SIGKILL` has not exited: nothing starts beside it. */
+let survivor: Promise<unknown> | undefined;
+
+const DEFAULT_TIMEOUT_MS = 120_000;
+const DEFAULT_GRACE_MS = 3000;
+const CHECK_STATE = "Check the database with `oke db status`.";
+
+const ignore = (): void => {};
+
+/** Resolves `true` when `promise` settles (either way) within `ms`, else `false`. */
+async function settlesWithin(promise: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), ms);
+  });
+  try {
+    return await Promise.race([
+      promise.then(
+        () => true,
+        () => true,
+      ),
+      late,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
- * Run `okm <args> --json` in an app.
+ * Stop a child: `SIGTERM`, then `SIGKILL`, each with `graceMs` to take effect.
+ * A child that outlives both is remembered, so nothing starts beside it.
+ *
+ * @returns Whether the child has exited
+ */
+async function stop(child: OkmChild, graceMs: number): Promise<boolean> {
+  for (const signal of ["SIGTERM", "SIGKILL"] as const) {
+    child.kill(signal);
+    if (await settlesWithin(child.exited, graceMs)) return true;
+  }
+  const pending = child.exited.then(ignore, ignore);
+  survivor = pending;
+  void pending.then(() => {
+    if (survivor === pending) survivor = undefined;
+  });
+  return false;
+}
+
+/**
+ * Run `okm <args> --json` in an app. Runs never overlap: a call waits for the
+ * one before it, and after a time limit the child is killed and has exited
+ * (or, if it will not, the next call is refused) before anything else starts.
  *
  * @param cwd - App root (where `okmodel.config.ts` is)
  * @param args - `okm` arguments, without `--json`
@@ -136,20 +213,30 @@ export async function runOkm(
   const overlay = options.overlay ?? {};
   const env = { ...(process.env as Record<string, string>), ...overlay, NO_COLOR: "1" };
   const secrets = secretsOf([...Object.values(overlay), process.env.DATABASE_URL]);
-  const limitMs = options.timeoutMs ?? 120_000;
-  const run = (options.spawn ?? defaultSpawn)(install.okm, [...args, "--json"], { cwd, env });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timedOut = new Promise<"timeout">((resolveTimeout) => {
-    timer = setTimeout(() => resolveTimeout("timeout"), limitMs);
-  });
-  try {
-    const result = await Promise.race([run, timedOut]);
-    if (result === "timeout") {
+  const limitMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const graceMs = options.graceMs ?? DEFAULT_GRACE_MS;
+  const spawn = options.spawn ?? spawnOkm;
+  const name = `okm ${args.join(" ")}`;
+
+  const job = async (): Promise<OkmRun> => {
+    if (survivor !== undefined) {
       return {
         exit: 2,
-        failure: `okm ${args.join(" ")} did not finish in ${String(limitMs / 1000)} s`,
+        failure: `${name} did not start: an earlier okm run could not be stopped and is still running. ${CHECK_STATE}`,
       };
     }
+    const child = spawn(install.okm, [...args, "--json"], { cwd, env });
+    if (!(await settlesWithin(child.exited, limitMs))) {
+      const limit = `${name} did not finish in ${String(limitMs / 1000)} s`;
+      return (await stop(child, graceMs))
+        ? { exit: 2, timedOut: "stopped", failure: `${limit}; the run was stopped. ${CHECK_STATE}` }
+        : {
+            exit: 2,
+            timedOut: "running",
+            failure: `${limit} and could not be stopped; it may still be running. ${CHECK_STATE}`,
+          };
+    }
+    const result = await child.exited;
     const text = result.stdout.trim();
     if (text !== "") {
       try {
@@ -164,9 +251,11 @@ export async function runOkm(
       exit: result.exit === 0 ? 2 : result.exit,
       failure: `okm exited ${String(result.exit)} without a result${tail === "" ? "" : `: ${tail}`}`,
     };
-  } finally {
-    clearTimeout(timer);
-  }
+  };
+
+  const turn = queue.then(job);
+  queue = turn.then(ignore, ignore);
+  return turn;
 }
 
 /**

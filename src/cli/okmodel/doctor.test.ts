@@ -8,7 +8,7 @@ import { isolatedPostgres, OKE_TEST_POSTGRES_URL } from "../../tables/test-helpe
 import { runDoctor } from "../doctor.ts";
 import { executeOkModelDb } from "./db.ts";
 import { okModelDoctor, type ServerProbe } from "./doctor.ts";
-import { leaks, notesSchema, okModelApp, type OkModelFixture } from "./test-helpers.ts";
+import { finishes, leaks, notesSchema, okModelApp, type OkModelFixture } from "./test-helpers.ts";
 
 const available = OKE_TEST_POSTGRES_URL !== undefined;
 const db = await isolatedPostgres();
@@ -146,7 +146,7 @@ describe("oke doctor on OKModel (injected server)", () => {
       }),
     };
   }
-  const okCheck = async () => ({
+  const okCheck = finishes(async () => ({
     exit: 0,
     stdout: JSON.stringify({
       schema: "okm.cli/1",
@@ -159,7 +159,7 @@ describe("oke doctor on OKModel (injected server)", () => {
       warnings: [],
     }),
     stderr: "",
-  });
+  }));
 
   test("a legacy app has no OKModel checks", async () => {
     const result = await okModelDoctor({ cwd: "/nonexistent-app", env: "dev" });

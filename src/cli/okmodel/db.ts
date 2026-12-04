@@ -88,6 +88,8 @@ export interface OkModelDbOptions {
   readonly api?: MigrateApi;
   /** Child launcher (tests). */
   readonly spawn?: RunOkmOptions["spawn"];
+  /** Time limit and stop grace of the `okm` child (tests shorten them). */
+  readonly limits?: Pick<RunOkmOptions, "timeoutMs" | "graceMs">;
 }
 
 const issueOf = (issue: OkmIssue): DbIssue => ({
@@ -139,7 +141,8 @@ function reportFromOkm(command: OkModelDbCommand, run: OkmRun, target?: string):
       exit: EXIT_RUNTIME,
       okmExit: run.exit,
       ...(target !== undefined ? { target } : {}),
-      data: {},
+      // `noDocument`: `okm` printed nothing to read, so what it changed is not known.
+      data: { noDocument: true, ...(run.timedOut !== undefined ? { timedOut: run.timedOut } : {}) },
       errors: [{ code: "okm", message: run.failure ?? `okm exited ${String(run.exit)}` }],
       warnings: [],
     };
@@ -255,6 +258,7 @@ export async function executeOkModelDb(
         {
           overlay,
           ...(options.spawn !== undefined ? { spawn: options.spawn } : {}),
+          ...options.limits,
         },
       );
       return reportFromOkm(command, run, target);

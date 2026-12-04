@@ -216,6 +216,8 @@ oke db push --allow-data-loss
 
 `engine` says what ran (`okmodel/migrate` or `okm`). For a child, `okmExit` is its exit code. For `check`, `errors` holds the findings: `OKM1520` is drift between the schema and the database.
 
+**Time limit.** An `okm` child that runs longer than 120 seconds is killed (`SIGTERM`, then `SIGKILL`) and the command exits `2` with `okm … did not finish in 120 s; the run was stopped. Check the database with \`oke db status\`.`What it applied before that is not known.`okm` runs one at a time, so the next starts after the stopped one has exited.
+
 <Callout type="warn">
   No output carries a database URL: not the human text, not `--json`, not an error. A failure names
   the `OKM` code or the connection error code instead.
@@ -243,7 +245,7 @@ For an OKModel app `oke doctor` adds database checks for one target (`--target n
 
 `oke dev` runs `okm push --json` on boot and again when a file the schema module imports changes (the same debounce and runner as before). `oke dev` also never writes a `drizzle.config.ts` for an OKModel app.
 
-A failing push is one status line naming the file, for example `okm push (schema change) failed — src/db/schema.ts: …`. The session keeps running, the database and the last good facts file stay as they were, and the next save pushes again. `--no-db-push` turns the push off.
+A failing push is one status line naming the file, for example `okm push (schema change) failed — src/db/schema.ts: …`. The line ends `(the database and the last good state are unchanged)` only when `okm` finished and its document lists nothing applied. A push that was stopped at the time limit says `stopped` and names `oke db status`, and so does one that crashed or stopped mid-step. The session keeps running, and the next save pushes again (after a stopped push, once its process has exited). `--no-db-push` turns the push off.
 
 ## `create-oke`
 

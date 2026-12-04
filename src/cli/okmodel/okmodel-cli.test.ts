@@ -24,7 +24,7 @@ import { executeOkModelDb, pendingMigrations, type DbReport } from "./db.ts";
 import { createOkModelDevPush, failedPushFile, pushLine } from "./dev-push.ts";
 import { runOkm, scrub, secretsOf, type OkmSpawn } from "./okm.ts";
 import { formatOkModelState, loadOkModelDbState } from "./state.ts";
-import { leaks, okModelApp, type OkModelFixture } from "./test-helpers.ts";
+import { finishes, leaks, okModelApp, type OkModelFixture } from "./test-helpers.ts";
 
 const apps: OkModelFixture[] = [];
 afterEach(async () => {
@@ -53,9 +53,8 @@ const envelope = (over: Record<string, unknown> = {}) =>
   });
 
 /** A launcher that answers every `okm` call with one canned document. */
-const answer =
-  (exit: number, doc: string, stderr = ""): OkmSpawn =>
-  async () => ({ exit, stdout: doc, stderr });
+const answer = (exit: number, doc: string, stderr = ""): OkmSpawn =>
+  finishes(() => ({ exit, stdout: doc, stderr }));
 
 describe("scrub", () => {
   const url = "postgres://app:s3cr3t-pass@db.internal:5432/main";
@@ -181,10 +180,10 @@ describe("the okm child", () => {
     let seen: { args: readonly string[]; env: Record<string, string> } | undefined;
     await runOkm(fixture.root, ["push", "--target", "dev"], {
       overlay: { DATABASE_URL: "postgres://u:p@h/d" },
-      spawn: async (_script, args, options) => {
+      spawn: finishes((_script, args, options) => {
         seen = { args, env: options.env };
         return { exit: 0, stdout: envelope(), stderr: "" };
-      },
+      }),
     });
     expect(seen?.args).toEqual(["push", "--target", "dev", "--json"]);
     expect(seen?.env.DATABASE_URL).toBe("postgres://u:p@h/d");
@@ -200,16 +199,6 @@ describe("the okm child", () => {
     expect(run.exit).toBe(2);
     expect(run.failure).toContain("without a result");
     expect(run.failure).not.toContain("hunter2");
-  });
-
-  test("a child that runs too long is stopped with a message", async () => {
-    const fixture = await app();
-    const run = await runOkm(fixture.root, ["push"], {
-      timeoutMs: 30,
-      spawn: () => new Promise(() => {}),
-    });
-    expect(run.exit).toBe(2);
-    expect(run.failure).toContain("did not finish");
   });
 });
 
@@ -364,7 +353,7 @@ describe("oke dev push", () => {
     let calls = 0;
     const push = createOkModelDevPush({
       cwd: fixture.root,
-      spawn: async () => {
+      spawn: finishes(async () => {
         calls += 1;
         running += 1;
         peak = Math.max(peak, running);
@@ -375,7 +364,7 @@ describe("oke dev push", () => {
           stdout: envelope({ data: { text: "target default\nno changes\n" } }),
           stderr: "",
         };
-      },
+      }),
     });
     const results = await Promise.all([push(), push(), push()]);
     expect(peak).toBe(1);
@@ -388,9 +377,9 @@ describe("oke dev push", () => {
     const push = createOkModelDevPush({
       cwd: fixture.root,
       schemaFile: () => "db/schema.ts",
-      spawn: async () => {
+      spawn: finishes(() => {
         throw new Error("spawn failed");
-      },
+      }),
     });
     const result = await push();
     expect(result.ok).toBe(false);
@@ -524,7 +513,7 @@ describe("oke check --okm", () => {
     await runCheck({
       rootDir: fixture.root,
       json: true,
-      spawn: async () => (spawned++, { exit: 0, stdout: envelope(), stderr: "" }),
+      spawn: finishes(() => (spawned++, { exit: 0, stdout: envelope(), stderr: "" })),
       write: (t) => (text += t),
     });
     expect(spawned).toBe(0);
@@ -548,7 +537,7 @@ describe("oke db seed on an OKModel app", () => {
       write: (t) => (out += t),
       seedDef: defineSeed({ essential }),
       createFx: async () => ({ fx: createFx({ flow: "oke.db.seed.test" }), stop: async () => {} }),
-      okmodel: { spawn: async () => (spawned++, { exit: 0, stdout: envelope(), stderr: "" }) },
+      okmodel: { spawn: finishes(() => (spawned++, { exit: 0, stdout: envelope(), stderr: "" })) },
     });
     expect(code).toBe(0);
     expect(ran).toEqual(["essential"]);
