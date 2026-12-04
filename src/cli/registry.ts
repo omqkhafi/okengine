@@ -218,7 +218,7 @@ export const OKE_COMMANDS: readonly CliCommand[] = [
         summary: "Config env for enabled elements (dev · test · prod)",
       },
       {
-        long: "--okm",
+        long: "--database",
         summary: "Also run okm check against the database (needs one)",
       },
       TARGET,

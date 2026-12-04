@@ -136,7 +136,7 @@ describe.skipIf(!available)("oke db on OKModel (real PostgreSQL)", () => {
     expect((await oke("check")).out).toContain("✗ OKM1520");
   });
 
-  test("oke check --okm adds the same finding; offline oke check does not", async () => {
+  test("oke check --database adds the same finding; offline oke check does not", async () => {
     const { runCheck } = await import("../check.ts");
     let offline = "";
     expect(await runCheck({ rootDir: app.root, json: true, write: (t) => (offline += t) })).toBe(1);
@@ -149,7 +149,7 @@ describe.skipIf(!available)("oke db on OKModel (real PostgreSQL)", () => {
     const code = await runCheck({
       rootDir: app.root,
       json: true,
-      okm: true,
+      database: true,
       env: "dev",
       write: (t) => (withOkm += t),
     });

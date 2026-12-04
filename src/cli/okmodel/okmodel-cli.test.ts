@@ -1,6 +1,6 @@
 /**
  * The OKModel CLI pieces that need no database: output scrubbing, target choice,
- * the `okm` child runner, the dev push, the panel state, and `oke check --okm`.
+ * the `okm` child runner, the dev push, the panel state, and `oke check --database`.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -429,14 +429,14 @@ describe("oke dev schema facts decide the path", () => {
   });
 });
 
-describe("oke check --okm", () => {
+describe("oke check --database", () => {
   async function check(spawn: OkmSpawn): Promise<{ code: number; report: CheckReport }> {
     const fixture = await app();
     let text = "";
     const code = await runCheck({
       rootDir: fixture.root,
       json: true,
-      okm: true,
+      database: true,
       spawn,
       write: (t) => (text += t),
     });
@@ -506,7 +506,7 @@ describe("oke check --okm", () => {
     expect(code).toBe(2);
   });
 
-  test("without --okm no child runs", async () => {
+  test("without --database no child runs", async () => {
     const fixture = await app();
     let spawned = 0;
     let text = "";

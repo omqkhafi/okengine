@@ -39,13 +39,13 @@ export interface CheckOptions {
   /** The facts step (tests). */
   readonly refresh?: (rootDir: string) => Promise<RefreshFactsResult>;
   /**
-   * Also run `okm check` against the database (`--okm`). It connects, so it is
+   * Also run `okm check` against the database (`--database`). It connects, so it is
    * never on by default: `oke check` stays offline.
    */
-  readonly okm?: boolean;
-  /** OKModel database target for `--okm`. */
+  readonly database?: boolean;
+  /** OKModel database target for `--database`. */
   readonly target?: string;
-  /** `okm` launcher for `--okm` (tests). */
+  /** `okm` launcher for `--database` (tests). */
   readonly spawn?: import("./okmodel/okm.ts").RunOkmOptions["spawn"];
 }
 
@@ -55,7 +55,7 @@ export interface CheckReport {
   readonly findings: readonly { code: string; message: string; file?: string }[];
   readonly minPostgres: number | null;
   readonly extensions: readonly string[];
-  /** `--okm` only: warnings of `okm check` (they do not fail the check). */
+  /** `--database` only: warnings of `okm check` (they do not fail the check). */
   readonly warnings?: readonly { code: string; message: string }[];
   /** Set when the check could not run (exit 2). */
   readonly error?: { readonly code: string; readonly message: string; readonly file?: string };
@@ -145,9 +145,9 @@ export async function runCheck(options: CheckOptions = {}): Promise<number> {
     );
   }
 
-  // `--okm`: the findings of `okm check` (lint, and the database compared with the schema).
+  // `--database`: the findings of `okm check` (lint, and the database compared with the schema).
   let okmWarnings: readonly { code: string; message: string }[] | undefined;
-  if (options.okm === true) {
+  if (options.database === true) {
     const { executeOkModelDb } = await import("./okmodel/db.ts");
     const run = await executeOkModelDb("check", {
       cwd: root,
@@ -204,16 +204,16 @@ export async function runCheck(options: CheckOptions = {}): Promise<number> {
 export async function checkCli(args: readonly string[]): Promise<number> {
   if (args.includes("--help") || args.includes("-h")) {
     process.stdout
-      .write(`oke check [--json] [--manifest|-m path] [--env dev|test|prod] [--okm [--target|-t name]]
+      .write(`oke check [--json] [--manifest|-m path] [--env dev|test|prod] [--database [--target|-t name]]
 
 Offline checks of the OKModel schema: runs okmodel.config.ts's schema module,
 then reports a Manifest recording another catalog hash, a missing table list
 (okeVaultTables with the built-in vault), no or several engine-state stores,
 and the PostgreSQL floor and extensions the schema declares.
 
---okm   Also run okm check against the database (it connects, so it is off by
-        default): its errors are findings, its warnings are listed and do not
-        fail the check. --env dev reads DATABASE_URL from .env.local.
+--database  Also run okm check against the database (it connects, so it is off
+            by default): its errors are findings, its warnings are listed and do
+            not fail the check. --env dev reads DATABASE_URL from .env.local.
 
 Exit codes:
   0  clean
@@ -231,7 +231,7 @@ Exit codes:
   const target = flagValue(args, "--target", "-t");
   return runCheck({
     json: wantsJson(args),
-    ...(hasFlag(args, "--okm") ? { okm: true } : {}),
+    ...(hasFlag(args, "--database") ? { database: true } : {}),
     ...(target !== undefined ? { target } : {}),
     ...(manifestPath !== undefined ? { manifestPath } : {}),
     ...(env !== undefined ? { env } : {}),
