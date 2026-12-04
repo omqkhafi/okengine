@@ -46,7 +46,6 @@ import type {
 } from "./declare.ts";
 import { openSqlKvNamespace } from "./kv-sql.ts";
 import { selectEngineStore } from "./engine-model.ts";
-import { loadEngineState } from "./engine-state-slot.ts";
 import type { ModelConnect, ModelLifecycle, ModelTarget, StoreModelClient } from "./okmodel.ts";
 import { isOkModelSchema, type OkModelSchemaLike } from "./okmodel-schema.ts";
 import { withStoreErrorMap } from "./store-errors.ts";
@@ -522,7 +521,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
   async function openDurableKv(name: string): Promise<KvNamespace> {
     const engine = await runtime.engineModel();
     if (engine) {
-      const { createEngineState } = await loadEngineState();
+      const { createEngineState } = await import("../../engine-state/index.ts");
       const adapter =
         options.modelAdapter ?? (options.drivers.sql?.id === "pglite" ? "pglite" : "bun");
       return createEngineState(engine).kv(name, now, adapter === "pglite" ? "pglite" : "postgres");
@@ -722,8 +721,6 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     async engineModel() {
       const name = selectEngineStore(modelDecls());
       if (name === undefined) return undefined;
-      // The stores load while the client connects and checks the migration state.
-      void loadEngineState().catch(() => undefined);
       await (await modelLifecycle()).start();
       return models?.client(name);
     },

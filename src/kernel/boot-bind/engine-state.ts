@@ -7,7 +7,6 @@
  * that store's client. Binders ask here; the `engine-state` module, and
  * `okmodel` with it, loads only when a client was selected.
  */
-import { loadEngineState } from "../../elements/store/engine-state-slot.ts";
 import type { EngineState } from "../../engine-state/index.ts";
 
 /** What boot hands a binder: the store runtime, or anything that answers `engineModel`. */
@@ -25,6 +24,6 @@ export interface EngineModelSource {
 export async function engineStateOf(source?: EngineModelSource): Promise<EngineState | undefined> {
   const client = await source?.engineModel?.();
   if (client === undefined) return undefined;
-  const { createEngineState } = await loadEngineState();
+  const { createEngineState } = await import("../../engine-state/index.ts");
   return createEngineState(client);
 }
