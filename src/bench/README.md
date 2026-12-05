@@ -66,15 +66,15 @@ removed. Legacy and OKModel use the same tables on one server (see
 `lib/engine-pair.ts`), arms alternate run by run, and a number is the median of
 10 runs after a discarded warm-up (`lib/pair.ts`).
 
-| File                     | Measures                                                                                                |
-| ------------------------ | ------------------------------------------------------------------------------------------------------- |
-| `g18-engine-state-pair`  | durable KV, runs, journal, cron lease, idempotency, channel ledger — both paths                         |
-| `g18-signal-pair`        | signal publish-to-deliver, `once` throughput, `broadcast` fan-out — both paths                          |
-| `g08-store-sql`          | store CRUD on the 0.24 path: insert, update, select, 20-row select, mixed                               |
-| `g19-okmodel-store-crud` | the same operations through a bare OKModel client: insert, update, `one`, `find`, `page`                |
-| `g18-kv-floor`           | KV `get` hit, `get` miss and `delete` on a raw `Bun.SQL` pool, the 0.24 path, and OKModel — the floor   |
-| `g20-cold-start-store`   | boot, first request, RSS: no store, a 0.24 store, an OKModel store of 33 tables                         |
-| `g21-package-weight`     | `npm pack` as the release does it: tarball and unpacked size, files, what ships that isn't library code |
+| File                     | Measures                                                                                                                                                                                                      |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `g18-engine-state-pair`  | durable KV, runs, journal (`put`, `put-entries`, `claim`, `append`, `update`, fenced `put`, `cas`), cron lease, idempotency, channel ledger — both paths                                                      |
+| `g18-signal-pair`        | signal publish-to-deliver, `once` throughput, `broadcast` fan-out — both paths                                                                                                                                |
+| `g08-store-sql`          | store CRUD on the 0.24 path: insert, update, select, 20-row select, mixed                                                                                                                                     |
+| `g19-okmodel-store-crud` | the same operations through a bare OKModel client: insert, update, `one`, `find`, `page`, `tx-one`, `tx-two`                                                                                                  |
+| `g18-kv-floor`           | KV `get` hit, `get` miss and `delete`, six arms: raw `Bun.SQL`, the same SQL as OKModel sends, that with `prepare: false`, the bare OKModel client, the 0.24 path, okengine's adapter — what each layer costs |
+| `g20-cold-start-store`   | boot, first request, RSS: no store, a 0.24 store, an OKModel store of 33 tables; the OKModel arm also times its first write on the engine client                                                              |
+| `g21-package-weight`     | `npm pack` as the release does it: tarball and unpacked size, files, what ships that isn't library code                                                                                                       |
 
 `OKE_BENCH_CAL=1` shrinks any of them for a calibration pass.
 

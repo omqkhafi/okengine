@@ -63,7 +63,7 @@ A store whose schema comes from another module or export gets no tables from the
 ```
 
 - The facts come from the public `describe()` of OKModel, not from `schema.model`.
-- `catalogHash` is the SHA-256 of the catalog document `describe()` returns.
+- `catalogHash` is the `catalogHash` of `describe()`: OKModel's own SHA-256 of the catalog document, the hash `connect()` computes from the schema. okengine does not hash the catalog itself.
 - A table is `engine: true` when `okengine/tables` declares it (`okeTables`, `okeVaultTables`, `okeAuthTables`, `okeConsoleTables`).
 - Readers ignore keys they do not know, so later steps can add per-column flags without a new `version`. A file of another `version` is an error that names the CLI that wrote it (`generator`); the file is never overwritten.
 

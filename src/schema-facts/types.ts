@@ -63,7 +63,7 @@ export interface SchemaFacts {
   readonly generatedAt: string;
   /** Absent for in-process facts, where the schema value is already loaded. */
   readonly source?: SchemaFactsSource;
-  /** SHA-256 (hex) of the catalog document `describe()` returns. */
+  /** `describe().catalogHash`: OKModel's SHA-256 (hex) of the catalog document. */
   readonly catalogHash: string;
   /** Lowest PostgreSQL major that supports every feature the schema uses. */
   readonly minPostgres: number;

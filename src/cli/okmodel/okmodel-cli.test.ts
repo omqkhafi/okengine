@@ -40,7 +40,7 @@ const envelope = (over: Record<string, unknown> = {}) =>
   JSON.stringify({
     schema: "okm.cli/1",
     command: "x",
-    okmVersion: "0.11.1",
+    okmVersion: "0.11.2",
     capabilities: [],
     ok: true,
     exit: 0,

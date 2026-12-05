@@ -216,7 +216,7 @@
     "mermaid": "^11.17.2",
     "motion": "^13.5.1",
     "nuqs": "^2.10.3",
-    "okmodel": "^0.11.1",
+    "okmodel": "^0.11.2",
     "oxfmt": "^0.67.0",
     "oxlint": "^1.96.0",
     "oxlint-tsgolint": "^7.0.2009",
@@ -249,7 +249,7 @@
     "ajv-formats": ">=3.0.1",
     "drizzle-kit": ">=1.0.0-rc.0",
     "drizzle-orm": ">=1.0.0-rc.0",
-    "okmodel": "^0.11.1",
+    "okmodel": "^0.11.2",
     "react": ">=18.3.1",
     "zod": ">=3.25.76"
   },

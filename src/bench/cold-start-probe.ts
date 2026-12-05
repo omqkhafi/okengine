@@ -12,7 +12,9 @@
  * listening (`serveMs`, what the existing row measures), the boot of the app
  * (`bootMs`), the first HTTP request (`firstRequestMs`), the three together
  * (`readyMs`), RSS after boot and after the first request, and whether the engine
- * state runs on an OKModel client (`engineOnModel`).
+ * state runs on an OKModel client (`engineOnModel`). The `okmodel` arm also times
+ * its first write on that client (`firstWriteMs`), the call where OKModel loads its
+ * validation engine unless the boot did; the other arms report 0.
  */
 
 const t0 = performance.now();
@@ -82,12 +84,27 @@ await res.text();
 if (res.status !== 200) throw new Error(`first request: ${res.status}`);
 const firstRequestMs = performance.now() - r0;
 const rssRequestMb = process.memoryUsage.rss() / 1024 / 1024;
-const engineOnModel = (await app.bootResult?.store?.engineModel()) !== undefined;
+const engine = await app.bootResult?.store?.engineModel();
+const engineOnModel = engine !== undefined;
 const readyMs = performance.now() - t0;
+
+let firstWriteMs = 0;
+if (arm === "okmodel") {
+  const kv = (engine as unknown as { oke_kv: { insert(row: object): Promise<unknown> } }).oke_kv;
+  const w0 = performance.now();
+  await kv.insert({
+    namespace: "probe",
+    key: crypto.randomUUID(),
+    value: "{}",
+    expiresAt: null,
+    updatedAt: 1,
+  });
+  firstWriteMs = performance.now() - w0;
+}
 
 await app.stop();
 server.stop(true);
 process.stdout.write(
-  `${JSON.stringify({ serveMs, bootMs, firstRequestMs, readyMs, rssBootMb, rssRequestMb, engineOnModel })}\n`,
+  `${JSON.stringify({ serveMs, bootMs, firstRequestMs, firstWriteMs, readyMs, rssBootMb, rssRequestMb, engineOnModel })}\n`,
 );
 process.exit(0);
