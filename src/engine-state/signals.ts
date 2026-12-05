@@ -29,7 +29,14 @@ import {
   type TableSignalBus,
 } from "../drivers/signal-table-bus.ts";
 import type { SignalBus, SignalOpenOptions } from "../drivers/signal-types.ts";
-import { ALL_ROWS, mapped, type EngineDb, type EngineTables, type EngineTx } from "./db.ts";
+import {
+  ALL_ROWS,
+  isOutcomeUnknown,
+  mapped,
+  type EngineDb,
+  type EngineTables,
+  type EngineTx,
+} from "./db.ts";
 
 /** Result row of the raw message insert (`RETURNING id`). */
 class InsertedMessage {
@@ -117,6 +124,24 @@ export function createModelSignalTable(
     );
   };
 
+  /** Whether a commit of these rows is in the database. A failed look is "no": the original error stands. */
+  const landed = async (
+    writes: ReadonlyMap<string, string>,
+    newMessages: readonly NewSignalMessage[],
+  ): Promise<boolean> => {
+    try {
+      const [message] = newMessages;
+      if (message !== undefined) {
+        return (await mapped(() => messages.one({ where: { id: message.id } }))) !== null;
+      }
+      const [key] = writes.keys();
+      if (key === undefined) return false;
+      return (await mapped(() => db.oke_signal_writes.one({ where: { key } }))) !== null;
+    } catch {
+      return false;
+    }
+  };
+
   return {
     async readFanout(lower) {
       // One statement, rows and clock together, as the 0.24 path read them. The
@@ -160,15 +185,22 @@ export function createModelSignalTable(
         await mapped(() => insertMessage(db, only));
         return;
       }
-      await mapped(() =>
-        db.tx(async (tx) => {
-          for (const [key, value] of writes) {
-            await tx.oke_signal_writes.insert({ key, value });
-          }
-          for (const m of newMessages) await insertMessage(tx, m);
-          if (newMessages.length === 0) await tx.notify(SIGNAL_CHANNEL);
-        }),
-      );
+      try {
+        await mapped(() =>
+          db.tx(async (tx) => {
+            for (const [key, value] of writes) {
+              await tx.oke_signal_writes.insert({ key, value });
+            }
+            for (const m of newMessages) await insertMessage(tx, m);
+            if (newMessages.length === 0) await tx.notify(SIGNAL_CHANNEL);
+          }),
+        );
+      } catch (error) {
+        // A lost `COMMIT` may have landed. A caller that sees a failure emits again, with new
+        // message ids, and a `once` message would be delivered twice; so look for this call's
+        // rows first. The transaction is atomic: one of them is all of them.
+        if (!isOutcomeUnknown(error) || !(await landed(writes, newMessages))) throw error;
+      }
     },
     async enqueue(tx, newMessages) {
       await mapped(async () => {

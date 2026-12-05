@@ -133,6 +133,17 @@ export function isUniqueViolation(error: unknown): boolean {
 }
 
 /**
+ * True when the error is OKModel's `outcome_unknown`: a `COMMIT` was sent and the
+ * connection was lost, so the transaction may or may not have landed. The caller
+ * has to look before it treats the step as failed or as done.
+ *
+ * @param error - Caught value
+ */
+export function isOutcomeUnknown(error: unknown): boolean {
+  return error instanceof OkmError && error.kind === "outcome_unknown";
+}
+
+/**
  * Re-throw a database failure the way the engine's SQL drivers raise it.
  *
  * The store error map (`sqlErrorToFailure`) reads the SQLSTATE from `code`, so

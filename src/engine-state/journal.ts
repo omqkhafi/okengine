@@ -36,6 +36,7 @@ import { createModelAgentEventStore } from "./agent-events.ts";
 import {
   ALL_ROWS,
   inTx,
+  isOutcomeUnknown,
   mapped,
   rawWrite,
   sole,
@@ -334,7 +335,18 @@ export function createModelJournalStore(db: EngineDb): ModelJournalStore {
           }
           return "ok" as const;
         }),
-      );
+      ).catch(async (error: unknown) => {
+        if (!isOutcomeUnknown(error)) throw error;
+        // A lost `COMMIT` may have landed. The caller sees a failure and gives up the step it
+        // took the run for (a decision review would keep its answer and lose its labels), so look
+        // first: the header carries this call's holder and lease expiry only if the commit did.
+        const header = await mapped(() => db.oke_journal_runs.one({ where: { id: runId } })).catch(
+          () => null,
+        );
+        if (header?.lockedBy === instanceId && header.leaseExpiresAt === now + leaseMs)
+          return "ok" as const;
+        throw error;
+      });
     },
     async renewLeaseExpiry(runId, expiresAt, fence) {
       const renewed = await rawWrite(

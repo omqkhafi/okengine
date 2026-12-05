@@ -46,17 +46,6 @@ function isCatalogObject(value: unknown): value is CatalogObject {
 }
 
 /**
- * SHA-256 (hex) of the catalog document, as `JSON.stringify` writes it.
- * `describe()` returns the document parsed from OKModel's own canonical text,
- * keys already sorted, so this is OKModel's `catalogHash` of the same schema.
- *
- * @param catalog - `describe(schema).catalog`
- */
-export function catalogHashOf(catalog: unknown): string {
-  return new Bun.CryptoHasher("sha256").update(JSON.stringify(catalog)).digest("hex");
-}
-
-/**
  * Table and column facts of a catalog document.
  *
  * @param catalog - `describe(schema).catalog`
@@ -116,7 +105,7 @@ export async function describeSchemaFacts(
     ...(options.generator !== undefined ? { generator: options.generator } : {}),
     generatedAt: (options.now?.() ?? new Date()).toISOString(),
     ...(options.source !== undefined ? { source: options.source } : {}),
-    catalogHash: catalogHashOf(description.catalog),
+    catalogHash: description.catalogHash,
     minPostgres: description.minPostgres,
     extensions: description.extensions.map((e) => ({ name: e.name, reason: e.reason })),
     tables: tablesOf(description.catalog),

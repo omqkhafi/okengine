@@ -199,6 +199,22 @@ describe.skipIf(!ENABLED)("G18 — engine state: 0.24 SQL path vs OKModel", () =
       ),
     );
 
+    // A header with its entries: one statement on the 0.24 path, a transaction of two on OKModel.
+    const withEntries = (id: string): JournalRun => ({
+      ...run(id),
+      entries: [step(0), step(1), step(2)],
+    });
+    record(
+      "journal.put-entries",
+      await alternate(
+        {
+          legacy: () => stores.legacy.put(withEntries(`legacy-new-${created.legacy++}`)),
+          okmodel: () => stores.okmodel.put(withEntries(`okmodel-new-${created.okmodel++}`)),
+        },
+        { runs: RUNS, opsPerRun: OPS },
+      ),
+    );
+
     // Claim = acquireLease on a free run. A fresh holder id per op makes each claim a take-over.
     const claimNow = Date.now();
     const claim = (side: "legacy" | "okmodel") => async (i: number) => {
@@ -256,6 +272,24 @@ describe.skipIf(!ENABLED)("G18 — engine state: 0.24 SQL path vs OKModel", () =
     record(
       "journal.put-fenced",
       await alternate({ legacy: header("legacy"), okmodel: header("okmodel") }, options),
+    );
+
+    // The decision resume path: a take-over that reads the run under its lock, rewrites it,
+    // and keeps the lease, in one transaction. Past every lease the phases above took.
+    const casBase = base + (RUNS + 1) * OPS * (LEASE_MS + 1) + LEASE_MS;
+    const cas = (side: "legacy" | "okmodel") => async (i: number) => {
+      const result = await stores[side].cas!(
+        `${side}-run-${i % POOL}`,
+        `cas-${i}`,
+        casBase + i * (LEASE_MS + 1),
+        LEASE_MS,
+        (current) => ({ ...current, updatedAt: i }),
+      );
+      if (result !== "ok") throw new Error(`${side}: cas did not take the run at ${i}`);
+    };
+    record(
+      "journal.cas",
+      await alternate({ legacy: cas("legacy"), okmodel: cas("okmodel") }, options),
     );
   }, 600_000);
 

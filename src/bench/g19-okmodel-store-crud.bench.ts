@@ -8,6 +8,7 @@
  * `fx.store` against.
  *
  *   insert · update (point) · one (by id) · find (20 rows) · page (20 rows, keyset) · mixed (one + update)
+ *   tx-one (an update in `tx()`) · tx-two (the `mixed` pair in one `tx()`)
  *
  * Run: OKE_BENCH=1 OKE_TEST_POSTGRES_URL=postgres://… bun test ./src/bench/g19-okmodel-store-crud.bench.ts --timeout 300000
  * Env: OKE_BENCH_CAL=1 shrinks the phases for a calibration pass.
@@ -106,6 +107,18 @@ describe.skipIf(!ENABLED)("G19 — store CRUD, bare OKModel client", () => {
 
     const check = await table.one({ where: { id: ids[OPS - 1]! } });
     expect(Number(check?.n)).toBe(OPS + 1);
+
+    // The same update, and the same pair, inside one transaction each.
+    await phase("tx-one", (i) =>
+      db.tx((tx) => tx.oke_bench_g19_rows.update({ where: { id: ids[i]! }, set: { n: i + 3 } })),
+    );
+    await phase("tx-two", (i) =>
+      db.tx(async (tx) => {
+        const row = await tx.oke_bench_g19_rows.one({ where: { id: ids[i]! } });
+        if (row === undefined) throw new Error(`G19 tx-two: row ${ids[i]} missing`);
+        await tx.oke_bench_g19_rows.update({ where: { id: ids[i]! }, set: { n: i + 4 } });
+      }),
+    );
 
     console.log("[G19] metrics:", JSON.stringify(metrics));
     const path = await writeArtifact({

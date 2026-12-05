@@ -9,7 +9,8 @@
  *            with the engine state on it
  * Each store arm has its own database on the one server, tables already in place.
  * Reported per arm (median, min, max of 10): server listening, boot, first request,
- * all three, and RSS after boot and after the first request.
+ * all three, and RSS after boot and after the first request; the `okmodel` arm adds
+ * its first write on the engine client (`firstWriteMs`).
  *
  * Run: OKE_BENCH=1 OKE_TEST_POSTGRES_URL=postgres://… bun test ./src/bench/g20-cold-start-store.bench.ts --timeout 600000
  * Env: OKE_BENCH_CAL=1 runs 3 rounds.
@@ -42,6 +43,8 @@ interface Sample {
   readonly serveMs: number;
   readonly bootMs: number;
   readonly firstRequestMs: number;
+  /** The first write on the engine client; 0 for the arms that have none. */
+  readonly firstWriteMs: number;
   readonly readyMs: number;
   readonly rssBootMb: number;
   readonly rssRequestMb: number;
@@ -92,7 +95,7 @@ describe.skipIf(!ENABLED)("G20 — cold start and memory with a store", () => {
       okmodelTables: benchAppSchema().tables.length,
     };
     for (const arm of ARMS) {
-      for (const field of FIELDS) {
+      for (const field of arm === "okmodel" ? [...FIELDS, "firstWriteMs" as const] : FIELDS) {
         const values = samples[arm].map((s) => s[field]);
         const key = `${arm}.${field}`;
         metrics[`${key}.median`] = Number(median(values).toFixed(2));
