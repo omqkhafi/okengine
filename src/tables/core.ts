@@ -5,6 +5,7 @@
  * column: types, nullability, defaults, keys, and index names.
  */
 import { index, sql, table, t } from "okmodel/pg";
+import { watch } from "okmodel/pg/watch";
 import { sequence } from "okmodel/seq";
 
 import { DB_CLOCK_MS, ENGINE_TABLE, ms } from "./engine.ts";
@@ -79,7 +80,12 @@ const idempotency = table(
   },
 );
 
-/** Signal messages. Every column but the id is nullable, as in 0.24.1. */
+/**
+ * Signal messages. Every column but the id is nullable, as in 0.24.1.
+ *
+ * `watch({ push: false })` installs no trigger. OKModel's `db.watch(channel)`, the
+ * `LISTEN` wake the signal bus uses, needs one table that declares `watch()`.
+ */
 const signalMessages = table(
   "oke_signal_messages",
   {
@@ -101,6 +107,7 @@ const signalMessages = table(
   },
   {
     ...ENGINE_TABLE,
+    watch: watch({ push: false }),
     indexes: (c) => [
       index(c.signal, c.delivery, c.createdAt).name("oke_signal_messages_live_created"),
       index(c.signal, c.delivery, c.dbAt).name("oke_signal_messages_delivery_db_at"),

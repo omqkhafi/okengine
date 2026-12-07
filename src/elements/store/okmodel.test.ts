@@ -169,47 +169,6 @@ for (const variant of variants) {
       }
     });
 
-    test("loads the validation engine once per start, while the clients connect", async () => {
-      let release!: () => void;
-      const hold = new Promise<void>((resolveHold) => (release = resolveHold));
-      const { seen, connectFor } = observe({ hold });
-      let preloads = 0;
-      const lifecycle = createModelLifecycle(
-        variant.adapter,
-        () => [target(variant, "a"), target(variant, "b")],
-        connectFor,
-        async () => {
-          preloads++;
-        },
-      );
-
-      const started = lifecycle.start();
-      const again = lifecycle.start();
-      // The engine is requested before any client has finished connecting.
-      await until(() => preloads === 1 && seen.length === 2);
-      expect(lifecycle.client("a")).toBeUndefined();
-      release();
-      await Promise.all([started, again]);
-
-      expect(preloads).toBe(1);
-      await lifecycle.stop();
-    });
-
-    test("a validation engine that fails to load does not fail the start", async () => {
-      const { connectFor } = observe();
-      const lifecycle = createModelLifecycle(
-        variant.adapter,
-        () => [target(variant)],
-        connectFor,
-        async () => {
-          throw new Error("chunk missing");
-        },
-      );
-      await lifecycle.start();
-      expect(lifecycle.client("app")).toBeDefined();
-      await lifecycle.stop();
-    });
-
     test("a failed start closes what it opened, and a later start opens afresh", async () => {
       const failing = observe({ failWith: new Error("not ready") });
       const lifecycle = createModelLifecycle(

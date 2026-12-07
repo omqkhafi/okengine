@@ -57,7 +57,6 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - On the OKModel path `runs.query` keeps its DuckDB session between calls and loads only the events it has not seen, instead of loading every event and rebuilding the table for each query. A call dropped from 569 ms to 4.6 ms at 4,400 events. The session closes after 30 seconds idle; an event deleted from `oke_runs` or a query that wrote to `runs` makes the next query rebuild.
 - The in-memory runs driver appends new events to its `runs` table when every result stays what a rebuild would give, and rebuilds when a column, a type, or a printed decimal would change. It answers one query at a time.
 - The signal fan-out reads the database clock and the rows in one statement, and a `once` claim is one `UPDATE … RETURNING` with the same ordering-key guard.
-- The runtime loads OKModel's validation engine (`preloadValidation()`) once per client start, beside the connects, so a first write on a table with validation rules no longer pays for the load. The engine's own tables declare no rules, so engine-state start-up does not change.
 - The Manifest's `okmodel.catalogHash` (and `.oke/schema-facts.json`) is OKModel's own `describe().catalogHash` instead of a SHA-256 okengine computed over `JSON.stringify` of the catalog. The two agree for every catalog whose text is ASCII; for one with a non-ASCII character in a name, default, or expression the value changes once, which the Manifest diff classes as `no-impact`. The facts file stays at `version: 1`.
 
 #### Dependencies & budgets

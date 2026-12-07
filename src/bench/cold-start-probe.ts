@@ -13,8 +13,7 @@
  * (`bootMs`), the first HTTP request (`firstRequestMs`), the three together
  * (`readyMs`), RSS after boot and after the first request, and whether the engine
  * state runs on an OKModel client (`engineOnModel`). The `okmodel` arm also times
- * its first write on that client (`firstWriteMs`), the call where OKModel loads its
- * validation engine unless the boot did; the other arms report 0.
+ * its first write on that client (`firstWriteMs`); the other arms report 0.
  */
 
 const t0 = performance.now();
