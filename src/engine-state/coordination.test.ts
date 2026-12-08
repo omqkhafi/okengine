@@ -363,7 +363,7 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
       }, 60_000);
 
       test("an emit on one instance wakes another without waiting for a poll", async () => {
-        // No poll interval: only `db.watch` on the notify channel can wake B in time.
+        // No poll interval: only `listen` on the notify channel can wake B in time.
         const busA = await openModelSignal(a, { signals });
         const busB = await openModelSignal(b, { signals });
         try {

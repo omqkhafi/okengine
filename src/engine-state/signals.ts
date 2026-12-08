@@ -10,14 +10,15 @@
  * - A row's `db_at` is the database clock at insert. OKModel's typed writes take
  *   no database-side expression, so the insert is the one `raw` statement here,
  *   and the fan-out cursor is read from the database clock the same way.
- * - Other instances wake on `tx.notify(channel)` / `db.watch(channel, fn)`. The
- *   watch polls when the connection cannot be pushed to (PGlite), at the
- *   interval the bus was opened with.
+ * - Other instances wake on `tx.notify(channel)` / `listen(db, channel, fn)`. The
+ *   listener polls when the connection cannot be pushed to, at the interval the
+ *   bus was opened with.
  * - An emit takes an optional OKModel `tx`, so the row commits with the
  *   application's own writes, and the wake-up goes out when that transaction
  *   commits.
  */
 import { fragment, lt, raw, trusted } from "okmodel/pg";
+import { listen } from "okmodel/pg/listen";
 
 import type { SignalDelivery } from "../manifest/types.ts";
 import {
@@ -287,7 +288,7 @@ export function createModelSignalTable(
     },
     async listen(onWake) {
       const every = options.pollMs !== undefined && options.pollMs > 0 ? options.pollMs : undefined;
-      const watch = db.watch(SIGNAL_CHANNEL, () => onWake(), {
+      const watch = listen(db, SIGNAL_CHANNEL, () => onWake(), {
         ...(every !== undefined ? { every: Math.max(1_000, every) } : {}),
         onError: () => {
           /* The next wake or poll retries. */
