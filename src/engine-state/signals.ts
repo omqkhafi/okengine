@@ -18,7 +18,6 @@
  *   commits.
  */
 import { fragment, lt, raw, trusted } from "okmodel/pg";
-import { listen } from "okmodel/pg/listen";
 
 import type { SignalDelivery } from "../manifest/types.ts";
 import {
@@ -287,6 +286,8 @@ export function createModelSignalTable(
       await mapped(() => messages.delete({ where: { delivery: "broadcast", dbAt: lt(cutoff) } }));
     },
     async listen(onWake) {
+      // Loaded when the signal bus opens, so an app without signals never loads the runner.
+      const { listen } = await import("okmodel/pg/listen");
       const every = options.pollMs !== undefined && options.pollMs > 0 ? options.pollMs : undefined;
       const watch = listen(db, SIGNAL_CHANNEL, () => onWake(), {
         ...(every !== undefined ? { every: Math.max(1_000, every) } : {}),
