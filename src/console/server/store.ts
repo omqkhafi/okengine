@@ -590,6 +590,24 @@ function kvValueSizeBytes(value: unknown): number {
 }
 
 /**
+ * Rows without the columns `.hidden()` keeps out of a read.
+ *
+ * @param rows - Raw rows
+ * @param hidden - Hidden SQL column names
+ */
+function withoutColumns<T extends Record<string, unknown>>(
+  rows: readonly T[],
+  hidden: ReadonlySet<string>,
+): T[] {
+  if (hidden.size === 0) return [...rows];
+  return rows.map((row) => {
+    const copy: Record<string, unknown> = { ...row };
+    for (const column of hidden) delete copy[column];
+    return copy as T;
+  });
+}
+
+/**
  * Browse a store facet through the runtime (PII masked unless reveal).
  *
  * @param runtime - Store runtime
@@ -638,7 +656,8 @@ export async function queryStore(
     }
     sqlText += ` LIMIT ${limit}`;
     try {
-      const rows = await sql.raw(sqlText, params);
+      const hidden = await runtime.hiddenColumns(input.ref, table);
+      const rows = withoutColumns(await sql.raw(sqlText, params), hidden);
       return {
         facet,
         rows,
@@ -1074,7 +1093,11 @@ async function snapshotEditTarget(
         effects: { reads: [input.ref] },
       })) as SqlStoreHandle;
       try {
-        const rows = await sql.raw(`SELECT * FROM "${input.child}" WHERE "id" = ? LIMIT 1`, [id]);
+        const hidden = await runtime.hiddenColumns(input.ref, input.child);
+        const rows = withoutColumns(
+          await sql.raw(`SELECT * FROM "${input.child}" WHERE "id" = ? LIMIT 1`, [id]),
+          hidden,
+        );
         return {
           kind: "sql",
           ref: input.ref,

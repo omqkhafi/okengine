@@ -13,8 +13,8 @@ const operators = table(
   "oke_operators",
   {
     id: t.text().primaryKey(),
-    email: t.text().unique(),
-    name: t.text(),
+    email: t.text().unique().sensitive(),
+    name: t.text().sensitive(),
     status: t.text(),
     mfaEnabled: t.boolean().default(false).sqlName("mfa_enabled"),
     invitedBy: t.text().nullable().sqlName("invited_by"),
@@ -28,7 +28,7 @@ const operatorCredentials = table(
   "oke_operator_credentials",
   {
     operatorId: t.text().primaryKey().references("oke_operators").sqlName("operator_id"),
-    passwordHash: t.text().sqlName("password_hash"),
+    passwordHash: t.text().hidden().sqlName("password_hash"),
     loginEnabled: t.boolean().default(true).sqlName("login_enabled"),
   },
   ENGINE_TABLE,
@@ -40,7 +40,7 @@ const operatorSsoLinks = table(
   {
     operatorId: t.text().references("oke_operators").sqlName("operator_id"),
     provider: t.text(),
-    subject: t.text(),
+    subject: t.text().sensitive(),
   },
   {
     ...ENGINE_TABLE,
@@ -83,7 +83,7 @@ const refreshTokens = table(
     id: t.text().primaryKey(),
     sessionId: t.text().sqlName("session_id"),
     familyId: t.text().sqlName("family_id"),
-    hash: t.text(),
+    hash: t.text().hidden(),
     expiresAt: ms().sqlName("expires_at"),
     usedAt: ms().nullable().sqlName("used_at"),
     revokedAt: ms().nullable().sqlName("revoked_at"),

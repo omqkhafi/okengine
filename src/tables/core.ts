@@ -67,8 +67,8 @@ const idempotency = table(
     leaseExpiresAt: ms().sqlName("lease_expires_at"),
     runId: t.text().nullable().sqlName("run_id"),
     responseStatus: t.integer().nullable().sqlName("response_status"),
-    responseHeaders: t.text().nullable().sqlName("response_headers"),
-    responseBody: t.text().nullable().sqlName("response_body"),
+    responseHeaders: t.text().nullable().sensitive().sqlName("response_headers"),
+    responseBody: t.text().nullable().sensitive().sqlName("response_body"),
     createdAt: ms().sqlName("created_at"),
     expiresAt: ms().sqlName("expires_at"),
   },
@@ -183,14 +183,14 @@ const runs = table(
 /** Channel opt-ins. */
 const channelConsent = table(
   "oke_channel_consent",
-  { subject: t.text(), medium: t.text(), at: ms() },
+  { subject: t.text().sensitive(), medium: t.text(), at: ms() },
   { ...ENGINE_TABLE, primaryKey: ["subject", "medium"] },
 );
 
 /** Channel bounces. */
 const channelBounce = table(
   "oke_channel_bounce",
-  { subject: t.text(), medium: t.text(), at: ms() },
+  { subject: t.text().sensitive(), medium: t.text(), at: ms() },
   { ...ENGINE_TABLE, primaryKey: ["subject", "medium"] },
 );
 
@@ -199,7 +199,7 @@ const channelReceipt = table(
   "oke_channel_receipt",
   {
     id: t.text().primaryKey(),
-    body: t.text(),
+    body: t.text().sensitive(),
     updatedAt: ms().default(0).sqlName("updated_at"),
     messageId: t.text().nullable().sqlName("message_id"),
   },

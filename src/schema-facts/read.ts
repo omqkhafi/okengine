@@ -79,7 +79,15 @@ function readColumn(value: unknown, file: string): SchemaFactsColumn {
   ) {
     return fail(file, `column "${name}" needs nullable, hasDefault and primaryKey as booleans`);
   }
-  return { name, type, nullable, hasDefault, primaryKey };
+  return {
+    name,
+    type,
+    nullable,
+    hasDefault,
+    primaryKey,
+    ...(value["hidden"] === true ? { hidden: true as const } : {}),
+    ...(value["sensitive"] === true ? { sensitive: true as const } : {}),
+  };
 }
 
 function readTable(value: unknown, file: string): SchemaFactsTable {
