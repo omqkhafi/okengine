@@ -97,7 +97,7 @@ export {
   type ConsolePersistence,
   type OpenConsolePersistenceOptions,
 } from "./operator-db.ts";
-export { createConsoleBindings } from "./flows.ts";
+export { createConsoleBindings } from "./flows-lazy.ts";
 export { PUBLIC_CONSOLE_FLOWS } from "./public-flows.ts";
 export {
   createLiveWebsocket,

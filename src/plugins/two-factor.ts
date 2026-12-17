@@ -38,10 +38,6 @@ import {
 import { channel } from "../elements/channel.ts";
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
 import {
-  AuthFailed,
-  AuthRateLimited,
-  Forbidden,
-  SessionTokensOut,
   bindPublicAuth,
   bindSessionAuth,
   createMethodRuntime,
@@ -49,6 +45,7 @@ import {
   flow,
   resolveMethodSecret,
   resolveSharedIdentities,
+  authSchemas,
   z,
   type AuthMethodOptions,
 } from "./auth/shared.ts";
@@ -101,19 +98,20 @@ export interface TwoFactorOptions extends AuthMethodOptions {
   readonly exposeDevOtp?: boolean;
 }
 
-const EnableOut = z.object({
-  secret: z.string(),
-  otpauthUrl: z.string(),
-  recoveryCodes: z.array(z.string()),
-  method: z.literal("totp"),
-});
-
 /**
  * Enable / verify / disable / change TOTP or email OTP two-factor (`oke_two_factor`).
  *
  * @param opts - Secret / session / factor store
  */
 export function twoFactor(opts: TwoFactorOptions = {}): PluginDef {
+  const EnableOut = z.object({
+    secret: z.string(),
+    otpauthUrl: z.string(),
+    recoveryCodes: z.array(z.string()),
+    method: z.literal("totp"),
+  });
+
+  const { AuthFailed, AuthRateLimited, Forbidden, SessionTokensOut } = authSchemas();
   const runtime = createMethodRuntime(opts);
   const identities = resolveSharedIdentities(opts);
   const factors = opts.factors ?? createTwoFactorStore();

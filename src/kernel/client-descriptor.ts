@@ -7,7 +7,7 @@
 import type { ClientDescriptor } from "../client/types.ts";
 import type { AnyFlowDef } from "./flow.ts";
 import type { RuntimeRouteMap } from "./adopt-routes.ts";
-import { z } from "zod";
+import { tryLoadZod } from "../shared/zod.ts";
 
 /**
  * Printed type string per schema object.
@@ -104,8 +104,11 @@ function printSchemaToTs(schema: object, io: SchemaIo): string {
     const standard = standardJsonSchema(schema, io);
     if (standard !== undefined) return jsonSchemaToTs(standard);
     // Zod 4 schemas expose `~standard` — convert via z.toJSONSchema when possible.
-    const json = z.toJSONSchema(schema as never);
-    return jsonSchemaToTs(json);
+    // A Zod schema cannot exist without Zod, so a missing install means this
+    // is not one: fall through to `unknown` like any other unprintable schema.
+    const zod = tryLoadZod();
+    if (zod === undefined) throw new Error("not a Zod schema");
+    return jsonSchemaToTs(zod.z.toJSONSchema(schema as never));
   } catch {
     if (isObjectSchema(schema)) return jsonSchemaToTs(schema);
     return "unknown";

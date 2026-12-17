@@ -2,8 +2,9 @@
  * Runtime validation of Manifest documents against `manifest.v1.schema.json`.
  */
 
-import Ajv2020, { type AnySchema, type ErrorObject } from "ajv/dist/2020.js";
-import addFormats from "ajv-formats";
+import type Ajv2020 from "ajv/dist/2020.js";
+import type { AnySchema, ErrorObject } from "ajv/dist/2020.js";
+import { importOptionalPeer } from "../shared/optional-peer.ts";
 import type { Manifest } from "./types.ts";
 
 /** A single schema violation. */
@@ -41,9 +42,15 @@ export async function loadManifestSchema(): Promise<unknown> {
   return schemaDocument;
 }
 
-function getValidator(schema: unknown): ReturnType<Ajv2020["compile"]> {
+/** Load `ajv` + `ajv-formats` on the first validation, not at import. */
+async function getValidator(schema: unknown): Promise<ReturnType<Ajv2020["compile"]>> {
   if (validator) return validator;
-  const ajv = new Ajv2020({
+  const feature = "Manifest validation";
+  const [{ default: Ajv }, { default: addFormats }] = await Promise.all([
+    importOptionalPeer<{ default: typeof Ajv2020 }>("ajv/dist/2020.js", feature, "ajv"),
+    importOptionalPeer<{ default: (ajv: Ajv2020) => unknown }>("ajv-formats", feature),
+  ]);
+  const ajv = new Ajv({
     allErrors: true,
     strict: true,
     validateSchema: true,
@@ -70,7 +77,7 @@ function issueFromError(error: ErrorObject): ManifestValidationIssue {
  */
 export async function validateManifest(input: unknown): Promise<ManifestValidationResult> {
   const schema = await loadManifestSchema();
-  const validate = getValidator(schema);
+  const validate = await getValidator(schema);
   const ok = validate(input);
   if (ok) {
     return { ok: true, manifest: input as Manifest };

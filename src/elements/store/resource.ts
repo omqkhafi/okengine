@@ -22,7 +22,7 @@ import {
   type LiveColumnKind,
 } from "../../kernel/realtime-bind.ts";
 import { compileWhere } from "./sql-condition.ts";
-import { z } from "zod";
+import { tryLoadZod } from "../../shared/zod.ts";
 import type { SqlStoreDecl } from "./declare.ts";
 import type { SqlRow } from "../../drivers/types.ts";
 import { resolveColumns, resolveTableName } from "./table.ts";
@@ -39,6 +39,44 @@ import {
 
 export type { ColumnScope, ListCountMode, ListPageMode } from "./list-query.ts";
 export type { ResolvedListConfig } from "./list-query.ts";
+
+/**
+ * List flow request: any string-keyed object (the query string, parsed by the
+ * list engine). A Standard Schema of its own so a list route needs no schema
+ * library; `jsonSchema` keeps the client descriptor printing `Record<string, unknown>`.
+ */
+const LIST_QUERY_IN = {
+  "~standard": {
+    version: 1,
+    vendor: "oke",
+    validate: (value: unknown) =>
+      typeof value === "object" && value !== null && !Array.isArray(value)
+        ? { value }
+        : { issues: [{ message: "Expected object" }] },
+    jsonSchema: {
+      input: () => ({
+        type: "object",
+        propertyNames: { type: "string" },
+        additionalProperties: {},
+      }),
+      output: () => ({
+        type: "object",
+        propertyNames: { type: "string" },
+        additionalProperties: {},
+      }),
+    },
+  },
+};
+
+/**
+ * The update body: the patch schema plus the path id. Only a Zod object can be
+ * extended; a Zod schema cannot exist without Zod, so no install means no extend.
+ */
+function extendZodObjectWithId(patchSchema: unknown, idKey: string): unknown {
+  const zod = tryLoadZod();
+  if (zod === undefined || !(patchSchema instanceof zod.z.ZodObject)) return patchSchema;
+  return patchSchema.extend({ [idKey]: zod.z.string() });
+}
 
 /** Options for {@link resource}. */
 export interface ResourceOptions {
@@ -278,7 +316,7 @@ export function resource(db: SqlStoreDecl, table: unknown, options: ResourceOpti
   applyBoundaryContract(
     listFlow,
     stampBoundaryContract({
-      in: z.record(z.string(), z.unknown()) as never,
+      in: LIST_QUERY_IN as never,
       ...(breaking ? { breaking: true } : {}),
     }),
   );
@@ -331,11 +369,7 @@ export function resource(db: SqlStoreDecl, table: unknown, options: ResourceOpti
   // must survive validation, so extend the ZodObject with the id key.
   const patchSchema: unknown = options.update ?? options.in;
   const updateIn =
-    options.idSchema !== undefined
-      ? options.idSchema
-      : patchSchema instanceof z.ZodObject
-        ? patchSchema.extend({ [idKey]: z.string() })
-        : patchSchema;
+    options.idSchema !== undefined ? options.idSchema : extendZodObjectWithId(patchSchema, idKey);
   const updateFlow = flow("update", {
     effects: { reads: [db.ref], writes: [db.ref] },
     do: async (input, fx) => {

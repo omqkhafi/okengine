@@ -86,7 +86,7 @@ jobs:
           - name: drivers
             paths: src/drivers src/plugins src/auth src/docker
           - name: core
-            paths: src/compiler src/client src/client-react src/manifest src/runtime src/release src/tables src/schema-facts src/runs src/engine-state src/mcp src/config src/i18n src/validation src/upgrade src/test src/okid.test.ts src/term.test.ts src/okid.bench.test.ts
+            paths: src/compiler src/client src/client-react src/manifest src/runtime src/release src/tables src/schema-facts src/runs src/engine-state src/mcp src/config src/i18n src/validation src/shared src/upgrade src/test src/okid.test.ts src/term.test.ts src/okid.bench.test.ts
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
