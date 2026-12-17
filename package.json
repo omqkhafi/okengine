@@ -23,7 +23,15 @@
     "manifest.v1.schema.json",
     "AGENTS.md",
     "README.md",
-    "site/content/docs"
+    "site/content/docs",
+    "!src/**/*.test.ts",
+    "!src/**/*.test.tsx",
+    "!src/**/*.bench.ts",
+    "!src/bench/**",
+    "!src/**/fixtures/**",
+    "!src/**/*.fixture.ts",
+    "!src/**/*.fixtures.ts",
+    "!src/elements/store/list-query.golden.json"
   ],
   "type": "module",
   "sideEffects": false,
@@ -143,7 +151,7 @@
     "bench:load": "OKE_BENCH=1 bun test ./src/bench/*.bench.ts --timeout 600000 --pass-with-no-tests",
     "budgets": "bun src/release/publish.ts",
     "budgets:core": "bun test src/kernel/budget.test.ts src/client/budget.test.ts",
-    "gate": "PUBLISH_GATE=1 bun test src/cli/doc-staleness.test.ts src/cli/competitor-mention-removal.test.ts src/drivers/vault-driver-removal.test.ts src/kernel/errors.registry.test.ts src/upgrade/codemods.test.ts scripts/publish.gate.test.ts",
+    "gate": "PUBLISH_GATE=1 bun test src/cli/doc-staleness.test.ts src/cli/competitor-mention-removal.test.ts src/drivers/vault-driver-removal.test.ts src/kernel/errors.registry.test.ts src/upgrade/codemods.test.ts scripts/publish.gate.test.ts && bun scripts/check-pack.ts",
     "dev": "turbo run dev --filter=site",
     "site:build": "turbo run build --filter=site",
     "boundaries": "turbo boundaries",
@@ -153,7 +161,7 @@
     "bump": "bun run scripts/bump-version.ts",
     "release": "bun run scripts/publish.ts",
     "g": "gflows",
-    "postinstall": "bun run --cwd examples/keel prepare"
+    "prepare": "bun run --cwd examples/keel prepare"
   },
   "dependencies": {
     "@clack/prompts": "^1.9.0",
