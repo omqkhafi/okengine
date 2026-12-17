@@ -73,6 +73,7 @@ import { readSchemaFacts } from "../schema-facts/read.ts";
 import type { SchemaFactsInput } from "../schema-facts/types.ts";
 import { buildFxIndex, readTsconfigPaths, type FxIndex } from "./fx-index.ts";
 import { applySchemaFacts, isModelStore, type ModelSchemaRef } from "./okmodel-store.ts";
+import { createValidatorResolver, factsLookup } from "./validators-schema.ts";
 import {
   isFlowsTreeFile,
   isSkippedExtractSource,
@@ -133,6 +134,12 @@ interface ProjectScope {
   schemaTables: Map<string, DeclaredSchemaTable>;
   /** `store.sql(name, { schema: <identifier> })` declarations — candidates for OKModel facts. */
   modelRefs: ModelSchemaRef[];
+  /** OKModel facts, once read; flows are collected after it so `validators(app)` contracts resolve. */
+  schemaFacts?: SchemaFactsInput;
+  /** Reads `validators(app)` chains from `schemaFacts`. */
+  validators?: ReturnType<typeof createValidatorResolver>;
+  /** Warnings already printed, by file and offset. */
+  validatorWarned: Set<string>;
   /** `const Name = <init>` per file — used to expand flow `in` / `out`. */
   constInitsByFile: Map<string, Map<string, AstNode>>;
   /** Unique project-wide const names (ambiguous names omitted). */
@@ -202,6 +209,7 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
     stores: {},
     schemaTables: new Map(),
     modelRefs: [],
+    validatorWarned: new Set(),
     constInitsByFile: new Map(),
     uniqueConstInits: new Map(),
     clocks: {},
@@ -239,6 +247,28 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
     collectDeclarations(file.path, program, scope);
   }
 
+  // OKModel facts — tables and request-boundary schemas come from the CLI step's
+  // file or from a schema value the caller holds, never from executing the schema
+  // here. Read before the flows, so a flow's `in` / `out` built from
+  // `validators(app)` can take its JSON Schema from them.
+  const usesValidators = files.some((file) => file.source.includes("okmodel/validate"));
+  const schemaFacts =
+    options.schemaFacts ??
+    (options.rootDir !== undefined && (scope.modelRefs.length > 0 || usesValidators)
+      ? { file: await readSchemaFacts(options.rootDir) }
+      : undefined);
+  if (schemaFacts !== undefined) {
+    scope.schemaFacts = schemaFacts;
+    scope.validators = createValidatorResolver({
+      definition: (file, name) => scope.fxIndex.definition(file, name),
+      importOf: (file, name) => scope.fxIndex.importOf(file, name),
+      constInit: (file, name) => scope.constInitsByFile.get(file)?.get(name),
+      factsOf: factsLookup(schemaFacts, scope.modelRefs, (file, name) =>
+        scope.fxIndex.definition(file, name),
+      ),
+    });
+  }
+
   // Pass 2 — flows / on() bindings.
   for (const { file, program } of parsed) {
     collectFlows(file, program, scope);
@@ -247,13 +277,7 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
   // Pass 3 — resolve deferred refs (agent tools, journey paths).
   finalizeRefs(scope);
 
-  // OKModel stores — tables from schema facts (file or in-process), never from
-  // executing the schema here.
-  const schemaFacts =
-    options.schemaFacts ??
-    (options.rootDir !== undefined && scope.modelRefs.length > 0
-      ? { file: await readSchemaFacts(options.rootDir) }
-      : undefined);
+  // OKModel stores — tables from the same facts.
   if (schemaFacts !== undefined) {
     applySchemaFacts(scope.stores, scope.modelRefs, schemaFacts, (file, identifier) =>
       scope.fxIndex.definition(file, identifier),
@@ -3538,7 +3562,26 @@ function schemaExpandContext(scope: ProjectScope, filePath: string): SchemaExpan
     },
     bindings: scope.bindings,
     tableColumns: (name) => scope.schemaTables.get(name)?.columns,
+    ...(scope.validators
+      ? {
+          validators: (node, file) => {
+            const hit = scope.validators!.resolve(node, file);
+            if (hit?.kind === "unresolved") warnValidator(scope, file, node, hit.reason);
+            return hit;
+          },
+        }
+      : {}),
   };
+}
+
+/** One warning per expression: `in` / `out` from `validators(app)` the Manifest cannot read. */
+function warnValidator(scope: ProjectScope, file: string, node: AstNode, reason: string): void {
+  const key = `${file}:${String(node.start ?? "")}`;
+  if (scope.validatorWarned.has(key)) return;
+  scope.validatorWarned.add(key);
+  console.warn(
+    `[oke extract] warn: ${file}: a contract built from validators(app) stays "…" in the Manifest: ${reason}.`,
+  );
 }
 
 function mergeIdIntoSchema(schema: JsonSchema): JsonSchema {

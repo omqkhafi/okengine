@@ -10,6 +10,7 @@
  */
 
 import type { DeclaredColumn } from "../manifest/types.ts";
+import type { ValidatorResolution } from "./validators-schema.ts";
 import {
   identifierName,
   stringArg,
@@ -49,6 +50,15 @@ export interface SchemaExpandContext {
    * @param name - Binding (`spaces`) or table (`spaces`)
    */
   readonly tableColumns: (name: string) => SchemaTableColumns | undefined;
+  /**
+   * Reads an expression built from OKModel's `validators(app)` (schema facts).
+   * `undefined` when the expression is not one; a hit that is `unresolved`
+   * stays opaque (`"…"`), it does not fall back to another reading.
+   *
+   * @param node - Expression
+   * @param file - File that holds it
+   */
+  readonly validators?: (node: AstNode, file: string) => ValidatorResolution | undefined;
 }
 
 const DRIZZLE_SCHEMA_FNS = {
@@ -123,6 +133,9 @@ function expand(
 ): Record<string, unknown> | undefined {
   if (!node || depth > MAX_DEPTH) return undefined;
   const unwrapped = unwrapTsExpr(node);
+
+  const model = ctx.validators?.(unwrapped, ctx.filePath);
+  if (model) return model.kind === "schema" ? model.schema : undefined;
 
   if (unwrapped.type === "Identifier") {
     const name = (unwrapped as Identifier).name;

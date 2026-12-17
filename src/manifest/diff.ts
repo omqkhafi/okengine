@@ -1555,7 +1555,11 @@ function schemaBreaksClients(
   after: Record<string, unknown>,
   role: "in" | "out",
 ): boolean {
-  if (before.type !== undefined && after.type !== undefined && before.type !== after.type) {
+  if (
+    before.type !== undefined &&
+    after.type !== undefined &&
+    !deepEqual(before.type, after.type)
+  ) {
     return true;
   }
 
@@ -1568,28 +1572,76 @@ function schemaBreaksClients(
     for (const key of aReq) {
       if (!bReq.has(key)) return true;
     }
+    // A closed body refuses the keys it does not list: a client that still sends
+    // one fails, and a body that was open and is now closed fails the same way.
+    if (after.additionalProperties === false) {
+      if (before.additionalProperties !== false) return true;
+      for (const key of Object.keys(bProps)) {
+        if (!(key in aProps)) return true;
+      }
+    }
     for (const key of Object.keys(bProps)) {
       if (!(key in aProps)) continue;
       if (!deepEqual(bProps[key], aProps[key])) {
         const bt = (bProps[key] as { type?: unknown } | undefined)?.type;
         const at = (aProps[key] as { type?: unknown } | undefined)?.type;
-        if (bt !== undefined && at !== undefined && bt !== at) return true;
+        if (bt !== undefined && at !== undefined && !deepEqual(bt, at)) return true;
         const bEnum = asUnknownArray((bProps[key] as { enum?: unknown })?.enum);
         const aEnum = asUnknownArray((aProps[key] as { enum?: unknown })?.enum);
         if (bEnum && aEnum && setDiff(bEnum.map(String), aEnum.map(String)).length > 0) {
           return true;
         }
+        if (ruleTightened(bProps[key], aProps[key])) return true;
       }
     }
     return false;
   }
 
-  // out: removing a property or changing its type breaks clients
+  // out: removing a property or changing its type breaks clients, and so does a
+  // field that was always there and may now be missing.
   for (const key of Object.keys(bProps)) {
     if (!(key in aProps)) return true;
     const bt = (bProps[key] as { type?: unknown } | undefined)?.type;
     const at = (aProps[key] as { type?: unknown } | undefined)?.type;
-    if (bt !== undefined && at !== undefined && bt !== at) return true;
+    if (bt !== undefined && at !== undefined && !deepEqual(bt, at)) return true;
+    if (bReq.has(key) && !aReq.has(key)) return true;
+  }
+  return false;
+}
+
+/** Limits a request property can state: `[keyword, direction]` — `1` raises it, `-1` lowers it. */
+const RULE_BOUNDS: readonly (readonly [string, 1 | -1])[] = [
+  ["minLength", 1],
+  ["maxLength", -1],
+  ["minimum", 1],
+  ["maximum", -1],
+  ["exclusiveMinimum", 1],
+  ["exclusiveMaximum", -1],
+  ["minItems", 1],
+  ["maxItems", -1],
+];
+
+/**
+ * Whether a request property accepts less than it did: a limit moved inward,
+ * or a `pattern` or `format` added or changed.
+ *
+ * @param before - Property schema before
+ * @param after - Property schema after
+ */
+function ruleTightened(before: unknown, after: unknown): boolean {
+  if (typeof before !== "object" || before === null) return false;
+  if (typeof after !== "object" || after === null) return false;
+  const b = before as Record<string, unknown>;
+  const a = after as Record<string, unknown>;
+  for (const [keyword, direction] of RULE_BOUNDS) {
+    const bv = b[keyword];
+    const av = a[keyword];
+    if (typeof av !== "number") continue;
+    if (typeof bv !== "number") return true;
+    if ((av - bv) * direction > 0) return true;
+  }
+  for (const keyword of ["pattern", "format", "const"]) {
+    if (a[keyword] !== undefined && !deepEqual(a[keyword], b[keyword])) return true;
   }
   return false;
 }

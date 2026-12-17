@@ -11,10 +11,14 @@
  * Readers ignore unknown keys, so later steps add per-column flags (hidden,
  * guarded, sensitive) without a version bump. A different `version` is an
  * error that names the CLI that wrote the file.
+ *
+ * Version 2 adds each table's request-boundary JSON Schemas (`validators`), so
+ * a flow whose `in` / `out` come from OKModel's `validators(app)` reads its real
+ * schema in the Manifest.
  */
 
 /** Format version this build reads and writes. */
-export const SCHEMA_FACTS_VERSION = 1;
+export const SCHEMA_FACTS_VERSION = 2;
 
 /** Facts file, relative to the app root. Generated, never committed. */
 export const SCHEMA_FACTS_FILE = ".oke/schema-facts.json";
@@ -41,12 +45,35 @@ export interface SchemaFactsColumn {
   readonly sensitive?: true;
 }
 
+/** A JSON Schema document, as OKModel's `jsonSchema()` returns it. */
+export type SchemaFactsJsonSchema = Readonly<Record<string, unknown>>;
+
+/** JSON Schema target the validator schemas are written for (OKModel's default). */
+export const SCHEMA_FACTS_JSON_TARGET = "draft-2020-12";
+
+/**
+ * The request boundary of one table: what OKModel's `validators(app).<table>`
+ * says for `insert`, `update` and `row`, each from its own `jsonSchema()`.
+ * OKE copies these and never derives a rule itself.
+ */
+export interface SchemaFactsValidators {
+  readonly target: typeof SCHEMA_FACTS_JSON_TARGET;
+  /** The body of an insert, as the client sends it. Guarded and tenant-key columns are not in it. */
+  readonly insert: SchemaFactsJsonSchema;
+  /** The patch of an update. Every field is optional. */
+  readonly update: SchemaFactsJsonSchema;
+  /** The row a read returns. Hidden and sensitive columns are not in it. */
+  readonly row: SchemaFactsJsonSchema;
+}
+
 /** One table. */
 export interface SchemaFactsTable {
   readonly name: string;
   /** Declared by `okengine/tables`, not by the application. */
   readonly engine: boolean;
   readonly columns: readonly SchemaFactsColumn[];
+  /** Absent for an engine table, and for a table OKModel cannot write schemas for. */
+  readonly validators?: SchemaFactsValidators;
 }
 
 /** One required extension. */

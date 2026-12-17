@@ -44,6 +44,18 @@ export interface FxIndex {
    * @param localName - Local binding (`appSchema`)
    */
   definition(file: string, localName: string): { file: string; name: string } | undefined;
+  /**
+   * The module a binding is imported from, as written (`okmodel/validate`), and
+   * the name it has there. `imported` is absent for a namespace import
+   * (`import * as ov from "…"`). Absent when `localName` is not imported.
+   *
+   * @param file - File that uses the binding
+   * @param localName - Local binding (`vs` in `import { validators as vs }`)
+   */
+  importOf(
+    file: string,
+    localName: string,
+  ): { readonly from: string; readonly imported?: string } | undefined;
 }
 
 interface NamedImport {
@@ -247,6 +259,13 @@ export function buildFxIndex(
       if (imported.kind !== "named") return undefined;
       const target = resolveModule(from, imported.from);
       return target ? definitionOf(target, imported.imported, new Set()) : undefined;
+    },
+    importOf(file, localName) {
+      const imported = byFile.get(normalizePosix(file))?.imports.get(localName);
+      if (!imported || imported.kind === "intrinsic") return undefined;
+      return imported.kind === "named"
+        ? { from: imported.from, imported: imported.imported }
+        : { from: imported.from };
     },
     flowRef(file, localName) {
       const from = normalizePosix(file);

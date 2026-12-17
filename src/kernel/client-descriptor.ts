@@ -19,6 +19,15 @@ import { z } from "zod";
 const schemaTsCache = new WeakMap<object, string>();
 
 /**
+ * A reply schema is printed as the value it returns; a request schema, as the
+ * value the client sends. Only Standard JSON Schema validators tell them apart.
+ */
+type SchemaIo = "input" | "output";
+
+/** Cache for request schemas, which can print differently from the same schema as a reply. */
+const inputTsCache = new WeakMap<object, string>();
+
+/**
  * Build a client descriptor from runtime routes + flow defs (type strings + stamps).
  *
  * @param routes - Runtime `$routes` map
@@ -47,7 +56,7 @@ export function buildClientDescriptor(
         }
       }
       unitOut[flowName] = {
-        in: schemaToTsString(def?.in),
+        in: schemaToTsString(def?.in, "input"),
         out: schemaToTsString(def?.out),
         ...(Object.keys(errors).length > 0 ? { errors } : { errors: {} }),
         ...(stamp.method !== undefined ? { method: stamp.method } : {}),
@@ -69,14 +78,16 @@ export function buildClientDescriptor(
  * Falls back to `unknown` when unprintable.
  *
  * @param schema - Flow in/out/error schema
+ * @param io - `input` for a request schema, `output` (default) for a reply
  */
-export function schemaToTsString(schema: unknown): string {
+export function schemaToTsString(schema: unknown, io: SchemaIo = "output"): string {
   if (schema === undefined || schema === null) return "unknown";
   if (typeof schema !== "object" && typeof schema !== "function") return "unknown";
-  const cached = schemaTsCache.get(schema);
+  const cache = io === "input" ? inputTsCache : schemaTsCache;
+  const cached = cache.get(schema);
   if (cached !== undefined) return cached;
-  const printed = printSchemaToTs(schema);
-  schemaTsCache.set(schema, printed);
+  const printed = printSchemaToTs(schema, io);
+  cache.set(schema, printed);
   return printed;
 }
 
@@ -85,11 +96,13 @@ export function schemaToTsString(schema: unknown): string {
  *
  * @param schema - Object or function schema
  */
-function printSchemaToTs(schema: object): string {
+function printSchemaToTs(schema: object, io: SchemaIo): string {
   try {
     if (hasToJSONSchema(schema)) {
       return jsonSchemaToTs(schema.toJSONSchema());
     }
+    const standard = standardJsonSchema(schema, io);
+    if (standard !== undefined) return jsonSchemaToTs(standard);
     // Zod 4 schemas expose `~standard` — convert via z.toJSONSchema when possible.
     const json = z.toJSONSchema(schema as never);
     return jsonSchemaToTs(json);
@@ -97,6 +110,26 @@ function printSchemaToTs(schema: object): string {
     if (isObjectSchema(schema)) return jsonSchemaToTs(schema);
     return "unknown";
   }
+}
+
+/**
+ * JSON Schema from a Standard JSON Schema V1 validator that is not Zod
+ * (`~standard.jsonSchema.input` / `.output`), as OKModel's `validators(app)` has.
+ *
+ * @param schema - Flow in/out schema
+ * @param io - Request (`input`) or reply (`output`)
+ */
+function standardJsonSchema(schema: object, io: SchemaIo): unknown {
+  const standard = (schema as { "~standard"?: unknown })["~standard"];
+  if (typeof standard !== "object" || standard === null) return undefined;
+  const props = standard as { vendor?: unknown; jsonSchema?: unknown };
+  if (props.vendor === "zod" || typeof props.jsonSchema !== "object" || props.jsonSchema === null) {
+    return undefined;
+  }
+  const convert = (props.jsonSchema as Record<string, unknown>)[io];
+  return typeof convert === "function"
+    ? (convert as (options: { target: string }) => unknown)({ target: "draft-2020-12" })
+    : undefined;
 }
 
 function hasToJSONSchema(value: unknown): value is { toJSONSchema: () => unknown } {
@@ -124,6 +157,11 @@ function jsonSchemaToTs(schema: unknown): string {
     return s.enum.map((v) => JSON.stringify(v)).join(" | ") || "unknown";
   }
   const typ = s.type;
+  if (Array.isArray(typ)) {
+    // `{ type: ["string", "null"] }` — one printed type per member.
+    const parts = typ.map((member) => jsonSchemaToTs({ ...s, type: member }));
+    return [...new Set(parts)].join(" | ") || "unknown";
+  }
   if (typ === "string") return "string";
   if (typ === "number" || typ === "integer") return "number";
   if (typ === "boolean") return "boolean";

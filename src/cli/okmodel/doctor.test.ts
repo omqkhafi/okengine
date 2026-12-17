@@ -130,7 +130,7 @@ describe("oke doctor on OKModel (injected server)", () => {
   ) {
     const fixture = await app(databaseUrl);
     const facts = {
-      version: 1 as const,
+      version: 2 as const,
       generatedAt: "",
       source: { path: "db/schema.ts", export: "appSchema" },
       catalogHash: "h",

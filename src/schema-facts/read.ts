@@ -6,11 +6,14 @@ import { resolve } from "node:path";
 
 import {
   SCHEMA_FACTS_FILE,
+  SCHEMA_FACTS_JSON_TARGET,
   SCHEMA_FACTS_VERSION,
   type SchemaFacts,
   type SchemaFactsColumn,
   type SchemaFactsExtension,
+  type SchemaFactsJsonSchema,
   type SchemaFactsTable,
+  type SchemaFactsValidators,
 } from "./types.ts";
 
 /** Config file names OKModel's CLI (`okm`) reads, in the order it prefers them. */
@@ -90,6 +93,23 @@ function readColumn(value: unknown, file: string): SchemaFactsColumn {
   };
 }
 
+function readSchemaObject(value: unknown, file: string, what: string): SchemaFactsJsonSchema {
+  if (!isRecord(value)) return fail(file, `${what} is not a JSON Schema object`);
+  return value;
+}
+
+function readValidators(value: unknown, file: string, table: string): SchemaFactsValidators {
+  if (!isRecord(value) || value["target"] !== SCHEMA_FACTS_JSON_TARGET) {
+    return fail(file, `table "${table}" has validators for another JSON Schema target`);
+  }
+  return {
+    target: SCHEMA_FACTS_JSON_TARGET,
+    insert: readSchemaObject(value["insert"], file, `${table}.insert`),
+    update: readSchemaObject(value["update"], file, `${table}.update`),
+    row: readSchemaObject(value["row"], file, `${table}.row`),
+  };
+}
+
 function readTable(value: unknown, file: string): SchemaFactsTable {
   if (!isRecord(value) || typeof value["name"] !== "string")
     return fail(file, "a table has no name");
@@ -97,7 +117,14 @@ function readTable(value: unknown, file: string): SchemaFactsTable {
   if (typeof engine !== "boolean" || !Array.isArray(columns)) {
     return fail(file, `table "${String(name)}" needs engine (boolean) and columns (array)`);
   }
-  return { name: name as string, engine, columns: columns.map((c) => readColumn(c, file)) };
+  return {
+    name: name as string,
+    engine,
+    columns: columns.map((c) => readColumn(c, file)),
+    ...(value["validators"] !== undefined
+      ? { validators: readValidators(value["validators"], file, name as string) }
+      : {}),
+  };
 }
 
 function readExtension(value: unknown, file: string): SchemaFactsExtension {
@@ -123,6 +150,14 @@ export function parseSchemaFacts(value: unknown, file: string = SCHEMA_FACTS_FIL
   if (value["version"] !== SCHEMA_FACTS_VERSION) {
     const generator =
       typeof value["generator"] === "string" ? value["generator"] : "an unknown CLI";
+    // An older file is ours to replace; only a newer one belongs to another CLI.
+    if (typeof value["version"] === "number" && value["version"] < SCHEMA_FACTS_VERSION) {
+      throw new SchemaFactsError(
+        "invalid",
+        `oke: ${file} is schema facts version ${String(value["version"])}, written by ${generator}; ` +
+          `this CLI reads version ${String(SCHEMA_FACTS_VERSION)}. Run \`oke build\` or \`oke check\` to write it again.`,
+      );
+    }
     throw new SchemaFactsError(
       "version",
       `oke: ${file} is schema facts version ${String(value["version"])}, written by ${generator}; ` +
