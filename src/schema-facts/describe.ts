@@ -169,15 +169,15 @@ async function withValidators(
   schema: object,
   tables: readonly SchemaFactsTable[],
 ): Promise<SchemaFactsTable[]> {
-  let api: Readonly<Record<string, TableValidators | undefined>>;
+  let shapes: Readonly<Record<string, TableValidators | undefined>>;
   try {
     const { validators } = await import("okmodel/validate");
-    api = validators(schema as Parameters<typeof validators>[0]) as unknown as typeof api;
+    shapes = validators(schema as Parameters<typeof validators>[0]) as unknown as typeof shapes;
   } catch {
     return [...tables];
   }
   return tables.map((table) => {
-    const entry = table.engine ? undefined : api[table.name];
+    const entry = table.engine ? undefined : shapes[table.name];
     if (entry === undefined) return table;
     try {
       const validators: SchemaFactsValidators = {

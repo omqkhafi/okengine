@@ -34,10 +34,10 @@ function build<Title extends Column>(title: Title) {
     tables: [tasks],
     tenancy: columnTenancy({ key: "tenantId", type: "uuid" }),
   });
-  return { app, api: validators(app) };
+  return { app, shapes: validators(app) };
 }
 
-const { app, api } = build(t.varchar(80).validate([v.trim(), v.min(1, "title_required")]));
+const { app, shapes } = build(t.varchar(80).validate([v.trim(), v.min(1, "title_required")]));
 
 const SOURCE = { path: "src/core/store.ts", export: "app" } as const;
 
@@ -57,7 +57,7 @@ function sources(flowLines: string, extra: Record<string, string> = {}) {
       source: `import { schema, table, t } from "okmodel/pg";
 import { validators } from "okmodel/validate";
 export const app = schema({ tables: [] });
-export const api = validators(app);
+export const shapes = validators(app);
 `,
     },
     {
@@ -70,7 +70,7 @@ export const main = store.sql("main", { schema: app });
     {
       path: "src/flows.ts",
       source: `import { on, flow, http } from "okengine";
-import { api } from "./core/store.ts";
+import { shapes } from "./core/store.ts";
 ${flowLines}
 `,
     },
@@ -104,9 +104,9 @@ describe("facts carry OKModel's own validator JSON Schemas", () => {
     const tasks = facts.tables.find((tb) => tb.name === "tasks")!;
     expect(tasks.validators).toEqual({
       target: "draft-2020-12",
-      insert: api.tasks.insert.jsonSchema("draft-2020-12"),
-      update: api.tasks.update.jsonSchema("draft-2020-12"),
-      row: api.tasks.row.jsonSchema("draft-2020-12"),
+      insert: shapes.tasks.insert.jsonSchema("draft-2020-12"),
+      update: shapes.tasks.update.jsonSchema("draft-2020-12"),
+      row: shapes.tasks.row.jsonSchema("draft-2020-12"),
     });
   });
 
@@ -128,13 +128,13 @@ describe("Manifest in/out from validators(app) — parity with OKModel", () => {
   test("insert, update and row, whole", async () => {
     const facts = await factsOf(app);
     const m = await manifestOf(
-      `${create("api.tasks.insert", "api.tasks.row")}
-export const patch = on(http.patch("/tasks/:id", { in: api.tasks.update, out: api.tasks.row }), flow("tasks.patch", { do: () => ({}) }));`,
+      `${create("shapes.tasks.insert", "shapes.tasks.row")}
+export const patch = on(http.patch("/tasks/:id", { in: shapes.tasks.update, out: shapes.tasks.row }), flow("tasks.patch", { do: () => ({}) }));`,
       facts,
     );
-    expect(flowIn(m)).toEqual(api.tasks.insert.jsonSchema());
-    expect(flowOut(m)).toEqual(api.tasks.row.jsonSchema());
-    expect(flowIn(m, "tasks.patch")).toEqual(api.tasks.update.jsonSchema());
+    expect(flowIn(m)).toEqual(shapes.tasks.insert.jsonSchema());
+    expect(flowOut(m)).toEqual(shapes.tasks.row.jsonSchema());
+    expect(flowIn(m, "tasks.patch")).toEqual(shapes.tasks.update.jsonSchema());
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -142,63 +142,63 @@ export const patch = on(http.patch("/tasks/:id", { in: api.tasks.update, out: ap
     const facts = await factsOf(app);
     const cases: [string, Record<string, unknown>][] = [
       [
-        `api.tasks.insert.pick("title", "dueAt")`,
-        api.tasks.insert.pick("title", "dueAt").jsonSchema(),
+        `shapes.tasks.insert.pick("title", "dueAt")`,
+        shapes.tasks.insert.pick("title", "dueAt").jsonSchema(),
       ],
       [
-        `api.tasks.insert.pick("dueAt", "title")`,
-        api.tasks.insert.pick("dueAt", "title").jsonSchema(),
+        `shapes.tasks.insert.pick("dueAt", "title")`,
+        shapes.tasks.insert.pick("dueAt", "title").jsonSchema(),
       ],
-      [`api.tasks.insert.omit("notes")`, api.tasks.insert.omit("notes").jsonSchema()],
+      [`shapes.tasks.insert.omit("notes")`, shapes.tasks.insert.omit("notes").jsonSchema()],
       [
-        `api.tasks.insert.omit("title", "notes")`,
-        api.tasks.insert.omit("title", "notes").jsonSchema(),
+        `shapes.tasks.insert.omit("title", "notes")`,
+        shapes.tasks.insert.omit("title", "notes").jsonSchema(),
       ],
-      [`api.tasks.insert.strip()`, api.tasks.insert.strip().jsonSchema()],
+      [`shapes.tasks.insert.strip()`, shapes.tasks.insert.strip().jsonSchema()],
       [
-        `api.tasks.insert.pick("title").strip()`,
-        api.tasks.insert.pick("title").strip().jsonSchema(),
-      ],
-      [
-        `api.tasks.insert.strip().omit("notes")`,
-        api.tasks.insert.strip().omit("notes").jsonSchema(),
+        `shapes.tasks.insert.pick("title").strip()`,
+        shapes.tasks.insert.pick("title").strip().jsonSchema(),
       ],
       [
-        `api.tasks.insert.pick("title", "dueAt", "notes").omit("notes")`,
-        api.tasks.insert.pick("title", "dueAt", "notes").omit("notes").jsonSchema(),
+        `shapes.tasks.insert.strip().omit("notes")`,
+        shapes.tasks.insert.strip().omit("notes").jsonSchema(),
       ],
-      [`api.tasks.update.pick("title")`, api.tasks.update.pick("title").jsonSchema()],
       [
-        `api.tasks.update.omit("title").strip()`,
-        api.tasks.update.omit("title").strip().jsonSchema(),
+        `shapes.tasks.insert.pick("title", "dueAt", "notes").omit("notes")`,
+        shapes.tasks.insert.pick("title", "dueAt", "notes").omit("notes").jsonSchema(),
       ],
-      [`api.tasks.row.pick("id", "title")`, api.tasks.row.pick("id", "title").jsonSchema()],
-      [`api.tasks.row.omit("id")`, api.tasks.row.omit("id").jsonSchema()],
-      [`api.tasks["insert"].pick("title")`, api.tasks.insert.pick("title").jsonSchema()],
+      [`shapes.tasks.update.pick("title")`, shapes.tasks.update.pick("title").jsonSchema()],
+      [
+        `shapes.tasks.update.omit("title").strip()`,
+        shapes.tasks.update.omit("title").strip().jsonSchema(),
+      ],
+      [`shapes.tasks.row.pick("id", "title")`, shapes.tasks.row.pick("id", "title").jsonSchema()],
+      [`shapes.tasks.row.omit("id")`, shapes.tasks.row.omit("id").jsonSchema()],
+      [`shapes.tasks["insert"].pick("title")`, shapes.tasks.insert.pick("title").jsonSchema()],
     ];
     for (const [expr, expected] of cases) {
-      const m = await manifestOf(create(expr, "api.tasks.row"), facts);
+      const m = await manifestOf(create(expr, "shapes.tasks.row"), facts);
       expect({ expr, schema: flowIn(m) }).toEqual({ expr, schema: expected });
     }
     expect(warn).not.toHaveBeenCalled();
   });
 
   test("a rule OKModel cannot state keeps its x-okmodel note only for the fields that stay", async () => {
-    const { app: ruled, api: ruledApi } = build(
+    const { app: ruled, shapes: ruledShapes } = build(
       t.varchar(80).validate([v.rule((s: string) => s !== "no", "title", "nope")]),
     );
     const facts = await factsOf(ruled);
     const m = await manifestOf(
-      `${create(`api.tasks.insert.pick("title")`, `api.tasks.row.omit("id")`)}
-export const other = on(http.post("/other", { in: api.tasks.insert.omit("title") }), flow("tasks.other", { do: () => ({}) }));`,
+      `${create(`shapes.tasks.insert.pick("title")`, `shapes.tasks.row.omit("id")`)}
+export const other = on(http.post("/other", { in: shapes.tasks.insert.omit("title") }), flow("tasks.other", { do: () => ({}) }));`,
       facts,
     );
-    expect(flowIn(m)).toEqual(ruledApi.tasks.insert.pick("title").jsonSchema());
+    expect(flowIn(m)).toEqual(ruledShapes.tasks.insert.pick("title").jsonSchema());
     expect((flowIn(m) as Record<string, unknown>)["x-okmodel"]).toEqual({
       validation: "partial",
       unchecked: [{ field: "title", key: "nope" }],
     });
-    expect(flowIn(m, "tasks.other")).toEqual(ruledApi.tasks.insert.omit("title").jsonSchema());
+    expect(flowIn(m, "tasks.other")).toEqual(ruledShapes.tasks.insert.omit("title").jsonSchema());
     expect((flowIn(m, "tasks.other") as Record<string, unknown>)["x-okmodel"]).toBeUndefined();
   });
 });
@@ -207,16 +207,16 @@ describe("how the expression is reached", () => {
   test("a const, a table const and a chain const", async () => {
     const facts = await factsOf(app);
     const m = await manifestOf(
-      `const task = api.tasks;
+      `const task = shapes.tasks;
 const body = task.insert.pick("title");
 export const create = on(http.post("/tasks", { in: body, out: task.row }), flow("tasks.create", { do: () => ({}) }));`,
       facts,
     );
-    expect(flowIn(m)).toEqual(api.tasks.insert.pick("title").jsonSchema());
-    expect(flowOut(m)).toEqual(api.tasks.row.jsonSchema());
+    expect(flowIn(m)).toEqual(shapes.tasks.insert.pick("title").jsonSchema());
+    expect(flowOut(m)).toEqual(shapes.tasks.row.jsonSchema());
   });
 
-  test("a renamed import of the api and of validators, and a re-export", async () => {
+  test("a renamed import, a renamed validators, a re-export, and a const named api (any name resolves)", async () => {
     const facts = await factsOf(app);
     const m = await manifestOf(
       `import { backend } from "./reexport.ts";
@@ -231,37 +231,37 @@ export const api = makeValidators(app);
 `,
       },
     );
-    expect(flowIn(m)).toEqual(api.tasks.insert.pick("title").jsonSchema());
-    expect(flowOut(m)).toEqual(api.tasks.row.jsonSchema());
+    expect(flowIn(m)).toEqual(shapes.tasks.insert.pick("title").jsonSchema());
+    expect(flowOut(m)).toEqual(shapes.tasks.row.jsonSchema());
   });
 
   test("a namespace import of okmodel/validate and a renamed schema export", async () => {
     const facts = await factsOf(app);
-    const m = await manifestOf(create("api.tasks.insert", "api.tasks.row"), facts, {
+    const m = await manifestOf(create("shapes.tasks.insert", "shapes.tasks.row"), facts, {
       "src/core/store.ts": `import * as ov from "okmodel/validate";
 import { schema } from "okmodel/pg";
 export const app = schema({ tables: [] });
-export const api = ov.validators(app);
+export const shapes = ov.validators(app);
 `,
     });
-    expect(flowIn(m)).toEqual(api.tasks.insert.jsonSchema());
+    expect(flowIn(m)).toEqual(shapes.tasks.insert.jsonSchema());
   });
 
   test("the table key is the table name, not the variable that holds the table", async () => {
     const taskTable = table("tasks", { id: t.identity(), title: t.text() });
     const renamed = schema({ tables: [taskTable] });
     const facts = await factsOf(renamed);
-    const m = await manifestOf(create("api.tasks.insert", "api.tasks.row"), facts);
+    const m = await manifestOf(create("shapes.tasks.insert", "shapes.tasks.row"), facts);
     expect(flowIn(m)).toEqual(validators(renamed).tasks.insert.jsonSchema());
   });
 
   test("in-process facts (a store by name) resolve the same way, with no file", async () => {
     const facts = await factsOf(app);
     const m = await extractManifest({
-      files: sources(create("api.tasks.insert", "api.tasks.row")),
+      files: sources(create("shapes.tasks.insert", "shapes.tasks.row")),
       schemaFacts: { stores: { main: facts } },
     });
-    expect(flowIn(m)).toEqual(api.tasks.insert.jsonSchema());
+    expect(flowIn(m)).toEqual(shapes.tasks.insert.jsonSchema());
   });
 });
 
@@ -271,14 +271,14 @@ describe("facts read from the app root", () => {
     try {
       await mkdir(join(root, ".oke"), { recursive: true });
       await Bun.write(join(root, ".oke/schema-facts.json"), JSON.stringify(await factsOf(app)));
-      for (const file of sources(create("api.tasks.insert", "api.tasks.row")).filter(
+      for (const file of sources(create("shapes.tasks.insert", "shapes.tasks.row")).filter(
         (f) => f.path !== "src/main.ts",
       )) {
         await Bun.write(join(root, file.path), file.source);
       }
       const m = await extractManifest({ rootDir: root });
-      expect(flowIn(m)).toEqual(api.tasks.insert.jsonSchema());
-      expect(flowOut(m)).toEqual(api.tasks.row.jsonSchema());
+      expect(flowIn(m)).toEqual(shapes.tasks.insert.jsonSchema());
+      expect(flowOut(m)).toEqual(shapes.tasks.row.jsonSchema());
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -304,7 +304,7 @@ describe("facts read from the app root", () => {
 describe('what stays "…" (never guessed)', () => {
   const stays = async (inExpr: string, facts?: SchemaFacts, extra?: Record<string, string>) => {
     const m = await manifestOf(
-      create(inExpr, "api.tasks.row"),
+      create(inExpr, "shapes.tasks.row"),
       facts ?? (await factsOf(app)),
       extra,
     );
@@ -312,55 +312,55 @@ describe('what stays "…" (never guessed)', () => {
   };
 
   test("filters(spec): its schema depends on the spec only OKModel can read", async () => {
-    expect(await stays(`api.tasks.filters({ fields: ["title"] })`)).toBe("…");
+    expect(await stays(`shapes.tasks.filters({ fields: ["title"] })`)).toBe("…");
   });
 
   test("a non-literal pick, a method that is not pick/omit/strip, an unknown field", async () => {
-    expect(await stays(`api.tasks.insert.pick(...["title"])`)).toBe("…");
-    expect(await stays(`api.tasks.insert.pick(field)`)).toBe("…");
-    expect(await stays(`api.tasks.insert.pick("nope")`)).toBe("…");
-    expect(await stays(`api.tasks.insert.omit("nope")`)).toBe("…");
-    expect(await stays(`api.tasks.insert.pick()`)).toBe("…");
-    expect(await stays(`api.tasks.row.strip()`)).toBe("…");
-    expect(await stays(`api.tasks.insert.extend({})`)).toBe("…");
+    expect(await stays(`shapes.tasks.insert.pick(...["title"])`)).toBe("…");
+    expect(await stays(`shapes.tasks.insert.pick(field)`)).toBe("…");
+    expect(await stays(`shapes.tasks.insert.pick("nope")`)).toBe("…");
+    expect(await stays(`shapes.tasks.insert.omit("nope")`)).toBe("…");
+    expect(await stays(`shapes.tasks.insert.pick()`)).toBe("…");
+    expect(await stays(`shapes.tasks.row.strip()`)).toBe("…");
+    expect(await stays(`shapes.tasks.insert.extend({})`)).toBe("…");
     // A guarded column is not in the insert schema, so there is nothing to pick.
-    expect(await stays(`api.tasks.insert.pick("role")`)).toBe("…");
+    expect(await stays(`shapes.tasks.insert.pick("role")`)).toBe("…");
     expect(warn).toHaveBeenCalled();
   });
 
   test("an unknown table, a dynamic key, a validators() argument the facts do not describe", async () => {
-    expect(await stays(`api.nope.insert`)).toBe("…");
-    expect(await stays(`api[name].insert`)).toBe("…");
+    expect(await stays(`shapes.nope.insert`)).toBe("…");
+    expect(await stays(`shapes[name].insert`)).toBe("…");
     expect(
-      await stays(`api.tasks.insert`, undefined, {
+      await stays(`shapes.tasks.insert`, undefined, {
         "src/core/store.ts": `import { validators } from "okmodel/validate";
 import { other } from "./other.ts";
-export const api = validators(other);`,
+export const shapes = validators(other);`,
       }),
     ).toBe("…");
   });
 
   test("a function that builds the validators, and a helper with the same name", async () => {
     expect(
-      await stays(`makeApi().tasks.insert`, undefined, {
-        "src/core/store.ts": `export const makeApi = () => ({});
-export const api = {};`,
+      await stays(`makeShapes().tasks.insert`, undefined, {
+        "src/core/store.ts": `export const makeShapes = () => ({});
+export const shapes = {};`,
       }),
     ).toBe("…");
     // A `validators` that does not come from okmodel/validate is not OKModel's.
     expect(
-      await stays(`api.tasks.insert`, undefined, {
+      await stays(`shapes.tasks.insert`, undefined, {
         "src/core/store.ts": `import { schema } from "okmodel/pg";
 import { validators } from "./my-validators.ts";
 export const app = schema({ tables: [] });
-export const api = validators(app);`,
+export const shapes = validators(app);`,
       }),
     ).toBe("…");
   });
 
   test("no facts at all: the expression stays and the warning says why", async () => {
     const m = await extractManifest({
-      files: sources(create("api.tasks.insert", "api.tasks.row")),
+      files: sources(create("shapes.tasks.insert", "shapes.tasks.row")),
       schemaFacts: {},
     });
     expect(flowIn(m)).toBe("…");
@@ -368,7 +368,7 @@ export const api = validators(app);`,
   });
 
   test("one warning per expression, naming the file and the reason", async () => {
-    await stays(`api.tasks.insert.pick("nope")`);
+    await stays(`shapes.tasks.insert.pick("nope")`);
     const lines = warn.mock.calls
       .map((c) => String(c[0]))
       .filter((l) => l.includes("validators(app)"));
@@ -397,8 +397,8 @@ export const a = on(http.post("/a", { in: body }), flow("a.go", { do: () => ({})
 describe("visibility is OKModel's, asserted in the Manifest", () => {
   test("hidden and sensitive columns are never in `out`; guarded and tenant-key columns never in `in`", async () => {
     const m = await manifestOf(
-      `${create("api.tasks.insert", "api.tasks.row")}
-export const patch = on(http.patch("/tasks/:id", { in: api.tasks.update, out: api.tasks.row.omit("id") }), flow("tasks.patch", { do: () => ({}) }));`,
+      `${create("shapes.tasks.insert", "shapes.tasks.row")}
+export const patch = on(http.patch("/tasks/:id", { in: shapes.tasks.update, out: shapes.tasks.row.omit("id") }), flow("tasks.patch", { do: () => ({}) }));`,
       await factsOf(app),
     );
     for (const out of [flowOut(m), flowOut(m, "tasks.patch")] as Record<string, unknown>[]) {
@@ -429,7 +429,7 @@ describe("the breaking-change gate sees a column or rule change", () => {
       ...(extraColumn ? { priority: t.integer() } : {}),
     });
     const next = schema({ tables: [tasks] });
-    return manifestOf(create("api.tasks.insert", "api.tasks.row"), await factsOf(next));
+    return manifestOf(create("shapes.tasks.insert", "shapes.tasks.row"), await factsOf(next));
   };
 
   const classes = (a: Manifest, b: Manifest) =>
@@ -495,7 +495,7 @@ describe("the breaking-change gate sees a column or rule change", () => {
 });
 
 describe("applyValidatorStep", () => {
-  const doc = api.tasks.insert.jsonSchema();
+  const doc = shapes.tasks.insert.jsonSchema();
 
   test("a document of a shape it does not know is left alone (undefined)", () => {
     expect(applyValidatorStep({ ...doc, anyOf: [] }, { op: "strip" })).toBeUndefined();

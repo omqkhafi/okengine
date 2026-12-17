@@ -33,7 +33,7 @@ const app0 = schema({
   tables: [tasks],
   tenancy: columnTenancy({ key: "tenantId", type: "uuid" }),
 });
-const api = validators(app0);
+const shapes = validators(app0);
 
 function post(app: { fetch(req: Request): Promise<Response> }, path: string, body: unknown) {
   return app.fetch(
@@ -48,7 +48,7 @@ function post(app: { fetch(req: Request): Promise<Response> }, path: string, bod
 function build() {
   const seen: unknown[] = [];
   const create = on(
-    http.post("/tasks", { in: api.tasks.insert, out: api.tasks.row }).public(),
+    http.post("/tasks", { in: shapes.tasks.insert, out: shapes.tasks.row }).public(),
     flow("tasks.create", {
       do: (input: { title: string }) => {
         seen.push(input);
@@ -57,7 +57,7 @@ function build() {
     }),
   );
   const picked = on(
-    http.post("/tasks/lite", { in: api.tasks.insert.pick("title", "dueAt") }).public(),
+    http.post("/tasks/lite", { in: shapes.tasks.insert.pick("title", "dueAt") }).public(),
     flow("tasks.lite", {
       do: (input: unknown) => {
         seen.push(input);
@@ -66,7 +66,7 @@ function build() {
     }),
   );
   const stripped = on(
-    http.post("/tasks/open", { in: api.tasks.insert.strip() }).public(),
+    http.post("/tasks/open", { in: shapes.tasks.insert.strip() }).public(),
     flow("tasks.open", {
       do: (input: unknown) => {
         seen.push(input);
@@ -175,12 +175,12 @@ describe("client descriptor prints OKModel validator types", () => {
     },
   };
   const flows = new Map<string, AnyFlowDef>([
-    ["tasks.create", { in: api.tasks.insert, out: api.tasks.row } as unknown as AnyFlowDef],
+    ["tasks.create", { in: shapes.tasks.insert, out: shapes.tasks.row } as unknown as AnyFlowDef],
     [
       "tasks.pick",
       {
-        in: api.tasks.insert.pick("title", "dueAt"),
-        out: api.tasks.row.pick("id", "title"),
+        in: shapes.tasks.insert.pick("title", "dueAt"),
+        out: shapes.tasks.row.pick("id", "title"),
       } as unknown as AnyFlowDef,
     ],
   ]);

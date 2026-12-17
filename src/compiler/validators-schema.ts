@@ -7,9 +7,9 @@
  * the expression in source and looks the document up:
  *
  * ```ts
- * api.tasks.insert                          // a document of the facts
- * api.tasks.insert.pick("title", "dueAt")   // that document, narrowed
- * api.tasks.insert.omit("dueAt").strip()    // …and left open to unknown keys
+ * shapes.tasks.insert                          // a document of the facts
+ * shapes.tasks.insert.pick("title", "dueAt")   // that document, narrowed
+ * shapes.tasks.insert.omit("dueAt").strip()    // …and left open to unknown keys
  * ```
  *
  * `pick`, `omit` and `strip` change only the object at the top of the
@@ -259,7 +259,7 @@ export function createValidatorResolver(ctx: ValidatorContext): {
     return (schema ? ctx.factsOf(schema) : undefined) ?? "unresolved";
   }
 
-  /** `<api>.<table>`, direct or through a const. */
+  /** `<shapes>.<table>`, direct or through a const. */
   function tableOf(
     node: AstNode,
     file: string,

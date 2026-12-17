@@ -906,17 +906,17 @@ import { validators } from "okmodel/validate";
 import { tasks } from "./tables";
 
 export const app = schema({ tables: [tasks] });
-export const api = validators(app);
+export const shapes = validators(app);
 ```
 
 ```typescript title="src/flows/tasks/create.ts"
 import { on, flow, http } from "okengine";
-import { api } from "../../core/store";
+import { shapes } from "../../core/store";
 
 export const create = on(
   http.post("/tasks", {
-    in: api.tasks.insert.pick("title", "dueAt"),
-    out: api.tasks.row,
+    in: shapes.tasks.insert.pick("title", "dueAt"),
+    out: shapes.tasks.row,
   }),
   flow("tasks.create", {
     do: async (input, fx) => fx.store(db).tasks.insert(input),
@@ -939,13 +939,13 @@ The body is checked before `do` runs, and `do` gets OKModel's checked value, wit
 
 OKModel already leaves guarded and tenant-key columns out of `insert` and `update`, and hidden and sensitive columns out of `row`. A body that names a guarded column fails with `guarded`.
 
-The Manifest and the types `oke client add` writes show the real JSON Schema of the validator, not `"…"`. The compiler does not run your code: it takes the schema OKModel wrote for each table from the [schema facts](/docs/reference/schema-facts#request-boundary-schemas). It reads `api.<table>.insert`, `.update` and `.row`, with `.pick(…)`, `.omit(…)` and `.strip()` when their arguments are string literals, through consts, imports (renamed ones too) and re-exports. Anything else stays `"…"`, and `oke build` warns once for it: `filters(spec)`, a `pick` with a computed name, a name the table does not list, a `validators` that is not OKModel's, or a schema that is not the one the facts describe.
+The Manifest and the types `oke client add` writes show the real JSON Schema of the validator, not `"…"`. The compiler does not run your code: it takes the schema OKModel wrote for each table from the [schema facts](/docs/reference/schema-facts#request-boundary-schemas). It reads `shapes.<table>.insert`, `.update` and `.row`, with `.pick(…)`, `.omit(…)` and `.strip()` when their arguments are string literals, through consts, imports (renamed ones too) and re-exports. Anything else stays `"…"`, and `oke build` warns once for it: `filters(spec)`, a `pick` with a computed name, a name the table does not list, a `validators` that is not OKModel's, or a schema that is not the one the facts describe.
 
 <Callout type="info">
   A contract that refuses unknown keys (every OKModel body validator) does not receive `headers` or
   `cookie` unless it lists them, so a handler that passes `input` on still gets only the body. Path
   parameters and query keys are part of the input: a route such as `PATCH /tasks/:id` needs a
-  contract that lists `id`, which `api.tasks.update` does not.
+  contract that lists `id`, which `shapes.tasks.update` does not.
 </Callout>
 
 ### fx.store on an OKModel store

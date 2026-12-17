@@ -85,7 +85,7 @@ OKModel's `validators(app)` gives every table an `insert`, `update` and `row` va
 A flow whose `in` or `out` is built from `validators(app)` then shows that document in the Manifest. The types `oke client add` writes print the same schema:
 
 ```ts
-http.post("/tasks", { in: api.tasks.insert.pick("title", "dueAt"), out: api.tasks.row });
+http.post("/tasks", { in: shapes.tasks.insert.pick("title", "dueAt"), out: shapes.tasks.row });
 ```
 
 ```json title="Manifest, before"
@@ -109,9 +109,9 @@ http.post("/tasks", { in: api.tasks.insert.pick("title", "dueAt"), out: api.task
 
 | Expression                                          | Manifest                                                        |
 | --------------------------------------------------- | --------------------------------------------------------------- |
-| `api.<table>.insert` · `.update` · `.row`           | The document in the facts                                       |
+| `shapes.<table>.insert` · `.update` · `.row`        | The document in the facts                                       |
 | `….pick("a", "b")` · `….omit("a")` · `….strip()`    | The same document, narrowed (literal arguments only)            |
-| `api.<table>.filters(spec)`                         | `"…"`: its schema depends on the spec, which only OKModel reads |
+| `shapes.<table>.filters(spec)`                      | `"…"`: its schema depends on the spec, which only OKModel reads |
 | A computed name, an unknown field, any other method | `"…"`, and `oke build` warns once                               |
 | A `validators` from anywhere but `okmodel/validate` | Not read                                                        |
 
