@@ -1,13 +1,29 @@
+# Dependabot opens its pull requests against `dev`, where work lands.
+# `main` only receives release merges, so a PR targeting it conflicts with `dev`.
+#
+# Each ecosystem has two groups: minor and patch updates share one weekly PR,
+# and major updates have their own, so a breaking bump never rides along.
+# Groups apply to version updates; security updates open on their own.
+
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    target-branch: dev
     schedule:
       interval: weekly
     groups:
       github-actions:
         patterns:
           - "*"
+        update-types:
+          - minor
+          - patch
+      github-actions-major:
+        patterns:
+          - "*"
+        update-types:
+          - major
     labels:
       - "type: chore"
       - "area: ci"
@@ -16,12 +32,25 @@ updates:
       include: "scope"
   - package-ecosystem: bun
     directory: /
+    target-branch: dev
     schedule:
       interval: weekly
+    # drizzle-orm and drizzle-kit leave the codebase in 0.25.
+    ignore:
+      - dependency-name: "drizzle-orm"
+      - dependency-name: "drizzle-kit"
     groups:
       bun:
         patterns:
           - "*"
+        update-types:
+          - minor
+          - patch
+      bun-major:
+        patterns:
+          - "*"
+        update-types:
+          - major
     labels:
       - "type: chore"
       - "area: ci"

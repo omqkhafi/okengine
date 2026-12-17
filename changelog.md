@@ -84,6 +84,8 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Every dependency, dev dependency, and optional peer minimum is raised to the latest stable release inside its current major (root, `site`, create-oke, the starters, and Keel). `postgres` moves to `^4.3.0`. Optional peer floors move up: `@aws-sdk/client-kms` and `@aws-sdk/client-secrets-manager` `>=3.1184.0`, `@azure/identity` `>=4.14.1`, `@azure/keyvault-secrets` `>=4.12.0`, `@google-cloud/secret-manager` `>=5.6.0`, `@duckdb/node-api` `>=1.5.6-r.2`, `ajv` `>=8.20.0`, `ajv-formats` `>=3.0.1`, `react` `>=18.3.1`, `zod` `>=3.25.76`. `0.x` lines, the Visx alpha, and the Drizzle ranges stay where they are.
 - `@electric-sql/pglite` is `^0.6.3` and `@electric-sql/pglite-pgvector` is `^0.1.3` in `okengine` (dev dependency and optional peer), Keel, and the create-oke starters. `okmodel` `^0.12.1` is an optional peer and a dev dependency, in Keel too.
 - Export gzip baselines in `budgets.json` match the 0.24.1 Postgres fixes. Past the previous ceiling: `okengine` +2,573 B, `store` +1,337 B, `pg-rls` +546 B, `instances-postgres` +302 B. Also recorded: `full` +2,424 B, `console` +2,328 B, `drivers` +550 B, and new rows `pg-ddl` (752 B) and `affected-rows` (316 B).
+- `oxc-parser` and `@oxc-project/types` move to `^0.163.0` (the create-oke starters too), `oxfmt` to `^0.83.0`, and `@types/bun` to `^1.4.5`. The Manifest for `examples/keel` is byte for byte what 0.149 produced.
+- CI actions are pinned to `actions/checkout` v7.0.1, `actions/setup-node` v7.2.0, `actions/labeler` v7.0.0, and `actions/add-to-project` v2.0.1. Dependabot now opens its pull requests against `dev`, skips `drizzle-orm` and `drizzle-kit`, and puts major updates in their own group.
 
 ### 🐛 Fixed
 
@@ -2615,7 +2617,7 @@ external-call tracing, and the AI provider registry. Scan by area below.
 #### Dev, Keel & create-oke
 
 - `oke db seed` is a separate command (`intro` / confirm / `outro`). `oke
-dev` does not ask to seed — not every project has a seed. The live
+  dev` does not ask to seed — not every project has a seed. The live
   controls add `s` to run that command as a child (`oke db seed --force`),
   not inside the `oke dev` process.
 - Keel (and store resource tests) generate Zod from tables via
@@ -3352,14 +3354,14 @@ dev` does not ask to seed — not every project has a seed. The live
 
 - `defineSeed({ name, description })` labels this app's seed
   (template or example). `oke dev` asks `Seed keel (Featured
-Harbor GA story + volume + vault stubs)?` and `.oke/state.json`
+  Harbor GA story + volume + vault stubs)?` and `.oke/state.json`
   stores that id — a different name re-prompts. Not a global seeded flag.
 
 - `examples/keel` is a work-management OKE app (not a create-oke
   template) for `oke dev` against Compose — Postgres, PgDog,
   Redis, RustFS, Mailpit, Meilisearch, and llama.cpp. Featured
   Harbor GA task chain, stub GitHub/Slack ingest, `bun run
-dev:keel`, then `oke db seed`.
+  dev:keel`, then `oke db seed`.
 
 - Keel pins `images.pgdog` so Compose puts PgDog in front of
   Postgres. `DATABASE_URL` is the pooler (`:6432`);
@@ -4012,7 +4014,7 @@ dev:keel`, then `oke db seed`.
 - `oke dev` Console Call API and Store SQL now use the live host
   app (compose Postgres / Redis), not the empty Manifest memory
   sandbox. Invoke-as no longer returns `InvokeDenied: host invoke
-not configured`.
+  not configured`.
 
 - Console SQL query console **Gate** menu no longer crashes on open
   (`MenuGroupContext` — label now sits inside `DropdownMenuGroup`).
@@ -4326,7 +4328,7 @@ not configured`.
 - `oke dev` no longer writes a label-only Compose `app` service
   when Traefik is pinned. That stub had no image or build, so
   `docker compose up` failed with `service "app" has neither an
-image nor a build context`. Laptop `oke dev` stays infra-only;
+  image nor a build context`. Laptop `oke dev` stays infra-only;
   Traefik labels still apply when `oke docker` includes `app`.
 
 - `oke dev` no longer attaches Console Vite HMR to the create-oke
