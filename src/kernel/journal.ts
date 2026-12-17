@@ -648,6 +648,12 @@ export interface JournalSession {
    */
   sleep(label: string, duration: string, parseMs: (duration: string) => number): Promise<void>;
   /**
+   * True while a {@link JournalSession.step} body runs. Work in a step replays
+   * from the step's value; work outside one replays only through
+   * {@link JournalSession.effect}.
+   */
+  inStep(): boolean;
+  /**
    * Journal an arbitrary fx effect (replay returns recorded value).
    *
    * @param effectKind - Effect kind key
@@ -983,6 +989,7 @@ export function createJournal(options: CreateJournalOptions): Journal {
         }
         await persist(entry);
       },
+      inStep: () => stepDepth > 0,
       async effect<T>(
         effectKind: string,
         resource: string,

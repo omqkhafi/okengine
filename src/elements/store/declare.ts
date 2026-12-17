@@ -40,8 +40,22 @@ export interface StoreDeclBase {
   readonly ref: ResourceRef;
 }
 
-/** Options for {@link store.sql}. */
-export interface SqlStoreOptions {
+/** What `store.sql({ schema })` takes: a table record, or an OKModel `schema()`. */
+export type SqlStoreSchema = Readonly<Record<string, TableHandle | unknown>> | OkModelSchemaLike;
+
+/**
+ * What {@link store.sql} returns: the declaration, with `schema` required when it
+ * is an OKModel `schema()`. `fx.store(db)` keys its client type on that.
+ */
+export type TypedSqlStoreDecl<S extends SqlStoreSchema | undefined> = SqlStoreDecl<S> &
+  (S extends OkModelSchemaLike ? { readonly schema: S } : unknown);
+
+/**
+ * Options for {@link store.sql}.
+ *
+ * @typeParam S - The `schema` value, kept so `fx.store(db)` is typed from an OKModel schema
+ */
+export interface SqlStoreOptions<S extends SqlStoreSchema | undefined = SqlStoreSchema | undefined> {
   /** Optional human description for Console / docs (falls back to the store name). */
   readonly description?: string;
   /**
@@ -49,7 +63,7 @@ export interface SqlStoreOptions {
    * OKModel `schema()` (its client opens at start, closes at stop).
    * Classification is read from TableHandle columns when present.
    */
-  readonly schema?: Readonly<Record<string, TableHandle | unknown>> | OkModelSchemaLike;
+  readonly schema?: S;
   /**
    * Explicit classifications: `table → column → tags`.
    * Merged with schema-derived tags; wins on conflict for the same column.
@@ -57,12 +71,17 @@ export interface SqlStoreOptions {
   readonly classify?: Readonly<Record<string, Readonly<Record<string, ColumnClassification>>>>;
 }
 
-/** SQL store declaration. */
-export interface SqlStoreDecl extends StoreDeclBase {
+/**
+ * SQL store declaration.
+ *
+ * @typeParam S - The `schema` value (an OKModel `schema()` types `fx.store(db)`)
+ */
+export interface SqlStoreDecl<S extends SqlStoreSchema | undefined = SqlStoreSchema | undefined>
+  extends StoreDeclBase {
   readonly facet: "sql";
   readonly ref: `sql:${string}`;
   readonly description?: string;
-  readonly schema?: SqlStoreOptions["schema"];
+  readonly schema?: S;
   readonly classify?: SqlStoreOptions["classify"];
   /**
    * CDC handle — `db.table(orders).changed("status")`.
@@ -156,8 +175,11 @@ export function resetStores(): void {
  * @param name - Store name
  * @param options - Schema / classification
  */
-export function sql(name: string, options: SqlStoreOptions = {}): SqlStoreDecl {
-  const decl: SqlStoreDecl = {
+export function sql<const S extends SqlStoreSchema | undefined = undefined>(
+  name: string,
+  options: SqlStoreOptions<S> = {},
+): TypedSqlStoreDecl<S> {
+  const decl: SqlStoreDecl<S> = {
     facet: "sql",
     name,
     ref: `sql:${name}`,
@@ -177,7 +199,7 @@ export function sql(name: string, options: SqlStoreOptions = {}): SqlStoreDecl {
     },
   };
   storeRegistry.push(decl);
-  return decl;
+  return decl as TypedSqlStoreDecl<S>;
 }
 
 /**

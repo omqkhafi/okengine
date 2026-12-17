@@ -34,6 +34,8 @@ import type {
   SqlStoreHandle,
 } from "../elements/store.ts";
 import { rlsIdentityFromAuth } from "../elements/store.ts";
+import type { ModelFxClient } from "../elements/store/okmodel-client.ts";
+import { isOkModelSchema, type OkModelSchemaLike } from "../elements/store/okmodel-schema.ts";
 import type { RlsIdentity } from "../drivers/pg-rls.ts";
 import type { SignalDecl, SignalRuntime } from "../elements/signal.ts";
 import type { DeadLetter, SignalEmitOptions } from "../drivers/signal-types.ts";
@@ -103,6 +105,11 @@ function loadRunsWindow(): typeof import("../runs/window.ts") {
 /** Driver-backed SQL query builder — off the edge profile until `fx.store` opens SQL. */
 function loadFxSql(): typeof import("./fx-sql-handle.ts") {
   return lazyRequire(import.meta.dir, ["fx", "sql", "handle"].join("-"));
+}
+
+/** Guard and `tx` wrapper of the OKModel client — off the edge profile until `fx.store` opens one. */
+function loadFxModelClient(): typeof import("./fx-model-client.ts") {
+  return lazyRequire(import.meta.dir, ["fx", "model", "client"].join("-"));
 }
 
 /** `fx.all` / `race` / `retry` / `using` — off the edge profile until called. */
@@ -713,8 +720,16 @@ export interface Fx {
    * facet declaration, returns the driver-backed handle for that facet.
    * String / `{ ref }` forms return the in-memory stub (tests).
    *
+   * A `store.sql` whose `schema` is an OKModel schema returns the OKModel
+   * client itself (`fx.store(db).tasks.find(…)`, `.tx`, `.page`, `.aggregate`):
+   * inside the caller's tenant, guarded by the flow's effects, derived once per
+   * run. Take the handles once with `const { tasks } = fx.store(db)`.
+   *
    * @param ref - Store resource ref, named handle, or store declaration
    */
+  store<S extends OkModelSchemaLike>(
+    ref: SqlStoreDecl<S> & { readonly schema: S },
+  ): ModelFxClient<S>;
   store(ref: SqlStoreDecl): SqlStoreHandle;
   store(ref: KvStoreDecl): KvStoreFxHandle;
   store(ref: FilesStoreDecl): FilesStoreFxHandle;
@@ -1370,12 +1385,47 @@ export function createFxContext(options: CreateFxOptions): FxContext {
     return loadFxTenantStore().path(tenant.id, true, options.vaultRuntime?.contracts, name);
   }
 
+  /**
+   * The OKModel client of a store for this run: derived (scoped, then guarded)
+   * once, and again only when the caller's tenant changes. Building the table
+   * APIs costs about 4 µs a table, so a run that calls `fx.store(db)` ten times
+   * pays for one derivation.
+   */
+  const modelClients = new Map<string, { readonly tenant: string | null; readonly client: object }>();
+  function modelClientFor(runtime: StoreRuntime, decl: SqlStoreDecl): object {
+    const tenantNow = options.tenantEnabled === true ? tenant.id : null;
+    const hit = modelClients.get(decl.name);
+    if (hit !== undefined && hit.tenant === tenantNow) return hit.client;
+    const chunk = loadFxModelClient();
+    const guard = chunk.createModelGuard({
+      flow: options.flow,
+      storeRef: decl.ref,
+      capability,
+      tenant: () => (options.tenantEnabled === true ? tenant.id : null),
+      ledger,
+      now,
+      journal,
+    });
+    const client = runtime.modelClient(decl, tenantNow, guard);
+    if (client === undefined) throw new Error(`fx.store("${decl.ref}"): not an OKModel store`);
+    chunk.wrapModelTx(client, {
+      beginSignal: async () => options.signalRuntime?.bus?.begin(),
+    });
+    modelClients.set(decl.name, { tenant: tenantNow, client });
+    return client;
+  }
+
+  function storeHandle<S extends OkModelSchemaLike>(
+    ref: SqlStoreDecl<S> & { readonly schema: S },
+  ): ModelFxClient<S>;
   function storeHandle(ref: SqlStoreDecl): SqlStoreHandle;
   function storeHandle(ref: KvStoreDecl): KvStoreFxHandle;
   function storeHandle(ref: FilesStoreDecl): FilesStoreFxHandle;
   function storeHandle(ref: IndexStoreDecl): IndexStoreFxHandle;
   function storeHandle(ref: NamedRef | { readonly ref: ResourceRef } | StoreDecl): FxStoreHandle;
-  function storeHandle(ref: NamedRef | { readonly ref: ResourceRef } | StoreDecl): FxStoreHandle {
+  function storeHandle(
+    ref: NamedRef | { readonly ref: ResourceRef } | StoreDecl,
+  ): FxStoreHandle | ModelFxClient<OkModelSchemaLike> {
     const runtime = options.storeRuntime;
     if (typeof ref === "object" && ref !== null && "facet" in ref) {
       const decl = ref;
@@ -1388,6 +1438,9 @@ export function createFxContext(options: CreateFxOptions): FxContext {
           );
         }
         return stubStoreHandle(decl.ref);
+      }
+      if (decl.facet === "sql" && isOkModelSchema(decl.schema)) {
+        return modelClientFor(runtime, decl) as unknown as FxStoreHandle;
       }
       const cache: { handle?: StoreHandle } = {};
       const open = async () => {

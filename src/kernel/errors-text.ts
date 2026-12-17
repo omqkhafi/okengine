@@ -116,4 +116,8 @@ export const OKE_ERROR_TEXT: Readonly<Record<string, OkeErrorText>> = {
     cause: "domain table not found — migrations have not been applied.",
     fix: "run `oke db migrate` against this environment.",
   },
+  STORE_CLIENT_REFUSED: {
+    cause: 'Flow "{flow}" cannot {action} "{resource}" through fx.store: {reason}.',
+    fix: "{fix}",
+  },
 };

@@ -15,7 +15,7 @@ import type { OkModelSchemaLike } from "./okmodel-schema.ts";
  * A schema that declares all of them carries the engine; one that declares only
  * some does not, so a store never has half of the engine's tables.
  */
-export const ENGINE_STATE_TABLES: readonly string[] = [
+export const ENGINE_STATE_TABLES = [
   "oke_journal_runs",
   "oke_journal_entries",
   "oke_idempotency",
@@ -38,7 +38,7 @@ export const ENGINE_STATE_TABLES: readonly string[] = [
   "oke_search_stats",
   "oke_search_df",
   "oke_search_planes",
-];
+] as const;
 
 /**
  * Tables of the other `okengine/tables` groups, by group. They are engine
@@ -47,9 +47,7 @@ export const ENGINE_STATE_TABLES: readonly string[] = [
  * element that uses them: `okeVaultTables` with the built-in vault,
  * `okeAuthTables` with built-in auth, `okeConsoleTables` with the Console.
  */
-export const ENGINE_OPTIONAL_TABLES: Readonly<
-  Record<"vault" | "auth" | "console", readonly string[]>
-> = {
+export const ENGINE_OPTIONAL_TABLES = {
   vault: [
     "oke_vault_secrets",
     "oke_vault_keys",
@@ -66,9 +64,14 @@ export const ENGINE_OPTIONAL_TABLES: Readonly<
     "oke_sessions",
     "oke_refresh_tokens",
   ],
-};
+} as const;
 
-const ENGINE_TABLE_NAMES: ReadonlySet<string> = new Set([
+/** Name of every table `okengine/tables` declares. The app's client types leave these out. */
+export type EngineTableName =
+  | (typeof ENGINE_STATE_TABLES)[number]
+  | (typeof ENGINE_OPTIONAL_TABLES)[keyof typeof ENGINE_OPTIONAL_TABLES][number];
+
+const ENGINE_TABLE_NAMES: ReadonlySet<string> = new Set<string>([
   ...ENGINE_STATE_TABLES,
   ...Object.values(ENGINE_OPTIONAL_TABLES).flat(),
 ]);
