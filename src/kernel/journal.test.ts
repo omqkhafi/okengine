@@ -298,3 +298,66 @@ describe("journal fetch snapshot", () => {
     }
   });
 });
+
+describe("inStep is per call, not per run", () => {
+  test("true inside a step's own async context, false beside it and after it", async () => {
+    const session = await createJournal({ store: createMemoryJournalStore(), now: () => 1 }).start(
+      "scope",
+      {},
+    );
+    expect(session.inStep()).toBe(false);
+    let release!: () => void;
+    const parked = new Promise<void>((resolve) => (release = resolve));
+    let started!: () => void;
+    const running = new Promise<void>((resolve) => (started = resolve));
+    const seen: Record<string, boolean> = {};
+    const step = session.step("a", async () => {
+      started();
+      seen.inside = session.inStep();
+      await parked;
+      await Promise.resolve();
+      seen.afterAwait = session.inStep();
+      await session.step("nested", async () => {
+        seen.nested = session.inStep();
+        return 1;
+      });
+      return 1;
+    });
+    await running;
+    // The step is mid-flight; a call that does not run inside it is not in it.
+    seen.beside = session.inStep();
+    release();
+    await step;
+    seen.after = session.inStep();
+    expect(seen).toEqual({
+      inside: true,
+      afterAwait: true,
+      nested: true,
+      beside: false,
+      after: false,
+    });
+  });
+
+  test("an effect beside a running step is journaled, one inside it is the step's snapshot", async () => {
+    const store = createMemoryJournalStore();
+    const session = await createJournal({ store, now: () => 1 }).start("scope", {});
+    let release!: () => void;
+    const parked = new Promise<void>((resolve) => (release = resolve));
+    let started!: () => void;
+    const running = new Promise<void>((resolve) => (started = resolve));
+    const step = session.step("a", async () => {
+      started();
+      await session.effect("fetch", "host:a", () => "inner");
+      await parked;
+      return 1;
+    });
+    await running;
+    const beside = await session.effect("fetch", "host:b", () => "beside");
+    release();
+    await step;
+    expect(beside).toBe("beside");
+    const row = await store.get(session.runId);
+    const effects = row?.entries.filter((e) => e.kind === "effect") ?? [];
+    expect(effects.map((e) => (e.kind === "effect" ? e.resource : ""))).toEqual(["host:b"]);
+  });
+});

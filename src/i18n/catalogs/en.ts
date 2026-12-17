@@ -72,6 +72,16 @@ export const builtinEn = {
       cause: 'Flow "{flow}" cannot {action} "{resource}" through fx.store: {reason}.',
       fix: "{fix}",
     },
+    "1112": {
+      cause:
+        'Flow "{flow}" lost the reply of a write ({okm}); it may or may not have been applied.',
+      fix: "Retry with the same Idempotency-Key: the claim was released, so the flow runs again under it.",
+    },
+    "1113": {
+      cause:
+        'Flow "{flow}" lost the reply of a write ({okm}); it may or may not have been applied, and the request had no Idempotency-Key.',
+      fix: "Check whether the write landed before retrying: a retry may run it twice. Send an Idempotency-Key to make the retry safe.",
+    },
     "1510": {
       cause: "{count} secrets have no value in any resolution layer.",
       fix: "Set each name (`oke vault set <name>`, or `.env.local`).",
@@ -99,6 +109,10 @@ export const builtinEn = {
     IdempotencyKeyReused: "This Idempotency-Key was already used with a different request.",
     IdempotencyInProgress: "This Idempotency-Key is still running. Retry after the given delay.",
     JournalLeaseBusy: "This run is locked by another worker. Retry after the given delay.",
+    OutcomeUnknown:
+      "The result of this request is unknown: the write may or may not have been applied. Retry with the same Idempotency-Key.",
+    OutcomeUnknownUnkeyed:
+      "The result of this request is unknown: the write may or may not have been applied. Retrying may run the write twice.",
     InvalidQuery: "The query is not valid.",
     UnsupportedMediaType: "That content type is not supported.",
     AuthFailed: "Authentication failed.",

@@ -52,6 +52,7 @@ import type {
 import { openSqlKvNamespace } from "./kv-sql.ts";
 import { selectEngineStore } from "./engine-model.ts";
 import type {
+  LostCommitPolicy,
   ModelCallGuard,
   ModelConnect,
   ModelLifecycle,
@@ -354,6 +355,12 @@ export interface StoreRuntime {
     guard: ModelCallGuard,
   ): StoreModelClient | undefined;
   /**
+   * How a flow's `tx` asks OKModel to settle a lost COMMIT on this runtime's
+   * adapter, or `undefined` when it passes nothing (PGlite). Available once
+   * {@link startModels} resolved. The engine-state transactions do not use it.
+   */
+  lostCommit(): LostCommitPolicy | undefined;
+  /**
    * The OKModel client of the one `store.sql` whose schema carries the engine
    * tables (`okeTables`), started and connected. The engine-state stores
    * take their client from it. `undefined` when no store carries them, so each
@@ -422,6 +429,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
   let models: ModelLifecycle | undefined;
   let deriveFlowClient: typeof import("./okmodel.ts").deriveFlowClient | undefined;
   let guardedFeature: ((guard: ModelCallGuard) => unknown) | undefined;
+  let lostCommitPolicy: LostCommitPolicy | undefined;
   const clientIds = new WeakMap<object, number>();
   let nextClientId = 0;
 
@@ -500,6 +508,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     guardedFeature = (await import("okmodel/calls")).guarded as typeof guardedFeature;
     const adapter =
       options.modelAdapter ?? (options.drivers.sql?.id === "pglite" ? "pglite" : "bun");
+    lostCommitPolicy = await module.loadLostCommitPolicy(adapter);
     models ??= createModelLifecycle(adapter, modelTargets, options.modelConnect);
     return models;
   }
@@ -788,6 +797,9 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
         );
       }
       return deriveFlowClient(root, decl.schema, tenant, guardedFeature, guard);
+    },
+    lostCommit() {
+      return lostCommitPolicy;
     },
     async engineModel() {
       const name = selectEngineStore(modelDecls());

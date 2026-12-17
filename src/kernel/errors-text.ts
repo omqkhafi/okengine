@@ -120,4 +120,13 @@ export const OKE_ERROR_TEXT: Readonly<Record<string, OkeErrorText>> = {
     cause: 'Flow "{flow}" cannot {action} "{resource}" through fx.store: {reason}.',
     fix: "{fix}",
   },
+  STORE_OUTCOME_UNKNOWN: {
+    cause: 'Flow "{flow}" lost the reply of a write ({okm}); it may or may not have been applied.',
+    fix: "Retry with the same Idempotency-Key: the claim was released, so the flow runs again under it.",
+  },
+  STORE_OUTCOME_UNKNOWN_UNKEYED: {
+    cause:
+      'Flow "{flow}" lost the reply of a write ({okm}); it may or may not have been applied, and the request had no Idempotency-Key.',
+    fix: "Check whether the write landed before retrying: a retry may run it twice. Send an Idempotency-Key to make the retry safe.",
+  },
 };

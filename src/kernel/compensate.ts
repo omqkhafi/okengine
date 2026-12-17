@@ -10,6 +10,7 @@ import { fail, OkeError, type FlowFailure } from "./errors.ts";
 import type { Fx } from "./fx.ts";
 import { isFlowFailure } from "./hooks.ts";
 import { JOURNAL_UNDO_PREFIX, type JournalSession, type JournalStepEntry } from "./journal.ts";
+import { isOutcomeUnknown, outcomeUnknownFailure } from "./outcome-unknown.ts";
 
 /**
  * Machine-readable code for journal / Runs failure fields.
@@ -18,6 +19,7 @@ import { JOURNAL_UNDO_PREFIX, type JournalSession, type JournalStepEntry } from 
  */
 export function failureCodeOf(err: unknown): string {
   if (isFlowFailure(err)) return err.error.code;
+  if (isOutcomeUnknown(err)) return "OutcomeUnknownUnkeyed";
   if (err instanceof OkeError) return `OKE${err.code}`;
   if (err instanceof Error && err.name && err.name !== "Error") return err.name;
   if (err instanceof Error && err.message) return err.message.slice(0, 120);
@@ -34,6 +36,9 @@ export function failureCodeOf(err: unknown): string {
  */
 export function failureFromUnknown(err: unknown): FlowFailure {
   if (isFlowFailure(err)) return err;
+  // Signals, clocks and durable runs have no client to answer, so no key: the
+  // record says the outcome is unknown and that running it again may do it twice.
+  if (isOutcomeUnknown(err)) return outcomeUnknownFailure(err, false);
   if (err instanceof OkeError) {
     return fail(`OKE${err.code}`, { ...err.params }, { message: err.causeText });
   }

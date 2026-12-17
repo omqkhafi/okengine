@@ -49,6 +49,7 @@ import { runDetached, withAbortSignal } from "./abort-scope.ts";
 import { withCdcMutationId } from "../elements/store/sql-session.ts";
 import { MUTATION_ID_HEADER } from "./mutation-id.ts";
 import { fxRetry } from "./concurrency.ts";
+import { isOkmUnavailable, isOutcomeUnknown, requestFailureOf } from "./outcome-unknown.ts";
 import { projectFlowOut } from "./project-out.ts";
 import type {
   CreateFxOptions,
@@ -2141,6 +2142,8 @@ export function oke(options: OkeOptions): OkeApp {
     });
 
     const alreadyValidated = extras?.validated === true;
+    /** True once this request holds a claim on its `Idempotency-Key`. */
+    let claimHeld = false;
 
     const result = await runPipeline(
       ctx,
@@ -2313,14 +2316,21 @@ export function oke(options: OkeOptions): OkeApp {
             };
             const claimToken = crypto.randomUUID();
             const leaseMs = activeJournal().leaseMs;
-            const claimed = await idemStore.claim({
-              scope,
-              fingerprint: policy.idempotencyFingerprint(flowDef.name, validated),
-              claimToken,
-              now: now(),
-              leaseMs,
-              ttlMs: idemAttempt.ttlMs,
-            });
+            const claimed = await idemStore
+              .claim({
+                scope,
+                fingerprint: policy.idempotencyFingerprint(flowDef.name, validated),
+                claimToken,
+                now: now(),
+                leaseMs,
+                ttlMs: idemAttempt.ttlMs,
+              })
+              .catch((err: unknown) => {
+                // The flow has not run: a lost reply here leaves, at most, a claim that
+                // lapses with its lease. It is not an unknown outcome of the request's work.
+                if (isOutcomeUnknown(err)) throw fail("ServiceUnavailable", {});
+                throw err;
+              });
             if (claimed.kind === "mismatch") {
               return policy.idempotencyErrorResponse("IdempotencyKeyReused");
             }
@@ -2331,6 +2341,7 @@ export function oke(options: OkeOptions): OkeApp {
               );
             }
             if (claimed.kind === "replay") return policy.replayResponse(claimed.row);
+            claimHeld = true;
 
             if (booted && flowDef.durable) {
               const journal = openJournal();
@@ -2360,12 +2371,22 @@ export function oke(options: OkeOptions): OkeApp {
 
             const timer = setInterval(
               () => {
-                void idemStore.renew(scope, claimToken, now() + leaseMs);
+                // Advisory: a renewal that fails leaves the lease to the next tick.
+                idemStore.renew(scope, claimToken, now() + leaseMs).catch(() => undefined);
               },
               Math.max(5, Math.floor(leaseMs / 3)),
             );
             if (typeof timer === "object" && timer !== null && "unref" in timer) timer.unref();
 
+            // The flow has already answered. A claim write whose outcome is unknown, even after
+            // the store sent it twice, must not replace that answer: the claim lapses with its lease.
+            const settleClaim = async (work: () => Promise<unknown>): Promise<void> => {
+              try {
+                await work();
+              } catch (err) {
+                if (!isOutcomeUnknown(err)) throw err;
+              }
+            };
             const storeEncoded = async (encoded: {
               readonly status: number;
               readonly headers: { get(name: string): string | null };
@@ -2376,7 +2397,9 @@ export function oke(options: OkeOptions): OkeApp {
                 await idemStore.remove(scope, claimToken);
                 return;
               }
-              await idemStore.complete(scope, claimToken, stored, journalSession?.runId);
+              await settleClaim(() =>
+                idemStore.complete(scope, claimToken, stored, journalSession?.runId),
+              );
             };
             try {
               const output = await runDetached(() => invoke(validated));
@@ -2414,10 +2437,15 @@ export function oke(options: OkeOptions): OkeApp {
                 );
                 throw err;
               }
-              if (policy.attemptedMutation(ledger.entries) || idemAttempt.usesRaw) {
+              if (isOutcomeUnknown(err) || isOkmUnavailable(err)) {
+                // Never stored: an unknown outcome is not an answer, and an
+                // `unavailable` call did not happen. Release the claim so the
+                // same key runs the flow again.
+                await settleClaim(() => idemStore.remove(scope, claimToken));
+              } else if (policy.attemptedMutation(ledger.entries) || idemAttempt.usesRaw) {
                 await storeEncoded(encodeFailure(fail("InternalError", {})));
               } else {
-                await idemStore.remove(scope, claimToken);
+                await settleClaim(() => idemStore.remove(scope, claimToken));
               }
               throw err;
             } finally {
@@ -2445,6 +2473,14 @@ export function oke(options: OkeOptions): OkeApp {
           }
           if (flowDef.durable && journalSession && isLostJournalLease(err)) {
             return fail("JournalLeaseBusy", {});
+          }
+          // A request answers an unknown outcome with a 503 that says so (never a
+          // 500, never cached), and `unavailable` with an ordinary 503. Signals,
+          // clocks and durable resumes keep the thrown error: nothing there has a
+          // client to tell, and none of them runs the flow again for it.
+          if (trigger.kind === "http" || trigger.kind === "mcp") {
+            const boundary = requestFailureOf(err, claimHeld);
+            if (boundary !== undefined) return boundary;
           }
           throw err;
         }

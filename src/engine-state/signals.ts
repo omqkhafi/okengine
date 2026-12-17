@@ -181,11 +181,11 @@ export function createModelSignalTable(
     async commit(writes, newMessages) {
       // One message and nothing staged beside it is one statement, no transaction.
       const [only] = newMessages;
-      if (writes.size === 0 && newMessages.length === 1 && only !== undefined) {
-        await mapped(() => insertMessage(db, only));
-        return;
-      }
       try {
+        if (writes.size === 0 && newMessages.length === 1 && only !== undefined) {
+          await mapped(() => insertMessage(db, only));
+          return;
+        }
         await mapped(() =>
           db.tx(async (tx) => {
             for (const [key, value] of writes) {
@@ -196,9 +196,10 @@ export function createModelSignalTable(
           }),
         );
       } catch (error) {
-        // A lost `COMMIT` may have landed. A caller that sees a failure emits again, with new
-        // message ids, and a `once` message would be delivered twice; so look for this call's
-        // rows first. The transaction is atomic: one of them is all of them.
+        // A lost `COMMIT` (OKM1401), or the lost reply of the one statement (OKM1402), may have
+        // landed. A caller that sees a failure emits again, with new message ids, and a `once`
+        // message would be delivered twice; so look for this call's rows first. The transaction
+        // is atomic: one of them is all of them.
         if (!isOutcomeUnknown(error) || !(await landed(writes, newMessages))) throw error;
       }
     },

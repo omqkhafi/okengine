@@ -27,6 +27,8 @@ export const BUILTIN_ERROR_STATUS = {
   IdempotencyKeyReused: 422,
   IdempotencyInProgress: 409,
   JournalLeaseBusy: 409,
+  OutcomeUnknown: 503,
+  OutcomeUnknownUnkeyed: 503,
 } as const;
 
 /** Built-in error code (including `DatabaseError`). */
@@ -98,6 +100,18 @@ export type BuiltinErrorMap = {
   readonly IdempotencyKeyReused: Record<string, never>;
   readonly IdempotencyInProgress: { readonly retryAfter?: number };
   readonly JournalLeaseBusy: { readonly retryAfter?: number };
+  /** The write may or may not have happened. Retry with the same `Idempotency-Key`. */
+  readonly OutcomeUnknown: OutcomeUnknownData;
+  /** The write may or may not have happened and there is no key: a retry may run it twice. */
+  readonly OutcomeUnknownUnkeyed: OutcomeUnknownData;
+};
+
+/** `data` of {@link BuiltinErrorMap.OutcomeUnknown} and `OutcomeUnknownUnkeyed`. */
+export type OutcomeUnknownData = {
+  /** The OKE code of this problem type (1112 keyed, 1113 without a key). */
+  readonly oke?: number;
+  /** OKModel's code for what was lost: OKM1401, OKM1402 or OKM1403. */
+  readonly okm?: string;
 };
 
 /**

@@ -22,7 +22,7 @@ import { OKE_ERRORS, OkeError } from "./errors.ts";
 import { createFx, createFxContext, type Fx } from "./fx.ts";
 import { runInSignalTransaction } from "./signal-tx.ts";
 import { withDryRun } from "./dry-run.ts";
-import type { JournalSession } from "./journal.ts";
+import { createJournal, createMemoryJournalStore, type JournalSession } from "./journal.ts";
 import type { Effects } from "../manifest/types.ts";
 
 const tasks = table("tasks", {
@@ -307,6 +307,82 @@ describe("the guard", () => {
     expect(outside?.message).toContain("fx.step");
     inStep = true;
     await tt.find({ limit: 1 });
+  });
+
+  describe("durable flows scope the guard to the call, not the run", () => {
+    /** A real journal session: `fx.step` and the guard both read it. */
+    async function durable(tenant: string): Promise<{ fx: Fx; session: JournalSession }> {
+      const session = await createJournal({
+        store: createMemoryJournalStore(),
+        now: () => 1_000,
+      }).start("flows.durable", {});
+      const fx = createFx({
+        flow: "flows.durable",
+        effects: ALL,
+        storeRuntime: runtime,
+        tenantEnabled: true,
+        tenant: { id: tenant },
+        journal: session,
+        durable: true,
+      });
+      return { fx, session };
+    }
+
+    test("fx.all: a bare call is refused while a sibling step runs, the step's own call is not", async () => {
+      const { fx } = await durable("t-all");
+      const { tasks: tt } = fx.store(db);
+      let release!: () => void;
+      const parked = new Promise<void>((resolve) => (release = resolve));
+      let started!: () => void;
+      const stepRunning = new Promise<void>((resolve) => (started = resolve));
+      const [inStep, bare] = await fx.all([
+        () =>
+          fx.step("read", async () => {
+            started();
+            await parked;
+            return (await tt.find({ limit: 1 })).length;
+          }),
+        async () => {
+          // The sibling step is mid-flight: a per-run counter would let this through.
+          await stepRunning;
+          try {
+            return await refusal(() => tt.find({ limit: 1 }));
+          } finally {
+            release();
+          }
+        },
+      ]);
+      expect(typeof inStep).toBe("number");
+      expect(bare?.code).toBe(OKE_ERRORS.STORE_CLIENT_REFUSED.code);
+      expect(bare?.message).toContain("fx.step");
+    });
+
+    test("a read outside fx.step is refused too, and so is a call after the step ended", async () => {
+      const { fx } = await durable("t-after");
+      const { tasks: tt } = fx.store(db);
+      await fx.step("write", () => tt.insert({ title: "in-step" }).then(() => 1));
+      expect((await refusal(() => tt.find({ limit: 1 })))?.code).toBe(
+        OKE_ERRORS.STORE_CLIENT_REFUSED.code,
+      );
+      expect((await refusal(() => tt.insert({ title: "late" })))?.code).toBe(
+        OKE_ERRORS.STORE_CLIENT_REFUSED.code,
+      );
+    });
+
+    test("a nested step keeps the call inside, and a step in another run does not lend its scope", async () => {
+      const a = await durable("t-nest-a");
+      const b = await durable("t-nest-b");
+      const { tasks: ta } = a.fx.store(db);
+      const { tasks: tb } = b.fx.store(db);
+      await a.fx.step("outer", async () => {
+        await a.fx.step("inner", () => ta.count({}));
+        // Run b is not in a step even though run a's step is open in this context.
+        expect((await refusal(() => tb.find({ limit: 1 })))?.code).toBe(
+          OKE_ERRORS.STORE_CLIENT_REFUSED.code,
+        );
+        return ta.count({});
+      });
+    });
   });
 
   test("allowed calls land in the effect ledger on the ref that allowed them", async () => {

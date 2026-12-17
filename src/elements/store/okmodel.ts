@@ -59,6 +59,21 @@ export interface ModelLifecycle {
   client(name: string): StoreModelClient | undefined;
 }
 
+/**
+ * What a flow's `tx` passes OKModel so a lost COMMIT is settled by asking the
+ * server (`onLostCommit: LostCommit.resolve`). One per store: whether the pool can
+ * ask is a property of the pool.
+ */
+export interface LostCommitPolicy {
+  /** `LostCommit.resolve` of the store's adapter. */
+  readonly resolve: unknown;
+  /**
+   * Set once OKModel refused `resolve` for this store (OKM1131: the driver has no
+   * way to ask, as Neon). The flow's `tx` stops passing it; nothing else changes.
+   */
+  refused: boolean;
+}
+
 /** An OKModel adapter `connect`. */
 export type ModelConnect = (
   target: string | undefined,
@@ -71,18 +86,27 @@ export type ModelConnect = (
  * @param adapter - `db.driver`
  */
 async function loadConnect(adapter: DbDriverId): Promise<ModelConnect> {
+  return (await loadAdapterModule(adapter)).connect as unknown as ModelConnect;
+}
+
+/**
+ * The adapter's module. A missing peer fails with an install hint.
+ *
+ * @param adapter - `db.driver`
+ */
+async function loadAdapterModule(adapter: DbDriverId): Promise<{ readonly connect: unknown }> {
   try {
     switch (adapter) {
       case "bun":
-        return (await import("okmodel/pg/bun")).connect as unknown as ModelConnect;
+        return await import("okmodel/pg/bun");
       case "postgresjs":
-        return (await import("okmodel/pg/postgresjs")).connect as unknown as ModelConnect;
+        return await import("okmodel/pg/postgresjs");
       case "pg":
-        return (await import("okmodel/pg/pg")).connect as unknown as ModelConnect;
+        return await import("okmodel/pg/pg");
       case "pglite":
-        return (await import("okmodel/pg/pglite")).connect as unknown as ModelConnect;
+        return await import("okmodel/pg/pglite");
       case "neon":
-        return (await import("okmodel/pg/neon")).connect as unknown as ModelConnect;
+        return await import("okmodel/pg/neon");
       default:
         throw new Error(`unknown db.driver "${String(adapter)}"`);
     }
@@ -92,6 +116,34 @@ async function loadConnect(adapter: DbDriverId): Promise<ModelConnect> {
         (adapter === "pglite" ? ' and "@electric-sql/pglite"' : ""),
       { cause },
     );
+  }
+}
+
+/**
+ * The policy a flow's `tx` follows on a store opened through `adapter`, or
+ * `undefined` when it passes nothing.
+ *
+ * `pglite` is one in-process database: its connection cannot be lost after COMMIT
+ * was sent, so asking would only add a statement to every transaction. Every other
+ * adapter is asked: its `LostCommit.resolve` is passed, and when OKModel refuses it
+ * for that store (OKM1131) the policy is marked refused at the first call. OKModel
+ * is the one that knows which drivers can ask, so there is no list of them here. An
+ * adapter module that cannot be loaded gives `undefined`; it never fails a start.
+ *
+ * @param adapter - `db.driver`
+ */
+export async function loadLostCommitPolicy(
+  adapter: DbDriverId,
+): Promise<LostCommitPolicy | undefined> {
+  if (adapter === "pglite") return undefined;
+  try {
+    const mode = (
+      (await loadAdapterModule(adapter)) as { readonly LostCommit?: { readonly resolve?: unknown } }
+    ).LostCommit?.resolve;
+    return mode === undefined ? undefined : { resolve: mode, refused: false };
+  } catch {
+    // Nothing here may fail a start: a store that cannot say passes nothing, as before.
+    return undefined;
   }
 }
 

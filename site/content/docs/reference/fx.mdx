@@ -222,6 +222,19 @@ const rows = await fx.using(
 );
 ```
 
+**Durable flows and the OKModel client.** In a `durable` flow every call on `fx.store(db)` (an OKModel
+store's client), reads included, must run inside `fx.step`; a replay returns journaled results and cannot
+undo a statement, so anything outside a step is refused with OKE1111. The check is per call, not per run:
+under `fx.all`, a call that sits outside a step is refused even while a sibling branch is inside one. A
+call made from inside a step stays allowed through helpers and nested `fx.step`s, and a call from another
+run never borrows a step's scope.
+
+`fx.store(db).tx(…)` asks the database whether a `COMMIT` whose reply was lost landed
+(`LostCommit.resolve`) on every adapter that can answer it, so a committed `tx` returns its value and
+publishes its `fx.emit`s, and a rolled-back one throws and drops them. The one that cannot be settled throws
+an `outcome_unknown` error, which no layer retries; at the request boundary it is `503` OKE1112 / OKE1113
+([Errors](/docs/reference/errors#oke-numeric-codes)). Pass your own `onLostCommit` to `tx` to choose otherwise.
+
 **Consequence:** put `fx.retry` inside `fx.step` on durable flows so a completed charge never re-runs on resume. Coarse whole-body retry is `flow(name, { retry: { … } })` on the same journal session.
 
 ## Channel

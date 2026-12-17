@@ -1413,6 +1413,7 @@ export function createFxContext(options: CreateFxOptions): FxContext {
     if (client === undefined) throw new Error(`fx.store("${decl.ref}"): not an OKModel store`);
     chunk.wrapModelTx(client, {
       beginSignal: async () => options.signalRuntime?.bus?.begin(),
+      lostCommit: runtime.lostCommit(),
     });
     modelClients.set(decl.name, { tenant: tenantNow, client });
     return client;

@@ -12,7 +12,12 @@
  * `STORE_CLIENT_REFUSED` for what declaring cannot allow. Never OKM1121.
  */
 import { isEngineTable } from "../elements/store/engine-model.ts";
-import type { ModelCall, ModelCallGuard, StoreModelClient } from "../elements/store/okmodel.ts";
+import type {
+  LostCommitPolicy,
+  ModelCall,
+  ModelCallGuard,
+  StoreModelClient,
+} from "../elements/store/okmodel.ts";
 import type { SignalTransaction } from "../drivers/signal-types.ts";
 import { sqlRawRef, sqlTableRef } from "../manifest/sql-resource.ts";
 import type { CapabilityToken } from "./capability.ts";
@@ -20,6 +25,7 @@ import { DryRunWriteIsolationError, isDryRun } from "./dry-run.ts";
 import { recordObservedEffect, type EffectLedger } from "./effects.ts";
 import { throwOke } from "./errors.ts";
 import type { JournalSession } from "./journal.ts";
+import { isOkmCode } from "./outcome-unknown.ts";
 import { currentSignalTransaction, runInSignalTransaction } from "./signal-tx.ts";
 
 /** Inputs for {@link createModelGuard}. */
@@ -124,20 +130,80 @@ export function createModelGuard(options: ModelGuardOptions): ModelCallGuard {
   };
 }
 
-/** Where an emit made inside `tx` stages until the transaction commits. */
+/** What the wrapped `tx` of a flow's client needs from its run. */
 export interface ModelTxOptions {
   /** Opens the signal outbox of this run. Absent when the app has no signal runtime. */
   readonly beginSignal?: () => Promise<SignalTransaction | undefined>;
+  /**
+   * How to settle a lost COMMIT on this store (`LostCommit.resolve` of its
+   * adapter). Absent when the store passes nothing (PGlite).
+   */
+  readonly lostCommit?: LostCommitPolicy | undefined;
+}
+
+/** `tx(fn)` or `tx(options, fn)` with `onLostCommit` set unless the caller set it. */
+function withLostCommit(args: unknown[], resolve: unknown): unknown[] | undefined {
+  const last = args.length - 1;
+  if (last < 0) return undefined;
+  if (args.length === 1) return [{ onLostCommit: resolve }, args[0]];
+  const given = args[0];
+  if (typeof given !== "object" || given === null) return undefined;
+  if ("onLostCommit" in given) return undefined;
+  return [{ ...given, onLostCommit: resolve }, ...args.slice(1)];
+}
+
+/**
+ * Run `base` with `onLostCommit: LostCommit.resolve`, so a COMMIT whose reply
+ * is lost is settled by asking the server: `committed` returns the callback's
+ * value, `rolled_back` throws the failure (retryable), and a check that cannot
+ * reach the server stays `outcome_unknown` (OKM1403).
+ *
+ * The option is the flow's only; the engine-state transactions do not go through
+ * here. A caller that passed `onLostCommit` keeps it. A store whose pool cannot
+ * ask refuses it at the start of `tx()` (OKM1131), before BEGIN and before the
+ * callback: the policy then remembers it and the call runs again without it.
+ */
+async function txResolving(
+  base: (...args: unknown[]) => Promise<unknown>,
+  client: StoreModelClient,
+  args: unknown[],
+  policy: LostCommitPolicy | undefined,
+): Promise<unknown> {
+  if (policy === undefined || policy.refused) return base.apply(client, args);
+  const resolving = withLostCommit(args, policy.resolve);
+  if (resolving === undefined) return base.apply(client, args);
+  const last = resolving.length - 1;
+  const body = resolving[last] as (tx: unknown) => unknown;
+  let entered = false;
+  resolving[last] = (tx: unknown) => {
+    entered = true;
+    return body(tx);
+  };
+  try {
+    return await base.apply(client, resolving);
+  } catch (error) {
+    // Only a refusal that came before the callback ran is the pool saying no.
+    if (entered || !isOkmCode(error, "OKM1131")) throw error;
+    policy.refused = true;
+    return base.apply(client, args);
+  }
 }
 
 /**
  * Keep today's `fx.emit` behaviour inside `client.tx(...)`: emits made in the
  * callback stage on the signal outbox and publish only after the SQL
- * transaction commits; a rollback drops them. A `tx` nested in one (a
- * savepoint) joins the outer's. The transaction itself is OKModel's.
+ * transaction commits; a rollback, or an outcome that stays unknown, drops
+ * them. A `tx` nested in one (a savepoint) joins the outer's. The transaction
+ * itself is OKModel's, and settles a lost COMMIT ({@link txResolving}).
+ *
+ * An emit publishes only after a COMMIT that resolved as committed: with
+ * `LostCommit.resolve`, a lost reply that the server says landed returns the
+ * callback's value (so the outbox commits), one it says rolled back throws (so
+ * the outbox drops), and one it could not settle throws (so the outbox drops: an
+ * emit that never publishes is the safe side of an unknown).
  *
  * @param client - The derived client; its `tx` is replaced
- * @param options - Signal outbox opener
+ * @param options - Signal outbox opener, lost-COMMIT policy
  */
 export function wrapModelTx(client: StoreModelClient, options: ModelTxOptions): void {
   const target = client as unknown as { tx?: (...args: unknown[]) => Promise<unknown> };
@@ -154,16 +220,16 @@ export function wrapModelTx(client: StoreModelClient, options: ModelTxOptions): 
         );
       }
       if (currentSignalTransaction() || options.beginSignal === undefined) {
-        return base.apply(client, args);
+        return txResolving(base, client, args, options.lostCommit);
       }
       const signalTx = await options.beginSignal();
-      if (signalTx === undefined) return base.apply(client, args);
+      if (signalTx === undefined) return txResolving(base, client, args, options.lostCommit);
       const last = args.length - 1;
       const body = args[last] as (tx: unknown) => Promise<unknown>;
       const staged = [...args];
       staged[last] = (tx: unknown) => runInSignalTransaction(signalTx, () => body(tx));
       try {
-        const result = await base.apply(client, staged);
+        const result = await txResolving(base, client, staged, options.lostCommit);
         await signalTx.commit();
         return result;
       } catch (error) {

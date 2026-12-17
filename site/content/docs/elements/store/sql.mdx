@@ -933,7 +933,9 @@ There is no `.for()` in the Flow: okengine enters the caller's tenant before it 
 
 A refused call raises the same OKE1001 / OKE1002 error as any undeclared effect, naming the Flow and the table, not a bare OKM1121. `fx.store(db)` returns one client per run: calling it again, inside a `tx` callback too, returns the same one.
 
-`tx` keeps today's emit behaviour. An `fx.emit` made in the callback stages on the signal outbox and publishes after the SQL commit. A rollback drops it. In a durable Flow every client call must sit inside `fx.step`, because a replay returns journaled results and cannot undo a statement.
+`tx` keeps today's emit behaviour. An `fx.emit` made in the callback stages on the signal outbox and publishes after the SQL commit. A rollback drops it. In a durable Flow every client call, a read too, must sit inside `fx.step`, because a replay returns journaled results and cannot undo a statement. The check is made for each call, so a bare call next to a step under `fx.all` is refused.
+
+A `tx` in a Flow also asks the database what became of a `COMMIT` whose reply was lost (`onLostCommit: LostCommit.resolve`, added for you unless you pass your own). A commit found committed returns the callback's value and publishes the emits; one found rolled back throws and drops them; one that cannot be settled throws OKModel's `outcome_unknown`, never retried, and the request answers `503` OKE1112 / OKE1113 ([Idempotency](/docs/reference/idempotency#when-the-result-is-unknown)). The check costs one extra round trip before `COMMIT` on each `tx`. PGlite is in-process and gets no check, and an adapter that cannot resolve (Neon) runs `tx` as before, with no error at boot or at the call. Engine-state transactions are unchanged.
 
 The Manifest lists each call on its table. Inference follows the client through `const s = fx.store(db)`, destructuring, `tx` callbacks and local helpers. A call it cannot place on a table (a computed key, a client passed to a function it cannot resolve, a destructured `tx`) is declared as a read and a write of `sql:<store>`, and `oke check` and `oke build` warn with OKE1902 and the call site.
 

@@ -51,11 +51,17 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 💥 Breaking Changes
 
+- In a durable Flow, a call on the OKModel client (`fx.store(db)`) outside `fx.step` is refused per call, not per run. Before, a run-wide counter let a bare call pass whenever any step was running, so under `fx.all` a bare call next to a step went through. Now it is refused with OKE1111, reads included. Calls inside a step, through helpers and nested steps, behave as before. Migration: wrap each client call of a durable Flow in `fx.step`.
+- An unknown write outcome (OKModel `outcome_unknown`: OKM1401, OKM1402, OKM1403) is no longer retried by `flow.retry`, `fx.retry`, or any resume, and no longer answers `500`. An HTTP request answers `503` `OutcomeUnknown` (OKE1112, with an `Idempotency-Key`) or `OutcomeUnknownUnkeyed` (OKE1113). An `unavailable` database error answers `503 ServiceUnavailable`. Before, both were `500 InternalError`. Migration: handle `503` where you handled this `500`.
 - Bun `>=1.4.5` is required (`engines.bun`, `packageManager`, CI, and the create-oke starters). Migration: run `bun upgrade`, then `bun --version`; in CI set `bun-version: "1.4.5"` or newer.
 
 ### ♻️ Changed
 
 #### Runtime
+
+- `fx.store(db).tx(…)` on an OKModel store passes `onLostCommit: LostCommit.resolve` unless the caller passed its own: when the `COMMIT` reply is lost, the database is asked whether it landed. Committed returns the callback's value and publishes the `fx.emit`s; rolled back throws and drops them. An adapter that cannot resolve (OKM1131, Neon) runs `tx` as before after one refused call, with no error at boot or at the call; PGlite gets no policy. Only the Flow's `tx` changes: engine-state transactions are as they were. Cost: one extra statement per `tx`, before `COMMIT`.
+- A request whose write ends with an unknown outcome stores nothing under its `Idempotency-Key` and releases the claim, so the same key runs the Flow again. Before, a Flow that had written (or used `fx.raw`) stored a `500` under the key and replayed it. A flow-level `unavailable` error releases the claim too. A claim write that loses its reply answers `503 ServiceUnavailable` and does not run the Flow, and a finished Flow keeps its own answer when storing it ends unknown.
+- Idempotency claim writes that give the same answer twice (complete, remove, attach a run, renew, forfeit) are sent again when their reply is lost. A failed lease renewal is ignored instead of becoming an unhandled rejection.
 
 - Engine state on OKModel sends the statements the 0.24 path sent. A call that is one step (KV `get`, `set` and `delete`, a run's lease claim, fenced entry writes and lease renewal, a cron lease claim, a fresh idempotency claim, emitting one signal message) is one statement with no `BEGIN`, no `COMMIT`, and no reserved connection; a step of several statements still runs in one transaction. Fencing (`OKE1074`), lease take-over, once-delivery, and the 0.24 row shapes are unchanged, and a caller's own transaction still carries the step.
 - On the OKModel path a KV namespace purges expired rows when it opens, then from the first `set` after each second (`KV_PURGE_INTERVAL_MS`), and on `purgeExpired()`, not before every write. Reads already hide an expired key and `set` overwrites one, so no caller sees a difference.
@@ -81,6 +87,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 🐛 Fixed
 
+- A signal commit of one message and nothing else is one statement, outside a transaction, and its lost reply (OKM1402) was reported as a failure although the row had landed: the caller emitted again and a `once` message ran twice. It now looks for its own row first, as the multi-statement commit does. `isOutcomeUnknown` in engine state also reads through the plain error `mapped` re-throws when the OKModel error carries a SQLSTATE.
 - A signal commit or a journal `cas` whose `COMMIT` ends as OKModel's `outcome_unknown` (the connection was lost after `COMMIT` was sent) looks for its own rows before it fails. A commit that landed is a commit: a `once` message is no longer emitted a second time by a caller that saw a failure, and a decision review whose take-over landed still records its labels. A commit that did not land fails as before. The other engine-state transactions are idempotent or only delayed when treated as failed (audit in `engine-state/outcome-unknown.test.ts`).
 - The 0.24 compatibility test for `oke_signal_messages` raced two buses with a live consumer each, so which store claimed a message varied (about one failure in four runs). Only the claiming side has a consumer when the message is written now, and a separate test races both stores on the same `once` messages and asserts each is delivered exactly once.
 - The PGlite driver reads `timestamp` values as UTC, so a row written in one time zone reads back unchanged in another.

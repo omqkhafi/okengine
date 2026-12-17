@@ -135,13 +135,42 @@ export function isUniqueViolation(error: unknown): boolean {
 
 /**
  * True when the error is OKModel's `outcome_unknown`: a `COMMIT` was sent and the
- * connection was lost, so the transaction may or may not have landed. The caller
- * has to look before it treats the step as failed or as done.
+ * connection was lost (OKM1401), or one write statement outside a transaction lost
+ * its reply (OKM1402), or the check that settles a lost commit could not reach the
+ * server (OKM1403). The write may or may not have landed. The caller has to look,
+ * or send a statement that gives the same answer twice, before it treats the step
+ * as failed or as done.
  *
  * @param error - Caught value
  */
 export function isOutcomeUnknown(error: unknown): boolean {
-  return error instanceof OkmError && error.kind === "outcome_unknown";
+  // `mapped` re-throws an error that carries a SQLSTATE (OKM1402 does) as a plain
+  // error with the OKModel error as its cause.
+  for (let e = error, depth = 0; e !== undefined && depth < 3; depth++) {
+    if (e instanceof OkmError && e.kind === "outcome_unknown") return true;
+    e = e instanceof Error ? (e.cause as unknown) : undefined;
+  }
+  return false;
+}
+
+/**
+ * Run a single write whose answer is the same when it runs twice (a fenced update,
+ * an upsert, a delete by token), and send it once more if its reply was lost.
+ *
+ * The first send may have landed; the second then finds the row as the first left it.
+ * Never use this on a statement that adds to what is there (`attempts + 1`, a plain insert).
+ *
+ * @param work - The OKModel call
+ * @param onResend - Called when the call is sent a second time
+ */
+export async function resend<T>(work: () => Promise<T>, onResend?: () => void): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (!isOutcomeUnknown(error)) throw error;
+    onResend?.();
+    return work();
+  }
 }
 
 /**

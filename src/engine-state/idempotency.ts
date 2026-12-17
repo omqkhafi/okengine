@@ -26,7 +26,7 @@ import {
   type IdempotencyStore,
   type StoredResponse,
 } from "../kernel/idempotency-store.ts";
-import { mapped, sole, type EngineDb, type EngineTables, type EngineTx } from "./db.ts";
+import { mapped, resend, sole, type EngineDb, type EngineTables, type EngineTx } from "./db.ts";
 
 /** {@link IdempotencyStore} whose writes can join the caller's transaction. */
 export interface ModelIdempotencyStore extends IdempotencyStore {
@@ -159,17 +159,20 @@ export function createModelIdempotencyStore(db: EngineDb): ModelIdempotencyStore
     },
     complete(scope, token, response, runId, tx) {
       return exclusive(async () => {
+        // The same row, the same values: a lost reply is answered by sending it again.
         const updated = await mapped(() =>
-          sole(db, tx).oke_idempotency.update({
-            where: { ...where(scope), claimToken: token },
-            set: {
-              status: "completed",
-              responseStatus: response.status,
-              responseHeaders: storedResponseHeaders(response),
-              responseBody: response.body,
-              ...(runId !== undefined ? { runId } : {}),
-            },
-          }),
+          resend(() =>
+            sole(db, tx).oke_idempotency.update({
+              where: { ...where(scope), claimToken: token },
+              set: {
+                status: "completed",
+                responseStatus: response.status,
+                responseHeaders: storedResponseHeaders(response),
+                responseBody: response.body,
+                ...(runId !== undefined ? { runId } : {}),
+              },
+            }),
+          ),
         );
         if (updated.count > 0) held.delete(token);
         return updated.count > 0;
@@ -177,27 +180,36 @@ export function createModelIdempotencyStore(db: EngineDb): ModelIdempotencyStore
     },
     remove(scope, token, tx) {
       return exclusive(async () => {
+        let resent = false;
         const removed = await mapped(() =>
-          sole(db, tx).oke_idempotency.delete({
-            where: { ...where(scope), claimToken: token },
-          }),
+          resend(
+            () =>
+              sole(db, tx).oke_idempotency.delete({
+                where: { ...where(scope), claimToken: token },
+              }),
+            () => (resent = true),
+          ),
         );
-        if (removed.count > 0) held.delete(token);
-        return removed.count > 0;
+        // A second send that finds nothing means the first one landed.
+        const gone = removed.count > 0 || resent;
+        if (gone) held.delete(token);
+        return gone;
       });
     },
     renew(scope, token, leaseExpiresAt, tx) {
       return exclusive(async () => {
         if (!held.has(token)) return false;
         const updated = await mapped(() =>
-          sole(db, tx).oke_idempotency.update({
-            where: {
-              ...where(scope),
-              claimToken: token,
-              status: "in_progress",
-            },
-            set: { leaseExpiresAt },
-          }),
+          resend(() =>
+            sole(db, tx).oke_idempotency.update({
+              where: {
+                ...where(scope),
+                claimToken: token,
+                status: "in_progress",
+              },
+              set: { leaseExpiresAt },
+            }),
+          ),
         );
         return updated.count > 0;
       });
@@ -205,10 +217,12 @@ export function createModelIdempotencyStore(db: EngineDb): ModelIdempotencyStore
     attachRun(scope, token, runId, tx) {
       return exclusive(async () => {
         const updated = await mapped(() =>
-          sole(db, tx).oke_idempotency.update({
-            where: { ...where(scope), claimToken: token },
-            set: { runId },
-          }),
+          resend(() =>
+            sole(db, tx).oke_idempotency.update({
+              where: { ...where(scope), claimToken: token },
+              set: { runId },
+            }),
+          ),
         );
         return updated.count > 0;
       });
@@ -216,17 +230,24 @@ export function createModelIdempotencyStore(db: EngineDb): ModelIdempotencyStore
     forfeit(scope, token) {
       return exclusive(async () => {
         held.delete(token);
+        const next = crypto.randomUUID();
+        let resent = false;
         const updated = await mapped(() =>
-          db.oke_idempotency.update({
-            where: {
-              ...where(scope),
-              claimToken: token,
-              status: "in_progress",
-            },
-            set: { claimToken: crypto.randomUUID(), leaseExpiresAt: 0 },
-          }),
+          resend(
+            () =>
+              db.oke_idempotency.update({
+                where: {
+                  ...where(scope),
+                  claimToken: token,
+                  status: "in_progress",
+                },
+                set: { claimToken: next, leaseExpiresAt: 0 },
+              }),
+            () => (resent = true),
+          ),
         );
-        return updated.count > 0;
+        // A second send that finds nothing means the first one landed.
+        return updated.count > 0 || resent;
       });
     },
     read(scope): Promise<IdempotencyRow | undefined> {
