@@ -21,6 +21,8 @@ export interface ModelTarget {
   readonly schema: OkModelSchemaLike;
   readonly url: string;
   readonly poolMax?: number;
+  /** The store that carries the engine's own tables (`selectEngineStore`). */
+  readonly engine?: true;
 }
 
 /** Lifecycle of the OKModel clients of one store runtime. */
@@ -69,11 +71,6 @@ async function loadConnect(adapter: DbDriverId): Promise<ModelConnect> {
   }
 }
 
-/** Loads OKModel's validation engine now (`okmodel/validate`). */
-async function preloadEngine(): Promise<void> {
-  await (await import("okmodel/validate")).preloadValidation();
-}
-
 /**
  * Open one client. The client is handed to `register` before its checks run,
  * so a stop that lands while the checks are pending can already close it.
@@ -91,9 +88,15 @@ async function openModelClient(
 ): Promise<StoreModelClient> {
   const connect = await connectFor(adapter);
   const url = adapter === "pglite" && target.url.startsWith("memory://") ? undefined : target.url;
+  // PGlite is one in-process connection: its `connect` refuses `max` and `named()` (OKM1120).
+  const pooled = adapter !== "pglite";
   const options = {
     schema: target.schema,
-    ...(target.poolMax !== undefined ? { max: target.poolMax } : {}),
+    ...(target.poolMax !== undefined && pooled ? { max: target.poolMax } : {}),
+    // The engine's statements are the same few over and over; a user's store keeps the unnamed default.
+    ...(target.engine === true && pooled
+      ? { prepared: (await import("okmodel/pg/named")).named() }
+      : {}),
   };
   const client = (await connect(url, options)) as StoreModelClient;
   register(client);
@@ -106,13 +109,11 @@ async function openModelClient(
  * @param adapter - `db.driver`
  * @param targets - Called at start, so stores registered late are included
  * @param connectFor - Adapter import; a suite passes one that observes the clients
- * @param preload - Loads the validation engine; a suite passes one that observes the call
  */
 export function createModelLifecycle(
   adapter: DbDriverId,
   targets: () => readonly ModelTarget[],
   connectFor: (adapter: DbDriverId) => Promise<ModelConnect> = loadConnect,
-  preload: () => Promise<void> = preloadEngine,
 ): ModelLifecycle {
   const clients = new Map<string, StoreModelClient>();
   const opened: StoreModelClient[] = [];
@@ -130,19 +131,14 @@ export function createModelLifecycle(
   }
 
   async function run(): Promise<void> {
-    // The engine loads on OKModel's first write otherwise. Loading it while the clients connect
-    // hides that behind the connect and the migration-state check. A failed import is not a
-    // failed start: the first write rejects with the same error.
-    const engine = preload().catch(() => undefined);
-    await Promise.all([
-      engine,
-      ...targets().map(async (target) => {
+    await Promise.all(
+      targets().map(async (target) => {
         const client = await openModelClient(adapter, target, (c) => opened.push(c), connectFor);
         if (stopping) return;
         await client.connected;
         clients.set(target.name, client);
       }),
-    ]);
+    );
   }
 
   return {

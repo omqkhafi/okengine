@@ -620,8 +620,8 @@ describe("scaffold structure", () => {
         expect(pkg.devDependencies.vite).toBeUndefined();
         expect(result.files.some((f) => f.startsWith("web/"))).toBe(false);
         expect(pkg.devDependencies.typescript).toBeTruthy();
-        expect(pkg.devDependencies["@electric-sql/pglite"]).toBe("^0.6.1");
-        expect(pkg.devDependencies["@electric-sql/pglite-pgvector"]).toBe("^0.1.1");
+        expect(pkg.devDependencies["@electric-sql/pglite"]).toBe("^0.6.3");
+        expect(pkg.devDependencies["@electric-sql/pglite-pgvector"]).toBe("^0.1.3");
         const drizzle = readFileSync(join(result.targetDir, "drizzle.config.ts"), "utf8");
         expect(drizzle).toContain('dialect: "postgresql"');
         expect(drizzle).toContain("DATABASE_URL");

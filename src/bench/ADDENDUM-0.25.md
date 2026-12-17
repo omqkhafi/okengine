@@ -211,7 +211,7 @@ the synchronous `EngineState` shape the suites rely on for about 10 ms.
 | Unprepared statements | +32 to +43 µs per call over the same SQL on a prepared statement (`prepare: false` on the Bun adapter's pool)          | OKModel Bun adapter (section 6)                                                       |
 | The client's own code | +8 to +10 µs per call over that unprepared statement                                                                   | OKModel client (section 6)                                                            |
 | Transaction release   | `RESET ALL` and `pg_advisory_unlock_all()` on every `db.tx` release, sent in the same message as `COMMIT` since 0.11.2 | OKModel driver contract (`DriverConnection.release`); a step in a transaction pays it |
-| First write           | the validation engine; loaded at boot since 0.11.2 adoption (`preloadValidation()`)                                    | okengine calls it; the load is OKModel's                                              |
+| First write           | the validation engine; OKModel 0.12 loads it itself (the 0.11.2 `preloadValidation()` call is gone)                    | OKModel (0.12 loads it; okengine no longer calls it)                                  |
 | Connect               | the connect and the migration-state check before the first call                                                        | OKModel (kept: a database that is behind stops the start)                             |
 | Start-up weight       | `okmodel` and its adapter, about 27 ms and 9 MB as imports                                                             | OKModel                                                                               |
 | Typed writes          | no sub-select, no `SKIP LOCKED`, no `COALESCE(x, 0) + 1`                                                               | OKModel API; okengine uses `raw` for those statements                                 |
@@ -312,7 +312,8 @@ writes are within ±15 % of 0.11.1 either way, as is the control. No claim.
 
 ### Start-up (`g20-cold-start-store`)
 
-`preloadValidation()` runs once per client start, beside the connects (`elements/store/okmodel.ts`),
+_(Historical: okmodel 0.12 removed `preloadValidation()`, and okengine no longer calls it.)_
+`preloadValidation()` ran once per client start, beside the connects (`elements/store/okmodel.ts`),
 so it overlaps the connect and the migration-state check; `createTestApp` boots through the same
 lifecycle. The probe now also times the first write on the engine client (`firstWriteMs`).
 Milliseconds, median of 3 sessions of 10 fresh processes each, `okmodel` arm:
@@ -332,6 +333,6 @@ Why the first write does not gain: the engine's tables declare no validation rul
 validation engine is not on that write's path. A one-off check outside the repo (not committed; 4 to 6
 fresh processes per arm, one local table) agrees: a table without rules showed a first write of
 5.2–5.4 ms with and without the preload; a table with `.validate([...])` went from 6.9–8.7 ms to
-6.3–7.2 ms, for a preload of about 1 ms that overlaps the connect. The call stays: it is cheap, it is
-off the critical path, and it helps an app whose own tables validate. Its effect on the engine's own
+6.3–7.2 ms, for a preload of about 1 ms that overlaps the connect. The call stayed in 0.11.2: it was cheap, it was
+off the critical path, and it helped an app whose own tables validate. Its effect on the engine's own
 start-up is nil. RSS after boot is 65.2 / 65.3 / 65.3 MB.

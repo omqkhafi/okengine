@@ -127,6 +127,37 @@ async function offlineFindings(app: OkModelApp, cwd: string): Promise<DoctorFind
   );
 }
 
+/** The `sslmode` values OKModel accepts in a connection URL. */
+const SSL_MODES = ["disable", "require", "verify-ca", "verify-full"];
+
+/** Refused modes that are named in the finding; any other value is not echoed. */
+const NAMED_REFUSED_MODES = ["allow", "prefer", "no-verify"];
+
+/**
+ * The finding for a URL whose `sslmode` OKModel refuses (OKM1120), or `undefined`.
+ * It names the mode and the accepted values, never the URL.
+ *
+ * @param target - Target name
+ * @param url - The target's connection URL
+ */
+function sslModeFinding(target: string, url: string): DoctorFinding | undefined {
+  let mode: string | null;
+  try {
+    mode = new URL(url).searchParams.get("sslmode");
+  } catch {
+    return undefined;
+  }
+  if (mode === null || SSL_MODES.includes(mode)) return undefined;
+  const named = NAMED_REFUSED_MODES.includes(mode)
+    ? `sslmode=${mode}`
+    : "an sslmode it does not know";
+  return finding(
+    "db_sslmode",
+    "error",
+    `target ${target}: the database URL has ${named}, which OKModel refuses (OKM1120) — use sslmode=${SSL_MODES.join(", ")} (allow and prefer connect in the clear on some drivers and verify the certificate on others)`,
+  );
+}
+
 /** A connection failure, without anything of the URL: the error code, never the message. */
 function connectFailure(error: unknown): string {
   const code = (error as { code?: unknown; errno?: unknown }).code;
@@ -255,6 +286,12 @@ export async function okModelDoctor(
         `target ${target.name} has no database URL — set DATABASE_URL, or run with --env dev to read .env.local`,
       ),
     );
+    return { findings, summary };
+  }
+
+  const sslMode = sslModeFinding(target.name, target.url);
+  if (sslMode !== undefined) {
+    findings.push(sslMode);
     return { findings, summary };
   }
 

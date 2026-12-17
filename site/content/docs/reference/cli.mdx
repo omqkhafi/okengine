@@ -208,13 +208,13 @@ oke db push --allow-data-loss
   "engine": "okmodel/migrate",
   "exit": 0,
   "target": "default",
-  "data": { "targets": [{ "target": "default", "compatibility": "up to date", "pending": [] }] },
+  "data": { "targets": [{ "target": "default", "state": "current", "pending": [] }] },
   "errors": [],
   "warnings": []
 }
 ```
 
-`engine` says what ran (`okmodel/migrate` or `okm`). For a child, `okmExit` is its exit code. For `check`, `errors` holds the findings: `OKM1520` is drift between the schema and the database.
+`engine` says what ran (`okmodel/migrate` or `okm`). For a child, `okmExit` is its exit code. For `check`, `errors` holds the findings: `OKM1520` is drift between the schema and the database. For `status`, `data.targets[].state` is `current`, `behind`, `ahead`, or `diverged`, and `kind` (`expand` or `contract`) says which when the state is `behind` or `ahead`; the human line prints them together (`behind by expand`).
 
 **Time limit.** An `okm` child that runs longer than 120 seconds is killed (`SIGTERM`, then `SIGKILL`) and the command exits `2` with `okm … did not finish in 120 s; the run was stopped. Check the database with \`oke db status\`.`What it applied before that is not known.`okm` runs one at a time, so the next starts after the stopped one has exited.
 
@@ -227,17 +227,18 @@ oke db push --allow-data-loss
 
 For an OKModel app `oke doctor` adds database checks for one target (`--target name`; `--env dev` reads `DATABASE_URL` from `.env.local`). It opens one connection with a five-second timeout and prints `okmodel (target default): PostgreSQL 16 · schema needs 15 or later · extensions: none`.
 
-| Finding code     | Severity     | Meaning                                                                                           |
-| ---------------- | ------------ | ------------------------------------------------------------------------------------------------- |
-| `okmodel_schema` | error        | The schema module throws; the message names the file. No database check runs.                     |
-| `okmodel_target` | error        | No target, an unknown `--target`, or `okmodel.config.ts` does not load.                           |
-| `okmodel_target` | warn         | Several targets and no `--target` (outside `dev`): the database is not checked.                   |
-| `db_unreachable` | error        | No URL for the target, or the connection failed. The message names the error code only.           |
-| `pg_version`     | error        | The server major is older than the schema's PostgreSQL floor.                                     |
-| `pg_extension`   | error        | A required extension is neither installed nor available on the server.                            |
-| `db_drift`       | error        | `OKM1520`: the database differs from the schema, by OKModel's own comparison.                     |
-| `okmodel_check`  | error / warn | Another finding of `okm check`.                                                                   |
-| `engine_state`   | warn / error | The engine-state selection of [`oke check`](/docs/reference/check) (several stores is the error). |
+| Finding code     | Severity     | Meaning                                                                                                                                                                                        |
+| ---------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `okmodel_schema` | error        | The schema module throws; the message names the file. No database check runs.                                                                                                                  |
+| `okmodel_target` | error        | No target, an unknown `--target`, or `okmodel.config.ts` does not load.                                                                                                                        |
+| `okmodel_target` | warn         | Several targets and no `--target` (outside `dev`): the database is not checked.                                                                                                                |
+| `db_unreachable` | error        | No URL for the target, or the connection failed. The message names the error code only.                                                                                                        |
+| `db_sslmode`     | error        | The URL has an `sslmode` OKModel refuses (`prefer`, `allow`, `no-verify`). The message names the mode and the accepted ones (`disable`, `require`, `verify-ca`, `verify-full`), never the URL. |
+| `pg_version`     | error        | The server major is older than the schema's PostgreSQL floor.                                                                                                                                  |
+| `pg_extension`   | error        | A required extension is neither installed nor available on the server.                                                                                                                         |
+| `db_drift`       | error        | `OKM1520`: the database differs from the schema, by OKModel's own comparison.                                                                                                                  |
+| `okmodel_check`  | error / warn | Another finding of `okm check`.                                                                                                                                                                |
+| `engine_state`   | warn / error | The engine-state selection of [`oke check`](/docs/reference/check) (several stores is the error).                                                                                              |
 
 `--json` adds an `okmodel` key: `{ target, serverVersion, minPostgres, extensions }`. Exit codes are unchanged: `0` clean, `2` when an error finding exists. A legacy app keeps the stub and drizzle drift checks and gets none of this.
 

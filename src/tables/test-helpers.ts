@@ -44,7 +44,7 @@ export function okeTestSchema(options: OkeTestModelOptions = {}) {
  * @param options - Extra groups
  */
 export async function openOkeTestModel(options: OkeTestModelOptions = {}) {
-  return testing(okeTestSchema(options), { driver: await open() });
+  return testing(await open(), { schema: okeTestSchema(options) });
 }
 
 /**
@@ -135,7 +135,7 @@ export function okeModelVariants(): readonly OkeModelVariant[] {
     const url = OKE_TEST_POSTGRES_URL;
     variants.push({
       name: "postgres",
-      open: (options = {}) => testing(okeTestSchema(options), { driver: openBun({ url }) }),
+      open: (options = {}) => testing(openBun({ url }), { schema: okeTestSchema(options) }),
     });
   }
   return variants;

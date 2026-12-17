@@ -59,6 +59,8 @@ if (!LIVE_URL) {
 /** One client the wrapped adapter handed out. */
 interface Seen {
   closed: boolean;
+  /** The options `connect` was called with. */
+  readonly options: Record<string, unknown>;
 }
 
 /**
@@ -70,7 +72,7 @@ function observe(options: { hold?: Promise<void>; failWith?: Error } = {}) {
     const real = (adapter === "pglite" ? connectPglite : connectBun) as unknown as ModelConnect;
     return async (url, connectOptions) => {
       const client = (await real(url, connectOptions)) as StoreModelClient;
-      const entry: Seen = { closed: false };
+      const entry: Seen = { closed: false, options: connectOptions };
       seen.push(entry);
       const wrapped: StoreModelClient = {
         connected: (async () => {
@@ -169,44 +171,18 @@ for (const variant of variants) {
       }
     });
 
-    test("loads the validation engine once per start, while the clients connect", async () => {
-      let release!: () => void;
-      const hold = new Promise<void>((resolveHold) => (release = resolveHold));
-      const { seen, connectFor } = observe({ hold });
-      let preloads = 0;
+    test("db.pool.max reaches pooled adapters and never PGlite, which refuses it", async () => {
+      const { seen, connectFor } = observe();
       const lifecycle = createModelLifecycle(
         variant.adapter,
-        () => [target(variant, "a"), target(variant, "b")],
+        () => [{ ...target(variant), poolMax: 3 }],
         connectFor,
-        async () => {
-          preloads++;
-        },
-      );
-
-      const started = lifecycle.start();
-      const again = lifecycle.start();
-      // The engine is requested before any client has finished connecting.
-      await until(() => preloads === 1 && seen.length === 2);
-      expect(lifecycle.client("a")).toBeUndefined();
-      release();
-      await Promise.all([started, again]);
-
-      expect(preloads).toBe(1);
-      await lifecycle.stop();
-    });
-
-    test("a validation engine that fails to load does not fail the start", async () => {
-      const { connectFor } = observe();
-      const lifecycle = createModelLifecycle(
-        variant.adapter,
-        () => [target(variant)],
-        connectFor,
-        async () => {
-          throw new Error("chunk missing");
-        },
       );
       await lifecycle.start();
+
       expect(lifecycle.client("app")).toBeDefined();
+      expect(seen).toHaveLength(1);
+      expect(seen[0]?.options.max).toBe(variant.adapter === "pglite" ? undefined : 3);
       await lifecycle.stop();
     });
 

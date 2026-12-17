@@ -78,7 +78,7 @@ async function probe(arm: Arm): Promise<Sample> {
 describe.skipIf(!ENABLED)("G20 — cold start and memory with a store", () => {
   test(`${ROUNDS} fresh processes per arm`, async () => {
     // The OKModel tables come from its migrations; the legacy ones from its run-time DDL, on first boot.
-    await testing(benchAppSchema(), { driver: open({ url: iso!.okmodel!.url }) });
+    await testing(open({ url: iso!.okmodel!.url }), { schema: benchAppSchema() });
     const samples: Record<Arm, Sample[]> = { none: [], legacy: [], okmodel: [] };
 
     for (let round = -1; round < ROUNDS; round++) {

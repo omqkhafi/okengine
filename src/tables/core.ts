@@ -283,7 +283,9 @@ const cacheInvalidations = table(
     id: t.text().primaryKey(),
     resource: t.text(),
     origin: t.text(),
-    createdAt: ms().defaultSql(DB_CLOCK_MS).sqlName("created_at"),
+    createdAt: ms()
+      .default(sql`${DB_CLOCK_MS}`)
+      .sqlName("created_at"),
   },
   {
     ...ENGINE_TABLE,

@@ -3,16 +3,17 @@
  * `oke_journal_entries`. Same rows and same lease, fencing and reclaim rules as
  * the `postgres` driver in `drivers/journal-postgres.ts`.
  *
- * Run leases are claimed with `find({ lock: "update", wait: "skip" })`, so a
+ * Run leases are claimed with `find({ lock: Lock.update, wait: Wait.skip })`, so a
  * second worker skips a run another one is claiming. Every header or entry
  * write of a leased run carries the lease token in its `where` (or in a
- * `lock: "share"` read of the header, for entries); a holder whose lease was
+ * `lock: Lock.share` read of the header, for entries); a holder whose lease was
  * reclaimed finds no row and gets `JOURNAL_STALE_LEASE`.
  *
  * `put`, `appendEntry` and `updateEntry` take an optional OKModel `tx`, so the
  * application can write a journal entry and its own rows in one transaction.
  */
 import { fragment, gt, inList, lte, or } from "okmodel/pg";
+import { Lock, Wait } from "okmodel/pg/lock";
 
 import {
   entryFromRow,
@@ -271,8 +272,8 @@ export function createModelJournalStore(db: EngineDb): ModelJournalStore {
           const [claimed] = await tx.oke_journal_runs.find({
             where: claimWhere(runId, instanceId, now),
             limit: 1,
-            lock: "update",
-            wait: "skip",
+            lock: Lock.update,
+            wait: Wait.skip,
           });
           if (!claimed) {
             const held = await tx.oke_journal_runs.one({
@@ -378,8 +379,8 @@ export function createModelJournalStore(db: EngineDb): ModelJournalStore {
             where: due,
             orderBy: { wakeAt: "asc" },
             limit: 1,
-            lock: "update",
-            wait: "skip",
+            lock: Lock.update,
+            wait: Wait.skip,
           });
           if (!row) return undefined;
           const leaseToken = (row.leaseToken ?? 0) + 1;

@@ -35,8 +35,8 @@ for (const variant of countingVariants) {
       use: (state: ReturnType<typeof createEngineState>, log: Seen[]) => Promise<void>,
     ) {
       const log: Seen[] = [];
-      const model = await testing(okeTestSchema(), {
-        driver: counting(await variant.driver(), log) as never,
+      const model = await testing(counting(await variant.driver(), log) as never, {
+        schema: okeTestSchema(),
       });
       try {
         await use(createEngineState(model.db), log);

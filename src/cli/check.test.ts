@@ -213,13 +213,13 @@ describe("oke check", () => {
   test("the floor and an extension the schema needs are reported", async () => {
     await Bun.write(
       join(root, "db/schema.ts"),
-      `import { schema, table, t } from "okmodel/pg";
-import { citext as citextExtension } from "okmodel/pg/citext";
+      `import { schema, sql, table, t } from "okmodel/pg";
+import { extension } from "okmodel/ext";
 import { columnTenancy } from "okmodel/tenancy";
 import { okeTables } from ${JSON.stringify(tablesIndex)};
-const people = table("people", { id: t.id({ default: "uuidv7" }), email: t.citext() });
+const people = table("people", { id: t.id().default(sql\`uuidv7()\`), email: t.citext() });
 export const appSchema = schema({
-  extensions: [citextExtension()],
+  extensions: [extension("citext")],
   tables: [...okeTables, people],
   tenancy: columnTenancy({ key: "tenantId", type: "text" }),
 });

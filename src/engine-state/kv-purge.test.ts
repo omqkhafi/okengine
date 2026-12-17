@@ -23,8 +23,8 @@ for (const variant of countingVariants) {
       ) => Promise<void>,
     ) {
       const log: Seen[] = [];
-      const model = await testing(okeTestSchema(), {
-        driver: counting(await variant.driver(), log) as never,
+      const model = await testing(counting(await variant.driver(), log) as never, {
+        schema: okeTestSchema(),
       });
       const ctl = { clock: 1_000_000, log, state: createEngineState(model.db) };
       try {

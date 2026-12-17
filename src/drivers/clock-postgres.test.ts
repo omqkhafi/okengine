@@ -272,7 +272,7 @@ const chaosVariants = [
     holdMode: "hold-lease-okm",
     /** The children connect to `url` (the file's own database), so the tables go there. */
     async prepare(url: string) {
-      const harness = await testing(okeTestSchema(), { driver: openBun({ url }) });
+      const harness = await testing(openBun({ url }), { schema: okeTestSchema() });
       return () => harness.close();
     },
   },

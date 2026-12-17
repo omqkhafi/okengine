@@ -2,11 +2,12 @@
  * Clock schedules and their leader lease on the OKModel client — `oke_crons`.
  * Same rows and same lease rules as `createPostgresCronStore` in
  * `drivers/clock-postgres.ts`: the lease is claimed with
- * `find({ lock: "update", wait: "skip" })`, so an instance racing another for
+ * `find({ lock: Lock.update, wait: Wait.skip })`, so an instance racing another for
  * a due cron skips the row the other holds; an expired lease is reclaimed
  * lazily on the next claim (no sweeper).
  */
 import { fragment } from "okmodel/pg";
+import { Lock } from "okmodel/pg/lock";
 
 import { cronFromStored, cronToStored } from "../drivers/clock-rows.ts";
 import type { CronStore } from "../elements/clock/reconcile.ts";
@@ -65,7 +66,7 @@ export function createModelCronStore(db: EngineDb): CronStore & { close(): Promi
     async update(name, fn) {
       await mapped(() =>
         db.tx(async (tx) => {
-          const [prev] = await tx.oke_crons.find({ where: { name }, limit: 1, lock: "update" });
+          const [prev] = await tx.oke_crons.find({ where: { name }, limit: 1, lock: Lock.update });
           await tx.oke_crons.insert(cronToStored(fn(prev ? cronFromStored(prev) : undefined)), {
             onConflict: { on: "name", update: UPSERT_COLUMNS },
           });

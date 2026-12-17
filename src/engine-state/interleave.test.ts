@@ -6,6 +6,7 @@
  * Real PostgreSQL only (two connections): skipped without `OKE_TEST_POSTGRES_URL`.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { Lock } from "okmodel/pg/lock";
 
 import type { JournalRun } from "../kernel/journal.ts";
 import {
@@ -78,7 +79,7 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
       let release!: () => void;
       const open = new Promise<void>((resolve) => (release = resolve));
       const holder = b.tx(async (tx) => {
-        await tx.oke_journal_runs.find({ where: { id: runId }, limit: 1, lock: "update" });
+        await tx.oke_journal_runs.find({ where: { id: runId }, limit: 1, lock: Lock.update });
         locked();
         await open;
         await after(tx);

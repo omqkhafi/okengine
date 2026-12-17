@@ -103,8 +103,8 @@ describe.skipIf(!available)("oke doctor on OKModel (real PostgreSQL)", () => {
     if (major >= 18) return; // the floor below is 18: nothing older to meet on this server
 
     const fixture = await app();
-    await fixture.schema(`import { schema, table, t } from "okmodel/pg";
-const events = table("events", { id: t.id({ default: "uuidv7" }), name: t.text() });
+    await fixture.schema(`import { schema, sql, table, t } from "okmodel/pg";
+const events = table("events", { id: t.id().default(sql\`uuidv7()\`), name: t.text() });
 export const appSchema = schema({ tables: [events] });
 `);
     const { code, findings, out } = await doctor(fixture.root);
@@ -124,8 +124,11 @@ describe("oke doctor on OKModel (injected server)", () => {
     async () => ({ versionNum, extensions: new Set(extensions) });
 
   /** An app whose schema module is replaced by canned facts, so no child runs. */
-  async function fakeFacts(extensions: { name: string; reason: string }[] = []) {
-    const fixture = await app("postgres://app:hunter2-hunter2@127.0.0.1:1/x");
+  async function fakeFacts(
+    extensions: { name: string; reason: string }[] = [],
+    databaseUrl = "postgres://app:hunter2-hunter2@127.0.0.1:1/x",
+  ) {
+    const fixture = await app(databaseUrl);
     const facts = {
       version: 1 as const,
       generatedAt: "",
@@ -209,6 +212,49 @@ describe("oke doctor on OKModel (injected server)", () => {
     const text = JSON.stringify(result);
     expect(text).toContain("ERR_POSTGRES_CONNECTION_REFUSED");
     expect(leaks(text, "postgres://app:hunter2-hunter2@127.0.0.1:1/x")).toEqual([]);
+  });
+
+  test("a URL with an sslmode OKModel refuses names the mode and the accepted ones, never the URL", async () => {
+    for (const mode of ["prefer", "allow", "no-verify"]) {
+      const refused = `postgres://app:hunter2-hunter2@127.0.0.1:1/x?sslmode=${mode}`;
+      const { fixture, refresh } = await fakeFacts([], refused);
+      let probed = false;
+      const probe: ServerProbe = async (url) => {
+        probed = true;
+        return server([])(url);
+      };
+      const result = await okModelDoctor({ cwd: fixture.root, env: "dev", refresh, probe });
+      expect(codes(result!.findings)).toEqual(["db_sslmode"]);
+      const message = result!.findings.find((f) => f.code === "db_sslmode")!.message;
+      expect(message).toContain(`sslmode=${mode}`);
+      expect(message).toContain("sslmode=disable, require, verify-ca, verify-full");
+      expect(probed).toBe(false);
+      expect(leaks(JSON.stringify(result), refused)).toEqual([]);
+    }
+  });
+
+  test("an accepted sslmode is no finding, and a mode it does not know is not echoed", async () => {
+    const good = await fakeFacts([], "postgres://app:b@127.0.0.1:1/x?sslmode=verify-full");
+    const accepted = await okModelDoctor({
+      cwd: good.fixture.root,
+      env: "dev",
+      refresh: good.refresh,
+      probe: server([]),
+      spawn: okCheck,
+    });
+    expect(codes(accepted!.findings)).toEqual([]);
+
+    const odd = await fakeFacts([], "postgres://app:b@127.0.0.1:1/x?sslmode=s3cr3t-looking");
+    const unknown = await okModelDoctor({
+      cwd: odd.fixture.root,
+      env: "dev",
+      refresh: odd.refresh,
+      probe: server([]),
+    });
+    expect(codes(unknown!.findings)).toEqual(["db_sslmode"]);
+    expect(unknown!.findings.find((f) => f.code === "db_sslmode")!.message).not.toContain(
+      "s3cr3t-looking",
+    );
   });
 
   test("no URL for the target says where to set one", async () => {
