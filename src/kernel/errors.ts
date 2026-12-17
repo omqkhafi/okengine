@@ -317,6 +317,14 @@ const OKE_ERROR_ROWS = {
    * the caller's, or a call a durable flow could not replay.
    */
   STORE_CLIENT_REFUSED: { code: 1111, domain: "store" },
+  /**
+   * A write may or may not have happened (OKM1401, OKM1402, OKM1403) and the
+   * request carried an `Idempotency-Key`: answered 503 `OutcomeUnknown`, the claim
+   * released so the same key runs the flow again.
+   */
+  STORE_OUTCOME_UNKNOWN: { code: 1112, domain: "store" },
+  /** The same, with no key: answered 503 `OutcomeUnknownUnkeyed`; a retry may run the write twice. */
+  STORE_OUTCOME_UNKNOWN_UNKEYED: { code: 1113, domain: "store" },
 } as const satisfies Record<string, { readonly code: number; readonly domain: OkeErrorDomain }>;
 
 type OkeErrorRowTable = typeof OKE_ERROR_ROWS;

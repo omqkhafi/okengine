@@ -72,6 +72,15 @@ export const builtinAr = {
       cause: 'التدفق "{flow}" لا يستطيع {action} "{resource}" عبر fx.store: {reason}.',
       fix: "{fix}",
     },
+    "1112": {
+      cause: 'فقد التدفق "{flow}" ردّ عملية كتابة ({okm})؛ ربما طُبّقت وربما لم تُطبّق.',
+      fix: "أعد المحاولة بالمفتاح Idempotency-Key نفسه: أُفرج عن الحجز، فيعمل التدفق من جديد تحته.",
+    },
+    "1113": {
+      cause:
+        'فقد التدفق "{flow}" ردّ عملية كتابة ({okm})؛ ربما طُبّقت وربما لم تُطبّق، ولم يحمل الطلب Idempotency-Key.',
+      fix: "تحقّق هل وقعت الكتابة قبل إعادة المحاولة: قد تُنفَّذ مرتين. أرسل Idempotency-Key لتكون إعادة المحاولة آمنة.",
+    },
     "1510": {
       cause: "{count} أسرار بلا قيمة في أي طبقة حل.",
       fix: "عيّن كل اسم (`oke vault set <name>` أو `.env.local`).",
@@ -99,6 +108,10 @@ export const builtinAr = {
     IdempotencyKeyReused: "استُخدم Idempotency-Key هذا من قبل مع طلب مختلف.",
     IdempotencyInProgress: "ما زال Idempotency-Key هذا قيد التنفيذ. أعد المحاولة بعد المهلة.",
     JournalLeaseBusy: "هذا التشغيل مقفل لدى عامل آخر. أعد المحاولة بعد المهلة.",
+    OutcomeUnknown:
+      "نتيجة هذا الطلب مجهولة: ربما طُبّقت الكتابة وربما لم تُطبّق. أعد المحاولة بالمفتاح Idempotency-Key نفسه.",
+    OutcomeUnknownUnkeyed:
+      "نتيجة هذا الطلب مجهولة: ربما طُبّقت الكتابة وربما لم تُطبّق. قد تؤدي إعادة المحاولة إلى تنفيذ الكتابة مرتين.",
     InvalidQuery: "الاستعلام غير صالح.",
     UnsupportedMediaType: "نوع المحتوى هذا غير مدعوم.",
     AuthFailed: "فشلت المصادقة.",

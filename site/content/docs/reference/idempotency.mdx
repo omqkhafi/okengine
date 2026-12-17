@@ -112,6 +112,23 @@ A throw before any non-read effect deletes the row. The same key may run again. 
 write, emit, send, call, fetch, ask, embed, or `fx.raw` stores the `500 InternalError` envelope.
 A new key is required. A declared `fx.fail(...)` is stored as that failure, not as a 500.
 
+### When the result is unknown
+
+A connection that is lost while a write is in flight can leave the database unable to say whether it
+landed (OKModel `outcome_unknown`: OKM1401, OKM1402, OKM1403). That is not an answer, so it is
+never stored, and the Flow is never run again on its own (`flow.retry` skips it too).
+
+| Result                                                      | Response                                                                                      | The key                           |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------- | --------------------------------- |
+| `fx.store(db).tx` resolved the lost commit as **committed** | The Flow's own answer, stored like any success                                                | Completed                         |
+| Resolved as **rolled back**, or `unavailable`               | `503 ServiceUnavailable`                                                                      | Released: the same key runs again |
+| Still unknown, with a key                                   | `503 OutcomeUnknown` (OKE1112): the result is unknown, retry with the same `Idempotency-Key`  | Released: the same key runs again |
+| Still unknown, no key                                       | `503 OutcomeUnknownUnkeyed` (OKE1113): the result is unknown, a retry may run the write twice | Nothing to cache                  |
+
+Because the key runs the Flow again after an unknown result, the writes of a keyed Flow should be safe
+to repeat (a unique key, an upsert). A Flow with several separate writes can repeat an earlier
+committed one; put them in one `tx`.
+
 ## Crashes
 
 The in-progress lease is 30 seconds and is renewed while `do` runs. A disconnect does not cancel

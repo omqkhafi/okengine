@@ -7,6 +7,7 @@
  * (four-applications · Provisions).
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import { okid } from "../okid.ts";
@@ -648,9 +649,10 @@ export interface JournalSession {
    */
   sleep(label: string, duration: string, parseMs: (duration: string) => number): Promise<void>;
   /**
-   * True while a {@link JournalSession.step} body runs. Work in a step replays
-   * from the step's value; work outside one replays only through
-   * {@link JournalSession.effect}.
+   * True when the caller runs inside a {@link JournalSession.step} body's own async
+   * context, whatever else runs at the same time. Work in a step replays from the
+   * step's value; work outside one replays only through {@link JournalSession.effect}.
+   * A bare call that races a step under `fx.all` is not in it.
    */
   inStep(): boolean;
   /**
@@ -767,7 +769,13 @@ export function createJournal(options: CreateJournalOptions): Journal {
     let leaseHeld = leased;
     let registrationPass = false;
     let undoExecution = false;
-    let stepDepth = 0;
+    /**
+     * Set to this session while a `step` body runs, in that body's own async
+     * context. A call is "in a step" only when it runs inside one: a counter per
+     * run would also answer yes to a bare call that races a sibling step under
+     * `fx.all`.
+     */
+    const stepScope = new AsyncLocalStorage<true>();
     /** Outer `effect` calls re-enter when the next row was written by a nested call. */
     let effectDepth = 0;
     const undos: JournalUndoFrame[] = [];
@@ -923,13 +931,7 @@ export function createJournal(options: CreateJournalOptions): Journal {
         }
         assertCanAppendStep(name);
         activeStep = name;
-        stepDepth += 1;
-        let stored: unknown;
-        try {
-          stored = await journalValue(await fn());
-        } finally {
-          stepDepth -= 1;
-        }
+        const stored: unknown = await journalValue(await stepScope.run(true, fn));
         if (lostLease) throwOke("JOURNAL_STALE_LEASE", { runId: run.id });
         const value = reviveJournalValue(stored) as T;
         const entry: JournalStepEntry = {
@@ -989,7 +991,7 @@ export function createJournal(options: CreateJournalOptions): Journal {
         }
         await persist(entry);
       },
-      inStep: () => stepDepth > 0,
+      inStep: () => stepScope.getStore() === true,
       async effect<T>(
         effectKind: string,
         resource: string,
@@ -997,7 +999,7 @@ export function createJournal(options: CreateJournalOptions): Journal {
       ): Promise<T> {
         // Inside fx.step the step value is the snapshot. A nested effect must
         // not insert a row ahead of that step, or replay would diverge.
-        if (stepDepth > 0) return execute();
+        if (stepScope.getStore() === true) return execute();
         const called = `effect ${effectKind} ${resource}`;
         const next = cursor < run.entries.length ? run.entries[cursor] : undefined;
         const matches =
