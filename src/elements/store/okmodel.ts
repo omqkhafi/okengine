@@ -88,13 +88,14 @@ async function openModelClient(
 ): Promise<StoreModelClient> {
   const connect = await connectFor(adapter);
   const url = adapter === "pglite" && target.url.startsWith("memory://") ? undefined : target.url;
-  // PGlite is one in-process connection: its `connect` refuses `max` and `named()` (OKM1120).
+  // PGlite is one in-process connection: its `connect` refuses `max` (OKM1120).
   const pooled = adapter !== "pglite";
   const options = {
     schema: target.schema,
     ...(target.poolMax !== undefined && pooled ? { max: target.poolMax } : {}),
-    // The engine's statements are the same few over and over; a user's store keeps the unnamed default.
-    ...(target.engine === true && pooled
+    // Bun only: its named mode names proven key lookups and one-row writes, caps at 512 shapes, and falls back behind a pooler.
+    // postgres.js, pg and Neon name every parameterised statement (no cap, no fallback: server memory, 42P05/26000, wrong statement).
+    ...(target.engine === true && adapter === "bun"
       ? { prepared: (await import("okmodel/pg/named")).named() }
       : {}),
   };

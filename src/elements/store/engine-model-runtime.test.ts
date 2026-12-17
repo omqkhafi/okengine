@@ -248,9 +248,14 @@ describe("engine model — how each client is opened", () => {
     expect(user?.prepared).toBeUndefined();
   });
 
-  test("PGlite refuses named statements, so the engine store does not ask for them", async () => {
-    const { engine } = await opened("pglite");
-    expect(engine).toBeDefined();
-    expect(engine?.prepared).toBeUndefined();
-  });
+  // Only Bun.sql's named mode is bounded (512 shapes, proven lookups and one-row writes, pooler
+  // fallback). The others name every parameterised statement, so they keep the unnamed default;
+  // PGlite refuses the option outright (OKM1120).
+  for (const adapter of ["postgresjs", "pg", "neon", "pglite"] as const) {
+    test(`${adapter} opens the engine store without named statements`, async () => {
+      const { engine } = await opened(adapter);
+      expect(engine).toBeDefined();
+      expect(engine?.prepared).toBeUndefined();
+    });
+  }
 });
