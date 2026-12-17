@@ -2615,7 +2615,7 @@ external-call tracing, and the AI provider registry. Scan by area below.
 #### Dev, Keel & create-oke
 
 - `oke db seed` is a separate command (`intro` / confirm / `outro`). `oke
-dev` does not ask to seed — not every project has a seed. The live
+  dev` does not ask to seed — not every project has a seed. The live
   controls add `s` to run that command as a child (`oke db seed --force`),
   not inside the `oke dev` process.
 - Keel (and store resource tests) generate Zod from tables via
@@ -3352,14 +3352,14 @@ dev` does not ask to seed — not every project has a seed. The live
 
 - `defineSeed({ name, description })` labels this app's seed
   (template or example). `oke dev` asks `Seed keel (Featured
-Harbor GA story + volume + vault stubs)?` and `.oke/state.json`
+  Harbor GA story + volume + vault stubs)?` and `.oke/state.json`
   stores that id — a different name re-prompts. Not a global seeded flag.
 
 - `examples/keel` is a work-management OKE app (not a create-oke
   template) for `oke dev` against Compose — Postgres, PgDog,
   Redis, RustFS, Mailpit, Meilisearch, and llama.cpp. Featured
   Harbor GA task chain, stub GitHub/Slack ingest, `bun run
-dev:keel`, then `oke db seed`.
+  dev:keel`, then `oke db seed`.
 
 - Keel pins `images.pgdog` so Compose puts PgDog in front of
   Postgres. `DATABASE_URL` is the pooler (`:6432`);
@@ -4012,7 +4012,7 @@ dev:keel`, then `oke db seed`.
 - `oke dev` Console Call API and Store SQL now use the live host
   app (compose Postgres / Redis), not the empty Manifest memory
   sandbox. Invoke-as no longer returns `InvokeDenied: host invoke
-not configured`.
+  not configured`.
 
 - Console SQL query console **Gate** menu no longer crashes on open
   (`MenuGroupContext` — label now sits inside `DropdownMenuGroup`).
@@ -4326,7 +4326,7 @@ not configured`.
 - `oke dev` no longer writes a label-only Compose `app` service
   when Traefik is pinned. That stub had no image or build, so
   `docker compose up` failed with `service "app" has neither an
-image nor a build context`. Laptop `oke dev` stays infra-only;
+  image nor a build context`. Laptop `oke dev` stays infra-only;
   Traefik labels still apply when `oke docker` includes `app`.
 
 - `oke dev` no longer attaches Console Vite HMR to the create-oke
