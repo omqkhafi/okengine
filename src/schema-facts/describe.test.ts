@@ -70,8 +70,8 @@ describe("schema facts — catalogHash", () => {
     expect(facts.catalogHash).not.toBe(sha256OfJson(describeSchema(built as never).catalog));
   });
 
-  test("the facts file stays at version 1", async () => {
-    expect(SCHEMA_FACTS_VERSION).toBe(1);
-    expect((await describeSchemaFacts(okeTestSchema())).version).toBe(1);
+  test("the facts file is at version 2", async () => {
+    expect(SCHEMA_FACTS_VERSION).toBe(2);
+    expect((await describeSchemaFacts(okeTestSchema())).version).toBe(2);
   });
 });

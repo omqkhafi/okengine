@@ -235,6 +235,85 @@ export function validateSync<T = unknown>(
   return { ok: true, value: result.value as T };
 }
 
+/** Request slots the transport adds to the input; a contract gets them only when it lists them. */
+const TRANSPORT_SLOTS = ["headers", "cookie"] as const;
+
+/** Keys a closed object contract lists, per schema; `null` when it is open or has no JSON Schema. */
+const closedKeysOf = new WeakMap<object, ReadonlySet<string> | null>();
+
+/**
+ * Keys of a contract that refuses unknown keys (`additionalProperties: false`),
+ * from its Standard JSON Schema (`~standard.jsonSchema.input`), as OKModel's
+ * `validators(app)` write it. Read once per schema.
+ *
+ * @param schema - Standard Schema
+ * @returns The listed keys, or `null` for a schema that is open, not an object,
+ *   or has no JSON Schema
+ */
+function closedKeys(schema: object): ReadonlySet<string> | null {
+  const known = closedKeysOf.get(schema);
+  if (known !== undefined) return known;
+  let keys: ReadonlySet<string> | null = null;
+  try {
+    const converter = (schema as StandardSchemaV1)["~standard"] as {
+      jsonSchema?: { input?: (options: { target: string }) => unknown };
+    };
+    const doc = converter.jsonSchema?.input?.({ target: "draft-2020-12" }) as
+      | { type?: unknown; additionalProperties?: unknown; properties?: unknown }
+      | undefined;
+    if (doc?.type === "object" && doc.additionalProperties === false) {
+      keys = new Set(
+        typeof doc.properties === "object" && doc.properties !== null
+          ? Object.keys(doc.properties)
+          : [],
+      );
+    }
+  } catch {
+    // A schema that cannot write its JSON Schema keeps the plain check.
+  }
+  closedKeysOf.set(schema, keys);
+  return keys;
+}
+
+/**
+ * {@link validate} for an assembled HTTP request.
+ *
+ * The transport adds `headers` and `cookie` to the input whenever a handler
+ * might read them (a handler that passes its input on is read as using
+ * both). A contract that refuses unknown keys, such as OKModel's
+ * `validators(app).<table>.insert`, would answer `unknown_key` for them on
+ * every such request. They are not part of that body: they are left out unless
+ * the contract lists them. An open schema (Zod's default object) sees the
+ * input unchanged.
+ *
+ * @param schema - Schema or unknown
+ * @param input - Input assembled from params, query, body, headers and cookie
+ */
+export async function validateRequest<T = unknown>(
+  schema: SchemaInput | undefined,
+  input: unknown,
+): Promise<ValidateResult<T>> {
+  if (
+    typeof schema === "object" &&
+    schema !== null &&
+    typeof input === "object" &&
+    input !== null &&
+    !Array.isArray(input) &&
+    TRANSPORT_SLOTS.some((slot) => slot in input)
+  ) {
+    const listed = isStandardSchema(schema) ? closedKeys(schema) : null;
+    if (listed !== null) {
+      const body: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(input)) {
+        if ((TRANSPORT_SLOTS as readonly string[]).includes(key) && !listed.has(key)) continue;
+        body[key] = value;
+      }
+      return validate<T>(schema, body);
+    }
+  }
+  return validate<T>(schema, input);
+}
+
 /** Minimal TypeBox schematic duck-type (keeps TypeBox optional). */
 export interface TypeBoxSchema {
   readonly type?: string;

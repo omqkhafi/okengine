@@ -7,7 +7,7 @@
  */
 
 import { fail } from "../kernel/errors.ts";
-import { validate, type SchemaInput } from "../validation/standard-schema.ts";
+import { validateRequest, type SchemaInput } from "../validation/standard-schema.ts";
 import {
   assembleInput,
   HttpBodyRejected,
@@ -58,7 +58,7 @@ interface AotHelpers {
   parseHeaders: typeof parseHeaders;
   parseCookie: typeof parseCookie;
   assembleInput: typeof assembleInput;
-  validate: typeof validate;
+  validate: typeof validateRequest;
   readonly body?: import("./http-parse.ts").ParseBodyOptions;
   readBody: (
     request: Request,
@@ -95,7 +95,7 @@ export function compileAot(options: CompileRouteOptions): CompiledRoute {
     parseHeaders,
     parseCookie,
     assembleInput,
-    validate,
+    validate: validateRequest,
     body: options.body,
     async readBody(request: Request) {
       try {

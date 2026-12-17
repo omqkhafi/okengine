@@ -144,7 +144,7 @@ describe("facts step — versions", () => {
     await Bun.write(join(root, "okmodel.config.ts"), config());
     await Bun.write(join(root, "db/schema.ts"), schemaSource());
     await mkdir(join(root, ".oke"), { recursive: true });
-    const newer = JSON.stringify({ version: 2, generator: "okengine@9.0.0" });
+    const newer = JSON.stringify({ version: 3, generator: "okengine@9.0.0" });
     await Bun.write(join(root, ".oke/schema-facts.json"), newer);
     const result = await refreshSchemaFacts(root);
     expect(result).toMatchObject({ ok: false, code: "version" });
@@ -152,9 +152,67 @@ describe("facts step — versions", () => {
     expect(await Bun.file(join(root, ".oke/schema-facts.json")).text()).toBe(newer);
   });
 
+  test("a facts file of an older version is replaced, not treated as another CLI's", async () => {
+    await Bun.write(join(root, "okmodel.config.ts"), config());
+    await Bun.write(join(root, "db/schema.ts"), schemaSource());
+    await mkdir(join(root, ".oke"), { recursive: true });
+    await Bun.write(
+      join(root, ".oke/schema-facts.json"),
+      JSON.stringify({ version: 1, generator: "okengine@0.24.1" }),
+    );
+    await expect(readSchemaFacts(root)).rejects.toThrow(
+      /version 1, written by okengine@0\.24\.1.*oke build/,
+    );
+    const result = await refreshSchemaFacts(root);
+    expect(result.ok).toBe(true);
+    const onDisk = await readSchemaFacts(root);
+    expect(onDisk?.version).toBe(2);
+    expect(onDisk?.tables.find((t) => t.name === "notes")?.validators?.insert).toBeDefined();
+  });
+
+  test("validators survive the file: the real child writes them and the reader returns them", async () => {
+    await Bun.write(join(root, "okmodel.config.ts"), config());
+    await Bun.write(join(root, "db/schema.ts"), schemaSource());
+    const result = await refreshSchemaFacts(root);
+    expect(result.ok).toBe(true);
+    const onDisk = await readSchemaFacts(root);
+    const notes = onDisk!.tables.find((t) => t.name === "notes")!;
+    expect(notes.validators?.target).toBe("draft-2020-12");
+    expect(Object.keys(notes.validators!.insert["properties"] as object)).toEqual(["title"]);
+    expect(Object.keys(notes.validators!.row["properties"] as object)).toEqual([
+      "id",
+      "title",
+      "tenantId",
+    ]);
+  });
+
+  test("a damaged validators entry is an invalid file, named", () => {
+    const base = {
+      version: 2,
+      generatedAt: "2026-01-01T00:00:00.000Z",
+      catalogHash: "abc",
+      minPostgres: 15,
+      extensions: [],
+    };
+    const table = (validators: unknown) => ({
+      ...base,
+      tables: [{ name: "notes", engine: false, columns: [], validators }],
+    });
+    expect(() => parseSchemaFacts(table({ target: "draft-07" }))).toThrow(
+      /another JSON Schema target/,
+    );
+    expect(() =>
+      parseSchemaFacts(table({ target: "draft-2020-12", insert: {}, update: {}, row: "x" })),
+    ).toThrow(/notes\.row is not a JSON Schema object/);
+    expect(
+      parseSchemaFacts(table({ target: "draft-2020-12", insert: {}, update: {}, row: {} }))
+        .tables[0]!.validators,
+    ).toEqual({ target: "draft-2020-12", insert: {}, update: {}, row: {} });
+  });
+
   test("unknown keys are ignored on read, so later steps add flags without a bump", () => {
     const facts = parseSchemaFacts({
-      version: 1,
+      version: 2,
       generatedAt: "2026-01-01T00:00:00.000Z",
       catalogHash: "abc",
       minPostgres: 15,
@@ -197,7 +255,7 @@ describe("facts step — versions", () => {
       ...extra,
     });
     const facts = parseSchemaFacts({
-      version: 1,
+      version: 2,
       generatedAt: "",
       catalogHash: "abc",
       minPostgres: 15,
@@ -257,7 +315,7 @@ function stubSpawn(runs: { delayMs: number; facts: SchemaFacts }[]): {
 }
 
 const factsOf = (hash: string): SchemaFacts => ({
-  version: 1,
+  version: 2,
   generatedAt: "2026-01-01T00:00:00.000Z",
   source: { path: "db/schema.ts", export: "appSchema" },
   catalogHash: hash,

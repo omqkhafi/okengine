@@ -288,10 +288,10 @@ describe("facts file on disk", () => {
       );
       await Bun.write(
         join(root, ".oke/schema-facts.json"),
-        JSON.stringify({ version: 2, generator: "okengine@9.9.9" }),
+        JSON.stringify({ version: 3, generator: "okengine@9.9.9" }),
       );
       await expect(extractManifest({ rootDir: root })).rejects.toThrow(
-        /version 2, written by okengine@9\.9\.9/,
+        /version 3, written by okengine@9\.9\.9/,
       );
     } finally {
       await rm(root, { recursive: true, force: true });

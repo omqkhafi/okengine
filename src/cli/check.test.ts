@@ -201,7 +201,7 @@ describe("oke check", () => {
     await Bun.write(join(root, "db/schema.ts"), schemaModule({ engine: true }));
     await Bun.write(join(root, "src/app.ts"), appSource());
     await mkdir(join(root, ".oke"), { recursive: true });
-    const newer = JSON.stringify({ version: 2, generator: "okengine@9.0.0" });
+    const newer = JSON.stringify({ version: 3, generator: "okengine@9.0.0" });
     await Bun.write(join(root, ".oke/schema-facts.json"), newer);
     const { code, report } = await check();
     expect(code).toBe(2);

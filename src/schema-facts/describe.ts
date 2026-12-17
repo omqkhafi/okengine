@@ -7,11 +7,13 @@ import type { SqlStoreDecl, StoreDecl } from "../elements/store/declare.ts";
 import { isEngineTable } from "../elements/store/engine-model.ts";
 import { isOkModelSchema, type OkModelSchemaLike } from "../elements/store/okmodel-schema.ts";
 import {
+  SCHEMA_FACTS_JSON_TARGET,
   SCHEMA_FACTS_VERSION,
   type SchemaFacts,
   type SchemaFactsColumn,
   type SchemaFactsSource,
   type SchemaFactsTable,
+  type SchemaFactsValidators,
 } from "./types.ts";
 
 /** What `describe()` accepts of a built schema. */
@@ -147,6 +149,50 @@ export function tablesOf(catalog: unknown, flags: ColumnFlags = new Map()): Sche
   }));
 }
 
+/** The part of `validators(app).<table>` the facts read. */
+interface TableValidators {
+  readonly insert: { jsonSchema(target?: string): Record<string, unknown> };
+  readonly update: { jsonSchema(target?: string): Record<string, unknown> };
+  readonly row: { jsonSchema(target?: string): Record<string, unknown> };
+}
+
+/**
+ * The request-boundary JSON Schemas of each table, from OKModel's own
+ * `validators(app).<table>.<shape>.jsonSchema()`. A table whose schemas OKModel
+ * cannot write keeps no `validators`: the Manifest then shows `"…"` for it,
+ * never a guess. Engine tables are not part of the application's API.
+ *
+ * @param schema - A `schema()` result
+ * @param tables - Table facts, without validators
+ */
+async function withValidators(
+  schema: object,
+  tables: readonly SchemaFactsTable[],
+): Promise<SchemaFactsTable[]> {
+  let api: Readonly<Record<string, TableValidators | undefined>>;
+  try {
+    const { validators } = await import("okmodel/validate");
+    api = validators(schema as Parameters<typeof validators>[0]) as unknown as typeof api;
+  } catch {
+    return [...tables];
+  }
+  return tables.map((table) => {
+    const entry = table.engine ? undefined : api[table.name];
+    if (entry === undefined) return table;
+    try {
+      const validators: SchemaFactsValidators = {
+        target: SCHEMA_FACTS_JSON_TARGET,
+        insert: entry.insert.jsonSchema(SCHEMA_FACTS_JSON_TARGET),
+        update: entry.update.jsonSchema(SCHEMA_FACTS_JSON_TARGET),
+        row: entry.row.jsonSchema(SCHEMA_FACTS_JSON_TARGET),
+      };
+      return { ...table, validators };
+    } catch {
+      return table;
+    }
+  });
+}
+
 /**
  * Describe a built schema.
  *
@@ -168,9 +214,9 @@ export async function describeSchemaFacts(
     catalogHash: description.catalogHash,
     minPostgres: description.minPostgres,
     extensions: description.extensions.map((e) => ({ name: e.name, reason: e.reason })),
-    tables: tablesOf(
-      description.catalog,
-      columnFlags(schema as FlaggedSchema, description.boundary),
+    tables: await withValidators(
+      schema,
+      tablesOf(description.catalog, columnFlags(schema as FlaggedSchema, description.boundary)),
     ),
   };
 }

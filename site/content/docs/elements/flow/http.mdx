@@ -232,6 +232,10 @@ export const update = on(
 );
 ```
 
+A contract that refuses unknown keys, such as OKModel's `validators(app)` bodies, is checked without
+`headers` and `cookie` unless it lists them, so a handler that passes `input` on does not turn them
+into `unknown_key` issues. See [Contracts from `validators(app)`](/docs/elements/store/sql#contracts-from-validatorsapp).
+
 Read request metadata by naming `headers` / `cookie` in `in` and destructuring them in `do`
 (header names are lower-cased):
 

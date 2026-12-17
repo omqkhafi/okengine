@@ -37,7 +37,7 @@ A store whose schema comes from another module or export gets no tables from the
 
 ```json title=".oke/schema-facts.json"
 {
-  "version": 1,
+  "version": 2,
   "generator": "okengine@0.25.0",
   "generatedAt": "2026-12-03T18:00:00.000Z",
   "source": { "path": "db/schema.ts", "export": "appSchema" },
@@ -56,7 +56,13 @@ A store whose schema comes from another module or export gets no tables from the
           "hasDefault": true,
           "primaryKey": true
         }
-      ]
+      ],
+      "validators": {
+        "target": "draft-2020-12",
+        "insert": { "type": "object", "properties": { "…": "…" }, "additionalProperties": false },
+        "update": { "…": "…" },
+        "row": { "…": "…" }
+      }
     }
   ]
 }
@@ -65,11 +71,53 @@ A store whose schema comes from another module or export gets no tables from the
 - The facts come from the public `describe()` of OKModel, not from `schema.model`.
 - `catalogHash` is the `catalogHash` of `describe()`: OKModel's own SHA-256 of the catalog document, the hash `connect()` computes from the schema. okengine does not hash the catalog itself.
 - A table is `engine: true` when `okengine/tables` declares it (`okeTables`, `okeVaultTables`, `okeAuthTables`, `okeConsoleTables`).
-- Readers ignore keys they do not know, so later steps can add per-column flags without a new `version`. A file of another `version` is an error that names the CLI that wrote it (`generator`); the file is never overwritten.
+- Readers ignore keys they do not know, so later steps can add per-column flags without a new `version`. A file of a newer `version` is an error that names the CLI that wrote it (`generator`); the file is never overwritten. A file of an older version is replaced by the next `oke build`, `oke check` or `oke dev` run.
+- `validators` is each of your tables' request-boundary schemas (version 2). Engine tables have none.
 
 ### When the schema module throws
 
 A schema that throws mid-edit keeps the last good facts. The step reports the error with the file name (`oke dev` prints one line and keeps the Manifest; `oke build` and `oke check` fail). Runs are numbered: a slow run that finishes after a newer edit started never overwrites newer facts, and starting a newer run stops the older child.
+
+## Request-boundary schemas
+
+OKModel's `validators(app)` gives every table an `insert`, `update` and `row` validator, and each can write its own JSON Schema. The facts step stores those three documents per table, taken from OKModel's `jsonSchema()` (target `draft-2020-12`, its default). okengine copies them and never derives a rule itself, so a rule you add to a column is in the Manifest the next time the step runs.
+
+A flow whose `in` or `out` is built from `validators(app)` then shows that document in the Manifest. The types `oke client add` writes print the same schema:
+
+```ts
+http.post("/tasks", { in: api.tasks.insert.pick("title", "dueAt"), out: api.tasks.row });
+```
+
+```json title="Manifest, before"
+"in": "…",
+"out": "…"
+```
+
+```json title="Manifest, after"
+"in": {
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "title": { "type": "string", "maxLength": 80, "minLength": 1 },
+    "dueAt": { "type": ["string", "null"] }
+  },
+  "required": ["title"],
+  "additionalProperties": false
+},
+"out": { "type": "object", "properties": { "id": { "type": "string", "pattern": "^-?\\d+$" }, "…": "…" } }
+```
+
+| Expression                                          | Manifest                                                        |
+| --------------------------------------------------- | --------------------------------------------------------------- |
+| `api.<table>.insert` · `.update` · `.row`           | The document in the facts                                       |
+| `….pick("a", "b")` · `….omit("a")` · `….strip()`    | The same document, narrowed (literal arguments only)            |
+| `api.<table>.filters(spec)`                         | `"…"`: its schema depends on the spec, which only OKModel reads |
+| A computed name, an unknown field, any other method | `"…"`, and `oke build` warns once                               |
+| A `validators` from anywhere but `okmodel/validate` | Not read                                                        |
+
+`pick`, `omit` and `strip` change only the top of the document (`properties`, `required`, `additionalProperties`, and the rules OKModel names as unchecked). A field the document does not list, such as a guarded column in `insert`, leaves the expression as `"…"`.
+
+Hidden and sensitive columns are never in `row`, and guarded columns and the tenant key are never in `insert` or `update`: OKModel writes the schemas that way, and okengine only copies them.
 
 ## Manifest fields
 
@@ -115,6 +163,8 @@ A table-map store in the same app is checked as before.
 | An extension removed          | `no-impact`         |
 | `engineTables` entry removed  | `contract-breaking` |
 | `engineTables` entry added    | `no-impact`         |
+
+A flow's `in` and `out` are diffed as any other contract. Raising a limit on `in` (`minLength`, `minimum`, `maxLength` or `maximum` moved inward, a `pattern` or `format` added), a new required field, a field removed from a closed body, or a field dropped from `out` is `contract-breaking`. A column that becomes nullable changes the field's `type` and is `contract-breaking` on `out`. The first run after an app moves from `"…"` to the real schema reports the contract as changed once.
 
 ## Boot
 
