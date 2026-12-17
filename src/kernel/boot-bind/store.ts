@@ -205,6 +205,9 @@ export function bindStore(
     domainDdl,
     sqlUrl,
     ...(options.config?.db?.driver !== undefined ? { modelAdapter: options.config.db.driver } : {}),
+    ...(options.config?.db?.prepared !== undefined
+      ? { modelPrepared: options.config.db.prepared }
+      : {}),
   });
   for (const decl of options.stores ?? []) {
     store.register?.(decl);

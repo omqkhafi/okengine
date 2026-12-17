@@ -5,6 +5,7 @@
 import { resolve } from "node:path";
 import type {
   ConfigEnv,
+  DbConfig,
   DriverRef,
   DriversConfig,
   EnvDriverMap,
@@ -132,6 +133,7 @@ export interface DoctorFinding {
     | "engine_state"
     | "db_unreachable"
     | "db_sslmode"
+    | "db_pooler"
     | "pg_version"
     | "pg_extension";
   readonly severity: "error" | "warn";
@@ -184,6 +186,11 @@ export interface DoctorOptions {
    * from the same best-effort `oke.config.ts` load as {@link driversConfig}.
    */
   readonly vaultConfig?: VaultElementConfig;
+  /**
+   * Inject the `db` block directly (tests). When omitted, it is read from the
+   * same best-effort `oke.config.ts` load as {@link driversConfig}.
+   */
+  readonly dbConfig?: DbConfig;
   /**
    * Active {@link ConfigEnv} for the drivers summary. Default: `dev` when
    * `OKE_DOCKER=1` (via {@link env}), else `test`.
@@ -253,11 +260,13 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
   // the picture is complete even when `oke.config.ts` only pins one key.
   let driversConfig = options.driversConfig;
   let vaultConfig = options.vaultConfig;
-  if (driversConfig === undefined || vaultConfig === undefined) {
+  let dbConfig = options.dbConfig;
+  if (driversConfig === undefined || vaultConfig === undefined || dbConfig === undefined) {
     try {
       const loaded = (await loadOkeConfig(cwd)).config;
       driversConfig ??= loaded.drivers;
       vaultConfig ??= loaded.vault;
+      dbConfig ??= loaded.db;
     } catch {
       // No oke.config.ts (or it failed to load) — show real defaults only.
     }
@@ -406,6 +415,9 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
       cwd,
       env: configEnv,
       offline: options.skipDbDrift === true,
+      adapter:
+        dbConfig?.driver ??
+        (driverRefId(effectiveDrivers.store.sql[configEnv]) === "pglite" ? "pglite" : "bun"),
       ...(options.target !== undefined ? { target: options.target } : {}),
       ...options.okmodel,
     });

@@ -206,6 +206,58 @@ export type PrivacyConfig = Readonly<Record<string, unknown>>;
 export type DbDriverId = "bun" | "postgresjs" | "pg" | "pglite" | "neon";
 
 /**
+ * Prepared statements of the OKModel clients: `"named"` sends proven key
+ * lookups and one-row writes as named statements, `"unnamed"` sends none.
+ */
+export type DbPrepared = "named" | "unnamed";
+
+/**
+ * The `db.prepared` an OKModel client runs with.
+ *
+ * Unset: `"named"` for the engine store on adapter `bun` (Bun.sql names only
+ * statements OKModel proved safe, caps them at 512 shapes, and falls back
+ * behind a pooler), `"unnamed"` for every other store and adapter. A value you
+ * set applies to every OKModel store.
+ *
+ * @param prepared - `db.prepared`
+ * @param adapter - Resolved `db.driver`
+ * @param engine - True for the store that carries the engine tables
+ */
+export function resolveDbPrepared(
+  prepared: DbPrepared | undefined,
+  adapter: DbDriverId,
+  engine: boolean,
+): DbPrepared {
+  return prepared ?? (adapter === "bun" && engine ? "named" : "unnamed");
+}
+
+/**
+ * Refuse a `db.prepared` value that cannot hold.
+ *
+ * `"named"` is for adapter `bun` only: postgres.js, node-postgres and Neon
+ * name every parameterised statement with no cap and no fallback behind a
+ * pooler (server memory, 42P05 / 26000, the wrong statement), and PGlite has
+ * no server to name them on.
+ *
+ * @param prepared - `db.prepared`
+ * @param adapter - Resolved `db.driver`
+ * @throws when the value is unknown, or `"named"` on an adapter other than `bun`
+ */
+export function assertDbPrepared(prepared: unknown, adapter: DbDriverId): void {
+  if (prepared === undefined || prepared === "unnamed") return;
+  if (prepared !== "named") {
+    throw new Error(`oke.config: db.prepared must be "named" or "unnamed" (got ${String(prepared)})`);
+  }
+  if (adapter !== "bun") {
+    throw new Error(
+      `oke.config: db.prepared "named" needs db.driver "bun" (got "${adapter}"). ` +
+        `Only Bun.sql names the statements OKModel proved safe, caps them at 512 shapes and falls back behind a pooler; ` +
+        `postgres.js, pg and Neon name every parameterised statement with no cap and no pooler fallback. Remove db.prepared or set "unnamed".`,
+    );
+  }
+}
+
+/**
  * Domain schema sync via drizzle-kit (`oke db push|generate|migrate`).
  *
  * Distinct from `oke schema generate` (core/plugin stub tables).
@@ -217,6 +269,14 @@ export interface DbConfig {
    * Stores declared with the old form ignore it.
    */
   readonly driver?: DbDriverId;
+  /**
+   * Named prepared statements for the OKModel clients.
+   *
+   * Unset: `"named"` for the engine store on `driver: "bun"`, `"unnamed"`
+   * everywhere else. `"named"` is refused at config load on any adapter other
+   * than `bun`. A value you set applies to every OKModel store.
+   */
+  readonly prepared?: DbPrepared;
   /**
    * Auto-run `oke db push` when domain schema files change under `oke dev`.
    * Default `true`. Set `false` to opt out explicitly.
@@ -497,6 +557,7 @@ export function assertDriverSafety(drivers: DriversConfig | undefined): void {
  * @param config - Driver / tenancy / i18n / topology
  */
 export function defineConfig(config: OkeConfig): OkeConfig {
+  assertDbPrepared(config.db?.prepared, config.db?.driver ?? "bun");
   if (!config.drivers) return config;
   const normalized = normalizeDriversConfig(config.drivers);
   const filled = fillDriversDevFromProd(normalized);

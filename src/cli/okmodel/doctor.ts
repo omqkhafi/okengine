@@ -13,7 +13,7 @@
  *
  * Nothing printed carries a database URL.
  */
-import type { ConfigEnv } from "../../config/index.ts";
+import type { ConfigEnv, DbDriverId } from "../../config/index.ts";
 import type { DoctorFinding } from "../doctor.ts";
 import {
   chooseTarget,
@@ -62,6 +62,8 @@ export interface OkModelDoctorOptions {
   readonly env: ConfigEnv;
   /** `--target`. */
   readonly target?: string;
+  /** Resolved `db.driver`. Named statements stay off behind a pooler on every adapter but `bun`. */
+  readonly adapter?: DbDriverId;
   /** Skip every live check (the offline ones still run). */
   readonly offline?: boolean;
   /** Test seams. */
@@ -155,6 +157,56 @@ function sslModeFinding(target: string, url: string): DoctorFinding | undefined 
     "db_sslmode",
     "error",
     `target ${target}: the database URL has ${named}, which OKModel refuses (OKM1120) — use sslmode=${SSL_MODES.join(", ")} (allow and prefer connect in the clear on some drivers and verify the certificate on others)`,
+  );
+}
+
+/**
+ * What kind of pooler a database URL goes through, by the host and port
+ * patterns of the common ones, or `undefined`. Reads the URL; names only the
+ * kind, never the host.
+ *
+ * @param url - The target's connection URL
+ */
+export function poolerOf(url: string): string | undefined {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return undefined;
+  }
+  const host = parsed.hostname.toLowerCase();
+  const port = parsed.port;
+  if (/\.pooler\.supabase\.(com|co)$/.test(host) || (host.endsWith(".supabase.com") && port === "6543")) {
+    return "Supavisor";
+  }
+  if (/-pooler(\.|$)/.test(host) && /(neon\.tech|neon\.build)$/.test(host)) return "the Neon pooler";
+  if (/\.proxy-[a-z0-9]+\.[a-z0-9-]+\.rds\.amazonaws\.com$/.test(host)) return "RDS Proxy";
+  if (/pgbouncer/.test(host) || parsed.searchParams.get("pgbouncer") === "true" || port === "6432") {
+    return "PgBouncer";
+  }
+  return undefined;
+}
+
+/**
+ * The finding for a pooled URL on an adapter that names every statement, or
+ * `undefined`. `bun` stays quiet: its named mode falls back to unnamed behind a pooler.
+ *
+ * @param target - Target name
+ * @param url - The target's connection URL
+ * @param adapter - Resolved `db.driver`
+ */
+function poolerFinding(
+  target: string,
+  url: string,
+  adapter: DbDriverId | undefined,
+): DoctorFinding | undefined {
+  if (adapter === undefined || adapter === "bun") return undefined;
+  const pooler = poolerOf(url);
+  if (pooler === undefined) return undefined;
+  return finding(
+    "db_pooler",
+    "warn",
+    `target ${target}: the database URL looks like it goes through ${pooler} and db.driver is "${adapter}" — named prepared statements stay off there (db.prepared "unnamed"; "named" is refused on this adapter). Use a direct URL for migrations and the pooled one only for the app.`,
   );
 }
 
@@ -294,6 +346,9 @@ export async function okModelDoctor(
     findings.push(sslMode);
     return { findings, summary };
   }
+
+  const pooled = poolerFinding(target.name, target.url, options.adapter);
+  if (pooled !== undefined) findings.push(pooled);
 
   // Reachable, server major, extensions: one connection.
   const covered = new Set<string>();
