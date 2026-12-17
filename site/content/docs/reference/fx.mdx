@@ -56,7 +56,7 @@ async function loadNote(id: string, fx: Fx) {
 
 Name that parameter `fx`. A narrower structural type will not match `store()` overloads. See [Flow](/docs/elements/flow).
 
-Inference follows `fx` in four shapes: a direct `fx.*` call, a chain alias kept in the same function (`const q = fx.store(db)` then `q.select()`), a project helper whose parameter is named `fx`, and two package intrinsics — `liveQuery(fx, table, …)` records `reads: ["sql:<table>"]`, and `applySearchEmbedCdc` records the static `sqlRef` plus each column's embed model.
+Inference follows `fx` in five shapes: a direct `fx.*` call, a chain alias kept in the same function (`const q = fx.store(db)` then `q.select()`), a project helper whose parameter is named `fx`, the OKModel client (`const { tasks } = fx.store(db)` then `tasks.find()`, also through `tx` callbacks and local helpers; a call it cannot place on a table becomes a read and write of `sql:<store>` with an OKE1902 warning), and two package intrinsics — `liveQuery(fx, table, …)` records `reads: ["sql:<table>"]`, and `applySearchEmbedCdc` records the static `sqlRef` plus each column's embed model.
 
 </Step>
 
@@ -74,19 +74,20 @@ Inference follows `fx` in four shapes: a direct `fx.*` call, a chain alias kept 
 
 ## Stores
 
-| Signature                                                           | Records                    | Returns                                                                                     |
-| ------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------- |
-| `fx.store(sqlDecl).select().from(t)…`                               | `read`                     | inferred rows (`where` · `orderBy` · `limit` · `offset` chainable)                          |
-| `fx.store(sqlDecl).insert(t).values(v)`                             | `write`                    | `Promise<void>`                                                                             |
-| `fx.store(sqlDecl).update(t).set(v).where(…)`                       | `write`                    | `Promise<void>`                                                                             |
-| `fx.store(sqlDecl).delete(t).where(…)`                              | `write`                    | `Promise<void>`                                                                             |
-| `fx.store(sqlDecl).findById(t, id)`                                 | `read`                     | row \| undefined                                                                            |
-| `fx.store(sqlDecl).search(table, { query, fuse?, rerank?, … })`     | `read` (+ `ask` if rerank) | `{ data, meta }` hybrid BM25 ± LSH — see [Search](/docs/elements/store/search)              |
-| `fx.store(kv).get / set(key, value, ttl?) / delete / list(prefix?)` | read / write               | per op                                                                                      |
-| `fx.store(files).put / get / delete / list(prefix?)`                | read / write               | per op                                                                                      |
-| `fx.store(files).image(key\|bytes).…`                               | read / write               | Bun.Image chain; terminals gate (see [Store](/docs/elements/store#images--image--putimage)) |
-| `fx.store(files).putImage(key, data, opts?)`                        | `write`                    | original + variants (+ optional LQIP)                                                       |
-| `fx.store(index).upsert / search(vector, topK?) / delete`           | read / write               | per op                                                                                      |
+| Signature                                                           | Records                    | Returns                                                                                                     |
+| ------------------------------------------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `fx.store(modelDecl).<table>.<method>(…)`                           | `read` / `write` per table | the OKModel client, typed from the schema — see [SQL](/docs/elements/store/sql#fxstore-on-an-okmodel-store) |
+| `fx.store(sqlDecl).select().from(t)…`                               | `read`                     | inferred rows (`where` · `orderBy` · `limit` · `offset` chainable)                                          |
+| `fx.store(sqlDecl).insert(t).values(v)`                             | `write`                    | `Promise<void>`                                                                                             |
+| `fx.store(sqlDecl).update(t).set(v).where(…)`                       | `write`                    | `Promise<void>`                                                                                             |
+| `fx.store(sqlDecl).delete(t).where(…)`                              | `write`                    | `Promise<void>`                                                                                             |
+| `fx.store(sqlDecl).findById(t, id)`                                 | `read`                     | row \| undefined                                                                                            |
+| `fx.store(sqlDecl).search(table, { query, fuse?, rerank?, … })`     | `read` (+ `ask` if rerank) | `{ data, meta }` hybrid BM25 ± LSH — see [Search](/docs/elements/store/search)                              |
+| `fx.store(kv).get / set(key, value, ttl?) / delete / list(prefix?)` | read / write               | per op                                                                                                      |
+| `fx.store(files).put / get / delete / list(prefix?)`                | read / write               | per op                                                                                                      |
+| `fx.store(files).image(key\|bytes).…`                               | read / write               | Bun.Image chain; terminals gate (see [Store](/docs/elements/store#images--image--putimage))                 |
+| `fx.store(files).putImage(key, data, opts?)`                        | `write`                    | original + variants (+ optional LQIP)                                                                       |
+| `fx.store(index).upsert / search(vector, topK?) / delete`           | read / write               | per op                                                                                                      |
 
 See [Store](/docs/elements/store) for the query-builder surface.
 

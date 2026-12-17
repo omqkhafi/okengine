@@ -29,6 +29,16 @@ export interface SchemaFactsColumn {
   /** A default expression, an identity, or a generated expression. */
   readonly hasDefault: boolean;
   readonly primaryKey: boolean;
+  /**
+   * Left out of an ordinary read (`.hidden()`): secrets and credentials.
+   * Present only when true. Files from an earlier CLI have no key.
+   */
+  readonly hidden?: true;
+  /**
+   * Shows `[redacted]` in logs, errors, plans and spans (`.sensitive()`):
+   * personal data. Present only when true. The Manifest tag is `sensitive`.
+   */
+  readonly sensitive?: true;
 }
 
 /** One table. */

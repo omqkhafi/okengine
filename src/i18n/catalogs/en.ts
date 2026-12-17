@@ -68,6 +68,10 @@ export const builtinEn = {
       cause: "domain table not found — migrations have not been applied.",
       fix: "run `oke db migrate` against this environment.",
     },
+    "1111": {
+      cause: 'Flow "{flow}" cannot {action} "{resource}" through fx.store: {reason}.',
+      fix: "{fix}",
+    },
     "1510": {
       cause: "{count} secrets have no value in any resolution layer.",
       fix: "Set each name (`oke vault set <name>`, or `.env.local`).",

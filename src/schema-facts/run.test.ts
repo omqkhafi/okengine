@@ -172,7 +172,7 @@ describe("facts step — versions", () => {
               nullable: false,
               hasDefault: false,
               primaryKey: false,
-              hidden: true,
+              guarded: true,
             },
           ],
         },
@@ -185,6 +185,37 @@ describe("facts step — versions", () => {
       hasDefault: false,
       primaryKey: false,
     });
+  });
+
+  test("hidden and sensitive are read when they are true, and nothing else is kept", () => {
+    const column = (extra: object) => ({
+      name: "c",
+      type: "text",
+      nullable: false,
+      hasDefault: false,
+      primaryKey: false,
+      ...extra,
+    });
+    const facts = parseSchemaFacts({
+      version: 1,
+      generatedAt: "",
+      catalogHash: "abc",
+      minPostgres: 15,
+      extensions: [],
+      tables: [
+        {
+          name: "t",
+          engine: false,
+          columns: [
+            column({ hidden: true, sensitive: true }),
+            column({ hidden: false, sensitive: "yes" }),
+          ],
+        },
+      ],
+    });
+    expect(facts.tables[0]!.columns[0]).toMatchObject({ hidden: true, sensitive: true });
+    expect(facts.tables[0]!.columns[1]).not.toHaveProperty("hidden");
+    expect(facts.tables[0]!.columns[1]).not.toHaveProperty("sensitive");
   });
 
   test("a version without a generator says so", () => {

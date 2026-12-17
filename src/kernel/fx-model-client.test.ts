@@ -1,0 +1,396 @@
+/**
+ * `fx.store(db)` on an OKModel schema: the client itself, scoped to the caller's
+ * tenant, guarded by the flow's capability token, derived once per run.
+ *
+ * Real OKModel on PGlite. The runtime reaches the harness's client through a
+ * `modelConnect` that lends it, so the suite sees every `for()` and `use()`.
+ */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { fragment, raw, schema, table, t, trusted } from "okmodel/pg";
+import { open } from "okmodel/pg/pglite";
+import { columnTenancy, global } from "okmodel/tenancy";
+import { testing } from "okmodel/testing";
+
+import { memoryDrivers } from "../drivers/memory.ts";
+import { pgliteDriver } from "../drivers/pglite.ts";
+import type { SignalTransaction } from "../drivers/signal-types.ts";
+import { store } from "../elements/store/declare.ts";
+import type { ModelConnect } from "../elements/store/okmodel.ts";
+import { createStoreRuntime, type StoreRuntime } from "../elements/store/runtime.ts";
+import { okeTables } from "../tables/index.ts";
+import { OKE_ERRORS, OkeError } from "./errors.ts";
+import { createFx, createFxContext, type Fx } from "./fx.ts";
+import { runInSignalTransaction } from "./signal-tx.ts";
+import { withDryRun } from "./dry-run.ts";
+import type { JournalSession } from "./journal.ts";
+import type { Effects } from "../manifest/types.ts";
+
+const tasks = table("tasks", {
+  id: t.identity(),
+  title: t.text(),
+  done: t.boolean().default(false),
+});
+const projects = table(
+  "projects",
+  { id: t.identity(), name: t.text() },
+  { tenancy: global("shared") },
+);
+const appSchema = schema({
+  tables: [...okeTables, tasks, projects],
+  tenancy: columnTenancy({ key: "orgId", type: "text" }),
+});
+
+const db = store.sql("db", { schema: appSchema });
+
+class Probe {
+  n = 0;
+}
+
+let harness: { readonly db: object; close(): Promise<void> };
+let runtime: StoreRuntime;
+/** How often the runtime derived a tenant scope from the lent root. */
+const derived = { for: 0 };
+
+beforeAll(async () => {
+  harness = await testing(await open(), { schema: appSchema });
+  const root = new Proxy(harness.db as object, {
+    get(target, key) {
+      if (key === "close") return async () => {};
+      if (key === "for") {
+        return (...args: unknown[]) => {
+          derived.for += 1;
+          return (Reflect.get(target, key) as (...a: unknown[]) => unknown).apply(target, args);
+        };
+      }
+      return Reflect.get(target, key);
+    },
+  });
+  const connect: ModelConnect = () => root;
+  runtime = createStoreRuntime({
+    drivers: {
+      sql: pgliteDriver,
+      kv: memoryDrivers.kv,
+      files: memoryDrivers.files,
+      index: memoryDrivers.index,
+    },
+    sqlUrl: "memory://",
+    modelConnect: async () => connect,
+  });
+  runtime.register(db);
+  await runtime.startModels();
+}, 30_000);
+
+afterAll(async () => {
+  await runtime.close();
+  await harness.close();
+});
+
+const ALL: Effects = {
+  reads: ["sql:tasks", "sql:projects"],
+  writes: ["sql:tasks", "sql:projects"],
+};
+
+function fxFor(
+  effects: Effects | undefined,
+  options: {
+    tenant?: { id: string | null };
+    journal?: JournalSession;
+    signalRuntime?: unknown;
+    flow?: string;
+  } = {},
+): Fx {
+  return createFx({
+    flow: options.flow ?? "flows.tasks",
+    ...(effects !== undefined ? { effects } : {}),
+    storeRuntime: runtime,
+    tenantEnabled: true,
+    tenant: options.tenant ?? { id: "acme" },
+    ...(options.journal !== undefined ? { journal: options.journal } : {}),
+    ...(options.signalRuntime !== undefined
+      ? { signalRuntime: options.signalRuntime as never }
+      : {}),
+  });
+}
+
+/** The OkeError a call rejects with, or `undefined`. */
+async function refusal(run: () => PromiseLike<unknown>): Promise<OkeError | undefined> {
+  try {
+    await run();
+  } catch (error) {
+    if (error instanceof Error) return error as OkeError;
+    throw error;
+  }
+  return undefined;
+}
+
+describe("fx.store(db) on an OKModel schema", () => {
+  test("is the OKModel client: find, insert, count, page, aggregate", async () => {
+    const fx = fxFor(ALL, { tenant: { id: "t-client" } });
+    const { tasks: tt } = fx.store(db);
+    await tt.insert({ title: "one" });
+    await tt.insert({ title: "two", done: true });
+    const rows = await tt.find({ where: { done: false }, limit: 10 });
+    expect(rows.map((r) => r.title)).toEqual(["one"]);
+    expect(await tt.count({})).toBe(2);
+    const page = await tt.page({ limit: 1, orderBy: { id: "asc" } });
+    expect(page.items).toHaveLength(1);
+    const grouped = await tt.aggregate({ select: { n: { count: true } } });
+    expect(grouped).toBeDefined();
+  });
+
+  test("enters the tenant scope from the caller's identity: no .for() in user code", async () => {
+    const a = fxFor(ALL, { tenant: { id: "t-a" } }).store(db);
+    const b = fxFor(ALL, { tenant: { id: "t-b" } }).store(db);
+    await a.tasks.insert({ title: "only a" });
+    expect((await b.tasks.find({ limit: 10 })).map((r) => r.title)).not.toContain("only a");
+    expect((await a.tasks.find({ limit: 10 })).map((r) => r.title)).toContain("only a");
+    // The client carries no way out of the scope.
+    const bare = a as unknown as Record<string, unknown>;
+    expect(bare["for"]).toBeUndefined();
+    expect(bare["unscoped"]).toBeUndefined();
+  });
+
+  test("a tenant-less run stays on the root: global tables work, tenant tables are OKModel's own refusal", async () => {
+    const fx = fxFor(ALL, { tenant: { id: null } });
+    const client = fx.store(db);
+    await client.projects.insert({ name: "shared" });
+    expect((await client.projects.find({ limit: 5 })).length).toBeGreaterThan(0);
+    // The root client only carries the global tables: tenant tables are not on it.
+    expect((client as unknown as Record<string, unknown>)["tasks"]).toBeUndefined();
+  });
+
+  test("derives the scoped, guarded client once per run, nested tx included", async () => {
+    const fx = fxFor(ALL, { tenant: { id: "t-once" } });
+    const before = { ...derived };
+    const first = fx.store(db);
+    for (let i = 0; i < 9; i++) expect(fx.store(db)).toBe(first);
+    await first.tx(async (tx) => {
+      expect(fx.store(db)).toBe(first);
+      await tx.tasks.insert({ title: "in tx" });
+      await tx.tx(async (inner) => {
+        await inner.tasks.insert({ title: "in savepoint" });
+      });
+    });
+    expect(derived.for - before.for).toBe(1);
+  });
+
+  test("a changed tenant derives again, and a handle taken before it is refused", async () => {
+    const who = { id: "t-one" as string | null };
+    const fx = fxFor(ALL, { tenant: who });
+    const old = fx.store(db);
+    await old.tasks.insert({ title: "mine" });
+    who.id = "t-two";
+    const now = fx.store(db);
+    expect(now).not.toBe(old);
+    const refused = await refusal(() => old.tasks.find({ limit: 1 }));
+    expect(refused?.code).toBe(OKE_ERRORS.STORE_CLIENT_REFUSED.code);
+    expect(refused?.message).toContain("scoped to a tenant other than the caller's");
+    expect((await now.tasks.find({ limit: 10 })).map((r) => r.title)).not.toContain("mine");
+  });
+});
+
+describe("the guard", () => {
+  test("a read needs read on the table, a write needs write", async () => {
+    const fx = fxFor({ reads: ["sql:tasks"], writes: [] });
+    const { tasks: tt } = fx.store(db);
+    await tt.find({ limit: 1 });
+    const write = await refusal(() => tt.insert({ title: "x" }));
+    expect(write?.code).toBe(OKE_ERRORS.UNDECLARED_WRITE.code);
+    expect(write?.message).toContain('Flow "flows.tasks" writes "sql:tasks" without declaring it');
+    expect(write?.message).toContain("effects.writes");
+  });
+
+  test("an undeclared table is refused with the capability error, not OKM1121", async () => {
+    const fx = fxFor({ reads: ["sql:tasks"] });
+    const { projects: pp } = fx.store(db);
+    const read = await refusal(() => pp.find({ limit: 1 }));
+    expect(read?.code).toBe(OKE_ERRORS.UNDECLARED_READ.code);
+    expect(read?.message).toContain("sql:projects");
+    expect(read?.message).not.toContain("OKM1121");
+  });
+
+  test("the store-level ref allows every table of the store", async () => {
+    const fx = fxFor({ reads: ["sql:db"], writes: ["sql:db"] });
+    const client = fx.store(db);
+    await client.tasks.insert({ title: "broad" });
+    expect((await client.projects.find({ limit: 1 })).length).toBeGreaterThanOrEqual(0);
+  });
+
+  test("a flow with no effects stamped is an open token; an empty declaration denies", async () => {
+    await fxFor(undefined).store(db).tasks.find({ limit: 1 });
+    const none = await refusal(() => fxFor({}).store(db).tasks.find({ limit: 1 }));
+    expect(none?.code).toBe(OKE_ERRORS.UNDECLARED_READ.code);
+  });
+
+  test("destructured handles stay guarded and scoped", async () => {
+    const fx = fxFor({ reads: ["sql:tasks"], writes: ["sql:tasks"] }, { tenant: { id: "t-d" } });
+    const { tasks: tt, projects: pp } = fx.store(db);
+    await tt.insert({ title: "d" });
+    expect((await tt.find({ limit: 5 })).length).toBe(1);
+    expect((await refusal(() => pp.find({ limit: 1 })))?.code).toBe(
+      OKE_ERRORS.UNDECLARED_READ.code,
+    );
+    const other = fxFor(ALL, { tenant: { id: "t-d2" } }).store(db);
+    expect(await other.tasks.count({})).toBe(0);
+  });
+
+  test("engine tables are refused to an app flow, even when declared", async () => {
+    const fx = fxFor({ reads: ["sql:oke_kv", "sql:db"], writes: ["sql:oke_kv", "sql:db"] });
+    const client = fx.store(db) as unknown as Record<
+      string,
+      { find(o: object): PromiseLike<unknown> }
+    >;
+    const refused = await refusal(() => client["oke_kv"]!.find({ limit: 1 }));
+    expect(refused?.code).toBe(OKE_ERRORS.STORE_CLIENT_REFUSED.code);
+    expect(refused?.message).toContain("engine table");
+    expect(refused?.message).toContain("sql:oke_kv");
+  });
+
+  test("raw is refused unless the flow declares a raw effect on that store", async () => {
+    const run = (effects: Effects) => {
+      const client = fxFor(effects).store(db);
+      const handle = trusted(client.projects, "test: shared table, no tenant");
+      return raw(handle, Probe, "read", fragment`select 1 as n`);
+    };
+    const refused = await refusal(() => run({ reads: ["sql:db"], writes: ["sql:db"] }));
+    expect(refused?.code).toBe(OKE_ERRORS.UNDECLARED_WRITE.code);
+    expect(refused?.message).toContain("sql:db:raw");
+    const rows = await run({ writes: ["sql:db:raw"] });
+    expect((rows as Probe[])[0]?.n).toBe(1);
+  });
+
+  test("tx handles, nested savepoints and table() stay guarded", async () => {
+    const fx = fxFor({ reads: ["sql:tasks"], writes: ["sql:tasks"] }, { tenant: { id: "t-tx" } });
+    const client = fx.store(db);
+    await client.tx(async (tx) => {
+      await tx.tasks.insert({ title: "ok" });
+      const denied = await refusal(() => tx.projects.find({ limit: 1 }));
+      expect(denied?.code).toBe(OKE_ERRORS.UNDECLARED_READ.code);
+    });
+    const viaTable = await refusal(() =>
+      (client as never as { table(n: string): { find(o: object): PromiseLike<unknown> } })
+        .table("projects")
+        .find({ limit: 1 }),
+    );
+    expect(viaTable?.code).toBe(OKE_ERRORS.UNDECLARED_READ.code);
+  });
+
+  test("use() keeps the guard, and close() does not end the shared pool", async () => {
+    const fx = fxFor({ reads: [], writes: [] });
+    const client = fx.store(db) as unknown as {
+      use(feature: object): { tasks: { find(o: object): PromiseLike<unknown> } };
+    };
+    const again = client.use({ "~feature": "noop", use: () => ({}) });
+    expect((await refusal(() => again.tasks.find({ limit: 1 })))?.code).toBe(
+      OKE_ERRORS.UNDECLARED_READ.code,
+    );
+    await (fx.store(db) as unknown as { close(): Promise<void> }).close?.();
+    await fxFor(ALL).store(db).tasks.find({ limit: 1 });
+  });
+
+  test("a write in a dry run is refused, a read is not", async () => {
+    const fx = fxFor(ALL);
+    const { tasks: tt } = fx.store(db);
+    const result = await withDryRun(async () => {
+      await tt.find({ limit: 1 });
+      return refusal(() => tt.insert({ title: "dry" }));
+    });
+    expect(result.result?.name).toBe("DryRunWriteIsolationError");
+  });
+
+  test("a durable flow's call outside fx.step is refused: a replay would run it twice", async () => {
+    let inStep = false;
+    const journal = { inStep: () => inStep } as unknown as JournalSession;
+    const { tasks: tt } = fxFor(ALL, { journal }).store(db);
+    const outside = await refusal(() => tt.find({ limit: 1 }));
+    expect(outside?.code).toBe(OKE_ERRORS.STORE_CLIENT_REFUSED.code);
+    expect(outside?.message).toContain("fx.step");
+    inStep = true;
+    await tt.find({ limit: 1 });
+  });
+
+  test("allowed calls land in the effect ledger on the ref that allowed them", async () => {
+    const context = createFxContext({
+      flow: "flows.tasks",
+      effects: { reads: ["sql:tasks"], writes: ["sql:db"] },
+      storeRuntime: runtime,
+      tenantEnabled: true,
+      tenant: { id: "acme" },
+    });
+    const client = context.fx.store(db);
+    await client.tasks.find({ limit: 1 });
+    await client.projects.insert({ name: "ledger" });
+    const entries = context.ledger.entries.map((e) => `${e.kind} ${e.resource}`);
+    expect(entries).toEqual(["read sql:tasks", "write sql:db"]);
+  });
+});
+
+describe("transactions keep today's emit behaviour", () => {
+  /** A signal runtime whose outbox records what happened to it. */
+  function signals() {
+    const log: string[] = [];
+    const bus = {
+      async begin(): Promise<SignalTransaction> {
+        log.push("begin");
+        return {
+          write: async () => {},
+          emit: async () => {},
+          commit: async () => void log.push("commit"),
+          rollback: async () => void log.push("rollback"),
+        };
+      },
+    };
+    return { log, runtime: { bus } };
+  }
+
+  test("an outbox opens around tx and commits after the SQL commit", async () => {
+    const { log, runtime: signalRuntime } = signals();
+    const client = fxFor(ALL, { signalRuntime, tenant: { id: "t-sig" } }).store(db);
+    await client.tx(async (tx) => {
+      log.push("body");
+      await tx.tasks.insert({ title: "staged" });
+    });
+    expect(log).toEqual(["begin", "body", "commit"]);
+  });
+
+  test("a throwing tx rolls the outbox back and rethrows", async () => {
+    const { log, runtime: signalRuntime } = signals();
+    const client = fxFor(ALL, { signalRuntime, tenant: { id: "t-sig2" } }).store(db);
+    await expect(
+      client.tx(async (tx) => {
+        await tx.tasks.insert({ title: "gone" });
+        throw new Error("boom");
+      }),
+    ).rejects.toThrow("boom");
+    expect(log).toEqual(["begin", "rollback"]);
+    expect(await client.tasks.count({ where: { title: "gone" } })).toBe(0);
+  });
+
+  test("a tx started inside a signal transaction joins its outbox", async () => {
+    const { log, runtime: signalRuntime } = signals();
+    const client = fxFor(ALL, { signalRuntime, tenant: { id: "t-sig3" } }).store(db);
+    const outer = await signalRuntime.bus.begin();
+    await runInSignalTransaction(outer, () =>
+      client.tx(async (tx) => {
+        await tx.tasks.insert({ title: "joined" });
+      }),
+    );
+    expect(log).toEqual(["begin"]);
+  });
+
+  test("tx in a dry run is refused", async () => {
+    const client = fxFor(ALL).store(db);
+    const result = await withDryRun(async () => refusal(() => client.tx(async () => 1)));
+    expect(result.result?.name).toBe("DryRunWriteIsolationError");
+  });
+});
+
+describe("old-form stores keep SqlStoreHandle", () => {
+  test("a store.sql without an OKModel schema is not the client", () => {
+    const legacy = store.sql("legacy", {});
+    runtime.register(legacy);
+    const handle = fxFor(ALL).store(legacy);
+    expect(typeof handle.select).toBe("function");
+    expect(typeof handle.transaction).toBe("function");
+  });
+});

@@ -55,3 +55,17 @@ export function schemaTableName(value: unknown): string | undefined {
 export function sqlTableRef(table: string): ResourceRef {
   return `sql:${table}` as ResourceRef;
 }
+
+/** Suffix of the store-level raw effect: `sql:<store>:raw`, declared in `effects.writes`. */
+export const SQL_RAW_SUFFIX = ":raw";
+
+/**
+ * `sql:<store>:raw` — the effect of `raw(...)` on an OKModel client: SQL the
+ * application wrote, with no table to check. The kernel's guard asks for it and
+ * inference emits it, so the two name it the same way.
+ *
+ * @param storeRef - `sql:<store>`
+ */
+export function sqlRawRef(storeRef: string): ResourceRef {
+  return `${storeRef}${SQL_RAW_SUFFIX}` as ResourceRef;
+}

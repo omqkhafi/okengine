@@ -3,6 +3,9 @@ import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { schema, table, t } from "okmodel/pg";
+import { columnTenancy } from "okmodel/tenancy";
+
 import type { Manifest } from "../manifest/types.ts";
 import { validateManifest } from "../manifest/validate.ts";
 import { describeSchemaFacts } from "../schema-facts/describe.ts";
@@ -59,6 +62,32 @@ describe("OKModel store — Manifest from real describe()", () => {
       nullable: false,
     });
     expect(notes.columns!["id"]).toMatchObject({ type: "bigint", primaryKey: true });
+  });
+
+  test("a sensitive column carries the Manifest tag `sensitive`, never `pii`", async () => {
+    const people = table("notes", {
+      id: t.identity(),
+      email: t.text().sensitive(),
+      title: t.text(),
+      token: t.text().hidden(),
+    });
+    const facts = await describeSchemaFacts(
+      schema({ tables: [people], tenancy: columnTenancy({ key: "tenantId", type: "text" }) }),
+    );
+    const manifest = await extractManifest({
+      rootDir: fixtureRoot,
+      schemaFacts: { stores: { main: facts } },
+    });
+    const columns = manifest.stores!["main"]!.tables!["notes"]!.columns!;
+    expect(columns["email"]).toMatchObject({ sensitive: true });
+    expect(columns["email"]).not.toHaveProperty("pii");
+    expect(columns["title"]).not.toHaveProperty("sensitive");
+    // `hidden` is in the facts, not in the Manifest: the client never returns it.
+    expect(facts.tables[0]!.columns.find((c) => c.name === "token")).toMatchObject({
+      hidden: true,
+    });
+    expect(columns["token"]).not.toHaveProperty("hidden");
+    expect((await validateManifest(manifest)).ok).toBe(true);
   });
 
   test("the catalog hash tracks the schema", async () => {

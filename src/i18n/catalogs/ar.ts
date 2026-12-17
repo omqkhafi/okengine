@@ -68,6 +68,10 @@ export const builtinAr = {
       cause: "جدول النطاق غير موجود — لم تُطبَّق الترحيلات.",
       fix: "شغّل `oke db migrate` على هذه البيئة.",
     },
+    "1111": {
+      cause: 'التدفق "{flow}" لا يستطيع {action} "{resource}" عبر fx.store: {reason}.',
+      fix: "{fix}",
+    },
     "1510": {
       cause: "{count} أسرار بلا قيمة في أي طبقة حل.",
       fix: "عيّن كل اسم (`oke vault set <name>` أو `.env.local`).",

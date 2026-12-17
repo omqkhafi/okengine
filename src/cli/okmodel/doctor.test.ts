@@ -257,6 +257,50 @@ describe("oke doctor on OKModel (injected server)", () => {
     );
   });
 
+  test("a pooled URL warns off bun, names the kind, and never echoes the URL", async () => {
+    const pooled = "postgres://app:hunter2-hunter2@aws-0-eu.pooler.supabase.com:6543/postgres";
+    for (const adapter of ["postgresjs", "pg", "neon"] as const) {
+      const { fixture, refresh } = await fakeFacts([], pooled);
+      const result = await okModelDoctor({
+        cwd: fixture.root,
+        env: "dev",
+        refresh,
+        probe: server([]),
+        spawn: okCheck,
+        adapter,
+      });
+      expect(codes(result!.findings, "warn")).toContain("db_pooler");
+      const message = result!.findings.find((f) => f.code === "db_pooler")!.message;
+      expect(message).toContain("Supavisor");
+      expect(message).toContain("named prepared statements stay off");
+      expect(leaks(JSON.stringify(result), pooled)).toEqual([]);
+    }
+  });
+
+  test("a pooled URL on bun, or a direct URL on any adapter, is no pooler finding", async () => {
+    const pooled = await fakeFacts([], "postgres://app:b@db.internal:6432/x");
+    const onBun = await okModelDoctor({
+      cwd: pooled.fixture.root,
+      env: "dev",
+      refresh: pooled.refresh,
+      probe: server([]),
+      spawn: okCheck,
+      adapter: "bun",
+    });
+    expect(onBun!.findings.map((f) => f.code)).not.toContain("db_pooler");
+
+    const direct = await fakeFacts([], "postgres://app:b@127.0.0.1:5432/x");
+    const onPg = await okModelDoctor({
+      cwd: direct.fixture.root,
+      env: "dev",
+      refresh: direct.refresh,
+      probe: server([]),
+      spawn: okCheck,
+      adapter: "pg",
+    });
+    expect(onPg!.findings.map((f) => f.code)).not.toContain("db_pooler");
+  });
+
   test("no URL for the target says where to set one", async () => {
     const { fixture, refresh } = await fakeFacts();
     await fixture.envLocal("");

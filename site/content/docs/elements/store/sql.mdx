@@ -890,11 +890,57 @@ the CDC sink, so no consumer runs.
 | `memory` SQL driver           | Start fails: `declares an OKModel schema and needs a postgres or pglite database (drivers.store.sql)` |
 | Stop while a start is pending | The pending client is closed; no connection stays open                                                |
 
-Flows do not read an OKModel store through `fx.store` yet; the table-map form keeps serving them. With `pglite`, the OKModel client is a second in-process PGlite, so an in-memory URL gives it a separate database. Use PostgreSQL for OKModel stores.
+With `pglite`, the OKModel client is a second in-process PGlite, so an in-memory URL gives it a separate database. Use PostgreSQL for OKModel stores.
 
 The engine's own tables are available as OKModel tables in [`okengine/tables`](/docs/reference/engine-tables). When one OKModel store declares them all, the engine's fleet census, durable KV, channel ledger, decision labels, agent runs, and `oke_runs` use that store's client instead of creating tables themselves. See [Engine state runs on your OKModel store](/docs/reference/engine-tables#engine-state-runs-on-your-okmodel-store).
 
 An OKModel store reaches the Manifest through [schema facts](/docs/reference/schema-facts): `oke build` and `oke dev` run your schema module and write `.oke/schema-facts.json`, and `store.sql` then lists your tables, the engine tables apart from them, and the catalog hash and PostgreSQL floor. [`oke check`](/docs/reference/check) checks them offline.
+
+### fx.store on an OKModel store
+
+In a Flow, `fx.store(db)` on an OKModel store is the OKModel client itself, typed from your schema. Take the tables you use off it:
+
+```typescript
+import { on, flow, http, store } from "okengine";
+import { appSchema } from "./schema";
+
+export const db = store.sql("db", { schema: appSchema });
+
+export const open = on(
+  http.get("/tasks/open"),
+  flow("tasks.open", {
+    do: async (_input, fx) => {
+      const { tasks, projects } = fx.store(db);
+      const rows = await tasks.find({ where: { done: false }, limit: 20 });
+      await projects.insert({ name: "Inbox" });
+      return rows;
+    },
+  }),
+);
+```
+
+There is no `.for()` in the Flow: okengine enters the caller's tenant before it hands you the client. The client has no `for`, `unscoped` or `with` to leave that scope, and `tasks` and `projects` stay scoped and guarded after you destructure them. A table-map store keeps its own `fx.store(db).select().from(t)` form.
+
+| Rule                                                                                     | What happens                                                                                |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `find` · `one` · `count` · `exists` · `page` · `aggregate` · `descendants` · `ancestors` | Needs `read` on the table: `sql:<table>`, or `sql:<store>` for every table                  |
+| `insert` · `update` · `delete` · `archive` · `sync` · any other method                   | Needs `write` on the table                                                                  |
+| `find({ lock })`                                                                         | A write: it takes row locks                                                                 |
+| `batch` · `notify` · `advisoryLock` · `procedure`                                        | Need the store-level ref `sql:<store>`                                                      |
+| `raw(client.table, …)`                                                                   | Needs `sql:<store>:raw` in `effects.writes`; a read or write on the store does not cover it |
+| An engine table (`oke_*`)                                                                | Refused with OKE1111 even when declared; app types do not list them                         |
+| A client taken before `fx.auth.switchTenant`                                             | Refused with OKE1111; take `fx.store(db)` again                                             |
+
+A refused call raises the same OKE1001 / OKE1002 error as any undeclared effect, naming the Flow and the table, not a bare OKM1121. `fx.store(db)` returns one client per run: calling it again, inside a `tx` callback too, returns the same one.
+
+`tx` keeps today's emit behaviour. An `fx.emit` made in the callback stages on the signal outbox and publishes after the SQL commit. A rollback drops it. In a durable Flow every client call must sit inside `fx.step`, because a replay returns journaled results and cannot undo a statement.
+
+The Manifest lists each call on its table. Inference follows the client through `const s = fx.store(db)`, destructuring, `tx` callbacks and local helpers. A call it cannot place on a table (a computed key, a client passed to a function it cannot resolve, a destructured `tx`) is declared as a read and a write of `sql:<store>`, and `oke check` and `oke build` warn with OKE1902 and the call site.
+
+<Callout type="info">
+  Identity-based row security (`oke.user`, scopes) is not stamped on the OKModel client yet. Tenant
+  scope is. Keep per-user rules in your Flow or in OKModel policies.
+</Callout>
 
 ## Drivers
 

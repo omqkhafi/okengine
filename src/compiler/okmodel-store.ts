@@ -86,6 +86,9 @@ function columnOf(column: SchemaFactsColumn): DeclaredColumn {
     ...mapType(column.type),
     nullable: column.nullable,
     ...(column.primaryKey ? { primaryKey: true } : {}),
+    // The Manifest tag is `sensitive`, not `pii`. `hidden` stays in the facts: the
+    // client never returns it, so the Console has nothing to mask.
+    ...(column.sensitive === true ? { sensitive: true } : {}),
   };
 }
 

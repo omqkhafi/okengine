@@ -3,7 +3,12 @@
  * the handles `fx.store(...)` returns.
  */
 
-import type { DbDriverId, DomainDdlMode } from "../../config/index.ts";
+import {
+  resolveDbPrepared,
+  type DbDriverId,
+  type DbPrepared,
+  type DomainDdlMode,
+} from "../../config/index.ts";
 import type { Effects, ResourceRef } from "../../manifest/types.ts";
 import type {
   ClassificationMap,
@@ -46,7 +51,13 @@ import type {
 } from "./declare.ts";
 import { openSqlKvNamespace } from "./kv-sql.ts";
 import { selectEngineStore } from "./engine-model.ts";
-import type { ModelConnect, ModelLifecycle, ModelTarget, StoreModelClient } from "./okmodel.ts";
+import type {
+  ModelCallGuard,
+  ModelConnect,
+  ModelLifecycle,
+  ModelTarget,
+  StoreModelClient,
+} from "./okmodel.ts";
 import { isOkModelSchema, type OkModelSchemaLike } from "./okmodel-schema.ts";
 import { withStoreErrorMap } from "./store-errors.ts";
 import { createGatedFilesStoreHandle, type GatedFilesFxBridge } from "./files-fx.ts";
@@ -119,6 +130,12 @@ export interface CreateStoreRuntimeOptions {
    * schema. Without it such a store cannot start.
    */
   readonly modelAdapter?: DbDriverId;
+  /**
+   * `db.prepared` for the OKModel clients. Unset: named statements for the
+   * engine store on adapter `bun`, none elsewhere. A value applies to every
+   * OKModel store.
+   */
+  readonly modelPrepared?: DbPrepared;
   /**
    * Adapter import for the OKModel clients. Tests pass one that observes or
    * replaces the client; boot never sets it.
@@ -257,6 +274,15 @@ export interface StoreRuntime {
    */
   openRef(ref: ResourceRef, ctx: StoreInvokeContext): Promise<StoreHandle>;
   /**
+   * SQL column names `.hidden()` keeps out of an ordinary read of `table`, for an
+   * OKModel-schema store. The Console's raw browse drops them, so it shows what
+   * `find` returns. Empty for any other store.
+   *
+   * @param ref - `sql:name`
+   * @param table - SQL table name
+   */
+  hiddenColumns(ref: ResourceRef, table: string): Promise<ReadonlySet<string>>;
+  /**
    * Driver KV namespace for Console engine telemetry. Not the `fx.store`
    * handle — `send` stays off the public surface.
    *
@@ -311,6 +337,22 @@ export interface StoreRuntime {
    * @param name - `store.sql` declaration name
    */
   model(name: string): StoreModelClient | undefined;
+  /**
+   * The client `fx.store(decl)` hands a flow for an OKModel-schema store: inside
+   * the caller's tenant and behind `guard`. Derive it once per flow run: it
+   * builds every table's API twice (about 4 µs a table, each time).
+   *
+   * @param decl - `store.sql` declaration
+   * @param tenant - The caller's tenant id, or `null`
+   * @param guard - Asked before each call; refuses by throwing
+   * @returns `undefined` when `decl` is not an OKModel-schema store
+   * @throws when the store's client has not started
+   */
+  modelClient(
+    decl: SqlStoreDecl,
+    tenant: string | null,
+    guard: ModelCallGuard,
+  ): StoreModelClient | undefined;
   /**
    * The OKModel client of the one `store.sql` whose schema carries the engine
    * tables (`okeTables`), started and connected. The engine-state stores
@@ -378,6 +420,8 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
   const fileBuckets = new Map<string, FilesBucket>();
   const indexes = new Map<string, IndexStore>();
   let models: ModelLifecycle | undefined;
+  let deriveFlowClient: typeof import("./okmodel.ts").deriveFlowClient | undefined;
+  let guardedFeature: ((guard: ModelCallGuard) => unknown) | undefined;
   const clientIds = new WeakMap<object, number>();
   let nextClientId = 0;
 
@@ -424,6 +468,8 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     const targets: ModelTarget[] = [];
     const decls = modelDecls();
     const engine = selectEngineStore(decls);
+    const adapter =
+      options.modelAdapter ?? (options.drivers.sql?.id === "pglite" ? "pglite" : "bun");
     for (const decl of decls) {
       const primary = options.sql?.[decl.name]?.primary;
       const url = primary?.url ?? options.sqlUrl;
@@ -439,6 +485,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
         url,
         ...(poolMax !== undefined ? { poolMax } : {}),
         ...(decl.name === engine ? { engine: true as const } : {}),
+        prepared: resolveDbPrepared(options.modelPrepared, adapter, decl.name === engine),
       });
     }
     return targets;
@@ -447,7 +494,10 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
   /** Lifecycle for the OKModel clients; its module loads on first use. */
   async function modelLifecycle(): Promise<ModelLifecycle> {
     if (models) return models;
-    const { createModelLifecycle } = await import("./okmodel.ts");
+    const module = await import("./okmodel.ts");
+    const { createModelLifecycle } = module;
+    deriveFlowClient = module.deriveFlowClient;
+    guardedFeature = (await import("okmodel/calls")).guarded as typeof guardedFeature;
     const adapter =
       options.modelAdapter ?? (options.drivers.sql?.id === "pglite" ? "pglite" : "bun");
     models ??= createModelLifecycle(adapter, modelTargets, options.modelConnect);
@@ -669,6 +719,14 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
       if (!decl) throw new Error(`Unknown store ref: ${ref}`);
       return this.open(decl, ctx);
     },
+    async hiddenColumns(ref, table) {
+      const decl = declarations.get(ref);
+      if (!decl || decl.facet !== "sql" || !isOkModelSchema(decl.schema)) return new Set();
+      const { schemaFactsInProcess } = await import("../../schema-facts/describe.ts");
+      const facts = await schemaFactsInProcess(decl.schema);
+      const columns = facts.tables.find((t) => t.name === table)?.columns ?? [];
+      return new Set(columns.filter((c) => c.hidden === true).map((c) => c.name));
+    },
     async kvNamespace(ref) {
       const decl = declarations.get(ref);
       if (!decl || decl.facet !== "kv") {
@@ -720,6 +778,16 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     },
     model(name) {
       return models?.client(name);
+    },
+    modelClient(decl, tenant, guard) {
+      if (!isOkModelSchema(decl.schema)) return undefined;
+      const root = models?.client(decl.name);
+      if (root === undefined || deriveFlowClient === undefined || guardedFeature === undefined) {
+        throw new Error(
+          `fx.store("${decl.ref}"): the OKModel client has not started — boot the app (startModels) before opening it`,
+        );
+      }
+      return deriveFlowClient(root, decl.schema, tenant, guardedFeature, guard);
     },
     async engineModel() {
       const name = selectEngineStore(modelDecls());

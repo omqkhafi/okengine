@@ -45,12 +45,71 @@ function isCatalogObject(value: unknown): value is CatalogObject {
   );
 }
 
+/** Hidden and sensitive columns, by table and SQL column name. */
+type ColumnFlags = ReadonlyMap<
+  string,
+  ReadonlyMap<string, { readonly hidden?: true; readonly sensitive?: true }>
+>;
+
+/** The `schema()` value parts {@link columnFlags} reads. */
+interface FlaggedSchema {
+  readonly tables?: ReadonlyArray<{
+    readonly name?: unknown;
+    readonly columns?: Readonly<
+      Record<string, { readonly state?: { readonly sqlName?: unknown } }>
+    >;
+  }>;
+}
+
+/**
+ * The hidden and sensitive columns of a built schema, by SQL column name.
+ *
+ * `describe().boundary` carries the flags by field name and the catalog is by
+ * SQL name; OKModel has no public field-to-SQL map yet, so the SQL name is read
+ * from the column's builder state, and a column without one keeps its field name.
+ *
+ * @param schema - A `schema()` result
+ * @param boundary - `describe(schema).boundary`
+ */
+function columnFlags(
+  schema: FlaggedSchema,
+  boundary: Readonly<
+    Record<
+      string,
+      {
+        readonly columns: Readonly<
+          Record<string, { hidden: boolean | "filter"; sensitive: boolean }>
+        >;
+      }
+    >
+  >,
+): ColumnFlags {
+  const out = new Map<string, Map<string, { hidden?: true; sensitive?: true }>>();
+  for (const table of schema.tables ?? []) {
+    const name = typeof table.name === "string" ? table.name : undefined;
+    const facts = name === undefined ? undefined : boundary[name];
+    if (name === undefined || facts === undefined) continue;
+    const byColumn = new Map<string, { hidden?: true; sensitive?: true }>();
+    for (const [field, column] of Object.entries(facts.columns)) {
+      if (column.hidden === false && !column.sensitive) continue;
+      const sql = table.columns?.[field]?.state?.sqlName;
+      byColumn.set(typeof sql === "string" ? sql : field, {
+        ...(column.hidden !== false ? { hidden: true as const } : {}),
+        ...(column.sensitive ? { sensitive: true as const } : {}),
+      });
+    }
+    if (byColumn.size > 0) out.set(name, byColumn);
+  }
+  return out;
+}
+
 /**
  * Table and column facts of a catalog document.
  *
  * @param catalog - `describe(schema).catalog`
+ * @param flags - Hidden and sensitive columns, by table and SQL column name ({@link columnFlags})
  */
-export function tablesOf(catalog: unknown): SchemaFactsTable[] {
+export function tablesOf(catalog: unknown, flags: ColumnFlags = new Map()): SchemaFactsTable[] {
   const objects = (catalog as { objects?: unknown }).objects;
   const list = Array.isArray(objects) ? objects.filter(isCatalogObject) : [];
   const primary = new Map<string, Set<string>>();
@@ -76,6 +135,7 @@ export function tablesOf(catalog: unknown): SchemaFactsTable[] {
         def["identity"] !== undefined ||
         def["generated"] !== undefined,
       primaryKey: primary.get(table)?.has(obj.identity.name) === true,
+      ...flags.get(table)?.get(obj.identity.name),
     };
     columnsByTable.set(table, [...(columnsByTable.get(table) ?? []), column]);
   }
@@ -108,7 +168,10 @@ export async function describeSchemaFacts(
     catalogHash: description.catalogHash,
     minPostgres: description.minPostgres,
     extensions: description.extensions.map((e) => ({ name: e.name, reason: e.reason })),
-    tables: tablesOf(description.catalog),
+    tables: tablesOf(
+      description.catalog,
+      columnFlags(schema as FlaggedSchema, description.boundary),
+    ),
   };
 }
 

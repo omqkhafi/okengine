@@ -311,6 +311,12 @@ const OKE_ERROR_ROWS = {
   SIGNAL_SCHEMA: { code: 1250, domain: "signal" },
   /** Domain table/column missing under docker/prod (migrations not applied). */
   DOMAIN_SCHEMA_MISSING: { code: 1110, domain: "store" },
+  /**
+   * The OKModel client `fx.store(db)` hands a flow refused a call that
+   * declaring an effect would not allow: an engine table, a tenant other than
+   * the caller's, or a call a durable flow could not replay.
+   */
+  STORE_CLIENT_REFUSED: { code: 1111, domain: "store" },
 } as const satisfies Record<string, { readonly code: number; readonly domain: OkeErrorDomain }>;
 
 type OkeErrorRowTable = typeof OKE_ERROR_ROWS;

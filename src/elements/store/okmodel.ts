@@ -3,9 +3,24 @@
  * OKModel schema. Loaded on first start; `okmodel` itself loads only through
  * the adapter import inside {@link openModelClient}.
  */
-import type { DbDriverId } from "../../config/index.ts";
+import { assertDbPrepared, type DbDriverId, type DbPrepared } from "../../config/index.ts";
 
 import type { OkModelSchemaLike } from "./okmodel-schema.ts";
+
+/** A call the OKModel guard asks about (`Call` of `okmodel/calls`). */
+export interface ModelCall {
+  readonly kind: "read" | "write" | "raw";
+  readonly method: string;
+  readonly table?: string;
+  readonly scope?: {
+    readonly tenant?: unknown;
+    readonly unscoped?: string;
+    readonly trusted?: string;
+  };
+}
+
+/** Refuses a call by throwing (`CallGuard` of `okmodel/calls`). */
+export type ModelCallGuard = (call: ModelCall) => void;
 
 /** The part of an OKModel client the runtime relies on. */
 export interface StoreModelClient {
@@ -13,6 +28,10 @@ export interface StoreModelClient {
   readonly connected: Promise<void>;
   /** Closes the pool. A second call waits on the same close. */
   close(): Promise<void>;
+  /** Inside one tenant. Present when the schema sets tenancy. */
+  for?(input: Record<string, unknown>): StoreModelClient;
+  /** A client that asks `feature` (from `guarded()`) before each call. */
+  use?(feature: unknown): StoreModelClient;
 }
 
 /** One OKModel-schema `store.sql` and where it connects. */
@@ -23,6 +42,11 @@ export interface ModelTarget {
   readonly poolMax?: number;
   /** The store that carries the engine's own tables (`selectEngineStore`). */
   readonly engine?: true;
+  /**
+   * `db.prepared`, resolved by `resolveDbPrepared`: `"named"` opens the adapter's
+   * named statements for this store. Absent is `"unnamed"`.
+   */
+  readonly prepared?: DbPrepared;
 }
 
 /** Lifecycle of the OKModel clients of one store runtime. */
@@ -86,6 +110,7 @@ async function openModelClient(
   register: (client: StoreModelClient) => void,
   connectFor: (adapter: DbDriverId) => Promise<ModelConnect>,
 ): Promise<StoreModelClient> {
+  assertDbPrepared(target.prepared, adapter);
   const connect = await connectFor(adapter);
   const url = adapter === "pglite" && target.url.startsWith("memory://") ? undefined : target.url;
   // PGlite is one in-process connection: its `connect` refuses `max` (OKM1120).
@@ -94,8 +119,9 @@ async function openModelClient(
     schema: target.schema,
     ...(target.poolMax !== undefined && pooled ? { max: target.poolMax } : {}),
     // Bun only: its named mode names proven key lookups and one-row writes, caps at 512 shapes, and falls back behind a pooler.
-    // postgres.js, pg and Neon name every parameterised statement (no cap, no fallback: server memory, 42P05/26000, wrong statement).
-    ...(target.engine === true && adapter === "bun"
+    // postgres.js, pg and Neon name every parameterised statement (no cap, no fallback: server memory, 42P05/26000, wrong statement),
+    // so `assertDbPrepared` refuses "named" on them before a connection opens.
+    ...(target.prepared === "named"
       ? { prepared: (await import("okmodel/pg/named")).named() }
       : {}),
   };
@@ -163,4 +189,49 @@ export function createModelLifecycle(
     },
     client: (name) => clients.get(name),
   };
+}
+
+/** The tenant a flow runs in, as the value `for()` takes for the schema's key type. */
+function tenantValue(type: string | undefined, tenant: string): string | number {
+  return type === "integer" ? Number(tenant) : tenant;
+}
+
+/**
+ * The client a flow gets: the store's client inside the caller's tenant, behind
+ * the call guard. Both derivations build every table's API, so a flow run
+ * derives it once.
+ *
+ * With no tenant (a tenant-less run, or tenancy off) the client stays on the
+ * root: global tables work, and OKModel itself refuses a tenant table there
+ * (OKM1701). Nothing falls back to `unscoped()`.
+ *
+ * @param root - The store's started client
+ * @param schema - The store's OKModel schema
+ * @param tenant - The caller's tenant id, or `null`
+ * @param guarded - `guarded` of `okmodel/calls`
+ * @param guard - Asked before each call
+ * @throws for composite tenancy, which one tenant id cannot scope
+ */
+export function deriveFlowClient(
+  root: StoreModelClient,
+  schema: OkModelSchemaLike,
+  tenant: string | null,
+  guarded: (guard: ModelCallGuard) => unknown,
+  guard: ModelCallGuard,
+): StoreModelClient {
+  const tenancy = schema.tenancy;
+  let client = root;
+  if (tenant !== null && tenancy !== undefined) {
+    if (typeof tenancy.key !== "string" || root.for === undefined) {
+      throw new Error(
+        "oke store: this store.sql uses composite tenancy, which fx.store(db) cannot scope from one tenant id. " +
+          "Use column tenancy (columnTenancy) on the schema.",
+      );
+    }
+    client = root.for({ [tenancy.key]: tenantValue(tenancy.type, tenant) });
+  }
+  if (client.use === undefined) {
+    throw new Error("oke store: the OKModel client has no use(); okmodel >= 0.12 is required");
+  }
+  return client.use(guarded(guard));
 }

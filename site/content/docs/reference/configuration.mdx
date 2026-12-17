@@ -223,6 +223,19 @@ Domain schema sync for `oke db push | generate | migrate` (Drizzle). Unrelated t
 | `generated` | auto                  | `src/db/drizzle/index.ts`. Set to override.                                                               |
 | `entry`     | `src/app.ts`          | App entry for collecting plugin table contributions                                                       |
 | `driver`    | `"bun"`               | OKModel adapter for a `store.sql` with an OKModel schema: `bun` · `postgresjs` · `pg` · `pglite` · `neon` |
+| `prepared`  | see below             | Named prepared statements for the OKModel clients: `"named"` · `"unnamed"`                                |
+
+### db.prepared
+
+Unset, the engine store (the `store.sql` that carries `okeTables`) opens with named statements on `driver: "bun"`, and every other store and adapter opens unnamed. A value you set applies to every OKModel store.
+
+| Adapter                      | Unset       | `"named"`              | `"unnamed"` |
+| ---------------------------- | ----------- | ---------------------- | ----------- |
+| `bun`                        | engine only | every OKModel store    | none        |
+| `postgresjs` · `pg` · `neon` | none        | refused at config load | none        |
+| `pglite`                     | none        | refused at config load | none        |
+
+`"named"` is refused on every adapter but `bun`. Bun.sql names only the statements OKModel proved safe, caps them at 512 shapes, and falls back to unnamed behind a transaction-mode pooler. postgres.js, node-postgres and Neon name every parameterised statement, with no cap and no pooler fallback (server memory, `42P05` / `26000`, the wrong statement). `oke doctor` warns when the database URL looks like it goes through PgBouncer, Supavisor, the Neon pooler or RDS Proxy and the adapter is not `bun`; it stays quiet on `bun`.
 
 ## topology
 
