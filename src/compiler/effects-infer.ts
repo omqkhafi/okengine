@@ -21,33 +21,27 @@ import type {
   FlowRef,
 } from "../manifest/types.ts";
 import { sqlTableRef } from "../manifest/sql-resource.ts";
+import { scanModelStores, type ModelScanWarning } from "./effects-infer-model.ts";
+import {
+  VALUE_WRAPPERS,
+  functionParams,
+  identifierName,
+  isAstNode,
+  isFunctionNode,
+  paramIdentifierName,
+  stringArg,
+  unwrapValue,
+  unwrapValueNode,
+  walkSkipFunctions,
+  type AstNode,
+  type CallExpression,
+  type Identifier,
+  type Literal,
+} from "./ast-util.ts";
 
-/** Minimal ESTree-shaped nodes produced by oxc-parser. */
-export interface AstNode {
-  readonly type: string;
-  readonly start?: number;
-  readonly end?: number;
-  readonly [key: string]: unknown;
-}
+export { identifierName, stringArg };
+export type { AstNode, CallExpression, Identifier, Literal };
 
-/** CallExpression node. */
-export interface CallExpression extends AstNode {
-  readonly type: "CallExpression";
-  readonly callee: AstNode;
-  readonly arguments: readonly AstNode[];
-}
-
-/** Identifier node. */
-export interface Identifier extends AstNode {
-  readonly type: "Identifier";
-  readonly name: string;
-}
-
-/** Literal node. */
-export interface Literal extends AstNode {
-  readonly type: "Literal";
-  readonly value: string | number | boolean | null;
-}
 
 /** Binding known to the extractor (stores, signals, prompts, …). */
 export interface InferBinding {
@@ -74,6 +68,12 @@ export interface InferBinding {
   readonly facet?: "sql" | "kv" | "files" | "index";
   /** Prompt version when kind is `prompt`. */
   readonly version?: number;
+  /**
+   * Store only: the `schema` option is not an inline table record, so
+   * `fx.store(db)` may be the OKModel client. Inference follows it by value
+   * (see `effects-infer-model.ts`); the old handle's chains are read as before.
+   */
+  readonly model?: true;
   /** Nested agent tools when kind is `agent`. */
   readonly agentCalls?: readonly string[];
 }
@@ -140,6 +140,11 @@ export interface InferredEffects {
    * A `durable: true` flow must not call these directly.
    */
   readonly bareIrreversible: readonly ("fetch" | "send")[];
+  /**
+   * OKModel client calls inference could not place on a table. Each is a broad
+   * effect on its store (read and write on `sql:<store>`), never `{}`.
+   */
+  readonly modelWarnings: readonly ModelScanWarning[];
 }
 
 const READ_METHODS = new Set([
@@ -378,6 +383,9 @@ export function inferEffects(options: InferEffectsOptions): InferredEffects {
     }
 
     if (chain.rootMethod === "store") {
+      // `fx.store(db).table("t").find()` and `.tx(…)` are the OKModel client's
+      // own members: the value pass places them on a table.
+      if (isModelClientChain(chain, options.bindings)) continue;
       const resolved = storeResourceFromCall(call, options.bindings, chain);
       if (!resolved) continue;
       const op = classifyStoreMethods(resolved.methods);
@@ -409,6 +417,16 @@ export function inferEffects(options: InferEffectsOptions): InferredEffects {
       }
     }
   }
+
+  const model = scanModelStores({
+    doNode: options.doNode,
+    bindings: options.bindings,
+    ...(options.file !== undefined ? { file: options.file } : {}),
+    ...(options.resolveCallee !== undefined ? { resolveCallee: options.resolveCallee } : {}),
+  });
+  for (const ref of model.reads) reads.add(ref as ResourceRef);
+  for (const ref of model.writes) writes.add(ref as ResourceRef);
+  if (model.usesRaw) usesRaw = true;
 
   for (const item of intrinsics) {
     noteIntrinsic(item.name, item.call, options.bindings, reads, writes, embeds, (detail) => {
@@ -444,6 +462,7 @@ export function inferEffects(options: InferEffectsOptions): InferredEffects {
     nondeterministic: asks.size > 0 || embeds.size > 0 || decides.size > 0,
     readsUserId: userIdRoots.some((node) => containsAuthUserId(node)),
     bareIrreversible: [...bareIrreversible],
+    modelWarnings: model.warnings,
   };
 }
 
@@ -715,6 +734,19 @@ function tableFromStoreWalk(
   return names;
 }
 
+/** Members only the OKModel client has; the old handle has none of them. */
+const MODEL_CLIENT_MEMBERS = new Set(["table", "tx", "batch", "with", "for", "unscoped", "use"]);
+
+function isModelClientChain(
+  chain: FxChain,
+  bindings: ReadonlyMap<string, InferBinding>,
+): boolean {
+  const member = chain.methods[1];
+  if (member === undefined || !MODEL_CLIENT_MEMBERS.has(member)) return false;
+  const binding = resolveBinding(chain.rootCall.arguments[0], bindings);
+  return binding?.kind === "store" && binding.facet === "sql" && binding.model === true;
+}
+
 function methodNameOfCall(call: CallExpression): string | undefined {
   const callee = call.callee;
   if (callee.type !== "MemberExpression") return undefined;
@@ -864,27 +896,6 @@ export function resolveMcpToolExpr(
 }
 
 /**
- * String literal argument.
- *
- * @param node - AST node
- */
-export function stringArg(node: AstNode | undefined): string | undefined {
-  if (!node) return undefined;
-  if (node.type === "Literal" && typeof (node as Literal).value === "string") {
-    return (node as Literal).value as string;
-  }
-  if (node.type === "TemplateLiteral") {
-    const quasis = (node as AstNode & { quasis?: AstNode[] }).quasis;
-    const exprs = (node as AstNode & { expressions?: AstNode[] }).expressions;
-    if (quasis?.length === 1 && (exprs?.length ?? 0) === 0) {
-      const cooked = (quasis[0] as AstNode & { value?: { cooked?: string } }).value?.cooked;
-      if (typeof cooked === "string") return cooked;
-    }
-  }
-  return undefined;
-}
-
-/**
  * Hostname from a URL string literal for `fx.fetch` inference.
  *
  * @param url - Absolute or protocol-relative URL string
@@ -896,17 +907,6 @@ export function hostFromUrlLiteral(url: string): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-/**
- * Identifier name.
- *
- * @param node - AST node
- */
-export function identifierName(node: AstNode | undefined): string | undefined {
-  if (!node) return undefined;
-  if (node.type === "Identifier") return (node as Identifier).name;
-  return undefined;
 }
 
 function containsAuthUserId(root: AstNode): boolean {
@@ -948,15 +948,6 @@ interface ChainHit {
   readonly chain: FxChain;
 }
 
-const VALUE_WRAPPERS = new Set([
-  "ParenthesizedExpression",
-  "TSAsExpression",
-  "TSTypeAssertion",
-  "TSSatisfiesExpression",
-  "TSNonNullExpression",
-  "AwaitExpression",
-]);
-
 function collectFxChains(
   options: InferEffectsOptions,
   opaque: string[],
@@ -964,6 +955,10 @@ function collectFxChains(
   intrinsics: Array<{ name: "liveQuery" | "applySearchEmbedCdc"; call: CallExpression }>,
   bareIrreversible: Set<"fetch" | "send">,
 ): ChainHit[] {
+  const isModelStoreCall = (rootCall: CallExpression): boolean => {
+    const binding = resolveBinding(rootCall.arguments[0], options.bindings);
+    return binding?.kind === "store" && binding.facet === "sql" && binding.model === true;
+  };
   const stepBodies = new Set<AstNode>();
   const hits: ChainHit[] = [];
   const seen = new Set<AstNode>();
@@ -1004,7 +999,13 @@ function collectFxChains(
     const aliases = new Map(outerAliases);
     const locals = new Map(outerLocals);
     collectDirect(body, aliases, locals);
-    checkEscapes(body, door, new Set(aliases.keys()), (detail) => {
+    // An alias of an OKModel store's client is followed by value (see
+    // effects-infer-model.ts), which says what it cannot place; the chain
+    // walk's escape rules would refuse a client that is destructured or handed on.
+    const checked = new Set(
+      [...aliases].filter(([, alias]) => !isModelStoreCall(alias.rootCall)).map(([name]) => name),
+    );
+    checkEscapes(body, door, checked, (detail) => {
       opaque.push(detail);
     });
     for (const call of callsSkippingNested(body)) {
@@ -1073,7 +1074,10 @@ function collectFxChains(
       const name = identifierName(arg);
       if (!name) continue;
       if (aliases.has(name)) {
-        reasons.push(`passes chain alias "${name}" to a call`);
+        const alias = aliases.get(name)!;
+        if (!isModelStoreCall(alias.rootCall)) {
+          reasons.push(`passes chain alias "${name}" to a call`);
+        }
         continue;
       }
       if (name !== door) continue;
@@ -1435,24 +1439,6 @@ function nestedFunctions(body: AstNode): AstNode[] {
   return out;
 }
 
-function walkSkipFunctions(root: AstNode, visit: (node: AstNode) => void): void {
-  const rec = (node: AstNode): void => {
-    for (const value of Object.values(node)) {
-      if (Array.isArray(value)) {
-        for (const item of value) {
-          if (!isAstNode(item)) continue;
-          visit(item);
-          if (!isFunctionNode(item)) rec(item);
-        }
-      } else if (isAstNode(value)) {
-        visit(value);
-        if (!isFunctionNode(value)) rec(value);
-      }
-    }
-  };
-  rec(root);
-}
-
 function walkStatements(node: AstNode, visit: (node: AstNode) => void): void {
   if (node.type === "BlockStatement" || node.type === "Program" || node.type === "StaticBlock") {
     const body = (node as AstNode & { body?: AstNode[] }).body ?? [];
@@ -1514,48 +1500,3 @@ function walkStatement(stmt: AstNode, visit: (node: AstNode) => void): void {
   }
 }
 
-function functionParams(fn: AstNode): AstNode[] {
-  return (fn as AstNode & { params?: AstNode[] }).params ?? [];
-}
-
-function paramIdentifierName(param: AstNode): string | undefined {
-  if (param.type === "Identifier") return identifierName(param);
-  if (param.type === "AssignmentPattern" || param.type === "RestElement") {
-    const inner =
-      (param as AstNode & { left?: AstNode }).left ??
-      (param as AstNode & { argument?: AstNode }).argument;
-    return identifierName(inner);
-  }
-  return undefined;
-}
-
-function isFunctionNode(node: AstNode): boolean {
-  return (
-    node.type === "ArrowFunctionExpression" ||
-    node.type === "FunctionExpression" ||
-    node.type === "FunctionDeclaration"
-  );
-}
-
-function unwrapValue(node: AstNode | undefined): AstNode | undefined {
-  if (!node) return undefined;
-  return unwrapValueNode(node);
-}
-
-function unwrapValueNode(node: AstNode | undefined): AstNode | undefined {
-  if (!node) return undefined;
-  let current = node;
-  for (let i = 0; i < 8; i++) {
-    if (!VALUE_WRAPPERS.has(current.type)) break;
-    const next =
-      (current as AstNode & { expression?: AstNode }).expression ??
-      (current as AstNode & { argument?: AstNode }).argument;
-    if (!next) break;
-    current = next;
-  }
-  return current;
-}
-
-function isAstNode(value: unknown): value is AstNode {
-  return typeof value === "object" && value !== null && typeof (value as AstNode).type === "string";
-}

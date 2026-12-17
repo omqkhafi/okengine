@@ -14,25 +14,13 @@
 import { isEngineTable } from "../elements/store/engine-model.ts";
 import type { ModelCall, ModelCallGuard, StoreModelClient } from "../elements/store/okmodel.ts";
 import type { SignalTransaction } from "../drivers/signal-types.ts";
-import { sqlTableRef } from "../manifest/sql-resource.ts";
+import { sqlRawRef, sqlTableRef } from "../manifest/sql-resource.ts";
 import type { CapabilityToken } from "./capability.ts";
 import { DryRunWriteIsolationError, isDryRun } from "./dry-run.ts";
 import { recordObservedEffect, type EffectLedger } from "./effects.ts";
 import { throwOke } from "./errors.ts";
 import type { JournalSession } from "./journal.ts";
 import { currentSignalTransaction, runInSignalTransaction } from "./signal-tx.ts";
-
-/** Suffix of the store-level raw effect: `sql:<store>:raw`, declared in `effects.writes`. */
-export const RAW_EFFECT_SUFFIX = ":raw";
-
-/**
- * The effect ref that allows `raw` on a store.
- *
- * @param storeRef - `sql:<store>`
- */
-export function rawEffectRef(storeRef: string): string {
-  return `${storeRef}${RAW_EFFECT_SUFFIX}`;
-}
 
 /** Inputs for {@link createModelGuard}. */
 export interface ModelGuardOptions {
@@ -63,7 +51,7 @@ export interface ModelGuardOptions {
 export function createModelGuard(options: ModelGuardOptions): ModelCallGuard {
   const { flow, storeRef, capability, ledger, journal } = options;
   const now = options.now ?? Date.now;
-  const rawRef = rawEffectRef(storeRef);
+  const rawRef = sqlRawRef(storeRef);
 
   const refuse = (call: ModelCall, resource: string, reason: string, fix: string): never =>
     throwOke("STORE_CLIENT_REFUSED", {
@@ -127,7 +115,7 @@ export function createModelGuard(options: ModelGuardOptions): ModelCallGuard {
         'Wrap the call: await fx.step("name", () => …)',
       );
     }
-    let resource = rawRef;
+    let resource: string = rawRef;
     if (call.kind === "raw") capability.assert("write", rawRef);
     else resource = resourceFor(call.kind, table);
     if (ledger !== undefined) {

@@ -68,6 +68,7 @@ import {
   type InferBinding,
   type Literal,
 } from "./effects-infer.ts";
+import type { ModelScanWarning } from "./effects-infer-model.ts";
 import { readSchemaFacts } from "../schema-facts/read.ts";
 import type { SchemaFactsInput } from "../schema-facts/types.ts";
 import { buildFxIndex, readTsconfigPaths, type FxIndex } from "./fx-index.ts";
@@ -543,6 +544,31 @@ function collectSchemaTable(call: CallExpression, program: AstNode, scope: Proje
     // live table object (see ../manifest/sql-resource.ts).
     scope.bindings.set(bindingName, { kind: "table", ref: tableName });
   }
+}
+
+/**
+ * True when a `store.sql` options object gives `schema` as anything but an
+ * inline table record: an identifier or a call, which may be an OKModel `schema()`.
+ *
+ * @param optsNode - Second argument of `store.sql`
+ */
+function isModelSchemaOption(optsNode: AstNode | undefined): boolean {
+  const schemaNode = objectProp(objectArg(optsNode), "schema");
+  return schemaNode !== undefined && schemaNode.type !== "ObjectExpression";
+}
+
+/**
+ * ` (path:line)` of a call inference warned about. The line is known when the
+ * call is in the flow's own file; a helper in another file is named by path.
+ *
+ * @param file - File the flow is declared in
+ * @param warning - What inference saw, and where
+ */
+function locationOf(file: SourceFile, warning: ModelScanWarning): string {
+  if (warning.file === "") return "";
+  if (warning.file !== file.path || warning.start === undefined) return ` (${warning.file})`;
+  const line = file.source.slice(0, warning.start).split("\n").length;
+  return ` (${file.path}:${String(line)})`;
 }
 
 function attachSchemaOption(
@@ -1213,6 +1239,7 @@ function visitDeclarationCall(
             kind: "store",
             ref,
             facet,
+            ...(facet === "sql" && isModelSchemaOption(call.arguments[1]) ? { model: true as const } : {}),
           });
         }
       }
@@ -2454,7 +2481,13 @@ function registerFlow(args: {
         nondeterministic: false,
         readsUserId: false,
         bareIrreversible: [] as ("fetch" | "send")[],
+        modelWarnings: [] as ModelScanWarning[],
       };
+  for (const warning of inferredRaw.modelWarnings) {
+    console.warn(
+      `[oke extract] warn: OKE1902 flow "${name}" ${warning.detail}${locationOf(args.file, warning)}. Inference treats it as a read and write of "${warning.store}"; call tables as fx.store(db).<table>.<method>(…) so each call names its table.`,
+    );
+  }
   const inferred = {
     ...inferredRaw,
     effects: withDecisionSecrets(inferredRaw.effects, args.scope),
