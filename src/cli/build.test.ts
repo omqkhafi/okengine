@@ -76,7 +76,7 @@ describe("oke build — OKModel schema facts", () => {
     written: true,
     superseded: false,
     facts: {
-      version: 1 as const,
+      version: 2 as const,
       generatedAt: "",
       catalogHash: "0123456789abcdef",
       minPostgres: 15,

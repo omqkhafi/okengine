@@ -224,7 +224,7 @@ describe("migrations and status", () => {
       app: {
         config: "okmodel.config.ts",
         facts: {
-          version: 1,
+          version: 2,
           generatedAt: "",
           catalogHash: "h",
           minPostgres: 17,

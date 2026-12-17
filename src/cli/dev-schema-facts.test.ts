@@ -20,7 +20,7 @@ const good = (path: string): RefreshFactsResult => ({
   written: true,
   superseded: false,
   facts: {
-    version: 1,
+    version: 2,
     generatedAt: "",
     source: { path, export: "s" },
     catalogHash: "h",
