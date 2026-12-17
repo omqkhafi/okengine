@@ -269,7 +269,7 @@ async function publishOne(
 
   if (flags.dryRun) {
     if (needsConsoleBuild) {
-      console.error(`  would: bun run build  (cwd=${label})`);
+      console.error(`  would: bun run build && bun run build:lib  (cwd=${label})`);
     }
     if (!flags.jsrOnly) console.error(`  would: npm publish  (cwd=${label})`);
     if (!flags.npmOnly) {
@@ -282,6 +282,13 @@ async function publishOne(
     const ok = await run(["bun", "run", "build"], { cwd: pkg.dir });
     if (!ok) {
       console.error(`[publish] Console UI build failed.`);
+      process.exit(2);
+    }
+    // `npm publish --ignore-scripts` skips prepack, and package.json exports
+    // the `import`/`default` conditions from dist/. Build it explicitly.
+    const libOk = await run(["bun", "run", "build:lib"], { cwd: pkg.dir });
+    if (!libOk) {
+      console.error(`[publish] Library build (dist/) failed.`);
       process.exit(2);
     }
   }
