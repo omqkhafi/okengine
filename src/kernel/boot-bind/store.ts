@@ -26,7 +26,7 @@ import { s3Driver } from "../../drivers/s3.ts";
 import type { FilesDriver, IndexDriver, KvDriver, SqlDriver } from "../../drivers/types.ts";
 import { bunRedisCacheClient } from "../../elements/store/cache-bus.ts";
 import { createStoreRuntime, type StoreRuntime } from "../../elements/store.ts";
-import type { SqlRuntimeBinding } from "../../elements/store/runtime.ts";
+import type { CreateStoreRuntimeOptions, SqlRuntimeBinding } from "../../elements/store/runtime.ts";
 import type { StoreDecl } from "../../elements/store/declare.ts";
 import { emitBootWarn } from "../../runtime/boot-warn.ts";
 import type { BootOptions } from "../boot.ts"; // type-only — no cycle at runtime
@@ -109,6 +109,7 @@ export function bindStore(
   env: ConfigEnv,
   now: () => number,
   docker = false,
+  lend?: Pick<CreateStoreRuntimeOptions, "modelConnect">,
 ): StoreRuntime {
   const sqlId = resolveSqlDriverId(options, env, docker);
   const kvId = resolveKvDriverId(options, env, docker);
@@ -204,6 +205,7 @@ export function bindStore(
     ...(cacheBus ? { cacheBus } : {}),
     domainDdl,
     sqlUrl,
+    ...(lend?.modelConnect !== undefined ? { modelConnect: lend.modelConnect } : {}),
     ...(options.config?.db?.driver !== undefined ? { modelAdapter: options.config.db.driver } : {}),
     ...(options.config?.db?.prepared !== undefined
       ? { modelPrepared: options.config.db.prepared }
