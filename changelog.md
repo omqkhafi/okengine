@@ -84,6 +84,8 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Every dependency, dev dependency, and optional peer minimum is raised to the latest stable release inside its current major (root, `site`, create-oke, the starters, and Keel). `postgres` moves to `^4.3.0`. Optional peer floors move up: `@aws-sdk/client-kms` and `@aws-sdk/client-secrets-manager` `>=3.1184.0`, `@azure/identity` `>=4.14.1`, `@azure/keyvault-secrets` `>=4.12.0`, `@google-cloud/secret-manager` `>=5.6.0`, `@duckdb/node-api` `>=1.5.6-r.2`, `ajv` `>=8.20.0`, `ajv-formats` `>=3.0.1`, `react` `>=18.3.1`, `zod` `>=3.25.76`. `0.x` lines, the Visx alpha, and the Drizzle ranges stay where they are.
 - `@electric-sql/pglite` is `^0.6.3` and `@electric-sql/pglite-pgvector` is `^0.1.3` in `okengine` (dev dependency and optional peer), Keel, and the create-oke starters. `okmodel` `^0.12.1` is an optional peer and a dev dependency, in Keel too.
 - Export gzip baselines in `budgets.json` match the 0.24.1 Postgres fixes. Past the previous ceiling: `okengine` +2,573 B, `store` +1,337 B, `pg-rls` +546 B, `instances-postgres` +302 B. Also recorded: `full` +2,424 B, `console` +2,328 B, `drivers` +550 B, and new rows `pg-ddl` (752 B) and `affected-rows` (316 B).
+- `oxc-parser` and `@oxc-project/types` move to `^0.163.0` (the create-oke starters too), `oxfmt` to `^0.83.0`, and `@types/bun` to `^1.4.5`. The Manifest for `examples/keel` is byte for byte what 0.149 produced.
+- CI actions are pinned to `actions/checkout` v7.0.1, `actions/setup-node` v7.2.0, `actions/labeler` v7.0.0, and `actions/add-to-project` v2.0.1. Dependabot now opens its pull requests against `dev`, skips `drizzle-orm` and `drizzle-kit`, and puts major updates in their own group.
 
 ### 🐛 Fixed
 
