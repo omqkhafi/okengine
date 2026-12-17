@@ -1,0 +1,137 @@
+---
+title: "Testing"
+description: "Boot your app in a test with createTestApp: frozen clock, console inbox, mock AI, and a real PGlite when your store is an OKModel schema."
+icon: "TestTube"
+source: "docs/spec/unified-theory.md"
+---
+
+`createTestApp` boots your app with deterministic drivers, so a test can call a flow, drain a signal, move the clock, and read the email it sent without a server or a network.
+
+<Callout title="The one rule">
+  Close every test app with `await t.close()`. An app whose store is an OKModel schema shares one
+  database with the apps before and after it, and the next app waits for yours to close.
+</Callout>
+
+## Quick start
+
+<Steps>
+
+<Step>
+### Boot the app
+
+```typescript title="tests/tasks.test.ts"
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { createTestApp, type TestApp } from "okengine/test";
+import { app, type App } from "@/app";
+
+let t: TestApp<App>;
+
+beforeAll(async () => {
+  t = await createTestApp(app);
+});
+
+afterAll(async () => {
+  await t.close();
+});
+```
+
+</Step>
+
+<Step>
+### Call a flow as a user
+
+```typescript title="tests/tasks.test.ts"
+test("creates a task in the caller's tenant", async () => {
+  const user = await t.auth.loginAs({ tenantId: "acme" });
+  const { data, error } = await t.api.tasks.create({ title: "ship" }, { as: user });
+  expect(error).toBeNull();
+  await t.signals.drain();
+  expect(data).toEqual({ id: 1 });
+});
+```
+
+</Step>
+
+<Step>
+### Move time
+
+```typescript title="tests/tasks.test.ts"
+await t.clock.advance("2m"); // resumes durable sleeps that are due
+```
+
+</Step>
+
+</Steps>
+
+## What the harness swaps
+
+| Surface           | In a test                                                                                  |
+| ----------------- | ------------------------------------------------------------------------------------------ |
+| Clock             | Frozen at `0`. `t.clock.advance` moves it and resumes durable sleeps.                      |
+| Channels          | Console inbox. `t.channels.sent()` lists what was sent.                                    |
+| AI                | Mock driver. `t.ai.mock(prompt, output)` sets the answer.                                  |
+| Vault             | In memory, with `dev` fallbacks. `vaultSecrets` seeds values.                              |
+| SQL (table-map)   | In-process memory driver.                                                                  |
+| SQL (OKModel)     | One PGlite per test process, with your schema and the engine tables applied. See below.    |
+| Capability tokens | Stamped from the Manifest. Pass `capability: "open"` for inline flows that are not an app. |
+
+## An app with an OKModel store
+
+When a `store.sql` holds an OKModel `schema()`, the harness runs that store, the engine state, and `fx.store(db)` on PGlite through OKModel. Spread `okeTables` from `okengine/tables` into the schema, as in [Engine tables](/docs/reference/engine-tables), and the durable journal, the signal queue, durable KV, and runs use the same database.
+
+```typescript title="tests/orders.test.ts"
+import { createTestApp } from "okengine/test";
+import { app } from "@/app";
+
+const t = await createTestApp(app);
+const user = await t.auth.loginAs({ tenantId: "acme" });
+
+await t.api.orders.create({ sku: "COFFEE", qty: 2 }, { as: user }); // fx.store(db).orders.insert(...)
+await t.signals.drain(); // fx.emit consumers run against the same database
+await t.close(); // the next test app starts empty
+```
+
+- **One database per process.** PGlite starts on the first OKModel `createTestApp` (about 1.7 s) and every later app, in any test file, reuses it (about 20 ms).
+- **Clean state per app.** Tables are emptied and identity counters restart. A schema with views, functions, policies, or extensions is dropped and applied again instead.
+- **One app at a time.** A second `createTestApp` waits for the first to close, and fails after 4 seconds naming the cause. `t.close()` and `app.stop()` both give the database back.
+- **Seeds.** Run a `defineSeed` function against the booted store with a privileged `fx`, as `oke db seed` does.
+- **Your driver wins.** `boot.config.drivers.store.sql` boots the store on the driver you name, with no shared database.
+
+Without an OKModel store the app keeps the memory SQL driver and nothing here applies.
+
+## Troubleshooting
+
+<Accordions>
+<Accordion title="createTestApp: another app still holds the shared test database">
+
+Two OKModel test apps were open at once. Close the first with `await t.close()` (or `app.stop()`) before you create the next. A test file that creates an app in `beforeAll` closes it in `afterAll`.
+
+</Accordion>
+<Accordion title="An OKModel app asks for a postgres or pglite database">
+
+You named `memory` as `drivers.store.sql`. Remove it so the harness uses the shared PGlite, or name `pglite` to get a private database.
+
+</Accordion>
+<Accordion title="t.api returns data: null and error: null">
+
+The flow threw. The harness records the error on the run, not on the return value: read it with `(await t.runs()).find((e) => e.flow === "tasks.create")?.error`.
+
+</Accordion>
+</Accordions>
+
+## Learn more
+
+- [Engine tables](/docs/reference/engine-tables) — the tables the shared database carries
+- [SQL store](/docs/elements/store/sql) — `fx.store(db)` on an OKModel schema
+- [Idempotency](/docs/reference/idempotency) — the replay a test can check with `app.fetch`
+
+## Next
+
+<Cards>
+  <Card
+    title="Engine tables"
+    description="Spread okeTables into your schema."
+    href="/docs/reference/engine-tables"
+  />
+  <Card title="Reference" description="Every reference page." href="/docs/reference" />
+</Cards>

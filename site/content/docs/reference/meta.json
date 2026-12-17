@@ -9,6 +9,7 @@
     "fx",
     "errors",
     "idempotency",
+    "testing",
     "security",
     "i18n",
     "plugins",

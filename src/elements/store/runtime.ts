@@ -139,7 +139,8 @@ export interface CreateStoreRuntimeOptions {
   readonly modelPrepared?: DbPrepared;
   /**
    * Adapter import for the OKModel clients. Tests pass one that observes or
-   * replaces the client; boot never sets it.
+   * replaces the client; boot never sets it (the test harness lends one through
+   * `bindStore`, so a store whose schema is an OKModel schema runs on a shared PGlite).
    */
   readonly modelConnect?: (adapter: DbDriverId) => Promise<ModelConnect>;
   /**
@@ -481,7 +482,10 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     for (const decl of decls) {
       const primary = options.sql?.[decl.name]?.primary;
       const url = primary?.url ?? options.sqlUrl;
-      if (url === undefined || options.drivers.sql?.id === "memory") {
+      // A lent client (`modelConnect`, the test harness) needs no URL and no
+      // postgres-shaped driver: the in-process `memory` driver keeps the
+      // non-OKModel stores, and the client comes from the lender.
+      if (url === undefined || (options.drivers.sql?.id === "memory" && !options.modelConnect)) {
         throw new Error(
           `oke store: sql store "${decl.name}" declares an OKModel schema and needs a postgres or pglite database (drivers.store.sql)`,
         );

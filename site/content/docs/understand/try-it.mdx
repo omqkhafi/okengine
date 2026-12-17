@@ -405,7 +405,7 @@ test("creates a user", async () => {
 bun test # [!code focus]
 ```
 
-`createTestApp` swaps every driver behind `fx` for a deterministic one. It stamps Manifest tokens. Inline flows that are not an app pass `capability: "open"`.
+`createTestApp` swaps every driver behind `fx` for a deterministic one. It stamps Manifest tokens. Inline flows that are not an app pass `capability: "open"`. An app whose store is an OKModel schema runs on a shared PGlite: see [Testing](/docs/reference/testing).
 
 </Step>
 

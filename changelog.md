@@ -51,6 +51,12 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - `oke check --database` also runs `okm check` against one database target (`--target`): its errors are findings, its warnings are listed under `warnings`, and a database that cannot be reached is exit `2`. Without `--database`, `oke check` stays offline.
 - The TUI Database panel shows OKModel state for an OKModel app (target, pending migrations, drift, `minPostgres`, extensions) with Push, Generate, Migrate, Status, Check, and Seed; the legacy panel is unchanged.
 
+#### Testing
+
+- `createTestApp` runs an app whose `store.sql` is an OKModel schema on a PGlite that the harness starts once per test process: the store, the engine state (journal, signals, durable KV, runs) and `fx.store(db)`. When the schema carries `okeTables`, the durable journal, the signal queue, and `oke_runs` use that database; without them the engine state stays in memory as before. Each `createTestApp` gets the schema applied and empty: tables are truncated and identity counters restart, or, for a schema with views, functions, policies, or extensions, dropped and applied again. The first start takes about 1.7 s and each later app about 20 ms, against about 2.3 s for every app on a private PGlite. `t.close()` and `app.stop()` give the database back, not the instance; the instance closes at process exit.
+- Only one OKModel test app holds the shared database at a time. A second `createTestApp` waits for the first to close and fails after 4 s with a message that names the cause.
+- An explicit `boot.config.drivers.store.sql` still wins and boots as named, and an app with no OKModel store keeps the memory SQL driver. `db.driver` is `pglite` in the harness. The new Testing reference page (`/docs/reference/testing`) covers the harness.
+
 ### 💥 Breaking Changes
 
 - In a durable Flow, a call on the OKModel client (`fx.store(db)`) outside `fx.step` is refused per call, not per run. Before, a run-wide counter let a bare call pass whenever any step was running, so under `fx.all` a bare call next to a step went through. Now it is refused with OKE1111, reads included. Calls inside a step, through helpers and nested steps, behave as before. Migration: wrap each client call of a durable Flow in `fx.step`.
