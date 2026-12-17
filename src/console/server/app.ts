@@ -18,7 +18,7 @@ import { runConsoleRunsQuery } from "./runs-query.ts";
 import { getAgentEventLog } from "../../elements/ai/agent-event-slot.ts";
 import { createManifestAiRuntime } from "./ai.ts";
 import { CONSOLE_GATES } from "./console-gates.ts";
-import { createConsoleBindings } from "./flows.ts";
+import { createConsoleBindings } from "./flows-lazy.ts";
 import { feedRun } from "./live.ts";
 import { consolePlugin } from "./plugin.ts";
 import {

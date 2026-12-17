@@ -17,7 +17,9 @@ The engine creates its own tables (journal, signals, cache bus, search stats, va
 <Steps>
 
 <Step>
-### Install the optional peer
+### Install OKModel
+
+`okmodel` is a dependency of `okengine`, so `bun add okengine` already installed it. Your schema module imports from it directly. Add it to your own `package.json` too when your package manager does not hoist dependencies:
 
 ```bash
 bun add okmodel

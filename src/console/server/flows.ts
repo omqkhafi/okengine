@@ -1816,12 +1816,8 @@ const StorePreviewOut = z.object({
   at: z.string(),
 });
 
-/**
- * Build all Console HTTP bindings against shared state.
- *
- * @param state - Console state
- */
-export function createConsoleBindings(state: ConsoleState): {
+/** What {@link createConsoleBindings} returns: the bindings and the route handles by area. */
+export type ConsoleBindings = {
   readonly bindings: Binding[];
   readonly routes: {
     readonly setup: {
@@ -1917,7 +1913,14 @@ export function createConsoleBindings(state: ConsoleState): {
       readonly sendTest: AnyFlowDef;
     };
   };
-} {
+};
+
+/**
+ * Build all Console HTTP bindings against shared state.
+ *
+ * @param state - Console state
+ */
+export function createConsoleBindings(state: ConsoleState): ConsoleBindings {
   const setupStatus = createSetupStatus(state);
   const setupClaim = createSetupClaim(state);
   const sessionLogin = createSessionLogin(state);

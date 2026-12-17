@@ -2,7 +2,6 @@
  * Shared helpers for Gate auth method plugins.
  */
 
-import { z } from "zod";
 import { AUTH_RATE_PRESETS, AUTH_SESSION_GATE, bindAuthHttp } from "../../auth/bindings.ts";
 import { createIdentityStore, type IdentityStore } from "../../auth/identity.ts";
 import { getActiveGateAuthContext } from "../../auth/method-context.ts";
@@ -15,35 +14,48 @@ import { flow, type AnyFlowDef } from "../../kernel/flow.ts";
 import type { Binding } from "../../kernel/on.ts";
 import { http } from "../../kernel/triggers.ts";
 import { createEnv } from "../../runtime/primitives.ts";
+import { lazyZ, loadZod, once } from "../../shared/zod.ts";
 
-export const AuthFailed = z.object({
-  reason: z.string().optional(),
-  /** Policy failure details (`username_policy` / `password_policy`). */
-  reasons: z.array(z.string()).optional(),
-});
-export const AuthRateLimited = z.object({ reason: z.string() });
-export const Forbidden = z.object({
-  reason: z.string().optional(),
-});
+/** `z` that loads Zod on first use, so importing a plugin needs no Zod install. */
+const z = lazyZ("Gate auth method plugins");
 
-export const SessionTokensOut = z.object({
-  accessToken: z.string(),
-  refreshToken: z.string(),
-  accessExpiresAt: z.number(),
-  userId: z.string().optional(),
-});
+/**
+ * Contract schemas shared by the auth method plugins. Built on first call,
+ * which is when a plugin factory runs, not when the module is imported.
+ */
+export const authSchemas = once(() => {
+  const { z } = loadZod("Gate auth method plugins");
+  const AuthFailed = z.object({
+    reason: z.string().optional(),
+    /** Policy failure details (`username_policy` / `password_policy`). */
+    reasons: z.array(z.string()).optional(),
+  });
+  const AuthRateLimited = z.object({ reason: z.string() });
+  const Forbidden = z.object({
+    reason: z.string().optional(),
+  });
 
-/** Sign-in may return tokens or a locked 2FA challenge. */
-export const SignInOut = z.union([
-  SessionTokensOut,
-  z.object({
-    twoFactorRequired: z.literal(true),
-    challengeId: z.string(),
-    method: z.enum(["totp", "email_otp"]),
-    userId: z.string(),
-    devOtp: z.string().optional(),
-  }),
-]);
+  const SessionTokensOut = z.object({
+    accessToken: z.string(),
+    refreshToken: z.string(),
+    accessExpiresAt: z.number(),
+    userId: z.string().optional(),
+  });
+
+  /** Sign-in may return tokens or a locked 2FA challenge. */
+  const SignInOut = z.union([
+    SessionTokensOut,
+    z.object({
+      twoFactorRequired: z.literal(true),
+      challengeId: z.string(),
+      method: z.enum(["totp", "email_otp"]),
+      userId: z.string(),
+      devOtp: z.string().optional(),
+    }),
+  ]);
+
+  return { AuthFailed, AuthRateLimited, Forbidden, SessionTokensOut, SignInOut };
+});
 
 /** Common options for auth method plugins (session issue). */
 export interface AuthMethodOptions {

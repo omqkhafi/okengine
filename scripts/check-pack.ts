@@ -13,7 +13,12 @@
  *      at every export target and the bin) points at a file that is not in
  *      the tarball;
  *   5. a shipped file imports a bare package that the manifest does not
- *      declare as a dependency, peer or optional dependency.
+ *      declare as a dependency, peer or optional dependency;
+ *   6. the packed tarball, installed into a fresh project with only its
+ *      required dependencies, imports every subpath export under Bun. Optional
+ *      peers (`zod`, `ajv`, …) must load lazily, so no subpath may need one
+ *      just to import. `KNOWN_PEER_EXCEPTIONS` lists the subpaths still
+ *      blocked by `drizzle-orm` until the old SQL path is deleted.
  *
  * `dist/` is built first, the same way `scripts/publish.ts` builds it before
  * `npm publish`, so the check sees what consumers will install.
@@ -21,7 +26,16 @@
  * Usage: bun scripts/check-pack.ts
  */
 
-import { existsSync, readFileSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { builtinModules } from "node:module";
 import { join, dirname, relative, resolve } from "node:path";
 
@@ -253,6 +267,85 @@ while (queue.length > 0) {
 
 console.log(`check-pack: scanned ${scanned} shipped modules reachable from exports and bin`);
 for (const w of [...new Set(warnings)]) console.warn(`check-pack: warning: ${w}`);
+
+// ── 6. Install the tarball and import every subpath ───────────────────────
+
+/**
+ * Subpaths that still need an optional peer to import, with the peer. Each
+ * entry must still fail for that peer: when it starts importing, delete it.
+ * `drizzle-orm` goes away with the old SQL path (`src/drivers/pgvector.ts`).
+ */
+const KNOWN_PEER_EXCEPTIONS: Readonly<Record<string, string>> = {
+  "./test": "drizzle-orm",
+  "./testing": "drizzle-orm",
+  "./console": "drizzle-orm",
+  "./drivers": "drizzle-orm",
+};
+
+const importable: string[] = [];
+if (failures.length === 0) {
+  const work = mkdtempSync(join(tmpdir(), "oke-check-pack-"));
+  try {
+    const packed = await run(["bun", "pm", "pack", "--ignore-scripts", "--destination", work]);
+    const tarball = /([^\s/]+\.tgz)/.exec(packed.out)?.[1];
+    if (packed.code !== 0 || !tarball) {
+      fail(`install check: bun pm pack failed\n${packed.out}`);
+    } else {
+      const project = join(work, "project");
+      mkdirSync(project);
+      writeFileSync(
+        join(project, "package.json"),
+        JSON.stringify({ name: "check-pack-consumer", private: true, type: "module" }),
+      );
+      const install = Bun.spawnSync(["bun", "add", join(work, tarball), "--ignore-scripts"], {
+        cwd: project,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      if (install.exitCode !== 0) {
+        fail(`install check: bun add <tarball> failed\n${install.stderr.toString()}`);
+      } else {
+        const subpaths = Object.keys(pkg.exports).filter((k) => !k.includes("*"));
+        const results = await Promise.all(
+          subpaths.map(async (sub) => {
+            const spec = sub === "." ? pkg.name : `${pkg.name}/${sub.slice(2)}`;
+            const proc = Bun.spawn(["bun", "-e", `await import(${JSON.stringify(spec)})`], {
+              cwd: project,
+              stdout: "pipe",
+              stderr: "pipe",
+            });
+            const [stderr, code] = await Promise.all([
+              new Response(proc.stderr).text(),
+              proc.exited,
+            ]);
+            return { sub, spec, code, stderr };
+          }),
+        );
+        for (const { sub, spec, code, stderr } of results) {
+          const missing = /Cannot find (?:package|module) '([^']+)'/.exec(stderr)?.[1];
+          const known = KNOWN_PEER_EXCEPTIONS[sub];
+          if (code === 0) {
+            importable.push(sub);
+            if (known)
+              fail(`${spec} now imports without ${known}: remove it from KNOWN_PEER_EXCEPTIONS`);
+          } else if (known && missing !== undefined && packageNameOf(missing) === known) {
+            continue; // Known: still blocked by that peer.
+          } else {
+            const detail = stderr.split("\n").find((l) => /error|Cannot find/i.test(l)) ?? stderr;
+            fail(`${spec} does not import with only required dependencies: ${detail.trim()}`);
+          }
+        }
+        const total = results.length;
+        console.log(
+          `check-pack: ${importable.length}/${total} subpaths import with only required dependencies` +
+            ` (${total - importable.length} blocked by known peers: ${Object.keys(KNOWN_PEER_EXCEPTIONS).join(", ")})`,
+        );
+      }
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
 
 // ── Result ────────────────────────────────────────────────────────────────
 

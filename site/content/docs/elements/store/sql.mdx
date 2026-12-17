@@ -885,7 +885,6 @@ the CDC sink, so no consumer runs.
 
 | Behavior                      | Result                                                                                                |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `okmodel` not installed       | Start fails: `db.driver "bun" needs the optional peer "okmodel" (bun add okmodel)`                    |
 | Database behind the app       | Start fails with OKM1520 naming the migration; no client stays open                                   |
 | `memory` SQL driver           | Start fails: `declares an OKModel schema and needs a postgres or pglite database (drivers.store.sql)` |
 | Stop while a start is pending | The pending client is closed; no connection stays open                                                |

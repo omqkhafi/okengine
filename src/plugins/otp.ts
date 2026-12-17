@@ -29,19 +29,18 @@ import {
 import { channel } from "../elements/channel.ts";
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
 import {
-  AuthFailed,
-  AuthRateLimited,
-  SessionTokensOut,
   bindPublicAuth,
   createMethodRuntime,
   fail,
   flow,
   resolveMethodSecret,
   resolveSharedIdentities,
+  authSchemas,
   z,
   type AuthMethodOptions,
 } from "./auth/shared.ts";
 import { okid } from "../okid.ts";
+import { lazySchema } from "../shared/zod.ts";
 
 const E164 = /^\+[1-9]\d{7,14}$/;
 const DEFAULT_TTL_MS = 10 * 60 * 1000;
@@ -118,7 +117,7 @@ const OTP_WHATSAPP_BODIES = {
   ar: { text: "رمز تسجيل الدخول: {{otp}}" },
 } as const;
 
-const OTP_EMAIL_SCHEMA = z.object({ email: z.string(), otp: z.string() });
+const OTP_EMAIL_SCHEMA = lazySchema(() => z.object({ email: z.string(), otp: z.string() }));
 
 /** Email OTP template (app mode). */
 export const otpEmailTemplate = channel.email({ from: DEFAULT_FROM }).template("auth-otp-email", {
@@ -131,7 +130,7 @@ export const otpEmailTemplate = channel.email({ from: DEFAULT_FROM }).template("
 /** SMS OTP template (app mode — plain message, not provider Verify). */
 export const otpSmsTemplate = channel.sms().template("auth-otp-sms", {
   description: "OTP sign-in code (SMS)",
-  schema: z.object({ phone: z.string(), otp: z.string() }),
+  schema: lazySchema(() => z.object({ phone: z.string(), otp: z.string() })),
   locales: ["en", "ar"],
   catalog: OTP_SMS_BODIES,
 });
@@ -139,7 +138,7 @@ export const otpSmsTemplate = channel.sms().template("auth-otp-sms", {
 /** WhatsApp OTP template (app mode). */
 export const otpWhatsappTemplate = channel.whatsapp().template("auth-otp-whatsapp", {
   description: "OTP sign-in code (WhatsApp)",
-  schema: z.object({ phone: z.string(), otp: z.string() }),
+  schema: lazySchema(() => z.object({ phone: z.string(), otp: z.string() })),
   locales: ["en", "ar"],
   catalog: OTP_WHATSAPP_BODIES,
 });
@@ -209,6 +208,7 @@ function pickRequestChannel(
  * @param opts - Must include `mode: "provider"` or `mode: "app"`
  */
 export function otp(opts: OtpOptions): PluginDef {
+  const { AuthFailed, AuthRateLimited, SessionTokensOut } = authSchemas();
   assertOtpOptions(opts);
 
   const runtime = createMethodRuntime(opts);

@@ -18,15 +18,13 @@ import {
 import { issueSessionWithScopes } from "../auth/sessions.ts";
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
 import {
-  AuthFailed,
-  AuthRateLimited,
-  SessionTokensOut,
   bindPublicAuth,
   bindSessionAuth,
   createMethodRuntime,
   fail,
   flow,
   resolveSharedIdentities,
+  authSchemas,
   z,
   type AuthMethodOptions,
 } from "./auth/shared.ts";
@@ -69,18 +67,6 @@ export interface PasskeyOptions extends AuthMethodOptions {
   readonly origins?: readonly string[];
 }
 
-const CeremonyIn = z.object({
-  credentialId: z.string().min(1),
-  publicKey: z.string().min(1).optional(),
-  userId: z.string().min(1).optional(),
-  challenge: z.string().min(1),
-  /** Opaque ceremony session id from options (challenge binding). */
-  sessionId: z.string().min(1),
-  clientDataJSON: z.string().min(1),
-  authenticatorData: z.string().min(1),
-  signature: z.string().min(1),
-});
-
 /**
  * Map WebAuthn verify failure reasons onto AuthFailed reasons.
  *
@@ -114,6 +100,19 @@ function removeCredential(store: PasskeyStore, cred: PasskeyCredential): void {
  * @param opts - Stores / RP id / allowed origins
  */
 export function passkey(opts: PasskeyOptions = {}): PluginDef {
+  const CeremonyIn = z.object({
+    credentialId: z.string().min(1),
+    publicKey: z.string().min(1).optional(),
+    userId: z.string().min(1).optional(),
+    challenge: z.string().min(1),
+    /** Opaque ceremony session id from options (challenge binding). */
+    sessionId: z.string().min(1),
+    clientDataJSON: z.string().min(1),
+    authenticatorData: z.string().min(1),
+    signature: z.string().min(1),
+  });
+
+  const { AuthFailed, AuthRateLimited, SessionTokensOut } = authSchemas();
   const runtime = createMethodRuntime(opts);
   const identities = resolveSharedIdentities(opts);
   const passkeys = opts.passkeys ?? createPasskeyStore();

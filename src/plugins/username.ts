@@ -15,15 +15,12 @@ import { plugin, type PluginDef } from "../kernel/plugin.ts";
 import { createBunCrypto } from "../runtime/primitives.ts";
 import type { PasswordHashOptions } from "../runtime/types.ts";
 import {
-  AuthFailed,
-  AuthRateLimited,
-  SessionTokensOut,
-  SignInOut,
   bindPublicAuth,
   createMethodRuntime,
   fail,
   flow,
   resolveSharedIdentities,
+  authSchemas,
   z,
   type AuthMethodOptions,
 } from "./auth/shared.ts";
@@ -278,11 +275,6 @@ export interface UsernamePluginOptions extends AuthMethodOptions {
   readonly breachCheck?: BreachCheckFn;
 }
 
-const UsernameIn = z.object({
-  username: z.string().min(1).max(256),
-  password: z.string().min(1),
-});
-
 function normalizeUsername(raw: string): string {
   return raw.trim().toLowerCase();
 }
@@ -311,6 +303,12 @@ function mergeAllowedChars(base: string, extra?: string): string {
  * @param opts - Secret / session / store / policy overrides
  */
 export function username(opts: UsernamePluginOptions = {}): PluginDef {
+  const UsernameIn = z.object({
+    username: z.string().min(1).max(256),
+    password: z.string().min(1),
+  });
+
+  const { AuthFailed, AuthRateLimited, SessionTokensOut, SignInOut } = authSchemas();
   const runtime = createMethodRuntime(opts);
   const active = getActiveGateAuthContext();
   const usernames = opts.usernames ?? createUsernameStore();

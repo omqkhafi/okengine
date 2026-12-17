@@ -6,15 +6,13 @@ import { IdentityError, linkOrProvision } from "../auth/identity.ts";
 import { issueSessionWithScopes } from "../auth/sessions.ts";
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
 import {
-  AuthFailed,
-  AuthRateLimited,
-  SessionTokensOut,
   bindPublicAuth,
   createMethodRuntime,
   fail,
   flow,
   resolveSharedIdentities,
   type AuthMethodOptions,
+  authSchemas,
 } from "./auth/shared.ts";
 import { okid } from "../okid.ts";
 
@@ -32,6 +30,7 @@ export interface AnonymousPluginOptions extends AuthMethodOptions {
  * @param opts - Secret / session overrides
  */
 export function anonymous(opts: AnonymousPluginOptions = {}): PluginDef {
+  const { AuthFailed, AuthRateLimited, SessionTokensOut } = authSchemas();
   const runtime = createMethodRuntime(opts);
   const identities = resolveSharedIdentities(opts);
 

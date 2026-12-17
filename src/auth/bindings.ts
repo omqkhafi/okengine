@@ -5,7 +5,7 @@
  * `assertHttpGatePosture` — never registry `flows[]` alone.
  */
 
-import { z } from "zod";
+import { loadZod, once } from "../shared/zod.ts";
 import { gate, type PolicyGateDecl } from "../elements/gate.ts";
 import type { GateDecl } from "../elements/gate/declare.ts";
 import { applyBoundaryContract, stampBoundaryContract } from "../kernel/boundary-contract.ts";
@@ -86,61 +86,78 @@ export interface AuthHttpMaterialization {
   readonly authGates: readonly GateDecl[];
 }
 
-const SessionTokensOut = z.object({
-  accessToken: z.string(),
-  refreshToken: z.string(),
-  accessExpiresAt: z.number(),
-  userId: z.string().optional(),
-});
+const authSchemas = once(() => {
+  const { z } = loadZod("Gate auth HTTP bindings");
+  const SessionTokensOut = z.object({
+    accessToken: z.string(),
+    refreshToken: z.string(),
+    accessExpiresAt: z.number(),
+    userId: z.string().optional(),
+  });
 
-const SignInOut = z.union([
-  SessionTokensOut,
-  z.object({
-    twoFactorRequired: z.literal(true),
-    challengeId: z.string(),
-    method: z.enum(["totp", "email_otp"]),
+  const SignInOut = z.union([
+    SessionTokensOut,
+    z.object({
+      twoFactorRequired: z.literal(true),
+      challengeId: z.string(),
+      method: z.enum(["totp", "email_otp"]),
+      userId: z.string(),
+      devOtp: z.string().optional(),
+    }),
+  ]);
+
+  const RefreshIn = z.object({
+    refreshToken: z.string().min(1),
+  });
+
+  const RevokeIn = z.object({
+    refreshToken: z.string().min(1).optional(),
+  });
+
+  const EmailPasswordIn = z.object({
+    email: z.string().min(3),
+    password: z.string().min(1),
+    name: z.string().optional(),
+  });
+
+  const AuthFailed = z.object({
+    reason: z.string().optional(),
+    /** Password-policy failure details (`reason: "password_policy"`). */
+    reasons: z.array(z.string()).optional(),
+  });
+
+  const AuthRateLimited = z.object({
+    reason: z.string(),
+  });
+
+  const MeOut = z.object({
     userId: z.string(),
-    devOtp: z.string().optional(),
-  }),
-]);
+    email: z.string(),
+    name: z.string(),
+    emailVerified: z.boolean(),
+    /** Live principal scopes — for UI chrome only; Gate on Flows is real authz. */
+    scopes: z.array(z.string()),
+    /** Active tenant id when multi-tenancy is on; otherwise null. */
+    tenantId: z.string().nullable(),
+    /** Authenticating API key id when Bearer was a key secret; otherwise null. */
+    apiKeyId: z.string().nullable(),
+    /** Whether the session completed verification (email / MFA). */
+    sessionFresh: z.boolean().optional(),
+  });
 
-const RefreshIn = z.object({
-  refreshToken: z.string().min(1),
-});
+  const RevokeOut = z.object({ ok: z.literal(true) });
 
-const RevokeIn = z.object({
-  refreshToken: z.string().min(1).optional(),
-});
-
-const EmailPasswordIn = z.object({
-  email: z.string().min(3),
-  password: z.string().min(1),
-  name: z.string().optional(),
-});
-
-const AuthFailed = z.object({
-  reason: z.string().optional(),
-  /** Password-policy failure details (`reason: "password_policy"`). */
-  reasons: z.array(z.string()).optional(),
-});
-
-const AuthRateLimited = z.object({
-  reason: z.string(),
-});
-
-const MeOut = z.object({
-  userId: z.string(),
-  email: z.string(),
-  name: z.string(),
-  emailVerified: z.boolean(),
-  /** Live principal scopes — for UI chrome only; Gate on Flows is real authz. */
-  scopes: z.array(z.string()),
-  /** Active tenant id when multi-tenancy is on; otherwise null. */
-  tenantId: z.string().nullable(),
-  /** Authenticating API key id when Bearer was a key secret; otherwise null. */
-  apiKeyId: z.string().nullable(),
-  /** Whether the session completed verification (email / MFA). */
-  sessionFresh: z.boolean().optional(),
+  return {
+    SessionTokensOut,
+    SignInOut,
+    RefreshIn,
+    RevokeIn,
+    RevokeOut,
+    EmailPasswordIn,
+    AuthFailed,
+    AuthRateLimited,
+    MeOut,
+  };
 });
 
 /**
@@ -195,6 +212,17 @@ export function createAuthHttpBindings(
     readonly identities?: IdentityStore;
   } = {},
 ): AuthHttpMaterialization {
+  const {
+    SessionTokensOut,
+    SignInOut,
+    RefreshIn,
+    RevokeIn,
+    RevokeOut,
+    EmailPasswordIn,
+    AuthFailed,
+    AuthRateLimited,
+    MeOut,
+  } = authSchemas();
   const sessions = options.sessions ?? config.sessions ?? createSessionStore();
   const identities = options.identities ?? config.identities ?? createIdentityStore();
   const loginAttempts = createLoginAttemptBag();
@@ -255,7 +283,7 @@ export function createAuthHttpBindings(
 
   const revokeContract = {
     in: RevokeIn,
-    out: z.object({ ok: z.literal(true) }),
+    out: RevokeOut,
     errors: { AuthFailed },
   };
 

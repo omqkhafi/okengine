@@ -34,6 +34,7 @@ export const TEST_SHARDS: readonly TestShard[] = [
       "src/config",
       "src/i18n",
       "src/validation",
+      "src/shared",
       "src/upgrade",
       "src/test",
       "src/okid.test.ts",
