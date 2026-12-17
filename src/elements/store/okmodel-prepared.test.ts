@@ -13,7 +13,12 @@ import {
 } from "../../config/index.ts";
 import { createModelLifecycle, type ModelConnect, type ModelTarget } from "./okmodel.ts";
 
-const schemaStub = { catalog: {}, model: {}, tables: [], types: "inferred" } as ModelTarget["schema"];
+const schemaStub = {
+  catalog: {},
+  model: {},
+  tables: [],
+  types: "inferred",
+} as ModelTarget["schema"];
 
 /** The options `connect` receives for one target. */
 async function connectOptions(
@@ -76,7 +81,9 @@ describe("the client options follow the resolved value", () => {
           return { connected: Promise.resolve(), close: async () => {} };
         },
       );
-      await expect(lifecycle.start()).rejects.toThrow(/db\.prepared "named" needs db\.driver "bun"/);
+      await expect(lifecycle.start()).rejects.toThrow(
+        /db\.prepared "named" needs db\.driver "bun"/,
+      );
       expect(opened).toBe(false);
     });
   }
@@ -86,7 +93,9 @@ describe("config load", () => {
   test("named with the default or the bun adapter loads", () => {
     expect(defineConfig({ db: { prepared: "named" } }).db?.prepared).toBe("named");
     expect(defineConfig({ db: { driver: "bun", prepared: "named" } }).db?.prepared).toBe("named");
-    expect(defineConfig({ db: { driver: "pg", prepared: "unnamed" } }).db?.prepared).toBe("unnamed");
+    expect(defineConfig({ db: { driver: "pg", prepared: "unnamed" } }).db?.prepared).toBe(
+      "unnamed",
+    );
   });
   for (const driver of ["postgresjs", "pg", "neon", "pglite"] as const) {
     test(`named on ${driver} is refused, and the message says why`, () => {

@@ -1239,7 +1239,9 @@ function visitDeclarationCall(
             kind: "store",
             ref,
             facet,
-            ...(facet === "sql" && isModelSchemaOption(call.arguments[1]) ? { model: true as const } : {}),
+            ...(facet === "sql" && isModelSchemaOption(call.arguments[1])
+              ? { model: true as const }
+              : {}),
           });
         }
       }

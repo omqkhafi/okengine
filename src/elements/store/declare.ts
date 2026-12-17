@@ -55,7 +55,9 @@ export type TypedSqlStoreDecl<S extends SqlStoreSchema | undefined> = SqlStoreDe
  *
  * @typeParam S - The `schema` value, kept so `fx.store(db)` is typed from an OKModel schema
  */
-export interface SqlStoreOptions<S extends SqlStoreSchema | undefined = SqlStoreSchema | undefined> {
+export interface SqlStoreOptions<
+  S extends SqlStoreSchema | undefined = SqlStoreSchema | undefined,
+> {
   /** Optional human description for Console / docs (falls back to the store name). */
   readonly description?: string;
   /**
@@ -76,8 +78,9 @@ export interface SqlStoreOptions<S extends SqlStoreSchema | undefined = SqlStore
  *
  * @typeParam S - The `schema` value (an OKModel `schema()` types `fx.store(db)`)
  */
-export interface SqlStoreDecl<S extends SqlStoreSchema | undefined = SqlStoreSchema | undefined>
-  extends StoreDeclBase {
+export interface SqlStoreDecl<
+  S extends SqlStoreSchema | undefined = SqlStoreSchema | undefined,
+> extends StoreDeclBase {
   readonly facet: "sql";
   readonly ref: `sql:${string}`;
   readonly description?: string;

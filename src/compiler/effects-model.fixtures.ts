@@ -65,7 +65,11 @@ export interface Pattern {
 
 /** The audit's call patterns, each with the effects the guard will see at run time. */
 export const PATTERNS: readonly Pattern[] = [
-  { name: "direct find", body: `return fx.store(db).tasks.find({ limit: 5 });`, reads: ["sql:tasks"] },
+  {
+    name: "direct find",
+    body: `return fx.store(db).tasks.find({ limit: 5 });`,
+    reads: ["sql:tasks"],
+  },
   {
     name: "direct insert",
     body: `await fx.store(db).tasks.insert({ title: "x" });`,
@@ -217,4 +221,3 @@ export const PATTERNS: readonly Pattern[] = [
     reads: ["sql:tasks"],
   },
 ];
-

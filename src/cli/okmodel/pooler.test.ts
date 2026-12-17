@@ -22,5 +22,6 @@ describe("poolerOf", () => {
     "postgres://u:p@db.abc.supabase.co:5432/postgres",
     "not a url",
   ];
-  for (const url of direct) test(`direct: ${url.slice(0, 40)}`, () => expect(poolerOf(url)).toBeUndefined());
+  for (const url of direct)
+    test(`direct: ${url.slice(0, 40)}`, () => expect(poolerOf(url)).toBeUndefined());
 });

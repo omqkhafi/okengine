@@ -42,7 +42,6 @@ import {
 export { identifierName, stringArg };
 export type { AstNode, CallExpression, Identifier, Literal };
 
-
 /** Binding known to the extractor (stores, signals, prompts, …). */
 export interface InferBinding {
   /** Kind of binding. */
@@ -737,10 +736,7 @@ function tableFromStoreWalk(
 /** Members only the OKModel client has; the old handle has none of them. */
 const MODEL_CLIENT_MEMBERS = new Set(["table", "tx", "batch", "with", "for", "unscoped", "use"]);
 
-function isModelClientChain(
-  chain: FxChain,
-  bindings: ReadonlyMap<string, InferBinding>,
-): boolean {
+function isModelClientChain(chain: FxChain, bindings: ReadonlyMap<string, InferBinding>): boolean {
   const member = chain.methods[1];
   if (member === undefined || !MODEL_CLIENT_MEMBERS.has(member)) return false;
   const binding = resolveBinding(chain.rootCall.arguments[0], bindings);
@@ -1499,4 +1495,3 @@ function walkStatement(stmt: AstNode, visit: (node: AstNode) => void): void {
     }
   }
 }
-

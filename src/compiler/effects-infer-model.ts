@@ -238,7 +238,11 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
       const callee = unwrapValue(call.callee);
       if (!callee) return undefined;
       if (callee.type === "MemberExpression") {
-        const member = callee as AstNode & { object: AstNode; property: AstNode; computed?: boolean };
+        const member = callee as AstNode & {
+          object: AstNode;
+          property: AstNode;
+          computed?: boolean;
+        };
         const method = memberName(member);
         if (method === "store" && identifierName(unwrapValue(member.object)) === "fx") {
           const store = modelStore(call.arguments[0]);
@@ -456,11 +460,7 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
   };
 
   /** The effect of `method` on `value`. */
-  const applyMethod = (
-    value: StoreValue,
-    method: string,
-    call: CallExpression,
-  ): void => {
+  const applyMethod = (value: StoreValue, method: string, call: CallExpression): void => {
     const kind = classify(method, call.arguments[0]);
     if (kind === "raw") {
       usesRaw = true;
@@ -518,7 +518,6 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
   };
 
   const walk = (fn: AstNode, body: AstNode, scope: Scope, depth: number): void => {
-
     const visit = (node: AstNode, parent: AstNode | undefined): void => {
       if (isFunctionNode(node) && node !== fn) {
         // A closure sees this scope; its own parameters shadow. A `tx`
@@ -588,7 +587,12 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
     if (!TRANSPARENT_CALLS.has(identifierName(callee) ?? "")) {
       const label = calleeLabel(callee);
       for (const value of values) {
-        if (value) broad(value.store, `passes the store client to ${label}, which inference cannot resolve`, call);
+        if (value)
+          broad(
+            value.store,
+            `passes the store client to ${label}, which inference cannot resolve`,
+            call,
+          );
       }
     }
   };
@@ -606,7 +610,10 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
       return;
     }
     if (method === "tx") {
-      const fn = [...call.arguments].reverse().map(unwrapValue).find((a) => a && isFunctionNode(a));
+      const fn = [...call.arguments]
+        .reverse()
+        .map(unwrapValue)
+        .find((a) => a && isFunctionNode(a));
       if (fn) {
         callbacks.add(fn);
         enterFunction(fn, scope, scope.file, new Map([[0, base]]), depth + 1);
@@ -702,7 +709,9 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
   const memberName = (
     member: AstNode & { property: AstNode; computed?: boolean },
   ): string | undefined =>
-    member.computed === true ? stringArg(unwrapValue(member.property)) : identifierName(member.property);
+    member.computed === true
+      ? stringArg(unwrapValue(member.property))
+      : identifierName(member.property);
 
   const calleeLabel = (callee: AstNode): string => {
     const name = identifierName(callee);

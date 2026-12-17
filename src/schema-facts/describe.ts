@@ -55,7 +55,9 @@ type ColumnFlags = ReadonlyMap<
 interface FlaggedSchema {
   readonly tables?: ReadonlyArray<{
     readonly name?: unknown;
-    readonly columns?: Readonly<Record<string, { readonly state?: { readonly sqlName?: unknown } }>>;
+    readonly columns?: Readonly<
+      Record<string, { readonly state?: { readonly sqlName?: unknown } }>
+    >;
   }>;
 }
 
@@ -74,7 +76,11 @@ function columnFlags(
   boundary: Readonly<
     Record<
       string,
-      { readonly columns: Readonly<Record<string, { hidden: boolean | "filter"; sensitive: boolean }>> }
+      {
+        readonly columns: Readonly<
+          Record<string, { hidden: boolean | "filter"; sensitive: boolean }>
+        >;
+      }
     >
   >,
 ): ColumnFlags {
@@ -103,10 +109,7 @@ function columnFlags(
  * @param catalog - `describe(schema).catalog`
  * @param flags - Hidden and sensitive columns, by table and SQL column name ({@link columnFlags})
  */
-export function tablesOf(
-  catalog: unknown,
-  flags: ColumnFlags = new Map(),
-): SchemaFactsTable[] {
+export function tablesOf(catalog: unknown, flags: ColumnFlags = new Map()): SchemaFactsTable[] {
   const objects = (catalog as { objects?: unknown }).objects;
   const list = Array.isArray(objects) ? objects.filter(isCatalogObject) : [];
   const primary = new Map<string, Set<string>>();
@@ -165,7 +168,10 @@ export async function describeSchemaFacts(
     catalogHash: description.catalogHash,
     minPostgres: description.minPostgres,
     extensions: description.extensions.map((e) => ({ name: e.name, reason: e.reason })),
-    tables: tablesOf(description.catalog, columnFlags(schema as FlaggedSchema, description.boundary)),
+    tables: tablesOf(
+      description.catalog,
+      columnFlags(schema as FlaggedSchema, description.boundary),
+    ),
   };
 }
 

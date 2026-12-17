@@ -59,7 +59,9 @@ describe("what inference cannot place", () => {
   });
 
   test("a destructured tx is broad", async () => {
-    const { effects, warnings } = await infer(`const { tx } = fx.store(db); await tx(async () => {});`);
+    const { effects, warnings } = await infer(
+      `const { tx } = fx.store(db); await tx(async () => {});`,
+    );
     expect(effects).toEqual({ reads: ["sql:db"], writes: ["sql:db"] });
     expect(warnings[0]).toContain('"tx"');
   });

@@ -30,7 +30,11 @@ const tasks = table("tasks", {
   title: t.text(),
   done: t.boolean().default(false),
 });
-const projects = table("projects", { id: t.identity(), name: t.text() }, { tenancy: global("shared") });
+const projects = table(
+  "projects",
+  { id: t.identity(), name: t.text() },
+  { tenancy: global("shared") },
+);
 const appSchema = schema({
   tables: [...okeTables, tasks, projects],
   tenancy: columnTenancy({ key: "orgId", type: "text" }),
@@ -102,7 +106,9 @@ function fxFor(
     tenantEnabled: true,
     tenant: options.tenant ?? { id: "acme" },
     ...(options.journal !== undefined ? { journal: options.journal } : {}),
-    ...(options.signalRuntime !== undefined ? { signalRuntime: options.signalRuntime as never } : {}),
+    ...(options.signalRuntime !== undefined
+      ? { signalRuntime: options.signalRuntime as never }
+      : {}),
   });
 }
 
@@ -230,7 +236,10 @@ describe("the guard", () => {
 
   test("engine tables are refused to an app flow, even when declared", async () => {
     const fx = fxFor({ reads: ["sql:oke_kv", "sql:db"], writes: ["sql:oke_kv", "sql:db"] });
-    const client = fx.store(db) as unknown as Record<string, { find(o: object): PromiseLike<unknown> }>;
+    const client = fx.store(db) as unknown as Record<
+      string,
+      { find(o: object): PromiseLike<unknown> }
+    >;
     const refused = await refusal(() => client["oke_kv"]!.find({ limit: 1 }));
     expect(refused?.code).toBe(OKE_ERRORS.STORE_CLIENT_REFUSED.code);
     expect(refused?.message).toContain("engine table");
@@ -258,7 +267,11 @@ describe("the guard", () => {
       const denied = await refusal(() => tx.projects.find({ limit: 1 }));
       expect(denied?.code).toBe(OKE_ERRORS.UNDECLARED_READ.code);
     });
-    const viaTable = await refusal(() => (client as never as { table(n: string): { find(o: object): PromiseLike<unknown> } }).table("projects").find({ limit: 1 }));
+    const viaTable = await refusal(() =>
+      (client as never as { table(n: string): { find(o: object): PromiseLike<unknown> } })
+        .table("projects")
+        .find({ limit: 1 }),
+    );
     expect(viaTable?.code).toBe(OKE_ERRORS.UNDECLARED_READ.code);
   });
 

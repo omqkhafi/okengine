@@ -176,12 +176,20 @@ export function poolerOf(url: string): string | undefined {
   }
   const host = parsed.hostname.toLowerCase();
   const port = parsed.port;
-  if (/\.pooler\.supabase\.(com|co)$/.test(host) || (host.endsWith(".supabase.com") && port === "6543")) {
+  if (
+    /\.pooler\.supabase\.(com|co)$/.test(host) ||
+    (host.endsWith(".supabase.com") && port === "6543")
+  ) {
     return "Supavisor";
   }
-  if (/-pooler(\.|$)/.test(host) && /(neon\.tech|neon\.build)$/.test(host)) return "the Neon pooler";
+  if (/-pooler(\.|$)/.test(host) && /(neon\.tech|neon\.build)$/.test(host))
+    return "the Neon pooler";
   if (/\.proxy-[a-z0-9]+\.[a-z0-9-]+\.rds\.amazonaws\.com$/.test(host)) return "RDS Proxy";
-  if (/pgbouncer/.test(host) || parsed.searchParams.get("pgbouncer") === "true" || port === "6432") {
+  if (
+    /pgbouncer/.test(host) ||
+    parsed.searchParams.get("pgbouncer") === "true" ||
+    port === "6432"
+  ) {
     return "PgBouncer";
   }
   return undefined;

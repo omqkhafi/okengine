@@ -1391,7 +1391,10 @@ export function createFxContext(options: CreateFxOptions): FxContext {
    * APIs costs about 4 µs a table, so a run that calls `fx.store(db)` ten times
    * pays for one derivation.
    */
-  const modelClients = new Map<string, { readonly tenant: string | null; readonly client: object }>();
+  const modelClients = new Map<
+    string,
+    { readonly tenant: string | null; readonly client: object }
+  >();
   function modelClientFor(runtime: StoreRuntime, decl: SqlStoreDecl): object {
     const tenantNow = options.tenantEnabled === true ? tenant.id : null;
     const hit = modelClients.get(decl.name);

@@ -246,7 +246,9 @@ export function resolveDbPrepared(
 export function assertDbPrepared(prepared: unknown, adapter: DbDriverId): void {
   if (prepared === undefined || prepared === "unnamed") return;
   if (prepared !== "named") {
-    throw new Error(`oke.config: db.prepared must be "named" or "unnamed" (got ${String(prepared)})`);
+    throw new Error(
+      `oke.config: db.prepared must be "named" or "unnamed" (got ${String(prepared)})`,
+    );
   }
   if (adapter !== "bun") {
     throw new Error(

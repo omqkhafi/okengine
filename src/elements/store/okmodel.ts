@@ -121,7 +121,9 @@ async function openModelClient(
     // Bun only: its named mode names proven key lookups and one-row writes, caps at 512 shapes, and falls back behind a pooler.
     // postgres.js, pg and Neon name every parameterised statement (no cap, no fallback: server memory, 42P05/26000, wrong statement),
     // so `assertDbPrepared` refuses "named" on them before a connection opens.
-    ...(target.prepared === "named" ? { prepared: (await import("okmodel/pg/named")).named() } : {}),
+    ...(target.prepared === "named"
+      ? { prepared: (await import("okmodel/pg/named")).named() }
+      : {}),
   };
   const client = (await connect(url, options)) as StoreModelClient;
   register(client);

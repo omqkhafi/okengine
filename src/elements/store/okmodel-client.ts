@@ -23,19 +23,19 @@ type ScopedClient<S> =
   RootClient<S> extends { for(input: never): infer Scoped } ? Scoped : RootClient<S>;
 
 /** The client a transaction callback receives. */
-type TxClientOf<S> = ScopedClient<S> extends { tx(...args: infer A): unknown }
-  ? Extract<A[number], (t: never) => unknown> extends (t: infer T) => unknown
-    ? T
-    : never
-  : never;
+type TxClientOf<S> =
+  ScopedClient<S> extends { tx(...args: infer A): unknown }
+    ? Extract<A[number], (t: never) => unknown> extends (t: infer T) => unknown
+      ? T
+      : never
+    : never;
 
 /** Tables of the application: the engine's own tables are left out of the types. */
 type AppTables<T> = { [K in keyof T as K extends EngineTableName ? never : K]: T[K] };
 
 /** Options of `tx()` (OKModel's `TxOptions`). */
-type TxOptionsOf<S> = ScopedClient<S> extends { tx(options: infer O, fn: never): unknown }
-  ? O
-  : never;
+type TxOptionsOf<S> =
+  ScopedClient<S> extends { tx(options: infer O, fn: never): unknown } ? O : never;
 
 /** `tx()` over the application's tables. */
 interface AppTx<S> {

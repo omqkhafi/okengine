@@ -37,7 +37,8 @@ const MARKS: Record<string, Record<string, "hidden" | "sensitive">> = {
 const built = () => okeTestSchema({ auth: true, vault: true });
 
 /** `catalogHash` of {@link built}, measured before any mark existed. */
-const CATALOG_HASH_BEFORE_MARKS = "837747358738b4f1a7aafb2f4ad8f1db300af04d7056d97407bc38bb0a734b29";
+const CATALOG_HASH_BEFORE_MARKS =
+  "837747358738b4f1a7aafb2f4ad8f1db300af04d7056d97407bc38bb0a734b29";
 
 describe("engine table marks", () => {
   test("describe() reports exactly the marks above, and no other column is marked", () => {
@@ -45,7 +46,8 @@ describe("engine table marks", () => {
     const seen: Record<string, Record<string, string>> = {};
     for (const [table, facts] of Object.entries(description.boundary)) {
       for (const [field, column] of Object.entries(facts.columns)) {
-        const mark = column.hidden !== false ? "hidden" : column.sensitive ? "sensitive" : undefined;
+        const mark =
+          column.hidden !== false ? "hidden" : column.sensitive ? "sensitive" : undefined;
         if (mark !== undefined) (seen[table] ??= {})[field] = mark;
       }
     }

@@ -329,12 +329,9 @@ Thrown by specific subsystems — each names its own cause:
 </Accordion>
 
 <Accordion title="OKE1902 store client call not placed on a table">
-  Cause: a warning from `oke check` and `oke build`. A call on the OKModel client (`fx.store(db)`)
-  names no table inference can read: a computed key (`s[name].find()`), the client passed to a
-  function inference cannot resolve, a destructured `tx`, or a client that is returned. Inference
-  declares a read and a write of the whole store (`sql:<store>`) for it instead of declaring
-  nothing, so the Flow's capability token still allows the call. Fix: call tables by name,
-  `const { tasks } = fx.store(db)` then `tasks.find(…)`, so each call is declared on its table.
+  Cause: a warning. A call on `fx.store(db)` names no table inference can read (a computed key, an
+  unresolved callee, a destructured `tx`), so it is declared as a read and write of `sql:<store>`.
+  Fix: take tables by name, `const { tasks } = fx.store(db)`, so each call is declared on its table.
 </Accordion>
 
 <Accordion title="OKE1040 pathless HTTP never stamped">

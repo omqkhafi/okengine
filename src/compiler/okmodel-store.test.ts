@@ -83,7 +83,9 @@ describe("OKModel store — Manifest from real describe()", () => {
     expect(columns["email"]).not.toHaveProperty("pii");
     expect(columns["title"]).not.toHaveProperty("sensitive");
     // `hidden` is in the facts, not in the Manifest: the client never returns it.
-    expect(facts.tables[0]!.columns.find((c) => c.name === "token")).toMatchObject({ hidden: true });
+    expect(facts.tables[0]!.columns.find((c) => c.name === "token")).toMatchObject({
+      hidden: true,
+    });
     expect(columns["token"]).not.toHaveProperty("hidden");
     expect((await validateManifest(manifest)).ok).toBe(true);
   });
