@@ -6,13 +6,21 @@
  * (drift: `okm check`) already report. A legacy app has no such state.
  */
 import type { ConfigEnv } from "../../config/index.ts";
-import { detectOkModelApp, type OkModelApp } from "./app.ts";
-import { executeOkModelDb, pendingMigrations, type DbIssue, type OkModelDbOptions } from "./db.ts";
+import { detectOkModelApp, type CompatWord, type OkModelApp } from "./app.ts";
+import {
+  executeOkModelDb,
+  pendingMigrations,
+  statusWord,
+  type DbIssue,
+  type OkModelDbOptions,
+} from "./db.ts";
 
 /** Migration state of the target. */
 export interface MigrationState {
   /** `unknown` when the database could not be read; the reason is in `error`. */
-  readonly state: "current" | "pending" | "ahead by expand" | "diverged" | "unknown";
+  readonly state: CompatWord;
+  /** Expand or contract, when the state is behind or ahead. */
+  readonly kind?: "expand" | "contract";
   readonly pending: readonly { readonly id: string; readonly steps: number }[];
   readonly error?: string;
 }
@@ -45,18 +53,19 @@ export interface LoadStateOptions extends Pick<OkModelDbOptions, "api" | "spawn"
   readonly skipDrift?: boolean;
 }
 
-const COMPAT = new Set(["current", "pending", "ahead by expand", "diverged"]);
-
 function migrationState(
-  rows: readonly { compatibility: string; pending: readonly string[] }[],
+  rows: readonly {
+    state: CompatWord;
+    kind?: "expand" | "contract";
+    pending: readonly string[];
+  }[],
 ): MigrationState {
   const first = rows[0];
   if (first === undefined) return { state: "unknown", pending: [], error: "no target" };
-  const pending = pendingMigrations(rows.flatMap((r) => r.pending));
-  const compat = first.compatibility === "up to date" ? "current" : first.compatibility;
   return {
-    state: COMPAT.has(compat) ? (compat as MigrationState["state"]) : "unknown",
-    pending,
+    state: first.state,
+    ...(first.kind !== undefined ? { kind: first.kind } : {}),
+    pending: pendingMigrations(rows.flatMap((r) => r.pending)),
   };
 }
 
@@ -87,10 +96,7 @@ export async function loadOkModelDbState(
     options.skipDrift === true ? undefined : executeOkModelDb("check", common),
   ]);
 
-  const rows = (status.data.targets ?? []) as readonly {
-    compatibility: string;
-    pending: readonly string[];
-  }[];
+  const rows = (status.data.targets ?? []) as Parameters<typeof migrationState>[0];
   const migrations: MigrationState = status.ok
     ? migrationState(rows)
     : { state: "unknown", pending: [], error: status.errors[0]?.message ?? "status failed" };
@@ -126,7 +132,7 @@ export function formatOkModelState(state: OkModelDbState): readonly string[] {
       ? `unknown${m.error !== undefined ? ` — ${m.error}` : ""}`
       : m.pending.length > 0
         ? `${String(m.pending.length)} pending: ${m.pending.map((p) => p.id).join(", ")}`
-        : m.state;
+        : statusWord(m);
   const d = state.drift;
   const drift =
     d.state === "none"

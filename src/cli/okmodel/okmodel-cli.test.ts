@@ -3,6 +3,7 @@
  * the `okm` child runner, the dev push, the panel state, and `oke check --database`.
  */
 import { afterEach, describe, expect, test } from "bun:test";
+import { Compat } from "okmodel/migrate";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -212,6 +213,7 @@ describe("migrations and status", () => {
   });
 
   const api = (status: MigrateApi["status"], apply?: MigrateApi["apply"]): MigrateApi => ({
+    Compat,
     status,
     apply: apply ?? (async () => ({ target: "default", applied: [], text: "" })),
   });
@@ -233,7 +235,8 @@ describe("migrations and status", () => {
       api: api(async () => [
         {
           target: "default",
-          compatibility: "pending",
+          state: Compat.behind,
+          kind: "expand",
           pending: ["0002_a:0", "0002_a:1"],
           text: "",
         },
@@ -249,7 +252,7 @@ describe("migrations and status", () => {
     });
     expect(state).toMatchObject({
       target: "default",
-      migrations: { state: "pending", pending: [{ id: "0002_a", steps: 2 }] },
+      migrations: { state: "behind", kind: "expand", pending: [{ id: "0002_a", steps: 2 }] },
       drift: { state: "drift" },
       minPostgres: 17,
       extensions: ["citext"],
@@ -266,9 +269,7 @@ describe("migrations and status", () => {
     const fixture = await app();
     const state = await loadOkModelDbState(fixture.root, {
       app: { config: "okmodel.config.ts" },
-      api: api(async () => [
-        { target: "default", compatibility: "up to date", pending: [], text: "" },
-      ]),
+      api: api(async () => [{ target: "default", state: Compat.current, pending: [], text: "" }]),
       spawn: answer(0, envelope({ data: { status: "ok" } })),
     });
     expect(formatOkModelState(state!)).toEqual([

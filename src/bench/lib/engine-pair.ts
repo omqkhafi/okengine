@@ -9,6 +9,7 @@
  */
 
 import { connect } from "okmodel/pg/bun";
+import { named } from "okmodel/pg/named";
 
 import { createPostgresCronStore } from "../../drivers/clock-postgres.ts";
 import { createPostgresJournalStore } from "../../drivers/journal-postgres.ts";
@@ -94,7 +95,8 @@ export async function openEnginePair(url: string): Promise<EnginePair> {
   };
   // Every legacy store has run its DDL by now except the ones opened per group
   // (KV, ledger, runs, signal); the model client needs none of them at connect.
-  const client = connect(url, { schema: okeTestSchema() });
+  // Named statements, as the engine-state client opens in `elements/store/okmodel.ts`.
+  const client = connect(url, { schema: okeTestSchema(), prepared: named() });
   closers.push(() => client.close());
   const model = createEngineState(client);
   return {

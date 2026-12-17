@@ -131,6 +131,7 @@ export interface DoctorFinding {
     | "okmodel_check"
     | "engine_state"
     | "db_unreachable"
+    | "db_sslmode"
     | "pg_version"
     | "pg_extension";
   readonly severity: "error" | "warn";

@@ -101,13 +101,13 @@ describe.skipIf(!available)("oke db on OKModel (real PostgreSQL)", () => {
       engine: "okmodel/migrate",
       target: "default",
       data: {
-        targets: [{ target: "default", compatibility: "up to date", pending: [], migrations: [] }],
+        targets: [{ target: "default", state: "current", pending: [], migrations: [] }],
         minPostgres: 15,
         extensions: [],
       },
     });
     const human = await oke("status");
-    expect(human.out).toContain("oke db status (target default): up to date");
+    expect(human.out).toContain("oke db status (target default): current");
     expect(human.out).toContain("PostgreSQL 15 or later · extensions: none");
 
     const again = await oke("migrate");
@@ -226,6 +226,23 @@ describe.skipIf(!available)("oke db on OKModel (real PostgreSQL)", () => {
       }
     } finally {
       await dead.cleanup();
+    }
+  });
+
+  test("an sslmode OKModel refuses names the mode and the accepted ones, never the URL", async () => {
+    const refused = await okModelApp();
+    try {
+      const secretUrl = "postgres://nobody:s3cr3t-pass-word@127.0.0.1:1/none?sslmode=prefer";
+      await refused.envLocal(secretUrl);
+      for (const sub of ["status", "check"] as const) {
+        const result = await oke(sub, {}, () => refused.root);
+        expect(result.code).not.toBe(0);
+        expect(result.out).toContain("OKM1120: sslmode=prefer is not accepted");
+        expect(result.out).toContain("Use disable, require, verify-ca, or verify-full");
+        expect(leaks(result.out, secretUrl)).toEqual([]);
+      }
+    } finally {
+      await refused.cleanup();
     }
   });
 

@@ -422,7 +422,9 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
   /** The OKModel-schema stores and the URL each connects to. */
   function modelTargets(): ModelTarget[] {
     const targets: ModelTarget[] = [];
-    for (const decl of modelDecls()) {
+    const decls = modelDecls();
+    const engine = selectEngineStore(decls);
+    for (const decl of decls) {
       const primary = options.sql?.[decl.name]?.primary;
       const url = primary?.url ?? options.sqlUrl;
       if (url === undefined || options.drivers.sql?.id === "memory") {
@@ -436,6 +438,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
         schema: decl.schema,
         url,
         ...(poolMax !== undefined ? { poolMax } : {}),
+        ...(decl.name === engine ? { engine: true as const } : {}),
       });
     }
     return targets;

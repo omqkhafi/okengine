@@ -14,7 +14,13 @@ import { schema, table, t } from "okmodel/pg";
 import { columnTenancy, global } from "okmodel/tenancy";
 import { memoryDrivers } from "../../drivers/memory.ts";
 import { pgliteDriver } from "../../drivers/pglite.ts";
-import { okeModelVariants, okeTestSchema, type OkeTestModel } from "../../tables/test-helpers.ts";
+import type { DbDriverId } from "../../config/index.ts";
+import {
+  okeModelVariants,
+  okeTestSchema,
+  openOkeTestModel,
+  type OkeTestModel,
+} from "../../tables/test-helpers.ts";
 import { store } from "./declare.ts";
 import { EngineStateSelectionError } from "./engine-model.ts";
 import type { ModelConnect } from "./okmodel.ts";
@@ -47,10 +53,18 @@ function lend(harness: OkeTestModel, connected?: Promise<void>) {
 function runtimeFor(
   harness: OkeTestModel,
   stores: ReadonlyArray<ReturnType<typeof store.sql | typeof store.kv>>,
-  hooks: { connected?: Promise<void>; opened?: { n: number } } = {},
+  hooks: {
+    connected?: Promise<void>;
+    opened?: { n: number };
+    /** Collects the options each client was opened with. */
+    options?: Array<Record<string, unknown>>;
+    /** `db.driver`; the runtime derives it from the SQL driver otherwise. */
+    adapter?: DbDriverId;
+  } = {},
 ) {
-  const connect: ModelConnect = () => {
+  const connect: ModelConnect = (_url, options) => {
     if (hooks.opened) hooks.opened.n += 1;
+    hooks.options?.push(options);
     return lend(harness, hooks.connected);
   };
   const runtime = createStoreRuntime({
@@ -63,6 +77,7 @@ function runtimeFor(
     sqlUrl: "memory://",
     now: () => 1_000_000,
     modelConnect: async () => connect,
+    ...(hooks.adapter !== undefined ? { modelAdapter: hooks.adapter } : {}),
   });
   for (const decl of stores) runtime.register(decl);
   return runtime;
@@ -205,3 +220,42 @@ for (const variant of okeModelVariants()) {
     });
   });
 }
+
+describe("engine model — how each client is opened", () => {
+  /** The options of the engine store's client and of a user store's, on one adapter. */
+  async function opened(adapter: DbDriverId) {
+    const harness = await openOkeTestModel();
+    const options: Array<Record<string, unknown>> = [];
+    try {
+      const user = store.sql("user", { schema: appOnly });
+      const main = store.sql("main", { schema: okeTestSchema() });
+      const runtime = runtimeFor(harness, [user, main], { options, adapter });
+      await runtime.startModels();
+      await runtime.close();
+    } finally {
+      await harness.close();
+    }
+    return {
+      engine: options.find((o) => o.schema !== appOnly),
+      user: options.find((o) => o.schema === appOnly),
+    };
+  }
+
+  test("only the store that carries the engine tables opens with named statements", async () => {
+    const { engine, user } = await opened("bun");
+    expect(engine?.prepared).toBeDefined();
+    expect(user).toBeDefined();
+    expect(user?.prepared).toBeUndefined();
+  });
+
+  // Only Bun.sql's named mode is bounded (512 shapes, proven lookups and one-row writes, pooler
+  // fallback). The others name every parameterised statement, so they keep the unnamed default;
+  // PGlite refuses the option outright (OKM1120).
+  for (const adapter of ["postgresjs", "pg", "neon", "pglite"] as const) {
+    test(`${adapter} opens the engine store without named statements`, async () => {
+      const { engine } = await opened(adapter);
+      expect(engine).toBeDefined();
+      expect(engine?.prepared).toBeUndefined();
+    });
+  }
+});

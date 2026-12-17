@@ -102,8 +102,13 @@ export function resolveOkModel(cwd: string): OkModelInstall {
   throw new OkModelNotInstalledError(cwd);
 }
 
+/** The four words of a status row's `state` (`Compat` in `okmodel/migrate`), or `unknown`. */
+export type CompatWord = "current" | "behind" | "ahead" | "diverged" | "unknown";
+
 /** The `okmodel/migrate` calls `oke` makes in process. */
 export interface MigrateApi {
+  /** `Compat`: a row's `state` is one of these frozen objects, so it is compared by identity. */
+  readonly Compat: Readonly<Record<Exclude<CompatWord, "unknown">, object>>;
   apply(options?: {
     cwd?: string;
     target?: string;
@@ -118,11 +123,25 @@ export interface MigrateApi {
   status(options?: { cwd?: string; target?: string }): Promise<
     readonly {
       readonly target: string;
-      readonly compatibility: string;
+      /** One of {@link MigrateApi.Compat}; read it with {@link compatWord}. */
+      readonly state: object;
+      /** Expand or contract, when the state is behind or ahead. */
+      readonly kind?: "expand" | "contract";
       readonly pending: readonly string[];
       readonly text: string;
     }[]
   >;
+}
+
+/**
+ * The word of a status row's `state`.
+ *
+ * @param api - From {@link loadMigrateApi}: the `Compat` of the okmodel the app installed
+ * @param state - A row's `state`
+ */
+export function compatWord(api: MigrateApi, state: object): CompatWord {
+  const words = ["current", "behind", "ahead", "diverged"] as const;
+  return words.find((word) => api.Compat[word] === state) ?? "unknown";
 }
 
 /**

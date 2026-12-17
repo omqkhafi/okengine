@@ -19,7 +19,8 @@ type EngineClient = ReturnType<typeof connect<EngineSchema>>;
 export type EngineDb = Pick<
   EngineClient,
   | "tx"
-  | "watch"
+  | "connected"
+  | "close"
   | "oke_journal_runs"
   | "oke_journal_entries"
   | "oke_idempotency"
@@ -47,7 +48,7 @@ export type EngineDb = Pick<
 export type EngineTx = Parameters<Parameters<EngineClient["tx"]>[1]>[0];
 
 /** The table handles of the engine client, or of a transaction on it. */
-export type EngineTables = Omit<EngineDb, "tx" | "watch">;
+export type EngineTables = Omit<EngineDb, "tx" | "connected" | "close">;
 
 /**
  * The handle for a step that is one statement: the caller's transaction when it

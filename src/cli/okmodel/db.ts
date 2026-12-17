@@ -22,6 +22,7 @@ import { applyEnvOverlay } from "../drizzle-env.ts";
 import { EXIT_OK, EXIT_RUNTIME } from "../exit.ts";
 import {
   chooseTarget,
+  compatWord,
   loadTargets,
   loadMigrateApi,
   okModelEnvOverlay,
@@ -325,7 +326,8 @@ async function status(
     data: {
       targets: rows.map((row) => ({
         target: row.target,
-        compatibility: row.compatibility,
+        state: compatWord(api, row.state),
+        ...(row.kind !== undefined ? { kind: row.kind } : {}),
         pending: row.pending,
         migrations: pendingMigrations(row.pending),
       })),
@@ -422,11 +424,21 @@ function textLines(text: unknown, fallback: string): string {
   return lines.length === 0 ? fallback : lines.join("; ");
 }
 
+/**
+ * A status row's state as a phrase: `current`, `behind by expand`, `ahead by expand`, `diverged`.
+ *
+ * @param row - A `data.targets` entry of `oke db status`
+ */
+export function statusWord(row: { readonly state: string; readonly kind?: string }): string {
+  return row.kind !== undefined ? `${row.state} by ${row.kind}` : row.state;
+}
+
 function statusLines(report: DbReport): string[] {
   const data = report.data as {
     targets?: readonly {
       target: string;
-      compatibility: string;
+      state: string;
+      kind?: string;
       pending: readonly string[];
       migrations: readonly { id: string; steps: number }[];
     }[];
@@ -435,10 +447,11 @@ function statusLines(report: DbReport): string[] {
   };
   const lines: string[] = [];
   for (const row of data.targets ?? []) {
+    const word = statusWord(row);
     const state =
       row.pending.length > 0
-        ? `${String(row.migrations.length)} pending (${row.compatibility}): ${row.migrations.map((m) => m.id).join(", ")}`
-        : row.compatibility;
+        ? `${String(row.migrations.length)} pending (${word}): ${row.migrations.map((m) => m.id).join(", ")}`
+        : word;
     lines.push(`oke db status (target ${row.target}): ${state}`);
   }
   if (data.minPostgres !== undefined) {

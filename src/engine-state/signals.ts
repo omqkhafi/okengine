@@ -4,15 +4,15 @@
  * delivery, retries, dead letters, replay) is `drivers/signal-table-bus.ts`,
  * shared with the SQL driver; this file is its table.
  *
- * - `once` rows are claimed with `find({ lock: "update", wait: "skip" })`: a
+ * - `once` rows are claimed with `find({ lock: Lock.update, wait: Wait.skip })`: a
  *   second consumer skips the row the first is claiming, so one row reaches one
  *   consumer. A lease that lapsed is reclaimed by the next claim.
  * - A row's `db_at` is the database clock at insert. OKModel's typed writes take
  *   no database-side expression, so the insert is the one `raw` statement here,
  *   and the fan-out cursor is read from the database clock the same way.
- * - Other instances wake on `tx.notify(channel)` / `db.watch(channel, fn)`. The
- *   watch polls when the connection cannot be pushed to (PGlite), at the
- *   interval the bus was opened with.
+ * - Other instances wake on `tx.notify(channel)` / `listen(db, channel, options, fn)`
+ *   (`okmodel/pg/listen`, imported on the first bus open). The listener polls when
+ *   the connection cannot be pushed to (PGlite), at the interval the bus was opened with.
  * - An emit takes an optional OKModel `tx`, so the row commits with the
  *   application's own writes, and the wake-up goes out when that transaction
  *   commits.
@@ -287,12 +287,18 @@ export function createModelSignalTable(
     },
     async listen(onWake) {
       const every = options.pollMs !== undefined && options.pollMs > 0 ? options.pollMs : undefined;
-      const watch = db.watch(SIGNAL_CHANNEL, () => onWake(), {
-        ...(every !== undefined ? { every: Math.max(1_000, every) } : {}),
-        onError: () => {
-          /* The next wake or poll retries. */
+      const { listen } = await import("okmodel/pg/listen");
+      const watch = listen(
+        db,
+        SIGNAL_CHANNEL,
+        {
+          ...(every !== undefined ? { maxLag: Math.max(1_000, every) } : {}),
+          onError: () => {
+            /* The next wake or poll retries. */
+          },
         },
-      });
+        () => onWake(),
+      );
       // The first run and the delivery self-test finish before the bus opens, so
       // a commit after that point always wakes this instance, and one before it
       // is read by that first run.
