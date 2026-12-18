@@ -314,6 +314,10 @@ describe('what stays "…" (never guessed)', () => {
 
   test("filters(spec): its schema depends on the spec only OKModel can read", async () => {
     expect(await stays(`shapes.tasks.filters({ fields: ["title"] })`)).toBe("…");
+    // Said, not silent: one warning, naming the reason.
+    const lines = warn.mock.calls.map((call) => String(call[0]));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("filters(spec) takes its schema from the spec");
   });
 
   test("a non-literal pick, a method that is not pick/omit/strip, an unknown field", async () => {

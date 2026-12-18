@@ -71,7 +71,8 @@ import {
 import type { ModelScanWarning } from "./effects-infer-model.ts";
 import { readSchemaFacts } from "../schema-facts/read.ts";
 import type { SchemaFactsInput } from "../schema-facts/types.ts";
-import { buildFxIndex, readTsconfigPaths, type FxIndex } from "./fx-index.ts";
+import { buildFxIndex, type FxIndex, type UnresolvedImport } from "./fx-index.ts";
+import { readTsconfig } from "./module-resolver.ts";
 import { applySchemaFacts, isModelStore, type ModelSchemaRef } from "./okmodel-store.ts";
 import { checkRoutePath, type RouteShapeKind } from "./route-shape.ts";
 import { createValidatorResolver, factsLookup } from "./validators-schema.ts";
@@ -215,10 +216,15 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
     return { file, program: result.program as unknown as AstNode };
   });
 
-  const tsPaths = options.rootDir ? await readTsconfigPaths(options.rootDir) : [];
+  const tsconfig = options.rootDir ? await readTsconfig(options.rootDir) : undefined;
+  for (const problem of tsconfig?.problems ?? []) {
+    console.warn(
+      `[oke extract] warn: OKE1905 tsconfig: ${problem}. Its \`baseUrl\` and \`paths\` are not applied, so imports through them are not followed.`,
+    );
+  }
   scope.fxIndex = buildFxIndex(
     parsed.map(({ file, program }) => ({ path: file.path, program })),
-    tsPaths,
+    { tsconfig, onUnresolved: warnUnresolvedImport },
   );
 
   // Pass 1 — declarations (elements, config, named bindings).
@@ -396,6 +402,25 @@ async function walkSources(rootDir: string, dir: string, files: SourceFile[]): P
     if (isSkippedExtractSource(rel)) continue;
     files.push({ path: rel, source: await Bun.file(abs).text() });
   }
+}
+
+/**
+ * One warning for an import the compiler followed and could not place: the
+ * names behind it are unknown, so a contract that needs them stays `"…"`.
+ *
+ * @param found - Importing file and what the resolver tried
+ */
+function warnUnresolvedImport(found: UnresolvedImport): void {
+  const { file, resolution } = found;
+  const where = resolution.tried.length > 0 ? ` Looked for: ${resolution.tried.join(", ")}.` : "";
+  const why = resolution.alias
+    ? `matches tsconfig \`paths\` "${resolution.alias.pattern}" → ${resolution.alias.written.map((t) => `"${t}"`).join(", ")}, but no source file is there`
+    : /^[@~]\//.test(resolution.spec)
+      ? "looks like a tsconfig alias, but no `paths` entry matches it (is there a tsconfig.json with `paths` next to your app?)"
+      : "names no source file";
+  console.warn(
+    `[oke extract] warn: OKE1905 ${file}: import "${resolution.spec}" ${why}.${where} Whatever is read through it (a \`shapes\` contract, a helper that takes \`fx\`) is not followed and stays "…". Fix the path, or the \`paths\` entry in tsconfig.json.`,
+  );
 }
 
 function collectDeclarations(filePath: string, program: AstNode, scope: ProjectScope): void {
@@ -3278,6 +3303,10 @@ function schemaExpandContext(scope: ProjectScope, filePath: string): SchemaExpan
   return {
     filePath,
     resolveConst: (name, fromFile) => {
+      // The binding the file's own imports lead to, through the tsconfig aliases.
+      const where = scope.fxIndex.definition(fromFile, name);
+      const defined = where && scope.constInitsByFile.get(where.file)?.get(where.name);
+      if (defined && where) return { node: defined, file: where.file };
       const local = scope.constInitsByFile.get(fromFile)?.get(name);
       if (local) return { node: local, file: fromFile };
       return scope.uniqueConstInits.get(name);
