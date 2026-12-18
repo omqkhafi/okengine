@@ -47,7 +47,7 @@ Task:
 - [ ] 4. Edit the call site only
 - [ ] 5. Check icon-collapsed / empty / selected / hover-fill height
 - [ ] 6. Keep data-slot attributes
-- [ ] 7. oxfmt + oxlint; changelog via oke-ship
+- [ ] 7. `bun fmt` + oxlint; changelog via oke-ship
 ```
 
 **Strip / tabs / command bar** → `EXPLORER_STRIP_CLASS` + `EXPLORER_STRIP_TOKEN_*`. Parent `items-stretch`. `ToolbarTip` must be `flex self-stretch` or hover is a pill.

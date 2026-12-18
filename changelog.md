@@ -142,6 +142,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - CI actions are pinned to `actions/checkout` v7.0.1, `actions/setup-node` v7.2.0, `actions/labeler` v7.0.0, and `actions/add-to-project` v2.0.1. Dependabot now opens its pull requests against `dev`, skips `drizzle-orm` and `drizzle-kit`, and puts major updates in their own group.
 - `okmodel` is `^0.12.2` (okengine and Keel), for the route shapes `key`, `updateBy`, `insertIn` and `scope` of `validators(app)`.
 
+#### Tooling (Bun built-ins)
+
+- Formatting runs on Bun's built-in `bun fmt` instead of the `oxfmt` package. `bun run fmt`, `bun run format`, and `bun run fmt:check` call it with `--no-script` (the `fmt` script would otherwise be run by `bun fmt` itself). `.oxfmtrc.json` stays: Bun reads it. On the repo, `bun fmt --check` and `oxfmt --check` accept the same 2,311 files, so there is no reformat commit. `oxfmt` leaves the root `devDependencies`.
+
 ### 🐛 Fixed
 
 #### Runtime

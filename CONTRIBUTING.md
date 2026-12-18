@@ -109,7 +109,7 @@ bun run ci
 
 | Check     | What it runs                   | Enforces                                                                                             |
 | --------- | ------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| Format    | `bun run fmt:check`            | oxfmt                                                                                                |
+| Format    | `bun run fmt:check`            | `bun fmt --check` (Bun built-in, reads `.oxfmtrc.json`)                                              |
 | Lint      | `bun run lint`                 | oxlint                                                                                               |
 | Typecheck | `bun run typecheck`            | root + create-oke `tsc --noEmit`                                                                     |
 | Tests     | `bun test`                     | Behaviour + create-oke unit tests                                                                    |
