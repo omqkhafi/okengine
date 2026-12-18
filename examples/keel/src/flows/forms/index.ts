@@ -11,8 +11,8 @@ import { formChanged, formIntake, formSubmitted } from "./signals";
 import "./signals";
 
 const listSpec = {
-  allow: { project_id: ["eq"], name: ["eq", "ilike"] },
-  sort: ["name", "created_at"],
+  allow: { projectId: ["eq"], name: ["eq", "ilike"] },
+  sort: ["name", "createdAt"],
 } as const;
 const formFilters = formTable.filters(listSpec);
 
@@ -26,7 +26,7 @@ export const list = on(
       const limit = pageSize(input);
       const page = await forms.page({
         where,
-        orderBy: orderBy ?? { created_at: "desc" },
+        orderBy: orderBy ?? { createdAt: "desc" },
         limit,
         ...(input.after ? { after: input.after } : {}),
       });
@@ -83,8 +83,8 @@ export const create = on(
   flow("forms.create", {
     do: async (input, fx) => {
       const { forms, projects } = fx.store(db);
-      if (!(await projects.exists({ where: { id: input.project_id } }))) {
-        return fail.notFound({ id: input.project_id });
+      if (!(await projects.exists({ where: { id: input.projectId } }))) {
+        return fail.notFound({ id: input.projectId });
       }
       const { id } = await forms.insert(input);
       return { id };
@@ -100,9 +100,9 @@ export const submit = on(
         id: z.string().min(1),
         title: z.string().min(1).optional(),
         body: z.string().optional(),
-        customer_name: z.string().min(1),
+        customerName: z.string().min(1),
       }),
-      out: z.object({ id: z.string(), task_id: z.string(), identifier: z.string() }),
+      out: z.object({ id: z.string(), taskId: z.string(), identifier: z.string() }),
       errors: { Unavailable },
     })
     .gate(member),
@@ -114,16 +114,16 @@ export const submit = on(
       const context = await fx.step("load", async () => {
         const form = await forms.one({ where: { id: input.id } });
         if (!form) return null;
-        const project = await projects.one({ where: { id: form.project_id } });
+        const project = await projects.one({ where: { id: form.projectId } });
         const space = project
-          ? await spaces.one({ where: { id: project.space_id } })
-          : (await spaces.find({ orderBy: { created_at: "asc" }, limit: 1 }))[0];
-        return { project_id: project?.id, space_key: space?.key };
+          ? await spaces.one({ where: { id: project.spaceId } })
+          : (await spaces.find({ orderBy: { createdAt: "asc" }, limit: 1 }))[0];
+        return { projectId: project?.id, spaceKey: space?.key };
       });
       if (!context) return fail.notFound({ id: input.id });
       await fx.vault.get(openaiKey);
       let title = input.title ?? input.body?.slice(0, 80) ?? "Form request";
-      let role_needed = "developer";
+      let roleNeeded = "developer";
       let priority = 2;
       try {
         const out = await fx.ask(formClassifyPrompt, {
@@ -133,7 +133,7 @@ export const submit = on(
         if (out && typeof out === "object") {
           const rec = out as Record<string, unknown>;
           if (typeof rec.title === "string" && rec.title.length > 0) title = rec.title;
-          if (typeof rec.roleNeeded === "string") role_needed = rec.roleNeeded;
+          if (typeof rec.roleNeeded === "string") roleNeeded = rec.roleNeeded;
           if (typeof rec.priority === "number") priority = rec.priority;
         }
       } catch {
@@ -141,30 +141,30 @@ export const submit = on(
       }
       const created = await fx.call(createTask, {
         title,
-        space_key: context.space_key ?? "ENG",
+        spaceKey: context.spaceKey ?? "ENG",
         description: input.body,
-        project_id: context.project_id,
-        role_needed,
+        projectId: context.projectId,
+        roleNeeded,
         priority,
       });
       const submissionId = await fx.step("record", async () => {
         const { id } = await form_submissions.insert({
-          form_id: input.id,
-          task_id: created.id,
-          payload_json: JSON.stringify({ title, body: input.body ?? "" }),
-          customer_name: input.customer_name,
+          formId: input.id,
+          taskId: created.id,
+          payloadJson: JSON.stringify({ title, body: input.body ?? "" }),
+          customerName: input.customerName,
         });
         return id;
       });
       const payload = {
-        form_id: input.id,
-        task_id: created.id,
-        customer_name: input.customer_name,
+        formId: input.id,
+        taskId: created.id,
+        customerName: input.customerName,
       };
       await fx.emit(formSubmitted, payload, { key: submissionId });
       await fx.emit(formChanged, payload);
       await fx.emit(formIntake, payload);
-      return { id: submissionId, task_id: created.id, identifier: created.identifier };
+      return { id: submissionId, taskId: created.id, identifier: created.identifier };
     },
   }),
 );

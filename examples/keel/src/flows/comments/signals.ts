@@ -3,7 +3,7 @@ import { z } from "zod";
 
 const CommentRef = z.object({
   id: z.string(),
-  task_id: z.string(),
+  taskId: z.string(),
   body: z.string(),
 });
 

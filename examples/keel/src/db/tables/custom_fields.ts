@@ -6,7 +6,7 @@ export const custom_fields = table(
   "custom_fields",
   {
     id: t.text().primaryKey().default(okid()),
-    project_id: t.text(),
+    projectId: t.text(),
     name: t.text(),
     type: t.text(),
   },
@@ -14,7 +14,7 @@ export const custom_fields = table(
     tenancy: global("Keel workspace data"),
     foreignKeys: () => ({
       custom_fields_project_id_projects_id_fkey: {
-        columns: ["project_id"],
+        columns: ["projectId"],
         references: { table: "projects", columns: ["id"] },
         onDelete: "cascade",
       },

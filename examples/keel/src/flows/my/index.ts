@@ -13,18 +13,18 @@ export const tasksMine = on(
       const { tasks, task_assignees } = fx.store(db);
       const limit = pageSize(input);
       const assigned = await task_assignees
-        .find({ where: { assignee_email: fx.auth.userId ?? "" }, select: ["task_id"] })
+        .find({ where: { assigneeEmail: fx.auth.userId ?? "" }, select: ["taskId"] })
         .all("a member's assignments are read whole to find their open tasks");
       if (assigned.length === 0) return fx.json.with(listResponse({ items: [] }, limit));
       const { where, orderBy } = await taskFilters.parse(input);
       const page = await tasks.page({
         where: {
           ...where,
-          id: inList(assigned.map((a) => a.task_id)),
-          completed_at: null,
-          archived_at: null,
+          id: inList(assigned.map((a) => a.taskId)),
+          completedAt: null,
+          archivedAt: null,
         },
-        orderBy: orderBy ?? { created_at: "desc" },
+        orderBy: orderBy ?? { createdAt: "desc" },
         limit,
         ...(input.after ? { after: input.after } : {}),
       });

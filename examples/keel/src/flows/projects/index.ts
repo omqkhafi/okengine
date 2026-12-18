@@ -9,8 +9,8 @@ import { projectChanged, projectHealth, projectUpdated } from "./signals";
 import "./signals";
 
 const listSpec = {
-  allow: { space_id: ["eq"], goal_id: ["eq"], status: ["eq", "in"], name: ["eq", "ilike"] },
-  sort: ["name", "status", "target_date", "created_at"],
+  allow: { spaceId: ["eq"], goalId: ["eq"], status: ["eq", "in"], name: ["eq", "ilike"] },
+  sort: ["name", "status", "targetDate", "createdAt"],
 } as const;
 const projectFilters = projectTable.filters(listSpec);
 
@@ -24,7 +24,7 @@ export const list = on(
       const limit = pageSize(input);
       const page = await projects.page({
         where,
-        orderBy: orderBy ?? { created_at: "desc" },
+        orderBy: orderBy ?? { createdAt: "desc" },
         limit,
         ...(input.after ? { after: input.after } : {}),
       });
@@ -52,9 +52,9 @@ export const update = on(
   flow("projects.update", {
     do: async ({ id, ...set }, fx) => {
       const { projects } = fx.store(db);
-      const updated_at = new Date(fx.clock.now()).toISOString();
+      const updatedAt = new Date(fx.clock.now()).toISOString();
       const [row] = await projects.update(
-        { where: { id }, set: { ...set, updated_at } },
+        { where: { id }, set: { ...set, updatedAt } },
         { returning: true },
       );
       return row ?? fail.notFound({ id });
@@ -96,17 +96,17 @@ export const archive = on(
   flow("projects.archive", {
     do: async ({ id }, fx) => {
       const { projects } = fx.store(db);
-      const updated_at = new Date(fx.clock.now()).toISOString();
+      const updatedAt = new Date(fx.clock.now()).toISOString();
       const [project] = await projects.update(
-        { where: { id }, set: { status: "archived", updated_at } },
+        { where: { id }, set: { status: "archived", updatedAt } },
         { returning: true },
       );
       if (!project) return { ok: true as const };
       const payload = {
-        project_id: id,
+        projectId: id,
         name: project.name,
         health: "archived",
-        actor_email: fx.auth.userId,
+        actorEmail: fx.auth.userId,
       };
       await fx.emit(projectUpdated, payload, { key: id });
       await fx.emit(projectChanged, payload);
@@ -120,28 +120,28 @@ export const archive = on(
 export const postUpdate = on(
   http
     .post("/projects/:projectId/updates", {
-      in: shapes.project_updates.insertIn({ projectId: "project_id" }),
+      in: shapes.project_updates.insertIn({ projectId: "projectId" }),
       out: shapes.project_updates.row.pick("id"),
     })
     .gate(projectAdminWrite),
   flow("projects.postUpdate", {
-    do: async ({ project_id, body, health }, fx) => {
+    do: async ({ projectId, body, health }, fx) => {
       const { projects, project_updates } = fx.store(db);
-      const project = await projects.one({ where: { id: project_id } });
-      if (!project) return fail.notFound({ id: project_id });
+      const project = await projects.one({ where: { id: projectId } });
+      if (!project) return fail.notFound({ id: projectId });
       const { id } = await project_updates.insert({
-        project_id,
+        projectId,
         health: health ?? "on_track",
         body,
-        author_email: fx.auth.userId ?? "ops@keel.dev",
+        authorEmail: fx.auth.userId ?? "ops@keel.dev",
       });
       const payload = {
-        project_id,
+        projectId,
         name: project.name,
         health: health ?? "on_track",
-        actor_email: fx.auth.userId,
+        actorEmail: fx.auth.userId,
       };
-      await fx.emit(projectUpdated, payload, { key: project_id });
+      await fx.emit(projectUpdated, payload, { key: projectId });
       await fx.emit(projectChanged, payload);
       await fx.emit(projectHealth, payload);
       return { id };
@@ -153,15 +153,15 @@ export const postUpdate = on(
 export const listUpdates = on(
   http
     .get("/projects/:projectId/updates", {
-      in: shapes.project_updates.scope({ projectId: "project_id" }),
+      in: shapes.project_updates.scope({ projectId: "projectId" }),
     })
     .gate(member),
   flow("projects.listUpdates", {
-    do: async ({ project_id }, fx) => {
+    do: async ({ projectId }, fx) => {
       const { project_updates } = fx.store(db);
       const rows = await project_updates.find({
-        where: { project_id },
-        orderBy: { created_at: "desc" },
+        where: { projectId },
+        orderBy: { createdAt: "desc" },
         limit: 100,
       });
       return rows.map(({ id, body, health }) => ({ id, body, health }));
@@ -173,18 +173,18 @@ export const listUpdates = on(
 export const listSections = on(
   http
     .get("/projects/:projectId/sections", {
-      in: shapes.sections.scope({ projectId: "project_id" }),
+      in: shapes.sections.scope({ projectId: "projectId" }),
     })
     .gate(member),
   flow("projects.listSections", {
-    do: async ({ project_id }, fx) => {
+    do: async ({ projectId }, fx) => {
       const { sections } = fx.store(db);
       const rows = await sections.find({
-        where: { project_id },
-        orderBy: { sort_order: "asc" },
+        where: { projectId },
+        orderBy: { sortOrder: "asc" },
         limit: 100,
       });
-      return rows.map(({ id, name, sort_order }) => ({ id, name, sort_order }));
+      return rows.map(({ id, name, sortOrder }) => ({ id, name, sortOrder }));
     },
   }),
 );
@@ -193,18 +193,18 @@ export const listSections = on(
 export const addSection = on(
   http
     .post("/projects/:projectId/sections", {
-      in: shapes.sections.insertIn({ projectId: "project_id" }),
+      in: shapes.sections.insertIn({ projectId: "projectId" }),
       out: shapes.sections.row.pick("id"),
     })
     .gate(projectAdminWrite),
   flow("projects.addSection", {
-    do: async ({ project_id, name }, fx) => {
+    do: async ({ projectId, name }, fx) => {
       const { projects, sections } = fx.store(db);
-      if (!(await projects.exists({ where: { id: project_id } }))) {
-        return fail.notFound({ id: project_id });
+      if (!(await projects.exists({ where: { id: projectId } }))) {
+        return fail.notFound({ id: projectId });
       }
-      const sort_order = await sections.count({ where: { project_id } });
-      const { id } = await sections.insert({ project_id, name, sort_order });
+      const sortOrder = await sections.count({ where: { projectId } });
+      const { id } = await sections.insert({ projectId, name, sortOrder });
       return { id };
     },
   }),

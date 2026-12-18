@@ -6,13 +6,13 @@ import { listResponse, pageSize } from "@/lib/page";
 import { Ok } from "@/lib/shapes";
 
 const listSpec = {
-  allow: { kind: ["eq", "in"], read_at: ["eq"] },
-  sort: ["created_at", "kind"],
+  allow: { kind: ["eq", "in"], readAt: ["eq"] },
+  sort: ["createdAt", "kind"],
 } as const;
 const inboxFilters = inboxTable.filters(listSpec);
 
 /**
- * The caller's inbox, newest first. The member is the caller — `member_email` is
+ * The caller's inbox, newest first. The member is the caller — `memberEmail` is
  * not a filter a request can name.
  */
 export const list = on(
@@ -23,8 +23,8 @@ export const list = on(
       const { where, orderBy } = await inboxFilters.parse(input);
       const limit = pageSize(input);
       const page = await inbox.page({
-        where: { ...where, member_email: fx.auth.userId ?? "" },
-        orderBy: orderBy ?? { created_at: "desc" },
+        where: { ...where, memberEmail: fx.auth.userId ?? "" },
+        orderBy: orderBy ?? { createdAt: "desc" },
         limit,
         ...(input.after ? { after: input.after } : {}),
       });
@@ -41,7 +41,7 @@ export const read = on(
       const { inbox } = fx.store(db);
       const { count } = await inbox.update({
         where: { id },
-        set: { read_at: new Date(fx.clock.now()).toISOString() },
+        set: { readAt: new Date(fx.clock.now()).toISOString() },
       });
       return count === 0 ? fail.notFound({ id }) : { ok: true as const };
     },

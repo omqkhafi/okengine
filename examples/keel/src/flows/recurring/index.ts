@@ -12,23 +12,23 @@ export const spawn = on(
       const { recurrence, spaces, tasks } = fx.store(db);
       const now = fx.clock.now();
       const rules = await recurrence
-        .find({ where: { next_at: lte(new Date(now).toISOString()) } })
+        .find({ where: { nextAt: lte(new Date(now).toISOString()) } })
         .all("the clock spawns every rule that has come due");
       for (const rule of rules) {
-        const source = await tasks.one({ where: { id: rule.task_id } });
+        const source = await tasks.one({ where: { id: rule.taskId } });
         if (!source) continue;
-        const space = await spaces.one({ where: { id: source.space_id } });
+        const space = await spaces.one({ where: { id: source.spaceId } });
         await fx.call("tasks.create", {
           title: source.title,
-          space_key: space?.key ?? "ENG",
+          spaceKey: space?.key ?? "ENG",
           description: source.description ?? undefined,
-          project_id: source.project_id ?? undefined,
+          projectId: source.projectId ?? undefined,
           priority: source.priority,
         });
         const everyMs = rule.every === "7d" ? 7 * 86_400_000 : 86_400_000;
         await recurrence.update({
           where: { id: rule.id },
-          set: { next_at: new Date(now + everyMs).toISOString() },
+          set: { nextAt: new Date(now + everyMs).toISOString() },
         });
       }
     },

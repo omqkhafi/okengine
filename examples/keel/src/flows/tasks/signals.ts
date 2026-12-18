@@ -11,14 +11,14 @@ const TaskRef = z.object({
 export const taskCreated = signal.once("task-created", {
   retries: 5,
   deadLetter: true,
-  schema: TaskRef.extend({ assignee_email: z.string().nullable() }),
+  schema: TaskRef.extend({ assigneeEmail: z.string().nullable() }),
 });
 
 /** Task changed — fan-out (notify). */
 export const taskChanged = signal.broadcast("task-changed", {
   retries: 3,
   deadLetter: true,
-  schema: TaskRef.extend({ assignee_email: z.string().nullable().optional() }),
+  schema: TaskRef.extend({ assigneeEmail: z.string().nullable().optional() }),
 });
 
 /** Task completed — fan-out. */

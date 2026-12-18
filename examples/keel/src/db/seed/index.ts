@@ -114,11 +114,11 @@ async function upsertRows(
 /**
  * MIME for a seeded attachment name.
  *
- * @param original_name - File name
+ * @param originalName - File name
  */
-function contentTypeForName(original_name: string): string {
-  if (original_name.endsWith(".png")) return "image/png";
-  if (original_name.endsWith(".pdf")) return "application/pdf";
+function contentTypeForName(originalName: string): string {
+  if (originalName.endsWith(".png")) return "image/png";
+  if (originalName.endsWith(".pdf")) return "application/pdf";
   return "text/plain";
 }
 
@@ -143,17 +143,17 @@ async function seedKvNamespace(
 }
 
 function viewPrefEntries(
-  rows: ReadonlyArray<{ id: string; kind: string; project_id: string }>,
+  rows: ReadonlyArray<{ id: string; kind: string; projectId: string }>,
 ): SeedKvEntry[] {
   return rows.map((row) => ({
     key: row.id,
-    value: { kind: row.kind, project_id: row.project_id },
+    value: { kind: row.kind, projectId: row.projectId },
   }));
 }
 
 async function seedFiles(
   fx: Fx,
-  entries: ReadonlyArray<{ key: string; original_name: string; data: string | Uint8Array }>,
+  entries: ReadonlyArray<{ key: string; originalName: string; data: string | Uint8Array }>,
 ): Promise<void> {
   const files = fx.store(keelFiles);
   for (const entry of entries) {
@@ -164,11 +164,11 @@ async function seedFiles(
     "file_objects",
     entries.map((entry) => ({
       id: entry.key,
-      object_key: entry.key,
-      original_name: entry.original_name,
-      content_type: contentTypeForName(entry.original_name),
-      size_bytes: payloadBytes(entry.data),
-      store_ref: keelFiles.ref,
+      objectKey: entry.key,
+      originalName: entry.originalName,
+      contentType: contentTypeForName(entry.originalName),
+      sizeBytes: payloadBytes(entry.data),
+      storeRef: keelFiles.ref,
     })),
   );
 }
@@ -264,22 +264,22 @@ async function volume(fx: Fx) {
   await seedIndex(fx, taskIndex, [...FEATURED_INDEX, ...KEEL_VOLUME.index]);
   await seedIndex(fx, documentIndex, [
     ...FEATURED_DOCUMENTS.map((row, i) =>
-      toIndexEntry(row.id, i, { title: row.title, parent_kind: row.parent_kind }),
+      toIndexEntry(row.id, i, { title: row.title, parentKind: row.parentKind }),
     ),
     ...KEEL_VOLUME.documents.map((row, i) =>
       toIndexEntry(row.id, FEATURED_DOCUMENTS.length + i, {
         title: row.title,
-        parent_kind: row.parent_kind,
+        parentKind: row.parentKind,
       }),
     ),
   ]);
   await seedIndex(fx, commentIndex, [
     ...FEATURED_COMMENTS.map((row, i) =>
-      toIndexEntry(row.id, i, { task_id: row.task_id, body: row.body }),
+      toIndexEntry(row.id, i, { taskId: row.taskId, body: row.body }),
     ),
     ...KEEL_VOLUME.comments.map((row, i) =>
       toIndexEntry(row.id, FEATURED_COMMENTS.length + i, {
-        task_id: row.task_id,
+        taskId: row.taskId,
         body: row.body,
       }),
     ),

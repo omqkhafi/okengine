@@ -6,8 +6,8 @@ import { listResponse, pageSize } from "@/lib/page";
 import { Ok } from "@/lib/shapes";
 
 const listSpec = {
-  allow: { space_id: ["eq"], role: ["eq", "in"], name: ["eq", "ilike"] },
-  sort: ["name", "role", "created_at"],
+  allow: { spaceId: ["eq"], role: ["eq", "in"], name: ["eq", "ilike"] },
+  sort: ["name", "role", "createdAt"],
 } as const;
 const memberFilters = memberTable.filters(listSpec);
 
@@ -74,18 +74,18 @@ export const remove = on(
 export const invite = on(
   http
     .post("/members/invite", {
-      in: shapes.members.insert.pick("email", "role", "space_id"),
+      in: shapes.members.insert.pick("email", "role", "spaceId"),
       out: shapes.members.row.pick("id"),
     })
     .gate(memberAdminWrite),
   flow("members.invite", {
     do: async (input, fx) => {
       const { members, spaces } = fx.store(db);
-      if (input.space_id && !(await spaces.exists({ where: { id: input.space_id } }))) {
-        return fail.notFound({ id: input.space_id });
+      if (input.spaceId && !(await spaces.exists({ where: { id: input.spaceId } }))) {
+        return fail.notFound({ id: input.spaceId });
       }
       const { id } = await members.insert({
-        space_id: input.space_id ?? null,
+        spaceId: input.spaceId ?? null,
         name: input.email.split("@")[0] ?? input.email,
         email: input.email,
         role: input.role,

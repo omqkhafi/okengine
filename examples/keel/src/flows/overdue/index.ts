@@ -14,27 +14,27 @@ export const watch = on(
       const due = await tasks
         .find({
           where: {
-            archived_at: null,
-            completed_at: null,
-            due_date: lte(new Date(now).toISOString()),
+            archivedAt: null,
+            completedAt: null,
+            dueDate: lte(new Date(now).toISOString()),
           },
         })
         .all("the watch visits every task past its due date");
       if (due.length === 0) return;
       const assignees = await task_assignees
-        .find({ where: { task_id: inList(due.map((row) => row.id)) } })
+        .find({ where: { taskId: inList(due.map((row) => row.id)) } })
         .all("one assignee per overdue task is looked up from this list");
       for (const row of due) {
-        const email = assignees.find((a) => a.task_id === row.id)?.assignee_email ?? "ops@keel.dev";
+        const email = assignees.find((a) => a.taskId === row.id)?.assigneeEmail ?? "ops@keel.dev";
         const payload = { id: row.id, identifier: row.identifier, title: row.title };
         await fx.send(taskOverdueMail, { to: email, data: payload });
         await inbox.insert({
-          member_email: email,
+          memberEmail: email,
           kind: "overdue",
           title: payload.title,
-          ref_id: payload.id,
-          read_at: null,
-          created_at: new Date(now).toISOString(),
+          refId: payload.id,
+          readAt: null,
+          createdAt: new Date(now).toISOString(),
         });
       }
     },

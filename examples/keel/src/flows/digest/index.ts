@@ -10,7 +10,7 @@ export const daily = on(
     do: async (_input, fx) => {
       await fx.vault.get(slackWebhook);
       const { tasks } = fx.store(db);
-      const open = await tasks.count({ where: { archived_at: null, completed_at: null } });
+      const open = await tasks.count({ where: { archivedAt: null, completedAt: null } });
       let summary = `${open} open tasks`;
       try {
         const out = await fx.ask(weeklySummaryPrompt, { open });

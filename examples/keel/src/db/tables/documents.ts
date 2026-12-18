@@ -9,9 +9,9 @@ export const documents = table(
     id: t.text().primaryKey().default(okid()),
     title: t.text().validate([v.min(1, "title_required")]),
     body: t.text().validate([v.min(1, "body_required")]),
-    parent_kind: t.text().validate([v.min(1, "parent_kind_required")]),
-    parent_id: t.text().validate([v.min(1, "parent_id_required")]),
-    created_at: t.timestamptz().defaultNow(),
+    parentKind: t.text().validate([v.min(1, "parent_kind_required")]),
+    parentId: t.text().validate([v.min(1, "parent_id_required")]),
+    createdAt: t.timestamptz().defaultNow(),
   },
   { tenancy: global("Keel workspace data") },
 );

@@ -1,11 +1,10 @@
 /**
  * Keel's OKModel schema — the 23 workspace tables plus the engine's own.
  *
- * `okmodel.config.ts` points `okm` here. Field keys are the SQL column names
- * (snake_case), so what a flow reads, what a route shape names and what the
- * database holds are one spelling. The engine tables are global engine state, so
- * the schema carries column tenancy for them; Keel itself is one workspace, so
- * its own tables are `global()`.
+ * `okmodel.config.ts` points `okm` here. Field keys are camelCase (`spaceId`);
+ * `casing: "snake"` writes the SQL columns as `space_id`. The engine tables are
+ * global engine state, so the schema carries column tenancy for them; Keel
+ * itself is one workspace, so its own tables are `global()`.
  */
 import { okeTables } from "okengine/tables";
 import { schema } from "okmodel/pg";
@@ -63,6 +62,7 @@ export {
 };
 
 export const appSchema = schema({
+  casing: "snake",
   defaults: { bigint: "number" },
   tables: [
     ...okeTables,

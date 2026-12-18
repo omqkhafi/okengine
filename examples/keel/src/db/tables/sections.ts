@@ -7,15 +7,15 @@ export const sections = table(
   "sections",
   {
     id: t.text().primaryKey().default(okid()),
-    project_id: t.text(),
+    projectId: t.text(),
     name: t.text().validate([v.min(1, "name_required")]),
-    sort_order: t.bigint().default("0"),
+    sortOrder: t.bigint().default("0"),
   },
   {
     tenancy: global("Keel workspace data"),
     foreignKeys: () => ({
       sections_project_id_projects_id_fkey: {
-        columns: ["project_id"],
+        columns: ["projectId"],
         references: { table: "projects", columns: ["id"] },
         onDelete: "cascade",
       },

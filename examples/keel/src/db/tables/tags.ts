@@ -8,7 +8,7 @@ export const tags = table(
   {
     id: t.text().primaryKey().default(okid()),
     name: t.text().validate([v.min(1, "name_required")]),
-    group_name: t.text().nullable(),
+    groupName: t.text().nullable(),
   },
   { tenancy: global("Keel workspace data") },
 );

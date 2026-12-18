@@ -16,8 +16,8 @@ import { goalAtRisk, goalChanged, goalHealth } from "./signals";
 import "./signals";
 
 const listSpec = {
-  allow: { name: ["eq", "ilike"], status: ["eq", "in"], owner_email: ["eq"] },
-  sort: ["name", "status", "target_date", "created_at"],
+  allow: { name: ["eq", "ilike"], status: ["eq", "in"], ownerEmail: ["eq"] },
+  sort: ["name", "status", "targetDate", "createdAt"],
 } as const;
 const goalFilters = goalTable.filters(listSpec);
 
@@ -31,7 +31,7 @@ export const list = on(
       const limit = pageSize(input);
       const page = await goals.page({
         where,
-        orderBy: orderBy ?? { created_at: "desc" },
+        orderBy: orderBy ?? { createdAt: "desc" },
         limit,
         ...(input.after ? { after: input.after } : {}),
       });
@@ -73,9 +73,9 @@ export const update = on(
   flow("goals.update", {
     do: async ({ id, ...set }, fx) => {
       const { goals } = fx.store(db);
-      const updated_at = new Date(fx.clock.now()).toISOString();
+      const updatedAt = new Date(fx.clock.now()).toISOString();
       const [row] = await goals.update(
-        { where: { id }, set: { ...set, updated_at } },
+        { where: { id }, set: { ...set, updatedAt } },
         { returning: true },
       );
       return row ?? fail.notFound({ id });
@@ -117,11 +117,11 @@ export const rollup = on(
       void summary;
       for (const goal of atRisk) {
         const payload = {
-          goal_id: goal.id,
+          goalId: goal.id,
           name: goal.name,
           status: goal.status,
         };
-        await fx.emit(goalAtRisk, payload, { key: payload.goal_id });
+        await fx.emit(goalAtRisk, payload, { key: payload.goalId });
         await fx.emit(goalChanged, payload);
         await fx.emit(goalHealth, payload);
       }

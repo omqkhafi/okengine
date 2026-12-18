@@ -7,7 +7,7 @@ import { Ok } from "@/lib/shapes";
 
 const listSpec = {
   allow: { key: ["eq"], name: ["eq", "ilike"] },
-  sort: ["key", "name", "created_at"],
+  sort: ["key", "name", "createdAt"],
 } as const;
 const spaceFilters = spaceTable.filters(listSpec);
 

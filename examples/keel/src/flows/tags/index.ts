@@ -6,8 +6,8 @@ import { listResponse, pageSize } from "@/lib/page";
 import { Ok } from "@/lib/shapes";
 
 const listSpec = {
-  allow: { name: ["eq", "ilike"], group_name: ["eq"] },
-  sort: ["name", "group_name"],
+  allow: { name: ["eq", "ilike"], groupName: ["eq"] },
+  sort: ["name", "groupName"],
 } as const;
 const tagFilters = tagTable.filters(listSpec);
 

@@ -6,12 +6,12 @@ export const inbox = table(
   "inbox",
   {
     id: t.text().primaryKey().default(okid()),
-    member_email: t.text(),
+    memberEmail: t.text(),
     kind: t.text(),
     title: t.text(),
-    ref_id: t.text(),
-    read_at: t.timestamptz().nullable(),
-    created_at: t.timestamptz().defaultNow(),
+    refId: t.text(),
+    readAt: t.timestamptz().nullable(),
+    createdAt: t.timestamptz().defaultNow(),
   },
   { tenancy: global("Keel workspace data") },
 );

@@ -7,8 +7,8 @@ export const projects = table(
   "projects",
   {
     id: t.text().primaryKey().default(okid()),
-    space_id: t.text(),
-    goal_id: t.text().nullable(),
+    spaceId: t.text(),
+    goalId: t.text().nullable(),
     name: t
       .text()
       .validate([
@@ -16,22 +16,22 @@ export const projects = table(
         v.rule<string>((name) => name.length <= 200, "name", "name_too_long"),
       ]),
     status: t.text().default("planned"),
-    lead_email: t.text().nullable().sensitive(),
-    start_date: t.timestamptz().nullable(),
-    target_date: t.timestamptz().nullable(),
+    leadEmail: t.text().nullable().sensitive(),
+    startDate: t.timestamptz().nullable(),
+    targetDate: t.timestamptz().nullable(),
     color: t.text().nullable(),
-    created_at: t.timestamptz().defaultNow(),
-    updated_at: t.timestamptz().defaultNow(),
+    createdAt: t.timestamptz().defaultNow(),
+    updatedAt: t.timestamptz().defaultNow(),
   },
   {
     tenancy: global("Keel workspace data"),
     foreignKeys: () => ({
       projects_space_id_spaces_id_fkey: {
-        columns: ["space_id"],
+        columns: ["spaceId"],
         references: { table: "spaces", columns: ["id"] },
       },
       projects_goal_id_goals_id_fkey: {
-        columns: ["goal_id"],
+        columns: ["goalId"],
         references: { table: "goals", columns: ["id"] },
         onDelete: "set null",
       },

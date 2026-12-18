@@ -8,8 +8,8 @@ import { listResponse, pageSize } from "@/lib/page";
 import { Ok } from "@/lib/shapes";
 
 const listSpec = {
-  allow: { project_id: ["eq"], kind: ["eq", "in"], name: ["eq", "ilike"] },
-  sort: ["name", "kind", "created_at"],
+  allow: { projectId: ["eq"], kind: ["eq", "in"], name: ["eq", "ilike"] },
+  sort: ["name", "kind", "createdAt"],
 } as const;
 const viewFilters = viewTable.filters(listSpec);
 
@@ -23,7 +23,7 @@ export const list = on(
       const limit = pageSize(input);
       const page = await views.page({
         where,
-        orderBy: orderBy ?? { created_at: "desc" },
+        orderBy: orderBy ?? { createdAt: "desc" },
         limit,
         ...(input.after ? { after: input.after } : {}),
       });
@@ -82,10 +82,10 @@ export const create = on(
       const { views } = fx.store(db);
       const { id } = await views.insert({
         ...input,
-        filters_json: input.filters_json ?? "{}",
-        owner_email: fx.auth.userId ?? input.owner_email ?? null,
+        filtersJson: input.filtersJson ?? "{}",
+        ownerEmail: fx.auth.userId ?? input.ownerEmail ?? null,
       });
-      await fx.store(viewPrefsKv).set(id, { kind: input.kind, project_id: input.project_id });
+      await fx.store(viewPrefsKv).set(id, { kind: input.kind, projectId: input.projectId });
       return { id };
     },
   }),
@@ -98,7 +98,7 @@ export const board = on(
       in: shapes.views.key(),
       out: z.array(
         z.object({
-          section_id: z.string(),
+          sectionId: z.string(),
           name: z.string(),
           tasks: z.array(z.object({ id: z.string(), title: z.string(), identifier: z.string() })),
         }),
@@ -111,8 +111,8 @@ export const board = on(
       const view = await views.one({ where: { id } });
       if (!view) return fail.notFound({ id });
       const columns = await sections.find({
-        where: { project_id: view.project_id },
-        orderBy: { sort_order: "asc" },
+        where: { projectId: view.projectId },
+        orderBy: { sortOrder: "asc" },
         limit: 100,
       });
       const cards =
@@ -121,15 +121,15 @@ export const board = on(
           : await fx
               .store(db)
               .tasks.find({
-                where: { section_id: inList(columns.map((c) => c.id)), archived_at: null },
-                select: ["id", "title", "identifier", "section_id"],
+                where: { sectionId: inList(columns.map((c) => c.id)), archivedAt: null },
+                select: ["id", "title", "identifier", "sectionId"],
               })
               .all("the board shows every open card in its sections");
       return columns.map((column) => ({
-        section_id: column.id,
+        sectionId: column.id,
         name: column.name,
         tasks: cards
-          .filter((card) => card.section_id === column.id)
+          .filter((card) => card.sectionId === column.id)
           .map(({ id, title, identifier }) => ({ id, title, identifier })),
       }));
     },

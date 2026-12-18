@@ -145,7 +145,7 @@ export const onComment = on(
     plane: "operator",
     do: async (payload, fx) => {
       const { tasks } = fx.store(db);
-      const row = await tasks.one({ where: { id: payload.task_id } });
+      const row = await tasks.one({ where: { id: payload.taskId } });
       if (row) await upsertTask(fx, row);
     },
   }),
@@ -171,7 +171,7 @@ export const onForm = on(
     plane: "operator",
     do: async (payload, fx) => {
       const { tasks } = fx.store(db);
-      const row = await tasks.one({ where: { id: payload.task_id } });
+      const row = await tasks.one({ where: { id: payload.taskId } });
       if (row) await upsertTask(fx, row);
     },
   }),
@@ -185,7 +185,7 @@ export const onProject = on(
     do: async (payload, fx) => {
       const { tasks } = fx.store(db);
       const rows = await tasks
-        .find({ where: { project_id: payload.project_id } })
+        .find({ where: { projectId: payload.projectId } })
         .all("a project change reindexes every task in the project");
       for (const row of rows) await upsertTask(fx, row);
     },

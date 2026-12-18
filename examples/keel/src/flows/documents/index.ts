@@ -7,8 +7,8 @@ import { listResponse, pageSize } from "@/lib/page";
 import { Ok, Unavailable } from "@/lib/shapes";
 
 const listSpec = {
-  allow: { parent_kind: ["eq"], parent_id: ["eq"], title: ["eq", "ilike"] },
-  sort: ["title", "created_at"],
+  allow: { parentKind: ["eq"], parentId: ["eq"], title: ["eq", "ilike"] },
+  sort: ["title", "createdAt"],
 } as const;
 const documentFilters = documentTable.filters(listSpec);
 
@@ -22,7 +22,7 @@ export const list = on(
       const limit = pageSize(input);
       const page = await documents.page({
         where,
-        orderBy: orderBy ?? { created_at: "desc" },
+        orderBy: orderBy ?? { createdAt: "desc" },
         limit,
         ...(input.after ? { after: input.after } : {}),
       });
@@ -82,7 +82,7 @@ export const upsert = on(
     do: async (input, fx) => {
       const { documents } = fx.store(db);
       const { id } = await documents.insert(input, {
-        onConflict: { on: "id", update: ["title", "body", "parent_kind", "parent_id"] },
+        onConflict: { on: "id", update: ["title", "body", "parentKind", "parentId"] },
       });
       return { id };
     },

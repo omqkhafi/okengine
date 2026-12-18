@@ -5,14 +5,14 @@ import { z } from "zod";
 import { db, keelFiles, member, shapes } from "@/core";
 import { Ok } from "@/lib/shapes";
 
-const FileRef = shapes.file_objects.row.pick("id", "object_key");
+const FileRef = shapes.file_objects.row.pick("id", "objectKey");
 
 const UploadIn = z.object({
-  task_id: z.string().min(1).optional(),
+  taskId: z.string().min(1).optional(),
   id: z.string().optional(),
   name: z.string().min(1),
   text: z.string().min(1),
-  content_type: z.string().optional(),
+  contentType: z.string().optional(),
 });
 
 /** Upload an attachment. */
@@ -20,18 +20,18 @@ export const upload = on(
   http.post("/attachments", { in: UploadIn, out: shapes.file_objects.row.pick("id") }).gate(member),
   flow("attachments.upload", {
     do: async (input, fx) => {
-      const task_id = input.task_id ?? input.id;
-      if (!task_id) return fail.notFound({ id: "task" });
+      const taskId = input.taskId ?? input.id;
+      if (!taskId) return fail.notFound({ id: "task" });
       const { tasks, file_objects } = fx.store(db);
-      if (!(await tasks.exists({ where: { id: task_id } }))) return fail.notFound({ id: task_id });
-      const key = `attachments/${task_id}/${input.name}`;
+      if (!(await tasks.exists({ where: { id: taskId } }))) return fail.notFound({ id: taskId });
+      const key = `attachments/${taskId}/${input.name}`;
       await fx.store(keelFiles).put(key, input.text);
       const { id } = await file_objects.insert({
-        object_key: key,
-        original_name: input.name,
-        content_type: input.content_type ?? "text/plain",
-        size_bytes: new TextEncoder().encode(input.text).byteLength,
-        store_ref: keelFiles.ref,
+        objectKey: key,
+        originalName: input.name,
+        contentType: input.contentType ?? "text/plain",
+        sizeBytes: new TextEncoder().encode(input.text).byteLength,
+        storeRef: keelFiles.ref,
       });
       return { id };
     },
@@ -46,9 +46,9 @@ export const list = on(
       const { file_objects } = fx.store(db);
       const rows = await file_objects
         .find({
-          where: { object_key: like(`attachments/${id}/%`) },
-          select: ["id", "object_key"],
-          orderBy: { object_key: "asc" },
+          where: { objectKey: like(`attachments/${id}/%`) },
+          select: ["id", "objectKey"],
+          orderBy: { objectKey: "asc" },
         })
         .all("a task's attachments are listed whole");
       return rows;
@@ -75,7 +75,7 @@ export const remove = on(
       const { file_objects } = fx.store(db);
       const row = await file_objects.one({ where: { id } });
       if (!row) return fail.notFound({ id });
-      await fx.store(keelFiles).delete(row.object_key);
+      await fx.store(keelFiles).delete(row.objectKey);
       await file_objects.delete({ where: { id } });
       return { ok: true as const };
     },

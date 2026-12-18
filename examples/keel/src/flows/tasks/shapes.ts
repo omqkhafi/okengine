@@ -10,34 +10,34 @@ import { tasks as taskTable } from "@/db/schema";
 export const taskListSpec = {
   allow: {
     status: ["eq", "in"],
-    project_id: ["eq"],
-    space_id: ["eq"],
-    section_id: ["eq"],
+    projectId: ["eq"],
+    spaceId: ["eq"],
+    sectionId: ["eq"],
     priority: ["eq", "lte", "gte"],
-    due_date: ["lt", "lte", "gt", "gte"],
+    dueDate: ["lt", "lte", "gt", "gte"],
     title: ["ilike"],
     identifier: ["eq", "startsWith"],
   },
-  sort: ["created_at", "due_date", "priority", "identifier", "title"],
+  sort: ["createdAt", "dueDate", "priority", "identifier", "title"],
 } as const;
 
 /** Parser for {@link taskListSpec}. */
 export const taskFilters = taskTable.filters(taskListSpec);
 
-/** Create a task — `space_key` and `assignee_email` are not columns, so this body is custom. */
+/** Create a task — `spaceKey` and `assigneeEmail` are not columns, so this body is custom. */
 export const TaskCreateIn = z.object({
   title: z.string().min(1).max(500),
-  space_key: z.string().min(1),
+  spaceKey: z.string().min(1),
   description: z.string().optional(),
   priority: z.number().int().min(0).max(4).optional(),
-  project_id: z.string().optional(),
-  section_id: z.string().optional(),
-  parent_id: z.string().optional(),
-  due_date: z.string().optional(),
-  start_date: z.string().optional(),
-  role_needed: z.string().optional(),
+  projectId: z.string().optional(),
+  sectionId: z.string().optional(),
+  parentId: z.string().optional(),
+  dueDate: z.string().optional(),
+  startDate: z.string().optional(),
+  roleNeeded: z.string().optional(),
   kind: z.string().optional(),
-  assignee_email: z.string().optional(),
+  assigneeEmail: z.string().optional(),
 });
 
 /** Create result. */
@@ -50,25 +50,25 @@ export const TaskCreateOut = z.object({
 /** Assign body. */
 export const AssignIn = z.object({
   id: z.string().min(1),
-  assignee_email: z.string().min(1),
+  assigneeEmail: z.string().min(1),
 });
 
 /** Move body. */
 export const MoveIn = z.object({
   id: z.string().min(1),
-  project_id: z.string().optional(),
-  section_id: z.string().optional(),
-  space_key: z.string().optional(),
+  projectId: z.string().optional(),
+  sectionId: z.string().optional(),
+  spaceKey: z.string().optional(),
 });
 
 /** Depend body. */
 export const DependIn = z.object({
   id: z.string().min(1),
-  blocks_task_id: z.string().min(1),
+  blocksTaskId: z.string().min(1),
 });
 
 /** Tag body. */
 export const TagIn = z.object({
   id: z.string().min(1),
-  tag_id: z.string().min(1),
+  tagId: z.string().min(1),
 });

@@ -53,8 +53,12 @@ type ColumnFlags = ReadonlyMap<
   ReadonlyMap<string, { readonly hidden?: true; readonly sensitive?: true }>
 >;
 
-/** The `schema()` value parts {@link columnFlags} reads. */
+/** Field key of each column, by table and SQL column name. Only the columns that differ. */
+type ColumnFields = ReadonlyMap<string, ReadonlyMap<string, string>>;
+
+/** The `schema()` value parts {@link columnNames} and {@link columnFlags} read. */
 interface FlaggedSchema {
+  readonly casing?: unknown;
   readonly tables?: ReadonlyArray<{
     readonly name?: unknown;
     readonly columns?: Readonly<
@@ -63,18 +67,79 @@ interface FlaggedSchema {
   }>;
 }
 
+const casedNames = new Map<string, string>();
+
+/**
+ * The SQL name `schema({ casing })` gives a field key. OKModel has no public
+ * field-to-SQL map, so the key is built as the one column of a throwaway schema
+ * and read back from its catalog.
+ */
+async function casedName(casing: "snake" | "camel", key: string): Promise<string> {
+  const id = `${casing}:${key}`;
+  const known = casedNames.get(id);
+  if (known !== undefined) return known;
+  const { schema, table, t } = await import("okmodel/pg");
+  const probe = schema({ casing, tables: [table("probe", { [key]: t.text() })] });
+  const column = (probe.catalog.objects as readonly CatalogObject[]).find(
+    (obj) => obj.kind === "column",
+  );
+  const sql = column?.identity.name ?? key;
+  casedNames.set(id, sql);
+  return sql;
+}
+
+/**
+ * SQL column name of each field key, by table: an explicit `.sqlName()` first,
+ * then the schema's casing, else the key itself.
+ *
+ * @param built - A `schema()` result
+ */
+async function columnNames(
+  built: FlaggedSchema,
+): Promise<ReadonlyMap<string, ReadonlyMap<string, string>>> {
+  const casing = built.casing === "snake" || built.casing === "camel" ? built.casing : undefined;
+  const out = new Map<string, Map<string, string>>();
+  for (const tbl of built.tables ?? []) {
+    if (typeof tbl.name !== "string") continue;
+    const byField = new Map<string, string>();
+    for (const [field, column] of Object.entries(tbl.columns ?? {})) {
+      const named = column.state?.sqlName;
+      byField.set(
+        field,
+        typeof named === "string" ? named : casing ? await casedName(casing, field) : field,
+      );
+    }
+    out.set(tbl.name, byField);
+  }
+  return out;
+}
+
+/**
+ * The field key of every column whose SQL name differs, by table and SQL name.
+ *
+ * @param names - {@link columnNames}
+ */
+function columnFields(names: ReadonlyMap<string, ReadonlyMap<string, string>>): ColumnFields {
+  const out = new Map<string, Map<string, string>>();
+  for (const [table, byField] of names) {
+    const bySql = new Map<string, string>();
+    for (const [field, sql] of byField) if (field !== sql) bySql.set(sql, field);
+    if (bySql.size > 0) out.set(table, bySql);
+  }
+  return out;
+}
+
 /**
  * The hidden and sensitive columns of a built schema, by SQL column name.
  *
  * `describe().boundary` carries the flags by field name and the catalog is by
- * SQL name; OKModel has no public field-to-SQL map yet, so the SQL name is read
- * from the column's builder state, and a column without one keeps its field name.
+ * SQL name; {@link columnNames} maps one to the other.
  *
- * @param schema - A `schema()` result
+ * @param names - {@link columnNames}
  * @param boundary - `describe(schema).boundary`
  */
 function columnFlags(
-  schema: FlaggedSchema,
+  names: ReadonlyMap<string, ReadonlyMap<string, string>>,
   boundary: Readonly<
     Record<
       string,
@@ -87,15 +152,13 @@ function columnFlags(
   >,
 ): ColumnFlags {
   const out = new Map<string, Map<string, { hidden?: true; sensitive?: true }>>();
-  for (const table of schema.tables ?? []) {
-    const name = typeof table.name === "string" ? table.name : undefined;
-    const facts = name === undefined ? undefined : boundary[name];
-    if (name === undefined || facts === undefined) continue;
+  for (const [name, byField] of names) {
+    const facts = boundary[name];
+    if (facts === undefined) continue;
     const byColumn = new Map<string, { hidden?: true; sensitive?: true }>();
     for (const [field, column] of Object.entries(facts.columns)) {
       if (column.hidden === false && !column.sensitive) continue;
-      const sql = table.columns?.[field]?.state?.sqlName;
-      byColumn.set(typeof sql === "string" ? sql : field, {
+      byColumn.set(byField.get(field) ?? field, {
         ...(column.hidden !== false ? { hidden: true as const } : {}),
         ...(column.sensitive ? { sensitive: true as const } : {}),
       });
@@ -110,8 +173,13 @@ function columnFlags(
  *
  * @param catalog - `describe(schema).catalog`
  * @param flags - Hidden and sensitive columns, by table and SQL column name ({@link columnFlags})
+ * @param fields - Field key of each column whose SQL name differs ({@link columnFields})
  */
-export function tablesOf(catalog: unknown, flags: ColumnFlags = new Map()): SchemaFactsTable[] {
+export function tablesOf(
+  catalog: unknown,
+  flags: ColumnFlags = new Map(),
+  fields: ColumnFields = new Map(),
+): SchemaFactsTable[] {
   const objects = (catalog as { objects?: unknown }).objects;
   const list = Array.isArray(objects) ? objects.filter(isCatalogObject) : [];
   const primary = new Map<string, Set<string>>();
@@ -137,6 +205,9 @@ export function tablesOf(catalog: unknown, flags: ColumnFlags = new Map()): Sche
         def["identity"] !== undefined ||
         def["generated"] !== undefined,
       primaryKey: primary.get(table)?.has(obj.identity.name) === true,
+      ...(fields.get(table)?.has(obj.identity.name)
+        ? { field: fields.get(table)!.get(obj.identity.name)! }
+        : {}),
       ...flags.get(table)?.get(obj.identity.name),
     };
     columnsByTable.set(table, [...(columnsByTable.get(table) ?? []), column]);
@@ -162,56 +233,70 @@ interface RouteJson {
   jsonSchema(target?: string): Record<string, unknown>;
 }
 
+/** OKModel's codes for "this field cannot be read from a path". */
+const NOT_A_PATH_FIELD: ReadonlySet<string> = new Set(["OKM1104", "OKM1120"]);
+
 /**
- * The schema OKModel writes for a column read from a path (`key`, `updateBy`,
- * `insertIn` and `scope` all write the same one), by column. A column OKModel does
- * not accept in a path is left out. The first pass asks for the column alone
- * (`key` for a primary or unique key, `scope` for a foreign key); the second pairs
- * the left-out columns with a foreign key, for a composite unique key such as
- * `(org_id, slug)`.
+ * The schema OKModel writes for a field read from a path (`key`, `updateBy`,
+ * `insertIn` and `scope` all write the same one), by field key. A field OKModel
+ * does not accept in a path (OKM1104, OKM1120: not a key, not a foreign key) is
+ * left out; any other OKModel error is returned in `errors`, by field key, for
+ * the Manifest step to warn about. The first pass asks for the field alone
+ * (`key` for a primary or unique key, `scope` for a foreign key); the second
+ * pairs the left-out fields with a foreign key, for a composite unique key such
+ * as `(orgId, slug)`.
  *
  * @param entry - `validators(app).<table>`
- * @param columns - Column names of the table
+ * @param fields - Field keys of the table
  */
 function pathFieldsOf(
   entry: TableValidators,
-  columns: readonly string[],
-): Record<string, Record<string, unknown>> {
+  fields: readonly string[],
+): { fields: Record<string, Record<string, unknown>>; errors: Record<string, string> } {
   const out: Record<string, Record<string, unknown>> = {};
-  const read = (build: () => RouteJson, param: string): Record<string, unknown> | undefined => {
+  const errors: Record<string, string> = {};
+  const read = (
+    build: () => RouteJson,
+    param: string,
+    field: string,
+  ): Record<string, unknown> | undefined => {
     try {
       const properties = build().jsonSchema(SCHEMA_FACTS_JSON_TARGET)["properties"] as
         | Record<string, Record<string, unknown>>
         | undefined;
       const found = properties?.[param];
       if (found === undefined) return undefined;
-      const { "x-okmodel": _named, ...field } = found;
-      return field;
-    } catch {
+      const { "x-okmodel": _named, ...schemaOf } = found;
+      return schemaOf;
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      if (typeof code === "string" && NOT_A_PATH_FIELD.has(code)) return undefined;
+      errors[field] ??= error instanceof Error ? error.message : String(error);
       return undefined;
     }
   };
   const parents: string[] = [];
-  for (const column of columns) {
-    const alone = read(() => entry.key({ p: column }), "p");
-    if (alone !== undefined) out[column] = alone;
-    const parent = read(() => entry.scope({ p: column }), "p");
+  for (const field of fields) {
+    const alone = read(() => entry.key({ p: field }), "p", field);
+    if (alone !== undefined) out[field] = alone;
+    const parent = read(() => entry.scope({ p: field }), "p", field);
     if (parent !== undefined) {
-      parents.push(column);
-      out[column] ??= parent;
+      parents.push(field);
+      out[field] ??= parent;
     }
   }
-  for (const column of columns) {
-    if (out[column] !== undefined) continue;
+  for (const field of fields) {
+    if (out[field] !== undefined) continue;
     for (const parent of parents) {
-      const paired = read(() => entry.key({ q: parent, p: column }), "p");
+      const paired = read(() => entry.key({ q: parent, p: field }), "p", field);
       if (paired !== undefined) {
-        out[column] = paired;
+        out[field] = paired;
         break;
       }
     }
   }
-  return out;
+  for (const field of Object.keys(out)) delete errors[field];
+  return { fields: out, errors };
 }
 
 /**
@@ -238,15 +323,17 @@ async function withValidators(
     const entry = table.engine ? undefined : shapes[table.name];
     if (entry === undefined) return table;
     try {
+      const path = pathFieldsOf(
+        entry,
+        table.columns.map((c) => c.field ?? c.name),
+      );
       const validators: SchemaFactsValidators = {
         target: SCHEMA_FACTS_JSON_TARGET,
         insert: entry.insert.jsonSchema(SCHEMA_FACTS_JSON_TARGET),
         update: entry.update.jsonSchema(SCHEMA_FACTS_JSON_TARGET),
         row: entry.row.jsonSchema(SCHEMA_FACTS_JSON_TARGET),
-        pathFields: pathFieldsOf(
-          entry,
-          table.columns.map((c) => c.name),
-        ),
+        pathFields: path.fields,
+        ...(Object.keys(path.errors).length > 0 ? { pathErrors: path.errors } : {}),
       };
       return { ...table, validators };
     } catch {
@@ -268,6 +355,7 @@ export async function describeSchemaFacts(
 ): Promise<SchemaFacts> {
   const { describe } = await import("okmodel/migrate");
   const description = describe(schema as DescribeInput);
+  const names = await columnNames(schema as FlaggedSchema);
   return {
     version: SCHEMA_FACTS_VERSION,
     ...(options.generator !== undefined ? { generator: options.generator } : {}),
@@ -278,7 +366,7 @@ export async function describeSchemaFacts(
     extensions: description.extensions.map((e) => ({ name: e.name, reason: e.reason })),
     tables: await withValidators(
       schema,
-      tablesOf(description.catalog, columnFlags(schema as FlaggedSchema, description.boundary)),
+      tablesOf(description.catalog, columnFlags(names, description.boundary), columnFields(names)),
     ),
   };
 }

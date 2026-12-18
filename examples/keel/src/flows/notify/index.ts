@@ -10,20 +10,20 @@ import { taskChanged, taskCompleted } from "@/flows/tasks/signals";
 
 async function pushInbox(
   fx: Fx,
-  member_email: string,
+  memberEmail: string,
   kind: string,
   title: string,
-  ref_id: string,
+  refId: string,
 ): Promise<void> {
-  if (!member_email) return;
+  if (!memberEmail) return;
   const { inbox } = fx.store(db);
   await inbox.insert({
-    member_email,
+    memberEmail,
     kind,
     title,
-    ref_id,
-    read_at: null,
-    created_at: new Date(fx.clock.now()).toISOString(),
+    refId,
+    readAt: null,
+    createdAt: new Date(fx.clock.now()).toISOString(),
   });
 }
 
@@ -32,7 +32,7 @@ export const onTask = on(
   taskChanged,
   flow("notify.onTask", {
     do: async (payload, fx) => {
-      const email = payload.assignee_email;
+      const email = payload.assigneeEmail;
       if (!email) return;
       await fx.send(taskAssignedMail, {
         to: email,
@@ -57,9 +57,9 @@ export const onComment = on(
       const to = mentions[0]?.slice(1) ?? "ops@keel.dev";
       await fx.send(mentionReplyMail, {
         to,
-        data: { id: payload.id, task_id: payload.task_id, body: payload.body },
+        data: { id: payload.id, taskId: payload.taskId, body: payload.body },
       });
-      await pushInbox(fx, to, "mention", payload.body.slice(0, 80), payload.task_id);
+      await pushInbox(fx, to, "mention", payload.body.slice(0, 80), payload.taskId);
     },
   }),
 );
@@ -72,18 +72,12 @@ export const onForm = on(
       await fx.send(formReceivedMail, {
         to: "ops@keel.dev",
         data: {
-          form_id: payload.form_id,
-          task_id: payload.task_id,
-          customer_name: payload.customer_name,
+          formId: payload.formId,
+          taskId: payload.taskId,
+          customerName: payload.customerName,
         },
       });
-      await pushInbox(
-        fx,
-        "aria@keel.dev",
-        "form-submitted",
-        payload.customer_name,
-        payload.task_id,
-      );
+      await pushInbox(fx, "aria@keel.dev", "form-submitted", payload.customerName, payload.taskId);
     },
   }),
 );
@@ -96,7 +90,7 @@ export const onGoal = on(
       await fx.send(goalAtRiskMail, {
         to: "ops@keel.dev",
         data: {
-          goal_id: payload.goal_id,
+          goalId: payload.goalId,
           name: payload.name,
           status: payload.status,
         },
@@ -110,7 +104,7 @@ export const onGoalChanged = on(
   goalChanged,
   flow("notify.onGoalChanged", {
     do: async (payload, fx) => {
-      await pushInbox(fx, "ops@keel.dev", "goal-changed", payload.name, payload.goal_id);
+      await pushInbox(fx, "ops@keel.dev", "goal-changed", payload.name, payload.goalId);
     },
   }),
 );
@@ -122,12 +116,12 @@ export const onComplete = on(
     do: async (payload, fx) => {
       const { task_assignees } = fx.store(db);
       const assignee = await task_assignees.one({
-        where: { task_id: payload.id },
-        orderBy: { assignee_email: "asc" },
+        where: { taskId: payload.id },
+        orderBy: { assigneeEmail: "asc" },
       });
       await pushInbox(
         fx,
-        assignee?.assignee_email ?? "ops@keel.dev",
+        assignee?.assigneeEmail ?? "ops@keel.dev",
         "task-completed",
         payload.title,
         payload.id,
@@ -143,10 +137,10 @@ export const onProject = on(
     do: async (payload, fx) => {
       await pushInbox(
         fx,
-        payload.actor_email ?? "ops@keel.dev",
+        payload.actorEmail ?? "ops@keel.dev",
         "project-updated",
         payload.name,
-        payload.project_id,
+        payload.projectId,
       );
     },
   }),

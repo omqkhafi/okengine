@@ -6,15 +6,15 @@ export const recurrence = table(
   "recurrence",
   {
     id: t.text().primaryKey().default(okid()),
-    task_id: t.text(),
+    taskId: t.text(),
     every: t.text(),
-    next_at: t.timestamptz(),
+    nextAt: t.timestamptz(),
   },
   {
     tenancy: global("Keel workspace data"),
     foreignKeys: () => ({
       recurrence_task_id_tasks_id_fkey: {
-        columns: ["task_id"],
+        columns: ["taskId"],
         references: { table: "tasks", columns: ["id"] },
         onDelete: "cascade",
       },

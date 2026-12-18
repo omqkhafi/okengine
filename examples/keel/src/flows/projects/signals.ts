@@ -2,10 +2,10 @@ import { signal } from "okengine";
 import { z } from "zod";
 
 const ProjectRef = z.object({
-  project_id: z.string(),
+  projectId: z.string(),
   name: z.string(),
   health: z.string().optional(),
-  actor_email: z.string().nullable().optional(),
+  actorEmail: z.string().nullable().optional(),
 });
 
 /** Project health or archive — exclusive lead inbox. */

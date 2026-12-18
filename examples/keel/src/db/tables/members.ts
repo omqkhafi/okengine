@@ -7,20 +7,20 @@ export const members = table(
   "members",
   {
     id: t.text().primaryKey().default(okid()),
-    space_id: t.text().nullable(),
+    spaceId: t.text().nullable(),
     name: t.text(),
     email: t
       .text()
       .validate([v.min(1, "email_required")])
       .sensitive(),
     role: t.text().validate([v.min(1, "role_required")]),
-    created_at: t.timestamptz().defaultNow(),
+    createdAt: t.timestamptz().defaultNow(),
   },
   {
     tenancy: global("Keel workspace data"),
     foreignKeys: () => ({
       members_space_id_spaces_id_fkey: {
-        columns: ["space_id"],
+        columns: ["spaceId"],
         references: { table: "spaces", columns: ["id"] },
         onDelete: "set null",
       },

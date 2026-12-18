@@ -4,7 +4,7 @@
  * A route that names a key in its path (`PATCH /tasks/:id`) gets the path
  * params merged into its input. OKModel's route shapes (`key`, `updateBy`,
  * `insertIn`, `scope` of `validators(app)`) read those params by name, coerce
- * them from text and return column names; each lists what it reads as `path`,
+ * them from text and return field keys; each lists what it reads as `path`,
  * a frozen list of `{ param, column }`. The route and the shape have to agree:
  *
  * - every `:param` of the path is read by the shape, and
@@ -68,12 +68,10 @@ export function pathParams(path: string): string[] {
   return names;
 }
 
-const snake = (name: string): string => name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
-
-/** A column to suggest for a param: `id` for a plain key, the snake-case name for a parent key. */
+/** A field key to suggest for a param: `id` for a plain key, the param itself for a parent key. */
 function suggestedColumn(param: string, form: string | undefined): string {
   if (param === "id") return "id";
-  return form === "insertIn" || form === "scope" ? snake(param) : "id";
+  return form === "insertIn" || form === "scope" ? param : "id";
 }
 
 /** Where a failed check happened, for the message. */
@@ -114,7 +112,7 @@ export function checkRoutePath(site: RouteShapeSite, shape: RouteShapeKind): str
     const map = `{ ${missing.map((p) => `${p}: "${suggestedColumn(p, site.form)}"`).join(", ")} }`;
     return (
       `OKE1903: ${where} has :${missing.join(", :")} in its path, but its \`in\` shape does not read ` +
-      `${missing.length === 1 ? "it" : "them"}. Map ${missing.length === 1 ? "it" : "them"} to a column: ` +
+      `${missing.length === 1 ? "it" : "them"}. Map ${missing.length === 1 ? "it" : "them"} to a field: ` +
       `use ${table}.${site.form ?? "updateBy"}(${map}).`
     );
   }

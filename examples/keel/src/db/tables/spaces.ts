@@ -13,7 +13,7 @@ export const spaces = table(
       .validate([v.min(1, "key_required")]),
     name: t.text().validate([v.min(1, "name_required")]),
     color: t.text().nullable(),
-    created_at: t.timestamptz().defaultNow(),
+    createdAt: t.timestamptz().defaultNow(),
   },
   { tenancy: global("Keel workspace data") },
 );

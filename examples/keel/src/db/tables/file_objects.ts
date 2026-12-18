@@ -6,11 +6,11 @@ export const file_objects = table(
   "file_objects",
   {
     id: t.text().primaryKey().default(okid()),
-    object_key: t.text(),
-    original_name: t.text(),
-    content_type: t.text(),
-    size_bytes: t.bigint(),
-    store_ref: t.text(),
+    objectKey: t.text(),
+    originalName: t.text(),
+    contentType: t.text(),
+    sizeBytes: t.bigint(),
+    storeRef: t.text(),
   },
   { tenancy: global("Keel workspace data") },
 );

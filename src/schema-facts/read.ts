@@ -88,6 +88,7 @@ function readColumn(value: unknown, file: string): SchemaFactsColumn {
     nullable,
     hasDefault,
     primaryKey,
+    ...(typeof value["field"] === "string" ? { field: value["field"] } : {}),
     ...(value["hidden"] === true ? { hidden: true as const } : {}),
     ...(value["sensitive"] === true ? { sensitive: true as const } : {}),
   };
@@ -122,6 +123,15 @@ function readValidators(value: unknown, file: string, table: string): SchemaFact
     row: readSchemaObject(value["row"], file, `${table}.row`),
     ...(value["pathFields"] !== undefined
       ? { pathFields: readPathFields(value["pathFields"], file, table) }
+      : {}),
+    ...(isRecord(value["pathErrors"])
+      ? {
+          pathErrors: Object.fromEntries(
+            Object.entries(value["pathErrors"]).filter(
+              (entry): entry is [string, string] => typeof entry[1] === "string",
+            ),
+          ),
+        }
       : {}),
   };
 }

@@ -69,18 +69,18 @@ export type SeedTaskRow = {
   priority: number;
   estimate: number | null;
   status: string;
-  space_id: string;
-  project_id: string | null;
-  section_id: string | null;
-  parent_id: string | null;
-  start_date: string | null;
-  due_date: string | null;
-  completed_at: string | null;
-  archived_at: string | null;
-  creator_email: string;
-  role_needed: string | null;
-  created_at: string;
-  updated_at: string;
+  spaceId: string;
+  projectId: string | null;
+  sectionId: string | null;
+  parentId: string | null;
+  startDate: string | null;
+  dueDate: string | null;
+  completedAt: string | null;
+  archivedAt: string | null;
+  creatorEmail: string;
+  roleNeeded: string | null;
+  createdAt: string;
+  updatedAt: string;
 };
 
 /** KV entry for drafts or reminders. */
@@ -93,7 +93,7 @@ export type SeedKvEntry = {
 /** File object + bucket payload. */
 export type SeedFileEntry = {
   key: string;
-  original_name: string;
+  originalName: string;
   data: string;
 };
 
@@ -148,18 +148,18 @@ const COMMENT_BODIES = [
 ] as const;
 
 const EXTRA_PEOPLE = [
-  { id: "nora", name: "Nora Singh", space_id: "space_eng", role: "developer" },
-  { id: "omar", name: "Omar Haddad", space_id: "space_eng", role: "developer" },
-  { id: "priya", name: "Priya Shah", space_id: "space_eng", role: "project_manager" },
-  { id: "quin", name: "Quin Walsh", space_id: "space_eng", role: "developer" },
-  { id: "rosa", name: "Rosa Alvarez", space_id: "space_eng", role: "member" },
-  { id: "samir", name: "Samir Cole", space_id: "space_eng", role: "developer" },
-  { id: "tess", name: "Tess Nguyen", space_id: "space_eng", role: "member" },
-  { id: "uma", name: "Uma Berg", space_id: "space_des", role: "member" },
-  { id: "vik", name: "Vik Noor", space_id: "space_des", role: "member" },
-  { id: "wen", name: "Wen Li", space_id: "space_des", role: "developer" },
-  { id: "yael", name: "Yael Cohen", space_id: "space_gtm", role: "project_manager" },
-  { id: "zio", name: "Zio Hart", space_id: "space_gtm", role: "guest" },
+  { id: "nora", name: "Nora Singh", spaceId: "space_eng", role: "developer" },
+  { id: "omar", name: "Omar Haddad", spaceId: "space_eng", role: "developer" },
+  { id: "priya", name: "Priya Shah", spaceId: "space_eng", role: "project_manager" },
+  { id: "quin", name: "Quin Walsh", spaceId: "space_eng", role: "developer" },
+  { id: "rosa", name: "Rosa Alvarez", spaceId: "space_eng", role: "member" },
+  { id: "samir", name: "Samir Cole", spaceId: "space_eng", role: "developer" },
+  { id: "tess", name: "Tess Nguyen", spaceId: "space_eng", role: "member" },
+  { id: "uma", name: "Uma Berg", spaceId: "space_des", role: "member" },
+  { id: "vik", name: "Vik Noor", spaceId: "space_des", role: "member" },
+  { id: "wen", name: "Wen Li", spaceId: "space_des", role: "developer" },
+  { id: "yael", name: "Yael Cohen", spaceId: "space_gtm", role: "project_manager" },
+  { id: "zio", name: "Zio Hart", spaceId: "space_gtm", role: "guest" },
 ] as const;
 
 const STATUSES = ["todo", "ready", "doing", "review", "done"] as const;
@@ -173,86 +173,86 @@ const ROLES = ["developer", "project_manager", null] as const;
 export function generateKeelVolume(): {
   readonly members: ReadonlyArray<{
     id: string;
-    space_id: string;
+    spaceId: string;
     name: string;
     email: string;
     role: string;
-    created_at: string;
+    createdAt: string;
   }>;
   readonly projects: ReadonlyArray<{
     id: string;
-    space_id: string;
-    goal_id: string;
+    spaceId: string;
+    goalId: string;
     name: string;
     status: string;
-    lead_email: string;
-    start_date: string | null;
-    target_date: string;
+    leadEmail: string;
+    startDate: string | null;
+    targetDate: string;
     color: string | null;
-    created_at: string;
-    updated_at: string;
+    createdAt: string;
+    updatedAt: string;
   }>;
   readonly sections: ReadonlyArray<{
     id: string;
-    project_id: string;
+    projectId: string;
     name: string;
-    sort_order: number;
+    sortOrder: number;
   }>;
   readonly tasks: readonly SeedTaskRow[];
-  readonly assignees: ReadonlyArray<{ id: string; task_id: string; assignee_email: string }>;
-  readonly followers: ReadonlyArray<{ id: string; task_id: string; follower_email: string }>;
-  readonly deps: ReadonlyArray<{ id: string; task_id: string; blocks_task_id: string }>;
-  readonly taskTags: ReadonlyArray<{ id: string; task_id: string; tag_id: string }>;
+  readonly assignees: ReadonlyArray<{ id: string; taskId: string; assigneeEmail: string }>;
+  readonly followers: ReadonlyArray<{ id: string; taskId: string; followerEmail: string }>;
+  readonly deps: ReadonlyArray<{ id: string; taskId: string; blocksTaskId: string }>;
+  readonly taskTags: ReadonlyArray<{ id: string; taskId: string; tagId: string }>;
   readonly comments: ReadonlyArray<{
     id: string;
-    task_id: string;
-    author_email: string;
+    taskId: string;
+    authorEmail: string;
     body: string;
-    resolved_at: string | null;
-    created_at: string;
+    resolvedAt: string | null;
+    createdAt: string;
   }>;
   readonly documents: ReadonlyArray<{
     id: string;
     title: string;
     body: string;
-    parent_kind: string;
-    parent_id: string;
-    created_at: string;
+    parentKind: string;
+    parentId: string;
+    createdAt: string;
   }>;
   readonly submissions: ReadonlyArray<{
     id: string;
-    form_id: string;
-    task_id: string;
-    payload_json: string;
-    customer_name: string;
-    created_at: string;
+    formId: string;
+    taskId: string;
+    payloadJson: string;
+    customerName: string;
+    createdAt: string;
   }>;
   readonly activity: ReadonlyArray<{
     id: string;
-    parent_kind: string;
-    parent_id: string;
-    actor_email: string;
+    parentKind: string;
+    parentId: string;
+    actorEmail: string;
     kind: string;
     body: string;
-    created_at: string;
+    createdAt: string;
   }>;
   readonly inbox: ReadonlyArray<{
     id: string;
-    member_email: string;
+    memberEmail: string;
     kind: string;
     title: string;
-    ref_id: string;
-    read_at: string | null;
-    created_at: string;
+    refId: string;
+    readAt: string | null;
+    createdAt: string;
   }>;
   readonly views: ReadonlyArray<{
     id: string;
-    project_id: string;
+    projectId: string;
     name: string;
     kind: string;
-    filters_json: string;
-    owner_email: string;
-    created_at: string;
+    filtersJson: string;
+    ownerEmail: string;
+    createdAt: string;
   }>;
   readonly drafts: readonly SeedKvEntry[];
   readonly reminders: readonly SeedKvEntry[];
@@ -264,35 +264,35 @@ export function generateKeelVolume(): {
 
   const members = EXTRA_PEOPLE.map((p) => ({
     id: `mem_${p.id}`,
-    space_id: p.space_id,
+    spaceId: p.spaceId,
     name: p.name,
     email: `${p.id}@keel.dev`,
     role: p.role,
-    created_at: iso(T0),
+    createdAt: iso(T0),
   }));
   const emails = [...FEATURED_MEMBERS.map((m) => m.email), ...members.map((m) => m.email)];
 
   const projects = Array.from({ length: GENERATED.projects }, (_, i) => ({
     id: `proj_g_${String(i + 1).padStart(2, "0")}`,
-    space_id: pick(["space_eng", "space_des", "space_gtm"] as const),
-    goal_id: "goal_harbor",
+    spaceId: pick(["space_eng", "space_des", "space_gtm"] as const),
+    goalId: "goal_harbor",
     name: `${pick(["Inbox", "Agents", "Replay", "Access", "Vault", "Clock", "Forms", "Views"])} ${i + 1}`,
     status: pick(["backlog", "started", "completed"]),
-    lead_email: pick(emails),
-    start_date: null as string | null,
-    target_date: `2026-0${(i % 9) + 1}-15T00:00:00Z`,
+    leadEmail: pick(emails),
+    startDate: null as string | null,
+    targetDate: `2026-0${(i % 9) + 1}-15T00:00:00Z`,
     color: null as string | null,
-    created_at: iso(T0),
-    updated_at: iso(T0),
+    createdAt: iso(T0),
+    updatedAt: iso(T0),
   }));
   const projectIds = ["proj_api", "proj_web", "proj_launch", ...projects.map((p) => p.id), null];
 
   const sectionNames = ["Backlog", "Ready", "Doing"] as const;
   const sections = Array.from({ length: GENERATED.sections }, (_, i) => ({
     id: `sec_g_${i}`,
-    project_id: projects[i % projects.length]!.id,
+    projectId: projects[i % projects.length]!.id,
     name: sectionNames[i % sectionNames.length]!,
-    sort_order: i % 3,
+    sortOrder: i % 3,
   }));
   const sectionIds = ["sec_api_0", "sec_api_2", "sec_web_1", ...sections.map((s) => s.id), null];
 
@@ -316,76 +316,76 @@ export function generateKeelVolume(): {
       priority: Math.floor(rand() * 5),
       estimate: pick(ESTIMATES),
       status: pick(STATUSES),
-      space_id: team === "ENG" ? "space_eng" : team === "DES" ? "space_des" : "space_gtm",
-      project_id: pick(projectIds),
-      section_id: pick(sectionIds),
-      parent_id: isSub ? (tasks[i - 1 - Math.floor(rand() * 4)]?.id ?? null) : null,
-      start_date: null,
-      due_date:
+      spaceId: team === "ENG" ? "space_eng" : team === "DES" ? "space_des" : "space_gtm",
+      projectId: pick(projectIds),
+      sectionId: pick(sectionIds),
+      parentId: isSub ? (tasks[i - 1 - Math.floor(rand() * 4)]?.id ?? null) : null,
+      startDate: null,
+      dueDate:
         rand() < 0.35
           ? `2026-08-${String(1 + Math.floor(rand() * 28)).padStart(2, "0")}T00:00:00Z`
           : null,
-      completed_at: rand() < 0.12 ? "2026-08-01T00:00:00Z" : null,
-      archived_at: rand() < 0.04 ? "2026-08-01T00:00:00Z" : null,
-      creator_email: pick(emails),
-      role_needed: pick(ROLES),
-      created_at: iso(T0 + i * 1000),
-      updated_at: iso(T0 + i * 1000),
+      completedAt: rand() < 0.12 ? "2026-08-01T00:00:00Z" : null,
+      archivedAt: rand() < 0.04 ? "2026-08-01T00:00:00Z" : null,
+      creatorEmail: pick(emails),
+      roleNeeded: pick(ROLES),
+      createdAt: iso(T0 + i * 1000),
+      updatedAt: iso(T0 + i * 1000),
     });
   }
 
-  const assignees: Array<{ id: string; task_id: string; assignee_email: string }> = [];
+  const assignees: Array<{ id: string; taskId: string; assigneeEmail: string }> = [];
   for (let i = 0; i < GENERATED.assignees; i += 1) {
     assignees.push({
       id: `asg_g_${i}`,
-      task_id: tasks[i % tasks.length]!.id,
-      assignee_email: pick(emails),
+      taskId: tasks[i % tasks.length]!.id,
+      assigneeEmail: pick(emails),
     });
   }
 
-  const followers: Array<{ id: string; task_id: string; follower_email: string }> = [];
+  const followers: Array<{ id: string; taskId: string; followerEmail: string }> = [];
   for (let i = 0; i < GENERATED.followers; i += 1) {
     followers.push({
       id: `fol_g_${i}`,
-      task_id: tasks[i % tasks.length]!.id,
-      follower_email: pick(emails),
+      taskId: tasks[i % tasks.length]!.id,
+      followerEmail: pick(emails),
     });
   }
 
-  const deps: Array<{ id: string; task_id: string; blocks_task_id: string }> = [];
+  const deps: Array<{ id: string; taskId: string; blocksTaskId: string }> = [];
   for (let i = 0; i < GENERATED.deps; i += 1) {
     const a = tasks[i]!;
     const b = tasks[i + 3] ?? tasks[0]!;
     if (a.id === b.id) continue;
-    deps.push({ id: `dep_g_${i}`, task_id: a.id, blocks_task_id: b.id });
+    deps.push({ id: `dep_g_${i}`, taskId: a.id, blocksTaskId: b.id });
   }
 
-  const taskTags: Array<{ id: string; task_id: string; tag_id: string }> = [];
+  const taskTags: Array<{ id: string; taskId: string; tagId: string }> = [];
   for (let i = 0; i < GENERATED.taskTags; i += 1) {
     taskTags.push({
       id: `tt_g_${i}`,
-      task_id: tasks[i % tasks.length]!.id,
-      tag_id: pick(TAG_IDS),
+      taskId: tasks[i % tasks.length]!.id,
+      tagId: pick(TAG_IDS),
     });
   }
 
   const comments: Array<{
     id: string;
-    task_id: string;
-    author_email: string;
+    taskId: string;
+    authorEmail: string;
     body: string;
-    resolved_at: string | null;
-    created_at: string;
+    resolvedAt: string | null;
+    createdAt: string;
   }> = [];
   for (let i = 0; i < GENERATED.comments; i += 1) {
     const issue = tasks[Math.floor(rand() * tasks.length)]!;
     comments.push({
       id: `cmt_g_${i}`,
-      task_id: issue.id,
-      author_email: pick(emails),
+      taskId: issue.id,
+      authorEmail: pick(emails),
       body: pick(COMMENT_BODIES),
-      resolved_at: null,
-      created_at: iso(T0 + i),
+      resolvedAt: null,
+      createdAt: iso(T0 + i),
     });
   }
 
@@ -395,9 +395,9 @@ export function generateKeelVolume(): {
       id: `doc_g_${i}`,
       title: `Notes ${issue.identifier}`,
       body: `Working notes for ${issue.title}.`,
-      parent_kind: "task",
-      parent_id: issue.id,
-      created_at: iso(T0),
+      parentKind: "task",
+      parentId: issue.id,
+      createdAt: iso(T0),
     };
   });
 
@@ -406,11 +406,11 @@ export function generateKeelVolume(): {
     const issue = tasks[tasks.length - 1 - i]!;
     return {
       id: `sub_g_${i}`,
-      form_id: "form_customer",
-      task_id: issue.id,
-      payload_json: JSON.stringify({ title: issue.title }),
-      customer_name: pick(customers),
-      created_at: iso(T0),
+      formId: "form_customer",
+      taskId: issue.id,
+      payloadJson: JSON.stringify({ title: issue.title }),
+      customerName: pick(customers),
+      createdAt: iso(T0),
     };
   });
 
@@ -418,12 +418,12 @@ export function generateKeelVolume(): {
     const issue = tasks[i]!;
     return {
       id: `act_g_${i}`,
-      parent_kind: "task",
-      parent_id: issue.id,
-      actor_email: pick(emails),
+      parentKind: "task",
+      parentId: issue.id,
+      actorEmail: pick(emails),
       kind: "created",
       body: issue.title,
-      created_at: iso(T0),
+      createdAt: iso(T0),
     };
   });
 
@@ -431,23 +431,23 @@ export function generateKeelVolume(): {
     const issue = tasks[i]!;
     return {
       id: `inb_g_${i}`,
-      member_email: pick(emails),
+      memberEmail: pick(emails),
       kind: "task-assigned",
       title: issue.title,
-      ref_id: issue.id,
-      read_at: null as string | null,
-      created_at: iso(T0),
+      refId: issue.id,
+      readAt: null as string | null,
+      createdAt: iso(T0),
     };
   });
 
   const views = Array.from({ length: GENERATED.views }, (_, i) => ({
     id: `view_g_${i}`,
-    project_id: projects[i % projects.length]!.id,
+    projectId: projects[i % projects.length]!.id,
     name: `View ${i + 1}`,
     kind: pick(["list", "board", "timeline", "calendar"] as const),
-    filters_json: "{}",
-    owner_email: pick(emails),
-    created_at: iso(T0),
+    filtersJson: "{}",
+    ownerEmail: pick(emails),
+    createdAt: iso(T0),
   }));
 
   const drafts: SeedKvEntry[] = [];
@@ -477,37 +477,37 @@ export function generateKeelVolume(): {
       case 1:
         return {
           key: `documents/${document.id}/notes-${i}.md`,
-          original_name: `notes-${i}.md`,
+          originalName: `notes-${i}.md`,
           data: `# ${document.title}\n\n${document.body}\n`,
         };
       case 2:
         return {
           key: `avatars/${member.id}/photo-${i}.txt`,
-          original_name: `photo-${i}.txt`,
+          originalName: `photo-${i}.txt`,
           data: `avatar:${member.email}`,
         };
       case 3:
         return {
           key: `projects/${project.id}/asset-${i}.md`,
-          original_name: `asset-${i}.md`,
+          originalName: `asset-${i}.md`,
           data: `# ${project.name}\n\nStatus ${project.status}.\n`,
         };
       case 4:
         return {
           key: `exports/${issue.identifier}.csv`,
-          original_name: `${issue.identifier}.csv`,
+          originalName: `${issue.identifier}.csv`,
           data: `identifier,title\n${issue.identifier},${issue.title}\n`,
         };
       case 5:
         return {
           key: `forms/form_customer/sub-${i}.json`,
-          original_name: `sub-${i}.json`,
+          originalName: `sub-${i}.json`,
           data: `{"title":${JSON.stringify(issue.title)}}\n`,
         };
       default:
         return {
           key: `attachments/${issue.id}/note-${i}.txt`,
-          original_name: `note-${i}.txt`,
+          originalName: `note-${i}.txt`,
           data: `bytes:${issue.identifier}`,
         };
     }

@@ -6,12 +6,12 @@ export const activity = table(
   "activity",
   {
     id: t.text().primaryKey().default(okid()),
-    parent_kind: t.text(),
-    parent_id: t.text(),
-    actor_email: t.text().nullable().sensitive(),
+    parentKind: t.text(),
+    parentId: t.text(),
+    actorEmail: t.text().nullable().sensitive(),
     kind: t.text(),
     body: t.text(),
-    created_at: t.timestamptz().defaultNow(),
+    createdAt: t.timestamptz().defaultNow(),
   },
   { tenancy: global("Keel workspace data") },
 );

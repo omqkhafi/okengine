@@ -2,7 +2,7 @@ import { signal } from "okengine";
 import { z } from "zod";
 
 const GoalRef = z.object({
-  goal_id: z.string(),
+  goalId: z.string(),
   name: z.string(),
   status: z.string(),
 });
