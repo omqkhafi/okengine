@@ -590,6 +590,8 @@ describe("scaffold structure", () => {
             okengine: string;
             "@duckdb/node-api"?: string;
             "oxc-parser"?: string;
+            okmodel?: string;
+            "drizzle-orm"?: string;
           };
           trustedDependencies?: readonly string[];
           scripts: {
@@ -604,6 +606,7 @@ describe("scaffold structure", () => {
             vite?: string;
             "@electric-sql/pglite"?: string;
             "@electric-sql/pglite-pgvector"?: string;
+            "drizzle-kit"?: string;
           };
         };
         expect(pkg.name).toBe(`app-${id}`);
@@ -626,7 +629,7 @@ describe("scaffold structure", () => {
         expect(okm).toContain("OKE_STORE_SQL_URL");
         expect(okm).toContain("DATABASE_URL");
         expect(okm).toContain("./src/db/schema.ts");
-        expect(pkg.dependencies.okmodel).toBeTruthy();
+        expect(pkg.dependencies.okmodel).toBe("^0.12.2");
         expect(pkg.dependencies["drizzle-orm"]).toBeUndefined();
         expect(pkg.devDependencies["drizzle-kit"]).toBeUndefined();
         expect(existsSync(join(result.targetDir, "drizzle.config.ts"))).toBe(false);
