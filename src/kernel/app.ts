@@ -6,6 +6,8 @@
  * pipeline, and wires `fx.call` to untriggered (and triggered) flows.
  */
 
+import { surfaceOf, type JobIdentity, type PrincipalSurface } from "./principal.ts";
+import type { SignalMeta } from "../drivers/signal-types.ts";
 import { bindAgentApprovalFlows } from "../elements/ai/approval-http.ts";
 import { compileRoute } from "../compiler/dynamic.ts";
 import { HttpBodyRejected, parseBody, type ParseBodyOptions } from "../compiler/http-parse.ts";
@@ -641,11 +643,7 @@ export interface OkeApp<D extends Record<string, unknown> = {}, R extends AppRou
    * @param payload - Payload
    * @param meta - Optional envelope from the bus (producer run id)
    */
-  dispatchSignal(
-    signal: NamedRef,
-    payload?: unknown,
-    meta?: { readonly parentRunId?: string; readonly messageId?: string },
-  ): Promise<ExecuteResult[]>;
+  dispatchSignal(signal: NamedRef, payload?: unknown, meta?: SignalMeta): Promise<ExecuteResult[]>;
   /**
    * Invoke all flows bound to an `every` interval.
    *
@@ -1362,7 +1360,7 @@ export function oke(options: OkeOptions): OkeApp {
   async function handleSignalFire(
     name: string,
     payload: unknown,
-    meta?: { readonly parentRunId?: string; readonly messageId?: string },
+    meta?: SignalMeta,
   ): Promise<void> {
     await app.dispatchSignal(name, payload, meta);
   }
@@ -1788,6 +1786,10 @@ export function oke(options: OkeOptions): OkeApp {
       readonly runId?: string;
       /** Tenant identity for cron / `fx.call` (propagated, unlike auth). */
       readonly tenant?: { readonly id: string | null };
+      /** Worker / Clock registration — the job runs as `system:<handler>`. */
+      readonly job?: JobIdentity;
+      /** Surface of the caller, carried across `fx.call`. */
+      readonly surface?: PrincipalSurface;
     },
   ): Promise<ExecuteResult> {
     registerFlow(flowDef);
@@ -1854,6 +1856,8 @@ export function oke(options: OkeOptions): OkeApp {
       readonly parentId?: string;
       readonly runId?: string;
       readonly tenant?: { readonly id: string | null };
+      readonly job?: JobIdentity;
+      readonly surface?: PrincipalSurface;
     };
     readonly resolvedLocale: string;
     readonly defaultLocale: string;
@@ -2083,6 +2087,10 @@ export function oke(options: OkeOptions): OkeApp {
           }) as object)
         : {}),
       ...(extras?.originPrincipal ? { principal: extras.originPrincipal } : {}),
+      surface: extras?.surface ?? surfaceOf(trigger.kind, extras?.trustedInvoke === true),
+      requestId: runId,
+      ...(extras?.job ? { job: extras.job } : {}),
+      flowTenantScoped,
       ...(extras?.trustedInvoke === true && extras.revealPii === true ? { revealPii: true } : {}),
       rlsGateNames: gateNamesOf(trigger),
       rlsBypass: extras?.bypassGates === true || flowDef.plane === "operator",
@@ -2110,6 +2118,8 @@ export function oke(options: OkeOptions): OkeApp {
           { kind: "internal" } satisfies InternalTrigger,
           {
             originPrincipal: loadFx().freezePrincipal(fx.principal),
+            surface: fx.identity.surface,
+            ...(extras?.job ? { job: extras.job } : {}),
             locale: resolvedLocale,
             parentId: runId,
             ...(tenantEnabled ? { tenant: { id: fx.tenant.id } } : {}),
@@ -2957,11 +2967,17 @@ export function oke(options: OkeOptions): OkeApp {
     async dispatchSignal(signal, payload, meta) {
       const name = loadFx().resolveName(signal);
       const results: ExecuteResult[] = [];
+      // Grants are read from the live registration on every attempt, so a
+      // retry after they were narrowed runs with the narrower set.
+      const grants = bootResult?.signal?.declarations.get(name)?.grants ?? [];
+      const origin = meta?.origin;
       for (const b of adopted) {
         if (b.trigger.kind === "signal" && b.trigger.name === name) {
           results.push(
             await execute(b.flow, payload, b.trigger as SignalAsTrigger, {
               ...(meta?.parentRunId !== undefined ? { parentId: meta.parentRunId } : {}),
+              ...(origin !== undefined ? { tenant: { id: origin.tenant } } : {}),
+              job: { handler: b.flow.name, grants, ...(origin !== undefined ? { origin } : {}) },
             }),
           );
         }
@@ -2975,7 +2991,13 @@ export function oke(options: OkeOptions): OkeApp {
           (b.trigger.kind === "clock" && b.trigger.name === interval) ||
           (b.trigger.kind === "every" && b.trigger.interval === interval)
         ) {
-          results.push(await execute(b.flow, undefined, b.trigger, extras));
+          const grants = b.trigger.kind === "clock" ? (b.trigger.clock?.grants ?? []) : [];
+          results.push(
+            await execute(b.flow, undefined, b.trigger, {
+              ...extras,
+              job: { handler: b.flow.name, grants },
+            }),
+          );
         }
       }
       return results;

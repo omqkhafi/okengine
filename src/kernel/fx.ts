@@ -32,7 +32,13 @@ import type {
   StoreRuntime,
   SqlStoreHandle,
 } from "../elements/store.ts";
-import { rlsIdentityFromAuth } from "../elements/store.ts";
+import { dbContextOf } from "./principal-context.ts";
+import {
+  identityOf,
+  type JobIdentity,
+  type Principal,
+  type PrincipalSurface,
+} from "./principal.ts";
 import type { ModelFxClient } from "../elements/store/okmodel-client.ts";
 import { isOkModelSchema, type OkModelSchemaLike } from "../elements/store/okmodel-schema.ts";
 import type { RlsIdentity } from "../drivers/pg-rls.ts";
@@ -67,7 +73,7 @@ import {
   recordWouldHaveFired,
   touchDryRunStore,
 } from "./dry-run.ts";
-import type { FailFn } from "./errors.ts";
+import { throwOke, type FailFn } from "./errors.ts";
 import { abortError, currentAbortSignal, linkAbort, withAbortSignal } from "./abort-scope.ts";
 import type { FxRetryOptions, FxThunk } from "./concurrency.ts";
 import { maskRedactedDeep, Redacted } from "./redacted.ts";
@@ -918,6 +924,11 @@ export interface Fx {
    * propagates explicitly — never copied into {@link Fx.auth}.
    */
   readonly principal: FxPrincipal;
+  /**
+   * The {@link Principal} this work runs as: built once per surface, read live
+   * (a tenant switch shows at once). `fx.store(db)` takes its identity from it.
+   */
+  readonly identity: Principal;
   /** Active tenant. */
   readonly tenant: FxTenant;
   /**
@@ -1035,6 +1046,12 @@ export interface CreateFxOptions {
    * When omitted, {@link Fx.principal} tracks live {@link Fx.auth} / {@link Fx.operator}.
    */
   readonly principal?: FxPrincipal;
+  /** Where the work came in. Default `http`. */
+  readonly surface?: PrincipalSurface;
+  /** Correlation id for {@link Fx.identity}. Default the run id. */
+  readonly requestId?: string;
+  /** Worker / Clock registration. Makes {@link Fx.identity} a `system:<handler>` principal. */
+  readonly job?: JobIdentity;
   /** Tenant. */
   readonly tenant?: FxTenant;
   /** Secret name → value map for `fx.vault.get`. */
@@ -1241,18 +1258,31 @@ export function createFxContext(options: CreateFxOptions): FxContext {
     } satisfies FxPrincipal);
   const journal = options.journal;
 
+  /** The Principal, rebuilt from the live bags on each read. */
+  function identity(): Principal {
+    return identityOf(
+      options.surface ?? "http",
+      options.requestId ?? options.runId ?? "",
+      tenant.id,
+      {
+        userId: auth.userId,
+        operatorId: operator.id,
+        apiKeyId: auth.apiKeyId,
+        scopes: auth.scopes,
+      },
+      options.job,
+    );
+  }
+
   function rlsInvokeContext(): { rls?: RlsIdentity } {
     if (options.rlsBypass === true) return {};
     if (options.rls) return { rls: options.rls };
-    const identity = rlsIdentityFromAuth({
-      userId: auth.userId,
-      scopes: auth.scopes,
-      gateNames: options.rlsGateNames ?? [],
-      bypass: false,
-      operator: false,
-      ...(options.tenantEnabled === true ? { tenantId: tenant.id } : {}),
-    });
-    return identity ? { rls: identity } : {};
+    const stamp = dbContextOf(
+      identity(),
+      options.rlsGateNames ?? [],
+      options.tenantEnabled === true,
+    );
+    return stamp ? { rls: stamp } : {};
   }
 
   async function gated<T>(
@@ -1389,6 +1419,28 @@ export function createFxContext(options: CreateFxOptions): FxContext {
     return client;
   }
 
+  /**
+   * A Signal worker or Clock job with no tenant never reaches tenant tables.
+   * Fails at `fx.store(db)`, before any statement, with OKE1840.
+   */
+  function refuseTenantlessJob(decl: SqlStoreDecl): void {
+    if (options.tenantEnabled !== true || options.flowTenantScoped === false) return;
+    if (tenant.id !== null) return;
+    const who = identity();
+    if (who.surface !== "worker" && who.surface !== "clock") return;
+    if (
+      !lazyRequire<typeof import("./principal-tenant.ts")>(
+        import.meta.dir,
+        ["principal", "tenant"].join("-"),
+      ).hasTenantTables(decl)
+    )
+      return;
+    throwOke("TENANT_JOB_REQUIRED", {
+      surface: who.surface,
+      handler: options.job?.handler ?? options.flow ?? "",
+    });
+  }
+
   function storeHandle<S extends OkModelSchemaLike>(
     ref: SqlStoreDecl<S> & { readonly schema: S },
   ): ModelFxClient<S>;
@@ -1413,6 +1465,7 @@ export function createFxContext(options: CreateFxOptions): FxContext {
         }
         return stubStoreHandle(decl.ref);
       }
+      if (decl.facet === "sql") refuseTenantlessJob(decl);
       if (decl.facet === "sql" && isOkModelSchema(decl.schema)) {
         return modelClientFor(runtime, decl) as unknown as FxStoreHandle;
       }
@@ -1816,7 +1869,9 @@ export function createFxContext(options: CreateFxOptions): FxContext {
     emit(signal: NamedRef, payload?: unknown, emitOptions?: SignalEmitOptions) {
       const name = resolveName(signal);
       return gated("emit", name, async () => {
+        const who = identity();
         const merged: SignalEmitOptions = {
+          origin: { principal: who.id, tenant: who.tenant, request: who.request },
           ...emitOptions,
           ...(options.runId !== undefined && emitOptions?.parentRunId === undefined
             ? { parentRunId: options.runId }
@@ -2274,6 +2329,9 @@ export function createFxContext(options: CreateFxOptions): FxContext {
     auth,
     operator,
     principal,
+    get identity() {
+      return identity();
+    },
     tenant,
     fail: loadFail(),
     json: {

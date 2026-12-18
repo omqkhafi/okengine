@@ -32,6 +32,12 @@ export interface SignalSharedOptions {
   readonly schema?: unknown;
   /** Allow emit with zero subscribers (skip orphan check). */
   readonly optional?: boolean;
+  /**
+   * Scopes the handlers of this signal hold when they run
+   * (`system:<handler>`). A worker has no caller, so it holds exactly these
+   * and nothing else. Read again on every attempt. Default none.
+   */
+  readonly grants?: readonly string[];
 }
 
 /** Options for {@link signal.live} — shared fields plus optional tape retention. */
@@ -64,6 +70,8 @@ export interface SignalDecl<T = unknown> {
   readonly schema?: unknown;
   /** Optional orphan-emit allowance. */
   readonly optional: boolean;
+  /** Declared grants of the handlers' `system:<handler>` principal. */
+  readonly grants?: readonly string[];
   /** Live-tape cap (`delivery: "live"` only). Omitted = unbounded. */
   readonly retention?: SignalRetention;
   /** Phantom payload type for typed emits. */
@@ -144,6 +152,7 @@ function declareSignal<T = unknown>(
     deadLetter: options.deadLetter ?? true,
     schema: options.schema,
     optional: options.optional ?? false,
+    ...(options.grants !== undefined ? { grants: Object.freeze([...options.grants]) } : {}),
     ...(delivery === "live" && retention !== undefined ? { retention } : {}),
   };
   signalRegistry.push(decl as SignalDecl);

@@ -241,6 +241,11 @@ export interface Flow {
    * Default `true` when `gate.auth.tenant` is on.
    */
   tenantScoped?: boolean;
+  /**
+   * Scopes this handler holds when a Signal or Clock runs it, copied from the
+   * registration it is bound to. Absent for HTTP, MCP, and call-only flows.
+   */
+  grants?: string[];
 }
 
 /** Live-tape cap. Omit both fields (or omit `retention`) for an unbounded tape. */
@@ -260,6 +265,8 @@ export interface Signal {
   deadLetter?: boolean;
   schema?: JsonSchema;
   optional?: boolean;
+  /** Scopes the handlers hold (`system:<handler>`). */
+  grants?: string[];
   /** Live-tape cap (`delivery: "live"` only). Omitted = unbounded. */
   retention?: SignalRetention;
 }
@@ -433,6 +440,8 @@ export interface Clock {
   description?: string;
   /** Expand one `oke_crons` row per tenant. */
   perTenant?: boolean;
+  /** Scopes the job holds (`system:<handler>`). */
+  grants?: string[];
 }
 
 /** Named gate — policy, rate, or a flattened `gate.all` handle. */

@@ -97,6 +97,7 @@ const signalMessages = table(
     leaseExpiresAt: ms().nullable().sqlName("lease_expires_at"),
     deliveredTo: t.text().nullable().sqlName("delivered_to"),
     parentRunId: t.text().nullable().sqlName("parent_run_id"),
+    origin: t.text().nullable(),
     dbAt: ms().nullable().sqlName("db_at"),
   },
   {

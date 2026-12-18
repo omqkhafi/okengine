@@ -69,6 +69,7 @@ const message = (id: string): NewSignalMessage => ({
   createdAt: 1,
   availableAt: 1,
   parentRunId: null,
+  origin: null,
 });
 const cronRow = (name: string, patch: Partial<CronRow> = {}): CronRow =>
   ({

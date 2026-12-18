@@ -23,6 +23,14 @@ export const TENANT_NOT_MEMBER: OkeErrorDefinition = {
   fix: "Pick a tenant from fx.auth.listTenants() or add the user as a member.",
 };
 
+/** Worker or Clock job reached tenant tables with no tenant. */
+export const TENANT_JOB_REQUIRED: OkeErrorDefinition = {
+  code: 1840,
+  domain: "mcp_tenancy",
+  cause: 'The {surface} job "{handler}" has no tenant and its flow touches tenant tables.',
+  fix: "Emit from a tenant request, use a per-tenant clock, or set flow({ tenantScoped: false }) for global work.",
+};
+
 /** Tenant role mapped an invented or operator-plane scope. */
 export const TENANT_UNKNOWN_SCOPE: OkeErrorDefinition = {
   code: 1830,

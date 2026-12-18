@@ -30,8 +30,32 @@ export interface SignalFailureReason {
   readonly attempt: number;
 }
 
+/**
+ * Who caused a job: stored with the message, so every retry runs with the same
+ * identity. Scopes are never stored; each attempt re-reads the handler's grants.
+ */
+export interface SignalOrigin {
+  /** Principal id of the emitter (`user-1`, `system:flow-name`, …). */
+  readonly principal: string;
+  /** Tenant the emitter ran in, or `null`. */
+  readonly tenant: string | null;
+  /** Request correlation id of the originating request. */
+  readonly request: string;
+}
+
+/** Envelope handed to a handler with each delivery. */
+export interface SignalMeta {
+  /** Producer run id (trace chains). */
+  readonly parentRunId?: string;
+  readonly messageId?: string;
+  /** Who caused the job. The same on every retry. */
+  readonly origin?: SignalOrigin;
+}
+
 /** Options for {@link SignalBus.emit} / {@link SignalTransaction.emit}. */
 export interface SignalEmitOptions {
+  /** Origin identity. Set automatically by `fx.emit`. */
+  readonly origin?: SignalOrigin;
   /**
    * Per-key serialization for `once` delivery.
    *
@@ -59,6 +83,8 @@ export interface SignalMessage {
    * Consuming Runs record this as {@link import("../runs/types.ts").WideEvent.parentId}.
    */
   readonly parentRunId?: string;
+  /** Origin identity from {@link SignalEmitOptions.origin}. */
+  readonly origin?: SignalOrigin;
   readonly delivery: SignalDelivery;
   readonly attempts: number;
   readonly failures: readonly SignalFailureReason[];

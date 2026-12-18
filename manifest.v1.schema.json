@@ -348,6 +348,11 @@
           "type": "string",
           "enum": ["masked", "allow", "denied"]
         },
+        "grants": {
+          "description": "Scopes the handler holds when a Signal or Clock runs it.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "breaking": {
           "description": "Author intends a contract break; CI still surfaces it, but allows the undeclared-break gate to pass when true.",
           "type": "boolean"
@@ -371,6 +376,11 @@
         "deadLetter": { "type": "boolean" },
         "schema": { "$ref": "#/$defs/JsonSchema" },
         "optional": { "type": "boolean" },
+        "grants": {
+          "description": "Scopes the handler holds when a Signal or Clock runs it.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "retention": {
           "description": "Live-tape cap (delivery: live only). Omitted = unbounded.",
           "type": "object",
@@ -601,6 +611,11 @@
         "every": { "type": "string", "minLength": 1 },
         "timezone": { "type": "string", "minLength": 1 },
         "overridable": { "type": "boolean" },
+        "grants": {
+          "description": "Scopes the handler holds when a Signal or Clock runs it.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "description": {
           "description": "Optional human description; consumers fall back to the clock map key.",
           "type": "string"
