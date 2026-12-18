@@ -151,9 +151,67 @@ export function tablesOf(catalog: unknown, flags: ColumnFlags = new Map()): Sche
 
 /** The part of `validators(app).<table>` the facts read. */
 interface TableValidators {
+  readonly key: (map: Record<string, string>) => RouteJson;
+  readonly scope: (map: Record<string, string>) => RouteJson;
   readonly insert: { jsonSchema(target?: string): Record<string, unknown> };
   readonly update: { jsonSchema(target?: string): Record<string, unknown> };
   readonly row: { jsonSchema(target?: string): Record<string, unknown> };
+}
+
+interface RouteJson {
+  jsonSchema(target?: string): Record<string, unknown>;
+}
+
+/**
+ * The schema OKModel writes for a column read from a path (`key`, `updateBy`,
+ * `insertIn` and `scope` all write the same one), by column. A column OKModel does
+ * not accept in a path is left out. The first pass asks for the column alone
+ * (`key` for a primary or unique key, `scope` for a foreign key); the second pairs
+ * the left-out columns with a foreign key, for a composite unique key such as
+ * `(org_id, slug)`.
+ *
+ * @param entry - `validators(app).<table>`
+ * @param columns - Column names of the table
+ */
+function pathFieldsOf(
+  entry: TableValidators,
+  columns: readonly string[],
+): Record<string, Record<string, unknown>> {
+  const out: Record<string, Record<string, unknown>> = {};
+  const read = (build: () => RouteJson, param: string): Record<string, unknown> | undefined => {
+    try {
+      const properties = build().jsonSchema(SCHEMA_FACTS_JSON_TARGET)["properties"] as
+        | Record<string, Record<string, unknown>>
+        | undefined;
+      const found = properties?.[param];
+      if (found === undefined) return undefined;
+      const { "x-okmodel": _named, ...field } = found;
+      return field;
+    } catch {
+      return undefined;
+    }
+  };
+  const parents: string[] = [];
+  for (const column of columns) {
+    const alone = read(() => entry.key({ p: column }), "p");
+    if (alone !== undefined) out[column] = alone;
+    const parent = read(() => entry.scope({ p: column }), "p");
+    if (parent !== undefined) {
+      parents.push(column);
+      out[column] ??= parent;
+    }
+  }
+  for (const column of columns) {
+    if (out[column] !== undefined) continue;
+    for (const parent of parents) {
+      const paired = read(() => entry.key({ q: parent, p: column }), "p");
+      if (paired !== undefined) {
+        out[column] = paired;
+        break;
+      }
+    }
+  }
+  return out;
 }
 
 /**
@@ -185,6 +243,10 @@ async function withValidators(
         insert: entry.insert.jsonSchema(SCHEMA_FACTS_JSON_TARGET),
         update: entry.update.jsonSchema(SCHEMA_FACTS_JSON_TARGET),
         row: entry.row.jsonSchema(SCHEMA_FACTS_JSON_TARGET),
+        pathFields: pathFieldsOf(
+          entry,
+          table.columns.map((c) => c.name),
+        ),
       };
       return { ...table, validators };
     } catch {

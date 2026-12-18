@@ -338,6 +338,14 @@ Thrown by specific subsystems — each names its own cause:
   Fix: take tables by name, `const { tasks } = fx.store(db)`, so each call is declared on its table.
 </Accordion>
 
+<Accordion title="OKE1903 route path and its shape disagree">
+  Cause: a route's `:params` and the path fields its `in` shape reads are not the same list, or an
+  OKModel body shape (`insert`, `update`, `filters`) is on a route that has a `:param`. Fix: read
+  every `:param` with a route shape, for example `PATCH /tasks/:taskId` with
+  `shapes.tasks.updateBy({ taskId: "id" })`; use `key(…)` for GET and DELETE, `insertIn(…)` and
+  `scope(…)` for a parent key.
+</Accordion>
+
 <Accordion title="OKE1040 pathless HTTP never stamped">
   Import `@/flows`, or pass an explicit path: `http.get("/users/:id")`.
 </Accordion>

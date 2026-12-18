@@ -98,6 +98,19 @@ function readSchemaObject(value: unknown, file: string, what: string): SchemaFac
   return value;
 }
 
+function readPathFields(
+  value: unknown,
+  file: string,
+  table: string,
+): Record<string, SchemaFactsJsonSchema> {
+  if (!isRecord(value)) return fail(file, `${table}.pathFields is not an object`);
+  const out: Record<string, SchemaFactsJsonSchema> = {};
+  for (const [column, doc] of Object.entries(value)) {
+    out[column] = readSchemaObject(doc, file, `${table}.pathFields.${column}`);
+  }
+  return out;
+}
+
 function readValidators(value: unknown, file: string, table: string): SchemaFactsValidators {
   if (!isRecord(value) || value["target"] !== SCHEMA_FACTS_JSON_TARGET) {
     return fail(file, `table "${table}" has validators for another JSON Schema target`);
@@ -107,6 +120,9 @@ function readValidators(value: unknown, file: string, table: string): SchemaFact
     insert: readSchemaObject(value["insert"], file, `${table}.insert`),
     update: readSchemaObject(value["update"], file, `${table}.update`),
     row: readSchemaObject(value["row"], file, `${table}.row`),
+    ...(value["pathFields"] !== undefined
+      ? { pathFields: readPathFields(value["pathFields"], file, table) }
+      : {}),
   };
 }
 

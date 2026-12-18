@@ -117,6 +117,8 @@ export type OutcomeUnknownData = {
 /**
  * HTTP status for a built-in failure code, or `undefined` for domain codes.
  *
+ * A `ValidationError` with a `path_key` issue (a body value for a column the URL
+ * names, from OKModel's route shapes) is the caller's malformed request: 400.
  * `DatabaseError` uses `data.reason`: `retryable` → 503, `unknown` / missing
  * → 500, any other reason (`not_null`, `check`, `invalid`, …) → 422.
  *
@@ -124,6 +126,7 @@ export type OutcomeUnknownData = {
  * @param data - Failure `error.data` (reason for `DatabaseError`)
  */
 export function statusForBuiltinError(code: string, data?: unknown): number | undefined {
+  if (code === "ValidationError" && hasPathKeyIssue(data)) return 400;
   if (code === "DatabaseError") {
     const reason = databaseErrorReason(data);
     if (reason === "retryable") return 503;
@@ -152,4 +155,18 @@ function databaseErrorReason(data: unknown): string | undefined {
   if (data === null || typeof data !== "object") return undefined;
   const reason = (data as { reason?: unknown }).reason;
   return typeof reason === "string" ? reason : undefined;
+}
+
+function hasPathKeyIssue(data: unknown): boolean {
+  if (data === null || typeof data !== "object") return false;
+  const issues = (data as { issues?: unknown }).issues;
+  return (
+    Array.isArray(issues) &&
+    issues.some(
+      (issue) =>
+        typeof issue === "object" &&
+        issue !== null &&
+        (issue as { message?: unknown }).message === "path_key",
+    )
+  );
 }

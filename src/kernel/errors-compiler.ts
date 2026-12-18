@@ -41,3 +41,15 @@ export const STORE_CLIENT_UNRESOLVED: OkeErrorDefinition = {
   cause: 'Flow "{flow}" {detail}; inference treats it as a read and write of "{store}".',
   fix: "Call tables as fx.store(db).<table>.<method>(…) so each call names its table, or declare effects.",
 };
+
+/**
+ * A route's path and the path fields its `in` shape reads do not agree: a `:param`
+ * the shape does not read, a path field with no `:param`, or an OKModel body shape
+ * on a route that has a `:param`.
+ */
+export const ROUTE_PATH_KEY_MISMATCH: OkeErrorDefinition = {
+  code: 1903,
+  domain: "compiler",
+  cause: "Route {method} {path} and its `in` shape disagree about the path params ({detail}).",
+  fix: 'Read every :param with a route shape: shapes.tasks.updateBy({ taskId: "id" }) for PATCH /tasks/:taskId, key(…) for GET and DELETE, insertIn(…) and scope(…) for a parent key.',
+};

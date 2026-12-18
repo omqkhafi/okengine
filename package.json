@@ -166,7 +166,7 @@
   "dependencies": {
     "@clack/prompts": "^1.9.0",
     "intl-messageformat": "^11.2.15",
-    "okmodel": "^0.12.1",
+    "okmodel": "^0.12.2",
     "oxc-parser": "^0.163.0",
     "sently": "1.3.0"
   },

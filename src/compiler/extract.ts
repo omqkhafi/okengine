@@ -73,6 +73,7 @@ import { readSchemaFacts } from "../schema-facts/read.ts";
 import type { SchemaFactsInput } from "../schema-facts/types.ts";
 import { buildFxIndex, readTsconfigPaths, type FxIndex } from "./fx-index.ts";
 import { applySchemaFacts, isModelStore, type ModelSchemaRef } from "./okmodel-store.ts";
+import { checkRoutePath, type RouteShapeKind } from "./route-shape.ts";
 import { createValidatorResolver, factsLookup } from "./validators-schema.ts";
 import {
   isFlowsTreeFile,
@@ -2563,6 +2564,13 @@ function registerFlow(args: {
     schemaProp(opts, "in", args.scope, args.file.path) ??
     exposureSchemaProp(trigger?.contract, "in", args.scope, args.file.path);
   if (inSchema !== undefined) flow.in = inSchema;
+  assertRouteShapePath(
+    name,
+    flow.trigger,
+    objectProp(opts, "in") ?? objectProp(trigger?.contract, "in"),
+    args.scope,
+    args.file.path,
+  );
   const outSchema =
     schemaProp(opts, "out", args.scope, args.file.path) ??
     exposureSchemaProp(trigger?.contract, "out", args.scope, args.file.path);
@@ -3582,6 +3590,47 @@ function warnValidator(scope: ProjectScope, file: string, node: AstNode, reason:
   console.warn(
     `[oke extract] warn: ${file}: a contract built from validators(app) stays "…" in the Manifest: ${reason}.`,
   );
+}
+
+/**
+ * `oke build` check: an HTTP route's `:params` and the path fields its `in` route
+ * shape reads agree (OKE1903). Needs only the source of the shape call, so a route
+ * whose Manifest `in` stays `"…"` is checked all the same.
+ */
+function assertRouteShapePath(
+  flowName: string,
+  trigger: Flow["trigger"],
+  inNode: AstNode | undefined,
+  scope: ProjectScope,
+  filePath: string,
+): void {
+  const http = trigger !== undefined && "http" in trigger ? trigger.http : undefined;
+  if (http === undefined || inNode === undefined || scope.validators === undefined) return;
+  const hit = scope.validators.resolve(inNode, filePath);
+  if (hit === undefined) return;
+  const route = hit.kind === "schema" || hit.kind === "unresolved" ? hit.route : undefined;
+  const shape: RouteShapeKind | undefined =
+    route !== undefined
+      ? route.path === undefined
+        ? undefined
+        : { kind: "route", path: route.path }
+      : hit.kind === "schema" && hit.shape !== "route"
+        ? { kind: "body" }
+        : undefined;
+  if (shape === undefined) return;
+  const message = checkRoutePath(
+    {
+      method: http.method,
+      path: http.path,
+      ...(route
+        ? { table: route.receiver, form: route.form }
+        : hit.kind === "schema" && hit.receiver !== undefined
+          ? { table: hit.receiver }
+          : {}),
+    },
+    shape,
+  );
+  if (message !== undefined) throw new Error(`${message} (flow "${flowName}")`);
 }
 
 function mergeIdIntoSchema(schema: JsonSchema): JsonSchema {

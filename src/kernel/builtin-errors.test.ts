@@ -42,6 +42,21 @@ describe("statusForBuiltinError", () => {
   });
 });
 
+describe("ValidationError with a path_key issue", () => {
+  test("is a 400: the body set a column the URL names", () => {
+    const issues = [{ message: "path_key", path: ["id"] }];
+    expect(statusForBuiltinError("ValidationError", { issues })).toBe(400);
+    expect(httpStatusForFailure("ValidationError", { issues })).toBe(400);
+  });
+
+  test("any other validation failure stays 422", () => {
+    expect(
+      statusForBuiltinError("ValidationError", { issues: [{ message: "required", path: [] }] }),
+    ).toBe(422);
+    expect(statusForBuiltinError("ValidationError")).toBe(422);
+  });
+});
+
 describe("statusForFailure", () => {
   test("reads DatabaseError reason from the envelope", () => {
     expect(statusForFailure(fail("DatabaseError", { reason: "not_null" }))).toBe(422);
