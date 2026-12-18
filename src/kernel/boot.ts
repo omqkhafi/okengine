@@ -174,7 +174,7 @@ export interface BootOptions {
   readonly onSignal?: (
     signal: string,
     payload: unknown,
-    meta?: { readonly parentRunId?: string; readonly messageId?: string },
+    meta?: import("../drivers/signal-types.ts").SignalMeta,
   ) => void | Promise<void>;
   /**
    * Resume due durable runs — called on every scheduler tick when any flow

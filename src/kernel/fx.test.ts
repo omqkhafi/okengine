@@ -554,6 +554,14 @@ describe("fx — wholesale swap", () => {
       },
       operator: { id: null },
       principal: { userId: "u1", operatorId: null, scopes: new Set(["a"]) },
+      identity: {
+        id: "u1",
+        kind: "user",
+        tenant: null,
+        scopes: ["a"],
+        surface: "http",
+        request: "r1",
+      },
       tenant: { id: "t1" },
       fail,
       json: {

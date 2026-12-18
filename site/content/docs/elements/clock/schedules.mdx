@@ -338,6 +338,7 @@ Shared options on `clock(name, options)` and helpers:
 | `timezone`                              | IANA string | app default / `"UTC"` | Zone for cron math                         |
 | `overridable`                           | `boolean`   | `false`               | Console may override schedule in the Store |
 | `perTenant`                             | `boolean`   | `false`               | Expand `{name}#{tenantId}` rows            |
+| `grants`                                | `string[]`  | `[]`                  | Scopes the job holds as `system:<handler>` |
 | `description`                           | `string`    | the name              | Console / docs blurb                       |
 | `oke({ clock: { timezone } })`          | app option  | —                     | Default zone when `timezone` omitted       |
 | `defineConfig({ clock: { timezone } })` | config      | —                     | Same; overridden by `oke({ clock })`       |
@@ -351,6 +352,17 @@ Shared options on `clock(name, options)` and helpers:
 | `m`  | `"5m"`    | 300_000      |
 | `h`  | `"1h"`    | 3_600_000    |
 | `d`  | `"7d"`    | 604_800_000  |
+
+## Who a Clock job runs as
+
+A Clock job runs as `system:<flow name>` (`fx.identity`, surface `"clock"`). It holds exactly
+the clock's `grants` and nothing else. A `clock.perTenant` row runs inside its tenant. Any
+other clock has no tenant, so with `gate.auth.tenant` on its flow cannot reach tenant tables:
+`fx.store(db)` throws **OKE1840**. The same rule applies to [workers](/docs/elements/signal/once).
+
+```typescript
+export const digest = clock("digest", { every: "1d", grants: ["mail:send"] });
+```
 
 ## Per-tenant Schedules
 

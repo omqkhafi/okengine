@@ -335,6 +335,7 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
   if (scope.images) manifest.images = scope.images;
 
   applyTenancyDefaults(manifest);
+  applyHandlerGrants(manifest);
   assertTenantSafeSchema(manifest);
   resolveSearchEmbedDefaults(manifest);
   assertSearchConfig(manifest);
@@ -1626,6 +1627,9 @@ function visitDeclarationCall(
             ? { deadLetter: boolProp(opts, "deadLetter") }
             : {}),
           ...(retention !== undefined ? { retention } : {}),
+          ...(stringArrayProp(opts, "grants") !== undefined
+            ? { grants: stringArrayProp(opts, "grants") }
+            : {}),
         };
         scope.signals[signalName] = signal;
         const bindingName = enclosingConstName(call, program);
@@ -1654,6 +1658,9 @@ function visitDeclarationCall(
           ? { description: stringProp(opts, "description") }
           : {}),
         ...(boolProp(opts, "perTenant") === true ? { perTenant: true } : {}),
+        ...(stringArrayProp(opts, "grants") !== undefined
+          ? { grants: stringArrayProp(opts, "grants") }
+          : {}),
       });
     }
   }
@@ -3564,6 +3571,7 @@ function clockHelperOptsFromAst(opts: AstNode | undefined): {
   readonly overridable?: boolean;
   readonly description?: string;
   readonly perTenant?: boolean;
+  readonly grants?: string[];
 } {
   return {
     ...(boolProp(opts, "overridable") !== undefined
@@ -3571,6 +3579,9 @@ function clockHelperOptsFromAst(opts: AstNode | undefined): {
       : {}),
     ...(stringProp(opts, "description") ? { description: stringProp(opts, "description") } : {}),
     ...(boolProp(opts, "perTenant") === true ? { perTenant: true } : {}),
+    ...(stringArrayProp(opts, "grants") !== undefined
+      ? { grants: stringArrayProp(opts, "grants") }
+      : {}),
   };
 }
 
@@ -3891,6 +3902,29 @@ function applyOkeStoreSearchConfig(opts: AstNode | undefined, scope: ProjectScop
     ...scope.store,
     search: { embed: { model, dims } },
   };
+}
+
+/**
+ * Copy a Signal's or Clock's declared grants onto the flows that handle it.
+ * A flow's Manifest trigger holds a clock's schedule, not its name, so clocks
+ * on the same schedule are matched together (their grants are listed once).
+ */
+function applyHandlerGrants(manifest: Manifest): void {
+  const clocks = Object.values(manifest.clocks ?? {});
+  for (const flow of Object.values(manifest.flows ?? {})) {
+    const t = flow.trigger;
+    if (!t) continue;
+    let grants: readonly string[] | undefined;
+    if (t.signal !== undefined) grants = manifest.signals?.[t.signal]?.grants;
+    else if (t.cron !== undefined || t.every !== undefined) {
+      const matched = clocks.filter((c) =>
+        t.cron !== undefined ? c.cron === t.cron : c.every === t.every,
+      );
+      const all = [...new Set(matched.flatMap((c) => c.grants ?? []))];
+      if (all.length > 0) grants = all;
+    }
+    if (grants !== undefined) flow.grants = [...grants];
+  }
 }
 
 function assertTenantSafeSchema(manifest: Manifest): void {

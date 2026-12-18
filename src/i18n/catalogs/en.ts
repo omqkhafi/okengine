@@ -64,6 +64,10 @@ export const builtinEn = {
       cause: 'Tenant role scope "{scope}" is not a declared application scope.',
       fix: "Use a name from this app's Manifest catalog (never console:*).",
     },
+    "1840": {
+      cause: 'The {surface} job "{handler}" has no tenant and its flow touches tenant tables.',
+      fix: "Emit from a tenant request, use a per-tenant clock, or set flow({ tenantScoped: false }) for global work.",
+    },
     "1110": {
       cause: "domain table not found — migrations have not been applied.",
       fix: "run `oke db migrate` against this environment.",

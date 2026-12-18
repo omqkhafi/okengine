@@ -65,6 +65,7 @@ class MessageRow {
   leaseExpiresAt: number | null = null;
   deliveredTo: string | null = "";
   parentRunId: string | null = null;
+  origin: string | null = null;
   dbAt: number | null = null;
 }
 
@@ -92,6 +93,7 @@ function signalRowFromStored(row: StoredMessage | MessageRow): SignalRow {
     leaseExpiresAt: row.leaseExpiresAt,
     deliveredTo: row.deliveredTo ?? "[]",
     parentRunId: row.parentRunId,
+    origin: row.origin,
     dbAt: row.dbAt,
   };
 }
@@ -120,7 +122,7 @@ export function createModelSignalTable(
       insertHandle(tx),
       InsertedMessage,
       "write",
-      fragment`INSERT INTO oke_signal_messages (id, signal, payload, ordering_key, delivery, attempts, failures, created_at, available_at, status, locked_by, lease_expires_at, delivered_to, parent_run_id, db_at) VALUES (${m.id}, ${m.signal}, ${m.payload}, ${m.orderingKey}, ${m.delivery}, 0, '[]', ${m.createdAt}, ${m.availableAt}, 'pending', NULL, NULL, '[]', ${m.parentRunId}, (extract(epoch from clock_timestamp())*1000)::bigint) RETURNING id, pg_notify(${SIGNAL_CHANNEL}, '')::text AS woke`,
+      fragment`INSERT INTO oke_signal_messages (id, signal, payload, ordering_key, delivery, attempts, failures, created_at, available_at, status, locked_by, lease_expires_at, delivered_to, parent_run_id, origin, db_at) VALUES (${m.id}, ${m.signal}, ${m.payload}, ${m.orderingKey}, ${m.delivery}, 0, '[]', ${m.createdAt}, ${m.availableAt}, 'pending', NULL, NULL, '[]', ${m.parentRunId}, ${m.origin}, (extract(epoch from clock_timestamp())*1000)::bigint) RETURNING id, pg_notify(${SIGNAL_CHANNEL}, '')::text AS woke`,
     );
   };
 
@@ -151,7 +153,7 @@ export function createModelSignalTable(
           readHandle,
           FanoutRow,
           "read",
-          fragment`SELECT m.id AS id, m.signal AS signal, m.payload AS payload, m.ordering_key AS "orderingKey", m.delivery AS delivery, m.attempts AS attempts, m.failures AS failures, m.created_at AS "createdAt", m.available_at AS "availableAt", m.status AS status, m.locked_by AS "lockedBy", m.lease_expires_at AS "leaseExpiresAt", m.delivered_to AS "deliveredTo", m.parent_run_id AS "parentRunId", m.db_at AS "dbAt", clock.db_now AS db_now FROM (SELECT (extract(epoch from clock_timestamp())*1000)::bigint AS db_now) AS clock LEFT JOIN oke_signal_messages m ON m.delivery IN ('broadcast', 'live') AND m.db_at >= ${lower}::bigint ORDER BY m.db_at ASC`,
+          fragment`SELECT m.id AS id, m.signal AS signal, m.payload AS payload, m.ordering_key AS "orderingKey", m.delivery AS delivery, m.attempts AS attempts, m.failures AS failures, m.created_at AS "createdAt", m.available_at AS "availableAt", m.status AS status, m.locked_by AS "lockedBy", m.lease_expires_at AS "leaseExpiresAt", m.delivered_to AS "deliveredTo", m.parent_run_id AS "parentRunId", m.origin AS origin, m.db_at AS "dbAt", clock.db_now AS db_now FROM (SELECT (extract(epoch from clock_timestamp())*1000)::bigint AS db_now) AS clock LEFT JOIN oke_signal_messages m ON m.delivery IN ('broadcast', 'live') AND m.db_at >= ${lower}::bigint ORDER BY m.db_at ASC`,
         ),
       );
       const first = found[0];
@@ -173,7 +175,7 @@ export function createModelSignalTable(
           readHandle,
           MessageRow,
           "write",
-          fragment`UPDATE oke_signal_messages SET status = 'inflight', locked_by = ${subscriberId}, attempts = COALESCE(attempts, 0) + 1, lease_expires_at = ${now + leaseMs}::bigint WHERE id = (SELECT m.id FROM oke_signal_messages m WHERE m.signal = ${signal} AND m.delivery = 'once' AND m.available_at <= ${now}::bigint AND ((m.status = 'pending' AND m.locked_by IS NULL) OR (m.status = 'inflight' AND m.lease_expires_at IS NOT NULL AND m.lease_expires_at <= ${now}::bigint)) AND (m.ordering_key IS NULL OR NOT EXISTS (SELECT 1 FROM oke_signal_messages h WHERE h.signal = m.signal AND h.ordering_key = m.ordering_key AND h.id <> m.id AND h.status = 'inflight' AND h.lease_expires_at IS NOT NULL AND h.lease_expires_at > ${now}::bigint)) ORDER BY m.created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id, signal, payload, ordering_key AS "orderingKey", delivery, attempts, failures, created_at AS "createdAt", available_at AS "availableAt", status, locked_by AS "lockedBy", lease_expires_at AS "leaseExpiresAt", delivered_to AS "deliveredTo", parent_run_id AS "parentRunId", db_at AS "dbAt"`,
+          fragment`UPDATE oke_signal_messages SET status = 'inflight', locked_by = ${subscriberId}, attempts = COALESCE(attempts, 0) + 1, lease_expires_at = ${now + leaseMs}::bigint WHERE id = (SELECT m.id FROM oke_signal_messages m WHERE m.signal = ${signal} AND m.delivery = 'once' AND m.available_at <= ${now}::bigint AND ((m.status = 'pending' AND m.locked_by IS NULL) OR (m.status = 'inflight' AND m.lease_expires_at IS NOT NULL AND m.lease_expires_at <= ${now}::bigint)) AND (m.ordering_key IS NULL OR NOT EXISTS (SELECT 1 FROM oke_signal_messages h WHERE h.signal = m.signal AND h.ordering_key = m.ordering_key AND h.id <> m.id AND h.status = 'inflight' AND h.lease_expires_at IS NOT NULL AND h.lease_expires_at > ${now}::bigint)) ORDER BY m.created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id, signal, payload, ordering_key AS "orderingKey", delivery, attempts, failures, created_at AS "createdAt", available_at AS "availableAt", status, locked_by AS "lockedBy", lease_expires_at AS "leaseExpiresAt", delivered_to AS "deliveredTo", parent_run_id AS "parentRunId", origin, db_at AS "dbAt"`,
         ),
       );
       return hit === undefined ? undefined : signalRowFromStored(hit);

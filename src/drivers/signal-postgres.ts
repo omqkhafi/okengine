@@ -39,6 +39,7 @@ interface MsgRow {
   lease_expires_at: number | null;
   delivered_to: string;
   parent_run_id: string | null;
+  origin: string | null;
   /** Database clock at insert (`clock_timestamp`), not the application clock. */
   db_at: number | null;
 }
@@ -83,9 +84,9 @@ const DB_CLOCK_MS_SQL = `(extract(epoch from clock_timestamp())*1000)::bigint`;
  */
 export const POSTGRES_SIGNAL_FANOUT_SQL = {
   /** Insert including `db_at` from the database clock. */
-  insert: `INSERT INTO oke_signal_messages (id, signal, payload, ordering_key, delivery, attempts, failures, created_at, available_at, status, locked_by, lease_expires_at, delivered_to, parent_run_id, db_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${DB_CLOCK_MS_SQL})`,
+  insert: `INSERT INTO oke_signal_messages (id, signal, payload, ordering_key, delivery, attempts, failures, created_at, available_at, status, locked_by, lease_expires_at, delivered_to, parent_run_id, origin, db_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${DB_CLOCK_MS_SQL})`,
   /** Poll `db_at >=` and read the database clock from the same statement. */
-  poll: `SELECT m.id, m.signal, m.payload, m.ordering_key, m.delivery, m.attempts, m.failures, m.created_at, m.available_at, m.status, m.locked_by, m.lease_expires_at, m.delivered_to, m.parent_run_id, m.db_at, ${DB_CLOCK_MS_SQL} AS db_now FROM (SELECT ${DB_CLOCK_MS_SQL} AS db_now) AS clock LEFT JOIN oke_signal_messages m ON m.delivery IN ('broadcast', 'live') AND m.db_at >= ?`,
+  poll: `SELECT m.id, m.signal, m.payload, m.ordering_key, m.delivery, m.attempts, m.failures, m.created_at, m.available_at, m.status, m.locked_by, m.lease_expires_at, m.delivered_to, m.parent_run_id, m.origin, m.db_at, ${DB_CLOCK_MS_SQL} AS db_now FROM (SELECT ${DB_CLOCK_MS_SQL} AS db_now) AS clock LEFT JOIN oke_signal_messages m ON m.delivery IN ('broadcast', 'live') AND m.db_at >= ?`,
   /** Backfill `db_at` from `created_at` (not 0). */
   backfill: `UPDATE oke_signal_messages SET db_at = created_at WHERE db_at IS NULL`,
   /** Supports the fan-out poll. */
@@ -273,6 +274,7 @@ function msgRowFromFields(row: Record<string, unknown>): MsgRow {
     delivered_to: fieldText(row.delivered_to, "[]"),
     parent_run_id:
       parentRunId === undefined || parentRunId === null ? null : fieldText(parentRunId, ""),
+    origin: row.origin === undefined || row.origin === null ? null : fieldText(row.origin, ""),
     db_at: row.db_at === undefined || row.db_at === null ? null : Number(row.db_at),
   };
 }
@@ -314,6 +316,7 @@ export function createPostgresSignalFake(options?: {
         ordering_key: m.ordering_key ?? null,
         lease_expires_at: m.lease_expires_at ?? null,
         parent_run_id: m.parent_run_id ?? null,
+        origin: m.origin ?? null,
         db_at: m.db_at ?? null,
       })),
       writes: new Map(snap.writes),
@@ -644,6 +647,7 @@ async function ensureSchema(sql: PostgresSignalSql): Promise<void> {
     lease_expires_at BIGINT,
     delivered_to TEXT,
     parent_run_id TEXT,
+    origin TEXT,
     db_at BIGINT
   )`);
     // Existing tables created before leases / keys: add columns in place.
@@ -661,6 +665,11 @@ async function ensureSchema(sql: PostgresSignalSql): Promise<void> {
     }
     try {
       await tx.exec(`ALTER TABLE oke_signal_messages ADD COLUMN IF NOT EXISTS parent_run_id TEXT`);
+    } catch {
+      /* fake / older engines without IF NOT EXISTS — ignore */
+    }
+    try {
+      await tx.exec(`ALTER TABLE oke_signal_messages ADD COLUMN IF NOT EXISTS origin TEXT`);
     } catch {
       /* fake / older engines without IF NOT EXISTS — ignore */
     }
@@ -730,6 +739,7 @@ function signalRowFromSql(row: Record<string, unknown>): SignalRow {
     leaseExpiresAt: optNum(row.lease_expires_at),
     deliveredTo: String(row.delivered_to ?? "[]"),
     parentRunId: optText(row.parent_run_id),
+    origin: optText(row.origin),
     dbAt: optNum(row.db_at),
   };
 }
@@ -750,6 +760,7 @@ function insertParams(m: NewSignalMessage): unknown[] {
     null,
     "[]",
     m.parentRunId,
+    m.origin,
   ];
 }
 

@@ -311,6 +311,20 @@ store.schema.table("plans", { id: field.text().primaryKey() }, [store.schema.uns
 **Consequence:** Gate resolves identity; your Flow still owns the filter. A missing `where
 tenant_id = …` is a data leak, not a Gate bug.
 
+## Principal
+
+Every piece of work runs as one `Principal` (`fx.identity`): `id`, `kind`
+(`user` · `service` · `system` · `operator`), `tenant`, `scopes`, `surface`
+(`http` · `console` · `worker` · `clock` · `mcp`), `actor` (an operator acting as someone),
+and `request` (the correlation id). Gate builds it for HTTP, the Console builds an operator,
+and workers and Clock jobs build `system:<handler>` with the `grants` their Signal or
+`clock()` declares. The Manifest lists those grants on the Signal, the Clock, and the flow
+that handles it.
+
+Worker and Clock jobs do not inherit the emitter's scopes. They carry the emitter's id,
+tenant, and request id, and with no tenant they are refused on tenant tables (**OKE1840**).
+`fx.store(db)` takes its database identity from the Principal; the stamping is unchanged.
+
 ## Denial Mapping
 
 | Situation                                  | Code           | `error.data.reason` |

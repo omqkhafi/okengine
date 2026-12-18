@@ -246,6 +246,7 @@ Optional second argument to `signal.once`. Delivery is the helper name — not a
 | `retries`     | `number`        | `3`      | Extra attempts after the first (`retries + 1` total)                                      |
 | `deadLetter`  | `boolean`       | `true`   | Keep exhausted messages; not a queue name                                                 |
 | `optional`    | `boolean`       | `false`  | Allow emit with zero subscribers                                                          |
+| `grants`      | `string[]`      | `[]`     | Scopes the handlers hold, as `system:<handler>`. Read again on every attempt              |
 | `description` | `string`        | the name | Console / docs blurb                                                                      |
 
 `retention` is a type error on `signal.once` — that option is live-only:
@@ -381,6 +382,37 @@ export const create = on(
 
 `parentRunId` is stamped automatically from the producer run for Console trace chains — you do
 not set it by hand in app code.
+
+## Who a worker runs as
+
+A worker has no caller. It runs as one `system:<flow name>` Principal (`fx.identity`):
+
+| Field     | Value                                                             |
+| --------- | ----------------------------------------------------------------- |
+| `id`      | `system:<flow name>`                                              |
+| `kind`    | `"system"`                                                        |
+| `scopes`  | Exactly the Signal's `grants`. Nothing from the emitter is copied |
+| `tenant`  | The tenant of the work that emitted the message                   |
+| `request` | The request id of the work that emitted the message               |
+| `origin`  | The Principal id of the emitter                                   |
+
+`fx.emit` stores the emitter's id, tenant, and request id with the message. Every retry,
+including one claimed by another instance after a lease expires, runs with the same three
+values. Scopes are not stored: each attempt reads the Signal's current `grants`, so
+narrowing them takes effect on the next retry.
+
+```typescript
+export const shipped = signal.once("orders.shipped", { grants: ["mail:send"] });
+```
+
+A worker with no tenant cannot reach tenant tables. With `gate.auth.tenant` on, `fx.store(db)`
+throws **OKE1840** when the message has no tenant and the store declares tenant tables
+(an OKModel schema with tenancy and a non-`global` table, or a table map with a table that
+is not `unscoped()`). Emit from a request that has a tenant, or set
+`flow({ tenantScoped: false })` for global work. KV and Vault already throw OKE1810.
+
+**Consequence:** the refusal is per store, not per table. A worker that needs only global
+tables from a store that also has tenant tables should read them from a separate `store.sql`.
 
 ## Lease and reclaim
 

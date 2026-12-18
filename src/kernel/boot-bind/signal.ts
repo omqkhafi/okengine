@@ -189,6 +189,7 @@ export async function bindSignal(
       await bus.subscribe(name, `oke:${name}`, async (msg) => {
         await handler(name, msg.payload, {
           ...(msg.parentRunId !== undefined ? { parentRunId: msg.parentRunId } : {}),
+          ...(msg.origin !== undefined ? { origin: msg.origin } : {}),
           messageId: msg.id,
         });
       });

@@ -27,6 +27,7 @@ import {
   type SignalHandler,
   type SignalMessage,
   type SignalOpenOptions,
+  type SignalOrigin,
   type SignalReplayOptions,
   type SignalReplayResult,
   type SignalStats,
@@ -46,6 +47,8 @@ interface MutMessage {
   key: string | null;
   /** Producer run id for trace parent/child joins. */
   parentRunId: string | null;
+  /** Origin identity for retries. */
+  origin: SignalOrigin | null;
   delivery: SignalDelivery;
   attempts: number;
   failures: SignalFailureReason[];
@@ -171,6 +174,7 @@ export async function createSignalEngine(
         ...m,
         key: m.key ?? null,
         parentRunId: m.parentRunId ?? null,
+        origin: m.origin ?? null,
         lockedBy: m.lockedBy,
         leaseExpiresAt: m.leaseExpiresAt ?? null,
         deliveredTo: new Set(m.deliveredTo),
@@ -188,6 +192,7 @@ export async function createSignalEngine(
         payload: m.payload,
         key: m.key,
         parentRunId: m.parentRunId,
+        origin: m.origin,
         delivery: m.delivery,
         attempts: m.attempts,
         failures: m.failures,
@@ -249,6 +254,7 @@ export async function createSignalEngine(
       payload: value,
       key,
       parentRunId,
+      origin: options?.origin ?? null,
       delivery: decl.delivery,
       attempts: 0,
       failures: [],
@@ -389,6 +395,7 @@ export async function createSignalEngine(
       payload: m.payload,
       ...(m.key !== null ? { key: m.key } : {}),
       ...(m.parentRunId !== null ? { parentRunId: m.parentRunId } : {}),
+      ...(m.origin !== null ? { origin: m.origin } : {}),
       delivery: m.delivery,
       attempts: m.attempts,
       failures: [...m.failures],

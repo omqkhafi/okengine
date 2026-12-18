@@ -65,6 +65,8 @@ export interface SignalRow {
   /** JSON text of the subscriber ids a broadcast already reached. */
   readonly deliveredTo: string;
   readonly parentRunId: string | null;
+  /** JSON text of the {@link SignalOrigin}. */
+  readonly origin: string | null;
   /** Database clock at insert, not the application clock. */
   readonly dbAt: number | null;
 }
@@ -80,6 +82,8 @@ export interface NewSignalMessage {
   readonly createdAt: number;
   readonly availableAt: number;
   readonly parentRunId: string | null;
+  /** JSON text of the {@link SignalOrigin}. */
+  readonly origin: string | null;
 }
 
 /** How a delivery attempt leaves a `once` message. */
@@ -259,6 +263,7 @@ function rowToMessage(row: SignalRow): SignalMessage {
     payload: JSON.parse(row.payload),
     ...(key !== undefined ? { key } : {}),
     ...(parentRunId !== undefined ? { parentRunId } : {}),
+    ...(row.origin !== null && row.origin !== "" ? { origin: JSON.parse(row.origin) } : {}),
     delivery: row.delivery,
     attempts: row.attempts,
     failures: JSON.parse(row.failures) as SignalFailureReason[],
@@ -410,6 +415,7 @@ export async function createTableSignalBus<Tx>(
         typeof emitOptions?.parentRunId === "string" && emitOptions.parentRunId.length > 0
           ? emitOptions.parentRunId
           : null,
+      origin: emitOptions?.origin !== undefined ? JSON.stringify(emitOptions.origin) : null,
     };
   }
 
