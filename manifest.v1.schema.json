@@ -212,7 +212,12 @@
       "properties": {
         "table": { "type": "string", "minLength": 1 },
         "column": { "type": "string", "minLength": 1 },
-        "store": { "type": "string", "minLength": 1 }
+        "store": { "type": "string", "minLength": 1 },
+        "grants": {
+          "description": "Scopes the flow holds (system:<flow>) when it runs for a change.",
+          "type": "array",
+          "items": { "type": "string" }
+        }
       }
     },
     "Trigger": {
@@ -349,7 +354,7 @@
           "enum": ["masked", "allow", "denied"]
         },
         "grants": {
-          "description": "Scopes the handler holds when a Signal or Clock runs it.",
+          "description": "Scopes the handler holds when a Signal, Clock, or CDC trigger runs it.",
           "type": "array",
           "items": { "type": "string" }
         },
@@ -377,7 +382,7 @@
         "schema": { "$ref": "#/$defs/JsonSchema" },
         "optional": { "type": "boolean" },
         "grants": {
-          "description": "Scopes the handler holds when a Signal or Clock runs it.",
+          "description": "Scopes the handler holds when a Signal, Clock, or CDC trigger runs it.",
           "type": "array",
           "items": { "type": "string" }
         },
@@ -612,7 +617,7 @@
         "timezone": { "type": "string", "minLength": 1 },
         "overridable": { "type": "boolean" },
         "grants": {
-          "description": "Scopes the handler holds when a Signal or Clock runs it.",
+          "description": "Scopes the handler holds when a Signal, Clock, or CDC trigger runs it.",
           "type": "array",
           "items": { "type": "string" }
         },

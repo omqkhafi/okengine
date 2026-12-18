@@ -405,14 +405,24 @@ narrowing them takes effect on the next retry.
 export const shipped = signal.once("orders.shipped", { grants: ["mail:send"] });
 ```
 
-A worker with no tenant cannot reach tenant tables. With `gate.auth.tenant` on, `fx.store(db)`
-throws **OKE1840** when the message has no tenant and the store declares tenant tables
-(an OKModel schema with tenancy and a non-`global` table, or a table map with a table that
-is not `unscoped()`). Emit from a request that has a tenant, or set
+A worker with no tenant cannot reach tenant tables. With `gate.auth.tenant` on and no tenant on
+the message, the worker may use the **global** tables of a store (an OKModel `global()` table,
+or a table-map `unscoped()` table). It throws **OKE1840** when it touches a tenant table, and the
+error names the table. Emit from a request that has a tenant, or set
 `flow({ tenantScoped: false })` for global work. KV and Vault already throw OKE1810.
 
-**Consequence:** the refusal is per store, not per table. A worker that needs only global
-tables from a store that also has tenant tables should read them from a separate `store.sql`.
+**Consequence:** the refusal is per table, read from the tenancy the schema declares. One store can
+hold both kinds. A statement that names no table (`raw`, a table-map `run`) cannot be placed, so it
+is refused while the store has any tenant table.
+
+## Resume after a crash
+
+A `durable: true` worker keeps its identity in the journal. The run stores the surface, the Signal it
+ran for, and the origin (emitter id, tenant, request id) in `oke_journal_runs.origin`, and its tenant
+in `tenant`. A run resumed by another instance after a crash, or woken from a durable sleep, is the
+same `system:<flow name>`: same origin, tenant, and request id. Scopes are not stored. The resume reads
+the Signal's `grants` as they are then, so narrowing them takes effect on the resumed run.
+A run started before 0.25 has no stored origin and resumes as it did.
 
 ## Lease and reclaim
 

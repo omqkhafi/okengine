@@ -275,7 +275,7 @@ string. Custom app codes stay message-less until registered. Full catalogs:
 | `1810` | tenant required        | Tenant-scoped op with no `fx.tenant.id`                                                          | `switchTenant`, signed `tid`, or tenant header                      |
 | `1820` | tenant not member      | Client-supplied tenant id is not a membership                                                    | Pick from `listTenants` or add the user as a member                 |
 | `1830` | tenant unknown scope   | Tenant role used an invented or `console:*` scope                                                | Use a declared application scope                                    |
-| `1840` | tenant job required    | A Signal worker or Clock job with no tenant reached tenant tables                                | Emit from a tenant request, use a per-tenant clock, or opt out      |
+| `1840` | tenant job required    | A Signal worker, Clock, or CDC job with no tenant touched a tenant table                         | Emit from a tenant request, use a per-tenant clock, or opt out      |
 
 <Callout title="Effects are usually inferred">
   The 1001–1007 · 1008 · 1009 family exists for flows that declare effects explicitly. Most apps

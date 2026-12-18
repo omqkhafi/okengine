@@ -70,6 +70,7 @@ interface JournalDbRow {
   tenant: string | null;
   lease_token: number | null;
   code_version: string | null;
+  origin: string | null;
 }
 
 /** One append-only journal entry row. */
@@ -271,6 +272,7 @@ function runToParams(run: JournalRun): unknown[] {
     row.tenant,
     row.leaseToken,
     row.codeVersion,
+    row.origin,
   ];
 }
 
@@ -295,6 +297,7 @@ async function ensureSchema(sql: PostgresJournalSql): Promise<void> {
     await tx.exec(`ALTER TABLE oke_journal_runs ADD COLUMN IF NOT EXISTS tenant TEXT`);
     await tx.exec(`ALTER TABLE oke_journal_runs ADD COLUMN IF NOT EXISTS lease_token BIGINT`);
     await tx.exec(`ALTER TABLE oke_journal_runs ADD COLUMN IF NOT EXISTS code_version TEXT`);
+    await tx.exec(`ALTER TABLE oke_journal_runs ADD COLUMN IF NOT EXISTS origin TEXT`);
     await lockRelation(tx, PG_DDL_LOCK.journalEntries);
     await tx.exec(`CREATE TABLE IF NOT EXISTS oke_journal_entries (
     run_id TEXT NOT NULL,
@@ -689,6 +692,10 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
             record.code_version === undefined || record.code_version === null
               ? (state.rows.find((r) => r.id === String(record.id))?.code_version ?? null)
               : String(record.code_version),
+          // Written once with the run; a later write keeps what is stored.
+          origin:
+            state.rows.find((r) => r.id === String(record.id))?.origin ??
+            (record.origin === undefined || record.origin === null ? null : String(record.origin)),
         };
         const idx = state.rows.findIndex((r) => r.id === next.id);
         if (idx >= 0) {
@@ -1053,7 +1060,7 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
   return api;
 }
 
-const UPSERT_SQL = `INSERT INTO oke_journal_runs (id, flow, input, status, entries, wake_at, error, output, locked_by, lease_expires_at, created_at, updated_at, tenant, lease_token, code_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET flow = EXCLUDED.flow, input = EXCLUDED.input, status = EXCLUDED.status, entries = EXCLUDED.entries, wake_at = EXCLUDED.wake_at, error = EXCLUDED.error, output = EXCLUDED.output, locked_by = EXCLUDED.locked_by, lease_expires_at = EXCLUDED.lease_expires_at, created_at = oke_journal_runs.created_at, updated_at = EXCLUDED.updated_at, tenant = EXCLUDED.tenant, lease_token = GREATEST(COALESCE(oke_journal_runs.lease_token, 0), COALESCE(EXCLUDED.lease_token, 0)), code_version = EXCLUDED.code_version`;
+const UPSERT_SQL = `INSERT INTO oke_journal_runs (id, flow, input, status, entries, wake_at, error, output, locked_by, lease_expires_at, created_at, updated_at, tenant, lease_token, code_version, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET flow = EXCLUDED.flow, input = EXCLUDED.input, status = EXCLUDED.status, entries = EXCLUDED.entries, wake_at = EXCLUDED.wake_at, error = EXCLUDED.error, output = EXCLUDED.output, locked_by = EXCLUDED.locked_by, lease_expires_at = EXCLUDED.lease_expires_at, created_at = oke_journal_runs.created_at, updated_at = EXCLUDED.updated_at, tenant = EXCLUDED.tenant, lease_token = GREATEST(COALESCE(oke_journal_runs.lease_token, 0), COALESCE(EXCLUDED.lease_token, 0)), code_version = EXCLUDED.code_version`;
 
 /** Postgres journal store with run-level lease coordination. */
 export type PostgresJournalStore = JournalStore &

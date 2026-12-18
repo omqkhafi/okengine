@@ -10,7 +10,6 @@ import { clock, resetClocks } from "../elements/clock/declare.ts";
 import { createSignalRuntime } from "../elements/signal/runtime.ts";
 import { resetSignals, signal } from "../elements/signal/declare.ts";
 import { oke } from "./app.ts";
-import { OkeError } from "./errors.ts";
 import { createFx } from "./fx.ts";
 import { flow, resetFlowSeq } from "./flow.ts";
 import { on, resetBindings } from "./on.ts";
@@ -157,57 +156,6 @@ describe("Principal — Fx.identity", () => {
     });
     await fx.emit("sig", {});
     expect(seen[0]).toMatchObject({ origin: { principal: "u1", tenant: "t1", request: "run-1" } });
-  });
-});
-
-describe("Workers and Clock refuse tenant tables without a tenant (OKE1840)", () => {
-  const tenantStore = {
-    facet: "sql",
-    ref: "sql:db",
-    name: "db",
-    schema: { notes: { tenantScoped: undefined } },
-  } as never;
-  const build = (surface: "worker" | "clock" | "http", tenant: string | null, scoped = true) =>
-    createFx({
-      flow: "job",
-      surface,
-      tenantEnabled: true,
-      flowTenantScoped: scoped,
-      tenant: { id: tenant },
-      storeRuntime: {} as never,
-      job: surface === "http" ? undefined : { handler: "job", grants: [] },
-    });
-
-  for (const surface of ["worker", "clock"] as const) {
-    test(`${surface} with no tenant is refused before any statement`, () => {
-      try {
-        build(surface, null).store(tenantStore);
-        expect.unreachable();
-      } catch (err) {
-        expect(err).toBeInstanceOf(OkeError);
-        expect((err as OkeError).code).toBe(1840);
-        expect((err as OkeError).causeText).toContain(surface);
-      }
-    });
-  }
-
-  test("a tenant, a tenant-less opt-out, or unscoped tables are not refused by this check", () => {
-    const pass = (fx: ReturnType<typeof build>, decl = tenantStore) => {
-      try {
-        fx.store(decl);
-      } catch (err) {
-        expect((err as OkeError).code).not.toBe(1840);
-      }
-    };
-    pass(build("worker", "t1"));
-    pass(build("worker", null, false));
-    pass(build("http", null));
-    pass(build("worker", null), {
-      facet: "sql",
-      ref: "sql:db",
-      name: "db",
-      schema: { plans: { tenantScoped: false } },
-    } as never);
   });
 });
 

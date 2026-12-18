@@ -27,8 +27,8 @@ export const TENANT_NOT_MEMBER: OkeErrorDefinition = {
 export const TENANT_JOB_REQUIRED: OkeErrorDefinition = {
   code: 1840,
   domain: "mcp_tenancy",
-  cause: 'The {surface} job "{handler}" has no tenant and its flow touches tenant tables.',
-  fix: "Emit from a tenant request, use a per-tenant clock, or set flow({ tenantScoped: false }) for global work.",
+  cause: 'The {surface} job "{handler}" has no tenant and touched the tenant table "{table}".',
+  fix: "Emit from a tenant request, use a per-tenant clock, or touch only global tables. Set flow({ tenantScoped: false }) for work that is global on purpose.",
 };
 
 /** Tenant role mapped an invented or operator-plane scope. */

@@ -502,10 +502,10 @@ export default defineSeed({
 
 <Callout title="Detailed section">
   Full consumer patterns live on [Consumers · CDC](/docs/elements/flow/consumers#cdc). Here is the
-  SQL-side trigger: `db.table(handle).changed(column?)`.
+  SQL-side trigger: `db.table(handle).changed(column?, { grants? })`.
 </Callout>
 
-`db.table(notes).changed(column?)` builds a CDC trigger for `on(...)`. Input is `{ before, after }` plus `table` / `action` / `id`. `changed("status")` stamps a **column** name on the Manifest. It is not an op filter.
+`db.table(notes).changed(column?, { grants? })` builds a CDC trigger for `on(...)`. Input is `{ before, after }` plus `table` / `action` / `id`. `changed("status")` stamps a **column** name on the Manifest. It is not an op filter. `grants` are the scopes the flow holds as `system:<flow>`; `changed({ grants })` takes them without a column.
 
 **Consequence:** CDC is fed by writes made through `fx.store`. A raw SQL client bypasses the sink, so no consumer runs.
 

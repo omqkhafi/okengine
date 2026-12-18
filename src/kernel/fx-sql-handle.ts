@@ -37,6 +37,11 @@ export interface GatedSqlHandleOptions {
   readonly open: () => Promise<SqlStoreHandle>;
   /** Flow `gated` helper. */
   readonly gated: Gated;
+  /**
+   * Set for a worker, Clock, or CDC job that may have no tenant. Called with
+   * the table of each call, or `undefined` for a statement that names none.
+   */
+  readonly refuseTenantTable?: (table: unknown) => void;
   /** Capability token for per-table ref checks. */
   readonly capability: CapabilityToken;
   /** `fx.ask` — optional search rerank. */
@@ -56,7 +61,7 @@ export interface GatedSqlHandleOptions {
  * @param options - Declaration, opener, gate, and rerank hook
  */
 export function createGatedSqlHandle(options: GatedSqlHandleOptions): SqlStoreHandle {
-  const { decl, open, gated, capability, ask } = options;
+  const { decl, open, gated, capability, ask, refuseTenantTable } = options;
   const ref = decl.ref as `sql:${string}`;
   let cached: SqlStoreHandle | undefined;
   const ensure = async (): Promise<SqlStoreHandle> => {
@@ -89,6 +94,11 @@ export function createGatedSqlHandle(options: GatedSqlHandleOptions): SqlStoreHa
     body: () => T | Promise<T>,
   ): Promise<T> => {
     const externalOf = (): EffectExternal | undefined => cached?.external;
+    try {
+      refuseTenantTable?.(table);
+    } catch (error) {
+      return Promise.reject(error);
+    }
     const name = schemaTableName(table);
     if (name !== undefined) {
       const perTable = sqlTableRef(name);
@@ -274,6 +284,11 @@ export function createGatedSqlHandle(options: GatedSqlHandleOptions): SqlStoreHa
       }
     },
     run(builder) {
+      try {
+        refuseTenantTable?.(undefined);
+      } catch (error) {
+        return Promise.reject(error);
+      }
       const text = builder.toSQL().sql;
       const kind = /^(insert|update|delete|create|drop|alter|truncate|replace)\b/i.test(text.trim())
         ? "write"
@@ -285,6 +300,11 @@ export function createGatedSqlHandle(options: GatedSqlHandleOptions): SqlStoreHa
       });
     },
     raw(sql, params) {
+      try {
+        refuseTenantTable?.(undefined);
+      } catch (error) {
+        return Promise.reject(error);
+      }
       return gated("read", ref, async () => {
         const h = await ensure();
         return h.raw(sql, params);

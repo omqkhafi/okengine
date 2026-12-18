@@ -3158,6 +3158,11 @@ function parseCdcTrigger(call: CallExpression, scope?: ProjectScope): Trigger["c
   if (identifierName(member.property) !== "changed") return undefined;
 
   const column = stringArg(call.arguments[0]);
+  // `changed({ grants })` or `changed("col", { grants })`
+  const grants = stringArrayProp(
+    column === undefined ? call.arguments[0] : call.arguments[1],
+    "grants",
+  );
   // object is db.table(orders) or <storeName>.table(orders)
   const obj = member.object;
   if (obj.type === "CallExpression") {
@@ -3175,7 +3180,11 @@ function parseCdcTrigger(call: CallExpression, scope?: ProjectScope): Trigger["c
         : undefined;
       const tableName = stringArg(inner.arguments[0]) ?? resolvedName;
       if (!tableName) return undefined;
-      return column ? { table: tableName, column } : { table: tableName };
+      return {
+        table: tableName,
+        ...(column ? { column } : {}),
+        ...(grants !== undefined ? { grants } : {}),
+      };
     }
   }
   return undefined;
@@ -3916,6 +3925,7 @@ function applyHandlerGrants(manifest: Manifest): void {
     if (!t) continue;
     let grants: readonly string[] | undefined;
     if (t.signal !== undefined) grants = manifest.signals?.[t.signal]?.grants;
+    else if (t.cdc !== undefined) grants = t.cdc.grants;
     else if (t.cron !== undefined || t.every !== undefined) {
       const matched = clocks.filter((c) =>
         t.cron !== undefined ? c.cron === t.cron : c.every === t.every,

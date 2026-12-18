@@ -145,6 +145,14 @@ export const onUserWrite = on(
 );
 ```
 
+A CDC flow runs as `system:<flow name>` (surface `"worker"`) and holds exactly the `grants` of its
+registration, none by default. Pass them in the options bag, as on a Signal or Clock:
+`db.table(users).changed({ grants: ["audit:write"] })` or
+`db.table(users).changed("status", { grants: ["audit:write"] })`. The Manifest lists them on the
+trigger and on the flow. With `gate.auth.tenant` on, the job's tenant is the changed row's tenant
+(the OKModel schema's tenancy key, for a tenant table); a change with none runs with no tenant and is
+refused only on tenant tables (**OKE1840**).
+
 </Tab>
 
 <Tab value="Ordered">

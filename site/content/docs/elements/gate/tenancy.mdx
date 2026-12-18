@@ -321,8 +321,11 @@ and workers and Clock jobs build `system:<handler>` with the `grants` their Sign
 `clock()` declares. The Manifest lists those grants on the Signal, the Clock, and the flow
 that handles it.
 
-Worker and Clock jobs do not inherit the emitter's scopes. They carry the emitter's id,
-tenant, and request id, and with no tenant they are refused on tenant tables (**OKE1840**).
+Worker, Clock, and CDC jobs do not inherit the emitter's scopes. They carry the emitter's id,
+tenant, and request id, and with no tenant they may use global tables and are refused on a tenant
+table (**OKE1840**, per table). A CDC flow takes the tenant of the changed row when its table is a
+tenant table of an OKModel schema with column or RLS tenancy. A durable job that is resumed after a
+crash keeps the same origin, tenant, and request id, and reads its `grants` again.
 `fx.store(db)` takes its database identity from the Principal; the stamping is unchanged.
 
 ## Denial Mapping

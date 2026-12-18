@@ -16,6 +16,14 @@ export interface StoreCdcTrigger {
   readonly table: string;
   readonly column?: string;
   readonly store?: string;
+  /** Scopes the flow holds as `system:<flow>` when it runs for a change. */
+  readonly grants?: readonly string[];
+}
+
+/** Options of {@link StoreTableCdc.changed}: the registration's grants, as on Signal and Clock. */
+export interface StoreCdcOptions {
+  /** Scopes the handler holds as `system:<flow>`. A CDC flow holds exactly these. */
+  readonly grants?: readonly string[];
 }
 
 /** Handle from {@link SqlStoreDecl.table}. */
@@ -26,7 +34,8 @@ export interface StoreTableCdc {
    *
    * @param column - Optional column name
    */
-  changed(column?: string): StoreCdcTrigger;
+  changed(options?: StoreCdcOptions): StoreCdcTrigger;
+  changed(column: string, options?: StoreCdcOptions): StoreCdcTrigger;
 }
 
 /** Base fields shared by every facet declaration. */
@@ -192,10 +201,16 @@ export function sql<const S extends SqlStoreSchema | undefined = undefined>(
       const tableName = resolveTableName(table);
       return {
         name: tableName,
-        changed(column?: string): StoreCdcTrigger {
-          return column === undefined
-            ? { kind: "cdc", table: tableName, store: name }
-            : { kind: "cdc", table: tableName, column, store: name };
+        changed(first?: string | StoreCdcOptions, second?: StoreCdcOptions): StoreCdcTrigger {
+          const column = typeof first === "string" ? first : undefined;
+          const grants = (typeof first === "string" ? second : first)?.grants;
+          return {
+            kind: "cdc",
+            table: tableName,
+            ...(column !== undefined ? { column } : {}),
+            store: name,
+            ...(grants !== undefined ? { grants: Object.freeze([...grants]) } : {}),
+          };
         },
       };
     },

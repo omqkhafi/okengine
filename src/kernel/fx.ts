@@ -1400,8 +1400,10 @@ export function createFxContext(options: CreateFxOptions): FxContext {
     const hit = modelClients.get(decl.name);
     if (hit !== undefined && hit.tenant === tenantNow) return hit.client;
     const chunk = loadFxModelClient();
+    const refuse = tenantTableRefuser(decl);
     const guard = chunk.createModelGuard({
       flow: options.flow,
+      ...(refuse !== undefined ? { refuseTenantTable: refuse } : {}),
       storeRef: decl.ref,
       capability,
       tenant: () => (options.tenantEnabled === true ? tenant.id : null),
@@ -1415,30 +1417,57 @@ export function createFxContext(options: CreateFxOptions): FxContext {
       beginSignal: async () => options.signalRuntime?.bus?.begin(),
       lostCommit: runtime.lostCommit(),
     });
-    modelClients.set(decl.name, { tenant: tenantNow, client });
-    return client;
+    // A tenant-less job has the global tables only; a tenant table is OKE1840.
+    const served =
+      refuse !== undefined && tenantNow === null
+        ? chunk.refuseTenantTablesOf(client, tenantTablesOf(decl), (table) => refuse(table))
+        : client;
+    modelClients.set(decl.name, { tenant: tenantNow, client: served });
+    return served;
+  }
+
+  function tenantTablesOf(decl: SqlStoreDecl): ReadonlySet<string> {
+    return lazyRequire<typeof import("./principal-tenant.ts")>(
+      import.meta.dir,
+      ["principal", "tenant"].join("-"),
+    ).tenantTableNames(decl);
   }
 
   /**
-   * A Signal worker or Clock job with no tenant never reaches tenant tables.
-   * Fails at `fx.store(db)`, before any statement, with OKE1840.
+   * A Signal worker, Clock, or CDC job with no tenant may use the global tables
+   * of a store and is refused (OKE1840) only on a tenant table. The check is
+   * per call and live: a tenant set by `fx.auth.switchTenant` lifts it. Returns
+   * `undefined` when the run can never be such a job, so those pay nothing.
+   *
+   * @param decl - The `store.sql` the table belongs to
+   * @returns Called with the table of each call (`undefined` for a statement with no known table)
    */
-  function refuseTenantlessJob(decl: SqlStoreDecl): void {
-    if (options.tenantEnabled !== true || options.flowTenantScoped === false) return;
-    if (tenant.id !== null) return;
-    const who = identity();
-    if (who.surface !== "worker" && who.surface !== "clock") return;
-    if (
-      !lazyRequire<typeof import("./principal-tenant.ts")>(
+  function tenantTableRefuser(decl: SqlStoreDecl): ((table: unknown) => void) | undefined {
+    if (options.tenantEnabled !== true || options.flowTenantScoped === false) return undefined;
+    const surface = identity().surface;
+    if (surface !== "worker" && surface !== "clock") return undefined;
+    const chunk = () =>
+      lazyRequire<typeof import("./principal-tenant.ts")>(
         import.meta.dir,
         ["principal", "tenant"].join("-"),
-      ).hasTenantTables(decl)
-    )
-      return;
-    throwOke("TENANT_JOB_REQUIRED", {
-      surface: who.surface,
-      handler: options.job?.handler ?? options.flow ?? "",
-    });
+      );
+    const tableLabel = (table: unknown): string | undefined => {
+      if (typeof table === "string") return table;
+      const t = table as { tableName?: unknown; name?: unknown } | null;
+      const named = t?.tableName ?? t?.name;
+      return typeof named === "string" ? named : undefined;
+    };
+    return (table) => {
+      if (tenant.id !== null) return;
+      const touches =
+        table === undefined ? chunk().hasTenantTables(decl) : chunk().isTenantTable(decl, table);
+      if (!touches) return;
+      throwOke("TENANT_JOB_REQUIRED", {
+        surface,
+        handler: options.job?.handler ?? options.flow ?? "",
+        table: tableLabel(table) ?? decl.name,
+      });
+    };
   }
 
   function storeHandle<S extends OkModelSchemaLike>(
@@ -1465,7 +1494,6 @@ export function createFxContext(options: CreateFxOptions): FxContext {
         }
         return stubStoreHandle(decl.ref);
       }
-      if (decl.facet === "sql") refuseTenantlessJob(decl);
       if (decl.facet === "sql" && isOkModelSchema(decl.schema)) {
         return modelClientFor(runtime, decl) as unknown as FxStoreHandle;
       }
@@ -1482,11 +1510,13 @@ export function createFxContext(options: CreateFxOptions): FxContext {
       };
 
       if (decl.facet === "sql") {
+        const refuse = tenantTableRefuser(decl);
         return loadFxSql().createGatedSqlHandle({
           decl,
           open: async () => (await open()) as SqlStoreHandle,
           gated,
           capability,
+          ...(refuse !== undefined ? { refuseTenantTable: refuse } : {}),
           ask: (model, input) => fx.ask(model, input),
           beginSignal: async () => {
             const bus = options.signalRuntime?.bus;

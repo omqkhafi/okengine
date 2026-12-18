@@ -357,8 +357,10 @@ Shared options on `clock(name, options)` and helpers:
 
 A Clock job runs as `system:<flow name>` (`fx.identity`, surface `"clock"`). It holds exactly
 the clock's `grants` and nothing else. A `clock.perTenant` row runs inside its tenant. Any
-other clock has no tenant, so with `gate.auth.tenant` on its flow cannot reach tenant tables:
-`fx.store(db)` throws **OKE1840**. The same rule applies to [workers](/docs/elements/signal/once).
+other clock has no tenant, so with `gate.auth.tenant` on its flow may use the global tables of a
+store and throws **OKE1840** only when it touches a tenant table. The same rule applies to
+[workers](/docs/elements/signal/once). A `durable: true` Clock flow resumed after a crash is the same
+job, with the clock's `grants` read again.
 
 ```typescript
 export const digest = clock("digest", { every: "1d", grants: ["mail:send"] });
