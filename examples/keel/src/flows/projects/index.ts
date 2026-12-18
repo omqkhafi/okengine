@@ -1,65 +1,88 @@
 import { on, flow, http, fail } from "okengine";
-import { z } from "zod";
 
-import { db, member, projectAdminWrite } from "@/core";
-import { projectUpdates, projects, sections } from "@/db/schema";
-import { projectUpdatesZod, projectsZod, sectionsZod } from "@/db/zod";
-import { listIn, pageOut, queryPage } from "@/lib/http";
-import { IdIn, IdOut, Ok } from "@/lib/shapes";
-import { bindCrud } from "@/lib/resource";
+import { db, member, projectAdminWrite, shapes } from "@/core";
+import { projects as projectTable } from "@/db/schema";
+import { listResponse, pageSize } from "@/lib/page";
+import { Ok } from "@/lib/shapes";
 import { projectChanged, projectHealth, projectUpdated } from "./signals";
 
 import "./signals";
 
-const createIn = z.object({
-  spaceId: z.string().min(1),
-  goalId: z.string().optional(),
-  name: z.string().min(1).max(200),
-  status: z.string().optional(),
-  leadEmail: z.string().optional(),
-  startDate: z.string().optional(),
-  targetDate: z.string().optional(),
-  color: z.string().optional(),
-});
+const listSpec = {
+  allow: { space_id: ["eq"], goal_id: ["eq"], status: ["eq", "in"], name: ["eq", "ilike"] },
+  sort: ["name", "status", "target_date", "created_at"],
+} as const;
+const projectFilters = projectTable.filters(listSpec);
 
-export const { list, get, update, remove } = bindCrud({
-  unit: "projects",
-  path: "/projects",
-  table: projects,
-  read: member,
-  write: projectAdminWrite,
-  createIn,
-  out: projectsZod.select,
-  defaults: { status: "planned" },
-  search: ["name", "status"],
-  skipCreate: true,
-});
+/** List projects. */
+export const list = on(
+  http.get("/projects", { in: shapes.projects.filters(listSpec) }).gate(member),
+  flow("projects.list", {
+    do: async (input, fx) => {
+      const { projects } = fx.store(db);
+      const { where, orderBy } = await projectFilters.parse(input);
+      const limit = pageSize(input);
+      const page = await projects.page({
+        where,
+        orderBy: orderBy ?? { created_at: "desc" },
+        limit,
+        ...(input.after ? { after: input.after } : {}),
+      });
+      return fx.json.with(listResponse(page, limit));
+    },
+  }),
+);
+
+/** Fetch one project. */
+export const get = on(
+  http.get("/projects/:id", { in: shapes.projects.key(), out: shapes.projects.row }).gate(member),
+  flow("projects.get", {
+    do: async ({ id }, fx) => {
+      const { projects } = fx.store(db);
+      return (await projects.one({ where: { id } })) ?? fail.notFound({ id });
+    },
+  }),
+);
+
+/** Patch a project. */
+export const update = on(
+  http
+    .patch("/projects/:id", { in: shapes.projects.updateBy(), out: shapes.projects.row })
+    .gate(projectAdminWrite),
+  flow("projects.update", {
+    do: async ({ id, ...set }, fx) => {
+      const { projects } = fx.store(db);
+      const updated_at = new Date(fx.clock.now()).toISOString();
+      const [row] = await projects.update(
+        { where: { id }, set: { ...set, updated_at } },
+        { returning: true },
+      );
+      return row ?? fail.notFound({ id });
+    },
+  }),
+);
+
+/** Delete a project. */
+export const remove = on(
+  http.delete("/projects/:id", { in: shapes.projects.key(), out: Ok }).gate(projectAdminWrite),
+  flow("projects.delete", {
+    do: async ({ id }, fx) => {
+      const { projects } = fx.store(db);
+      const { count } = await projects.delete({ where: { id } });
+      return count === 0 ? fail.notFound({ id }) : { ok: true as const };
+    },
+  }),
+);
 
 /** Create a project. */
 export const create = on(
   http
-    .post("/projects", {
-      in: createIn.extend({ spaceId: z.string().min(1), name: z.string().min(1).max(200) }),
-      out: IdOut,
-    })
+    .post("/projects", { in: shapes.projects.insert, out: shapes.projects.row.pick("id") })
     .gate(projectAdminWrite),
   flow("projects.create", {
     do: async (input, fx) => {
-      const id = fx.id();
-      await fx
-        .store(db)
-        .insert(projects)
-        .values({
-          id,
-          spaceId: input.spaceId,
-          goalId: input.goalId ?? null,
-          name: input.name,
-          status: input.status ?? "planned",
-          leadEmail: input.leadEmail ?? null,
-          startDate: input.startDate ?? null,
-          targetDate: input.targetDate ?? null,
-          color: input.color ?? null,
-        });
+      const { projects } = fx.store(db);
+      const { id } = await projects.insert(input);
       return { id };
     },
   }),
@@ -67,23 +90,25 @@ export const create = on(
 
 /** Archive a project. */
 export const archive = on(
-  http.post("/projects/:id/archive", { in: IdIn, out: Ok }).gate(projectAdminWrite),
+  http
+    .post("/projects/:id/archive", { in: shapes.projects.key(), out: Ok })
+    .gate(projectAdminWrite),
   flow("projects.archive", {
-    do: async (input, fx) => {
-      const row = await fx.store(db).findById(projects, input.id);
-      if (!row) return { ok: true as const };
-      await fx
-        .store(db)
-        .update(projects)
-        .set({ status: "archived" })
-        .where({ id: input.id } as never);
+    do: async ({ id }, fx) => {
+      const { projects } = fx.store(db);
+      const updated_at = new Date(fx.clock.now()).toISOString();
+      const [project] = await projects.update(
+        { where: { id }, set: { status: "archived", updated_at } },
+        { returning: true },
+      );
+      if (!project) return { ok: true as const };
       const payload = {
-        projectId: input.id,
-        name: String(row.name),
+        project_id: id,
+        name: project.name,
         health: "archived",
-        actorEmail: fx.auth.userId,
+        actor_email: fx.auth.userId,
       };
-      await fx.emit(projectUpdated, payload, { key: input.id });
+      await fx.emit(projectUpdated, payload, { key: id });
       await fx.emit(projectChanged, payload);
       await fx.emit(projectHealth, payload);
       return { ok: true as const };
@@ -94,38 +119,29 @@ export const archive = on(
 /** Post a health update. */
 export const postUpdate = on(
   http
-    .post("/projects/:id/updates", {
-      in: projectUpdatesZod.insert.pick({ body: true, health: true }).extend({
-        id: z.string(),
-        body: z.string().min(1),
-        health: z.string().optional(),
-      }),
-      out: IdOut,
+    .post("/projects/:projectId/updates", {
+      in: shapes.project_updates.insertIn({ projectId: "project_id" }),
+      out: shapes.project_updates.row.pick("id"),
     })
     .gate(projectAdminWrite),
   flow("projects.postUpdate", {
-    do: async (input, fx) => {
-      const row = await fx.store(db).findById(projects, input.id);
-      if (!row) return fail.notFound({ id: input.id });
-      const id = fx.id();
-      const health = input.health ?? "on_track";
-      await fx
-        .store(db)
-        .insert(projectUpdates)
-        .values({
-          id,
-          projectId: input.id,
-          health,
-          body: input.body,
-          authorEmail: fx.auth.userId ?? "ops@keel.dev",
-        });
+    do: async ({ project_id, body, health }, fx) => {
+      const { projects, project_updates } = fx.store(db);
+      const project = await projects.one({ where: { id: project_id } });
+      if (!project) return fail.notFound({ id: project_id });
+      const { id } = await project_updates.insert({
+        project_id,
+        health: health ?? "on_track",
+        body,
+        author_email: fx.auth.userId ?? "ops@keel.dev",
+      });
       const payload = {
-        projectId: input.id,
-        name: String(row.name),
-        health,
-        actorEmail: fx.auth.userId,
+        project_id,
+        name: project.name,
+        health: health ?? "on_track",
+        actor_email: fx.auth.userId,
       };
-      await fx.emit(projectUpdated, payload, { key: input.id });
+      await fx.emit(projectUpdated, payload, { key: project_id });
       await fx.emit(projectChanged, payload);
       await fx.emit(projectHealth, payload);
       return { id };
@@ -133,25 +149,22 @@ export const postUpdate = on(
   }),
 );
 
-/** List project updates. */
+/** List project updates, newest first. */
 export const listUpdates = on(
   http
-    .get("/projects/:id/updates", {
-      in: listIn({ mode: "offset" }, { id: z.string().min(1) }),
-      out: pageOut(projectUpdatesZod.select.pick({ id: true, body: true, health: true })),
+    .get("/projects/:projectId/updates", {
+      in: shapes.project_updates.scope({ projectId: "project_id" }),
     })
     .gate(member),
   flow("projects.listUpdates", {
-    do: async (input, fx) => {
-      const rows = await fx.store(db).select().from(projectUpdates);
-      const items = rows
-        .filter((r) => String(r.projectId) === input.id)
-        .map((r) => ({
-          id: String(r.id),
-          body: String(r.body),
-          health: String(r.health),
-        }));
-      return fx.json.with(queryPage(items, input, { mode: "offset", search: ["body"] }));
+    do: async ({ project_id }, fx) => {
+      const { project_updates } = fx.store(db);
+      const rows = await project_updates.find({
+        where: { project_id },
+        orderBy: { created_at: "desc" },
+        limit: 100,
+      });
+      return rows.map(({ id, body, health }) => ({ id, body, health }));
     },
   }),
 );
@@ -159,48 +172,39 @@ export const listUpdates = on(
 /** List sections (board columns). */
 export const listSections = on(
   http
-    .get("/projects/:id/sections", {
-      in: listIn({ mode: "offset" }, { id: z.string().min(1) }),
-      out: pageOut(sectionsZod.select.pick({ id: true, name: true, sortOrder: true })),
+    .get("/projects/:projectId/sections", {
+      in: shapes.sections.scope({ projectId: "project_id" }),
     })
     .gate(member),
   flow("projects.listSections", {
-    do: async (input, fx) => {
-      const rows = await fx.store(db).select().from(sections);
-      const items = rows
-        .filter((r) => String(r.projectId) === input.id)
-        .map((r) => ({
-          id: String(r.id),
-          name: String(r.name),
-          sortOrder: Number(r.sortOrder),
-        }))
-        .sort((a, b) => a.sortOrder - b.sortOrder);
-      return fx.json.with(queryPage(items, input, { mode: "offset", search: ["name"] }));
+    do: async ({ project_id }, fx) => {
+      const { sections } = fx.store(db);
+      const rows = await sections.find({
+        where: { project_id },
+        orderBy: { sort_order: "asc" },
+        limit: 100,
+      });
+      return rows.map(({ id, name, sort_order }) => ({ id, name, sort_order }));
     },
   }),
 );
 
-/** Add a section. */
+/** Add a section at the end of the board. */
 export const addSection = on(
   http
-    .post("/projects/:id/sections", {
-      in: z.object({ id: z.string(), name: z.string().min(1) }),
-      out: IdOut,
+    .post("/projects/:projectId/sections", {
+      in: shapes.sections.insertIn({ projectId: "project_id" }),
+      out: shapes.sections.row.pick("id"),
     })
     .gate(projectAdminWrite),
   flow("projects.addSection", {
-    do: async (input, fx) => {
-      const project = await fx.store(db).findById(projects, input.id);
-      if (!project) return fail.notFound({ id: input.id });
-      const existing = await fx.store(db).select().from(sections);
-      const sortOrder = existing.filter((r) => String(r.projectId) === input.id).length;
-      const id = fx.id();
-      await fx.store(db).insert(sections).values({
-        id,
-        projectId: input.id,
-        name: input.name,
-        sortOrder,
-      });
+    do: async ({ project_id, name }, fx) => {
+      const { projects, sections } = fx.store(db);
+      if (!(await projects.exists({ where: { id: project_id } }))) {
+        return fail.notFound({ id: project_id });
+      }
+      const sort_order = await sections.count({ where: { project_id } });
+      const { id } = await sections.insert({ project_id, name, sort_order });
       return { id };
     },
   }),

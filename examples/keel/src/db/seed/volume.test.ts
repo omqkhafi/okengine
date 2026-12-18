@@ -44,7 +44,7 @@ describe("keel volume seed", () => {
     const projectIds = new Set<string>(FEATURED_PROJECTS.map((project) => project.id));
     expect(FEATURED_SECTIONS.length).toBeGreaterThan(0);
     for (const section of FEATURED_SECTIONS) {
-      expect(projectIds.has(section.projectId)).toBe(true);
+      expect(projectIds.has(section.project_id)).toBe(true);
     }
     expect(FEATURED_MEMBERS.find((m) => m.id === "mem_aria")?.role).toBe("project_manager");
     expect(FEATURED_MEMBERS.find((m) => m.id === "mem_ben")?.role).toBe("developer");

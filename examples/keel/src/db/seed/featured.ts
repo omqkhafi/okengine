@@ -1,6 +1,6 @@
 /**
  * Featured Harbor GA story — ENG / DES / GTM, Aria–Eli, ENG-12 intake chain.
- * Column names match `schema/` (camelCase).
+ * Row keys are the OKModel field names (camelCase).
  */
 
 /** Seed origin — 2025-07-31T00:00:00.000Z (readable calendar anchor). */
@@ -11,9 +11,9 @@ const iso = (ms: number): string => new Date(ms).toISOString();
 
 /** Workspace spaces. */
 export const FEATURED_SPACES = [
-  { id: "space_eng", key: "ENG", name: "Engineering", color: "#2563eb", createdAt: iso(T0) },
-  { id: "space_des", key: "DES", name: "Design", color: "#db2777", createdAt: iso(T0) },
-  { id: "space_gtm", key: "GTM", name: "Go-to-market", color: "#059669", createdAt: iso(T0) },
+  { id: "space_eng", key: "ENG", name: "Engineering", color: "#2563eb", created_at: iso(T0) },
+  { id: "space_des", key: "DES", name: "Design", color: "#db2777", created_at: iso(T0) },
+  { id: "space_gtm", key: "GTM", name: "Go-to-market", color: "#059669", created_at: iso(T0) },
 ] as const;
 
 /**
@@ -23,83 +23,83 @@ export const FEATURED_SPACES = [
 export const FEATURED_MEMBERS = [
   {
     id: "mem_demo",
-    spaceId: "space_eng",
+    space_id: "space_eng",
     name: "Demo User",
     email: "demo@example.com",
     role: "owner",
-    createdAt: iso(T0),
+    created_at: iso(T0),
   },
   {
     id: "mem_admin",
-    spaceId: "space_eng",
+    space_id: "space_eng",
     name: "Avery Cole",
     email: "admin@keel.dev",
     role: "admin",
-    createdAt: iso(T0),
+    created_at: iso(T0),
   },
   {
     id: "mem_aria",
-    spaceId: "space_eng",
+    space_id: "space_eng",
     name: "Aria Chen",
     email: "aria@keel.dev",
     role: "project_manager",
-    createdAt: iso(T0),
+    created_at: iso(T0),
   },
   {
     id: "mem_lead",
-    spaceId: "space_eng",
+    space_id: "space_eng",
     name: "Jules Hart",
     email: "jules@keel.dev",
     role: "lead",
-    createdAt: iso(T0),
+    created_at: iso(T0),
   },
   {
     id: "mem_ben",
-    spaceId: "space_eng",
+    space_id: "space_eng",
     name: "Ben Okonkwo",
     email: "ben@keel.dev",
     role: "developer",
-    createdAt: iso(T0),
+    created_at: iso(T0),
   },
   {
     id: "mem_eli",
-    spaceId: "space_eng",
+    space_id: "space_eng",
     name: "Eli Park",
     email: "eli@keel.dev",
     role: "contributor",
-    createdAt: iso(T0),
+    created_at: iso(T0),
   },
   {
     id: "mem_cai",
-    spaceId: "space_des",
+    space_id: "space_des",
     name: "Cai Moreno",
     email: "cai@keel.dev",
     role: "member",
-    createdAt: iso(T0),
+    created_at: iso(T0),
   },
   {
     id: "mem_member",
-    spaceId: "space_des",
+    space_id: "space_des",
     name: "Member",
     email: "member@example.com",
     role: "member",
-    createdAt: iso(T0),
+    created_at: iso(T0),
   },
   {
     id: "mem_commenter",
-    spaceId: "space_gtm",
+    space_id: "space_gtm",
     name: "Kit Rowe",
     email: "kit@keel.dev",
     role: "commenter",
-    createdAt: iso(T0),
+    created_at: iso(T0),
   },
   {
     id: "mem_dia",
-    spaceId: "space_gtm",
+    space_id: "space_gtm",
     name: "Dia Farouk",
     email: "dia@keel.dev",
     role: "guest",
-    createdAt: iso(T0),
+    created_at: iso(T0),
   },
 ] as const;
 
@@ -109,10 +109,10 @@ export const FEATURED_GOALS = [
     id: "goal_harbor",
     name: "Harbor GA",
     status: "at_risk",
-    ownerEmail: "aria@keel.dev",
-    targetDate: "2026-09-30",
-    createdAt: iso(T0),
-    updatedAt: iso(T0),
+    owner_email: "aria@keel.dev",
+    target_date: "2026-09-30T00:00:00Z",
+    created_at: iso(T0),
+    updated_at: iso(T0),
   },
 ] as const;
 
@@ -120,42 +120,42 @@ export const FEATURED_GOALS = [
 export const FEATURED_PROJECTS = [
   {
     id: "proj_api",
-    spaceId: "space_eng",
-    goalId: "goal_harbor",
+    space_id: "space_eng",
+    goal_id: "goal_harbor",
     name: "Harbor API",
     status: "started",
-    leadEmail: "ben@keel.dev",
-    startDate: "2026-07-01",
-    targetDate: "2026-08-29",
+    lead_email: "ben@keel.dev",
+    start_date: "2026-07-01T00:00:00Z",
+    target_date: "2026-08-29T00:00:00Z",
     color: "#2563eb",
-    createdAt: iso(T0),
-    updatedAt: iso(T0),
+    created_at: iso(T0),
+    updated_at: iso(T0),
   },
   {
     id: "proj_web",
-    spaceId: "space_eng",
-    goalId: "goal_harbor",
+    space_id: "space_eng",
+    goal_id: "goal_harbor",
     name: "Harbor Web",
     status: "started",
-    leadEmail: "eli@keel.dev",
-    startDate: "2026-07-08",
-    targetDate: "2026-09-12",
+    lead_email: "eli@keel.dev",
+    start_date: "2026-07-08T00:00:00Z",
+    target_date: "2026-09-12T00:00:00Z",
     color: "#7c3aed",
-    createdAt: iso(T0),
-    updatedAt: iso(T0),
+    created_at: iso(T0),
+    updated_at: iso(T0),
   },
   {
     id: "proj_launch",
-    spaceId: "space_gtm",
-    goalId: "goal_harbor",
+    space_id: "space_gtm",
+    goal_id: "goal_harbor",
     name: "Launch checklist",
     status: "planned",
-    leadEmail: "aria@keel.dev",
-    startDate: "2026-08-01",
-    targetDate: "2026-09-30",
+    lead_email: "aria@keel.dev",
+    start_date: "2026-08-01T00:00:00Z",
+    target_date: "2026-09-30T00:00:00Z",
     color: "#059669",
-    createdAt: iso(T0),
-    updatedAt: iso(T0),
+    created_at: iso(T0),
+    updated_at: iso(T0),
   },
 ] as const;
 
@@ -165,30 +165,30 @@ const SECTIONS = ["Backlog", "Ready", "Doing", "Review", "Done"] as const;
 export const FEATURED_SECTIONS = [
   ...SECTIONS.map((name, i) => ({
     id: `sec_api_${i}`,
-    projectId: "proj_api",
+    project_id: "proj_api",
     name,
-    sortOrder: i,
+    sort_order: i,
   })),
   ...SECTIONS.map((name, i) => ({
     id: `sec_web_${i}`,
-    projectId: "proj_web",
+    project_id: "proj_web",
     name,
-    sortOrder: i,
+    sort_order: i,
   })),
   ...SECTIONS.map((name, i) => ({
     id: `sec_launch_${i}`,
-    projectId: "proj_launch",
+    project_id: "proj_launch",
     name,
-    sortOrder: i,
+    sort_order: i,
   })),
 ] as const;
 
 /** Featured tags. */
 export const FEATURED_TAGS = [
-  { id: "tag_bug", name: "bug", groupName: "type" },
-  { id: "tag_feature", name: "feature", groupName: "type" },
-  { id: "tag_customer", name: "customer", groupName: "source" },
-  { id: "tag_design", name: "design", groupName: "area" },
+  { id: "tag_bug", name: "bug", group_name: "type" },
+  { id: "tag_feature", name: "feature", group_name: "type" },
+  { id: "tag_customer", name: "customer", group_name: "source" },
+  { id: "tag_design", name: "design", group_name: "area" },
 ] as const;
 
 function task(row: {
@@ -200,27 +200,27 @@ function task(row: {
   priority: number;
   estimate?: number | null;
   status: string;
-  spaceId: string;
-  projectId: string | null;
-  sectionId: string | null;
-  parentId?: string | null;
-  dueDate?: string | null;
-  completedAt?: string | null;
-  archivedAt?: string | null;
-  creatorEmail: string;
-  roleNeeded?: string | null;
+  space_id: string;
+  project_id: string | null;
+  section_id: string | null;
+  parent_id?: string | null;
+  due_date?: string | null;
+  completed_at?: string | null;
+  archived_at?: string | null;
+  creator_email: string;
+  role_needed?: string | null;
 }) {
   return {
     kind: "task",
     estimate: null as number | null,
-    parentId: null as string | null,
-    startDate: null as string | null,
-    dueDate: null as string | null,
-    completedAt: null as string | null,
-    archivedAt: null as string | null,
-    roleNeeded: null as string | null,
-    createdAt: iso(T0),
-    updatedAt: iso(T0),
+    parent_id: null as string | null,
+    start_date: null as string | null,
+    due_date: null as string | null,
+    completed_at: null as string | null,
+    archived_at: null as string | null,
+    role_needed: null as string | null,
+    created_at: iso(T0),
+    updated_at: iso(T0),
     ...row,
   };
 }
@@ -235,12 +235,12 @@ export const FEATURED_TASKS = [
     priority: 1,
     estimate: 5,
     status: "doing",
-    spaceId: "space_eng",
-    projectId: "proj_api",
-    sectionId: "sec_api_2",
-    dueDate: "2026-08-08",
-    creatorEmail: "aria@keel.dev",
-    roleNeeded: "developer",
+    space_id: "space_eng",
+    project_id: "proj_api",
+    section_id: "sec_api_2",
+    due_date: "2026-08-08T00:00:00Z",
+    creator_email: "aria@keel.dev",
+    role_needed: "developer",
   }),
   task({
     id: "tsk_eng_13",
@@ -250,11 +250,11 @@ export const FEATURED_TASKS = [
     priority: 2,
     estimate: 8,
     status: "doing",
-    spaceId: "space_eng",
-    projectId: "proj_api",
-    sectionId: "sec_api_2",
-    creatorEmail: "ben@keel.dev",
-    roleNeeded: "developer",
+    space_id: "space_eng",
+    project_id: "proj_api",
+    section_id: "sec_api_2",
+    creator_email: "ben@keel.dev",
+    role_needed: "developer",
   }),
   task({
     id: "tsk_eng_14",
@@ -264,11 +264,11 @@ export const FEATURED_TASKS = [
     priority: 2,
     estimate: 5,
     status: "ready",
-    spaceId: "space_eng",
-    projectId: "proj_web",
-    sectionId: "sec_web_1",
-    creatorEmail: "eli@keel.dev",
-    roleNeeded: "developer",
+    space_id: "space_eng",
+    project_id: "proj_web",
+    section_id: "sec_web_1",
+    creator_email: "eli@keel.dev",
+    role_needed: "developer",
   }),
   task({
     id: "tsk_eng_10",
@@ -278,12 +278,12 @@ export const FEATURED_TASKS = [
     kind: "milestone",
     priority: 2,
     status: "ready",
-    spaceId: "space_eng",
-    projectId: "proj_api",
-    sectionId: "sec_api_1",
-    dueDate: "2026-08-20",
-    creatorEmail: "aria@keel.dev",
-    roleNeeded: "project_manager",
+    space_id: "space_eng",
+    project_id: "proj_api",
+    section_id: "sec_api_1",
+    due_date: "2026-08-20T00:00:00Z",
+    creator_email: "aria@keel.dev",
+    role_needed: "project_manager",
   }),
   task({
     id: "tsk_eng_9",
@@ -292,11 +292,11 @@ export const FEATURED_TASKS = [
     description: "Recurring PM + eng sync.",
     priority: 3,
     status: "todo",
-    spaceId: "space_gtm",
-    projectId: "proj_launch",
-    sectionId: "sec_launch_1",
-    creatorEmail: "aria@keel.dev",
-    roleNeeded: "project_manager",
+    space_id: "space_gtm",
+    project_id: "proj_launch",
+    section_id: "sec_launch_1",
+    creator_email: "aria@keel.dev",
+    role_needed: "project_manager",
   }),
   task({
     id: "tsk_des_4",
@@ -306,11 +306,11 @@ export const FEATURED_TASKS = [
     priority: 3,
     estimate: 3,
     status: "todo",
-    spaceId: "space_des",
-    projectId: "proj_web",
-    sectionId: "sec_web_1",
-    dueDate: "2026-08-10",
-    creatorEmail: "cai@keel.dev",
+    space_id: "space_des",
+    project_id: "proj_web",
+    section_id: "sec_web_1",
+    due_date: "2026-08-10T00:00:00Z",
+    creator_email: "cai@keel.dev",
   }),
   task({
     id: "tsk_eng_8",
@@ -320,78 +320,78 @@ export const FEATURED_TASKS = [
     priority: 1,
     estimate: 3,
     status: "todo",
-    spaceId: "space_eng",
-    projectId: "proj_web",
-    sectionId: "sec_web_0",
-    dueDate: "2026-08-01",
-    creatorEmail: "eli@keel.dev",
-    roleNeeded: "developer",
+    space_id: "space_eng",
+    project_id: "proj_web",
+    section_id: "sec_web_0",
+    due_date: "2026-08-01T00:00:00Z",
+    creator_email: "eli@keel.dev",
+    role_needed: "developer",
   }),
 ] as const;
 
 /** Featured assignees. */
 export const FEATURED_ASSIGNEES = [
-  { id: "asg_1", taskId: "tsk_eng_12", assigneeEmail: "ben@keel.dev" },
-  { id: "asg_2", taskId: "tsk_eng_13", assigneeEmail: "ben@keel.dev" },
-  { id: "asg_3", taskId: "tsk_eng_14", assigneeEmail: "eli@keel.dev" },
-  { id: "asg_4", taskId: "tsk_eng_8", assigneeEmail: "eli@keel.dev" },
-  { id: "asg_5", taskId: "tsk_eng_9", assigneeEmail: "aria@keel.dev" },
+  { id: "asg_1", task_id: "tsk_eng_12", assignee_email: "ben@keel.dev" },
+  { id: "asg_2", task_id: "tsk_eng_13", assignee_email: "ben@keel.dev" },
+  { id: "asg_3", task_id: "tsk_eng_14", assignee_email: "eli@keel.dev" },
+  { id: "asg_4", task_id: "tsk_eng_8", assignee_email: "eli@keel.dev" },
+  { id: "asg_5", task_id: "tsk_eng_9", assignee_email: "aria@keel.dev" },
 ] as const;
 
 /** Featured followers. */
 export const FEATURED_FOLLOWERS = [
-  { id: "fol_1", taskId: "tsk_eng_12", followerEmail: "aria@keel.dev" },
-  { id: "fol_2", taskId: "tsk_eng_13", followerEmail: "aria@keel.dev" },
+  { id: "fol_1", task_id: "tsk_eng_12", follower_email: "aria@keel.dev" },
+  { id: "fol_2", task_id: "tsk_eng_13", follower_email: "aria@keel.dev" },
 ] as const;
 
 /** Featured dependencies — checkout blocked by billing webhook. */
 export const FEATURED_DEPS = [
-  { id: "dep_1", taskId: "tsk_eng_13", blocksTaskId: "tsk_eng_14" },
+  { id: "dep_1", task_id: "tsk_eng_13", blocks_task_id: "tsk_eng_14" },
 ] as const;
 
 /** Featured task tags. */
 export const FEATURED_TASK_TAGS = [
-  { id: "tt_1", taskId: "tsk_eng_12", tagId: "tag_bug" },
-  { id: "tt_2", taskId: "tsk_eng_12", tagId: "tag_customer" },
-  { id: "tt_3", taskId: "tsk_eng_14", tagId: "tag_feature" },
-  { id: "tt_4", taskId: "tsk_des_4", tagId: "tag_design" },
+  { id: "tt_1", task_id: "tsk_eng_12", tag_id: "tag_bug" },
+  { id: "tt_2", task_id: "tsk_eng_12", tag_id: "tag_customer" },
+  { id: "tt_3", task_id: "tsk_eng_14", tag_id: "tag_feature" },
+  { id: "tt_4", task_id: "tsk_des_4", tag_id: "tag_design" },
 ] as const;
 
 /** Featured custom field. */
 export const FEATURED_FIELDS = [
-  { id: "cf_role", projectId: "proj_api", name: "Role needed", type: "role" },
+  { id: "cf_role", project_id: "proj_api", name: "Role needed", type: "role" },
 ] as const;
 
 /** Featured custom field values. */
 export const FEATURED_FIELD_VALUES = [
-  { id: "cfv_1", taskId: "tsk_eng_12", fieldId: "cf_role", value: "developer" },
+  { id: "cfv_1", task_id: "tsk_eng_12", field_id: "cf_role", value: "developer" },
 ] as const;
 
 /** Featured comments. */
 export const FEATURED_COMMENTS = [
   {
     id: "cmt_1",
-    taskId: "tsk_eng_12",
-    authorEmail: "aria@keel.dev",
+    task_id: "tsk_eng_12",
+    author_email: "aria@keel.dev",
     body: "Form intake — assign to a developer. @ben@keel.dev can you take this?",
-    resolvedAt: null as string | null,
-    createdAt: iso(T0),
+    resolved_at: null as string | null,
+    created_at: iso(T0),
   },
   {
     id: "cmt_2",
-    taskId: "tsk_eng_12",
-    authorEmail: "ben@keel.dev",
+    task_id: "tsk_eng_12",
+    author_email: "ben@keel.dev",
     body: "Repro'd — session cleared after claim rotate.",
-    resolvedAt: null,
-    createdAt: iso(T0 + 3_600_000),
+    resolved_at: null,
+    created_at: iso(T0 + 3_600_000),
   },
   {
     id: "cmt_3",
-    taskId: "tsk_des_4",
-    authorEmail: "cai@keel.dev",
+    task_id: "tsk_des_4",
+    author_email: "cai@keel.dev",
     body: "ملاحظة التصميم — identifiers stay LTR inside RTL notes.",
-    resolvedAt: null,
-    createdAt: iso(T0),
+    resolved_at: null,
+    created_at: iso(T0),
   },
 ] as const;
 
@@ -401,17 +401,17 @@ export const FEATURED_DOCUMENTS = [
     id: "doc_prd_api",
     title: "Harbor API PRD",
     body: "SSO + billing webhook before freeze.",
-    parentKind: "project",
-    parentId: "proj_api",
-    createdAt: iso(T0),
+    parent_kind: "project",
+    parent_id: "proj_api",
+    created_at: iso(T0),
   },
   {
     id: "doc_spec_12",
     title: "ENG-12 implementation spec",
     body: "Claim rotate must keep the session cookie.",
-    parentKind: "task",
-    parentId: "tsk_eng_12",
-    createdAt: iso(T0),
+    parent_kind: "task",
+    parent_id: "tsk_eng_12",
+    created_at: iso(T0),
   },
 ] as const;
 
@@ -419,11 +419,11 @@ export const FEATURED_DOCUMENTS = [
 export const FEATURED_UPDATES = [
   {
     id: "upd_web_1",
-    projectId: "proj_web",
+    project_id: "proj_web",
     health: "at_risk",
     body: "Checkout polish blocked on billing webhook.",
-    authorEmail: "eli@keel.dev",
-    createdAt: iso(T0),
+    author_email: "eli@keel.dev",
+    created_at: iso(T0),
   },
 ] as const;
 
@@ -431,30 +431,30 @@ export const FEATURED_UPDATES = [
 export const FEATURED_VIEWS = [
   {
     id: "view_web_board",
-    projectId: "proj_web",
+    project_id: "proj_web",
     name: "Web board",
     kind: "board",
-    filtersJson: "{}",
-    ownerEmail: "aria@keel.dev",
-    createdAt: iso(T0),
+    filters_json: "{}",
+    owner_email: "aria@keel.dev",
+    created_at: iso(T0),
   },
   {
     id: "view_api_list",
-    projectId: "proj_api",
+    project_id: "proj_api",
     name: "API list",
     kind: "list",
-    filtersJson: "{}",
-    ownerEmail: "ben@keel.dev",
-    createdAt: iso(T0),
+    filters_json: "{}",
+    owner_email: "ben@keel.dev",
+    created_at: iso(T0),
   },
   {
     id: "view_launch_tl",
-    projectId: "proj_launch",
+    project_id: "proj_launch",
     name: "Launch timeline",
     kind: "timeline",
-    filtersJson: "{}",
-    ownerEmail: "aria@keel.dev",
-    createdAt: iso(T0),
+    filters_json: "{}",
+    owner_email: "aria@keel.dev",
+    created_at: iso(T0),
   },
 ] as const;
 
@@ -462,10 +462,10 @@ export const FEATURED_VIEWS = [
 export const FEATURED_FORMS = [
   {
     id: "form_customer",
-    projectId: "proj_api",
+    project_id: "proj_api",
     name: "Customer request",
-    schemaJson: '{"title":"string","body":"string"}',
-    createdAt: iso(T0),
+    schema_json: '{"title":"string","body":"string"}',
+    created_at: iso(T0),
   },
 ] as const;
 
@@ -473,11 +473,11 @@ export const FEATURED_FORMS = [
 export const FEATURED_SUBMISSIONS = [
   {
     id: "sub_1",
-    formId: "form_customer",
-    taskId: "tsk_eng_12",
-    payloadJson: '{"title":"SSO login fails"}',
-    customerName: "Harbor Logistics",
-    createdAt: iso(T0),
+    form_id: "form_customer",
+    task_id: "tsk_eng_12",
+    payload_json: '{"title":"SSO login fails"}',
+    customer_name: "Harbor Logistics",
+    created_at: iso(T0),
   },
 ] as const;
 
@@ -485,21 +485,21 @@ export const FEATURED_SUBMISSIONS = [
 export const FEATURED_INBOX = [
   {
     id: "inb_1",
-    memberEmail: "aria@keel.dev",
+    member_email: "aria@keel.dev",
     kind: "form-submitted",
     title: "Harbor Logistics",
-    refId: "tsk_eng_12",
-    readAt: null as string | null,
-    createdAt: iso(T0),
+    ref_id: "tsk_eng_12",
+    read_at: null as string | null,
+    created_at: iso(T0),
   },
   {
     id: "inb_2",
-    memberEmail: "ben@keel.dev",
+    member_email: "ben@keel.dev",
     kind: "task-assigned",
     title: "SSO login fails",
-    refId: "tsk_eng_12",
-    readAt: null,
-    createdAt: iso(T0),
+    ref_id: "tsk_eng_12",
+    read_at: null,
+    created_at: iso(T0),
   },
 ] as const;
 
@@ -507,18 +507,18 @@ export const FEATURED_INBOX = [
 export const FEATURED_ACTIVITY = [
   {
     id: "act_1",
-    parentKind: "task",
-    parentId: "tsk_eng_12",
-    actorEmail: "aria@keel.dev",
+    parent_kind: "task",
+    parent_id: "tsk_eng_12",
+    actor_email: "aria@keel.dev",
     kind: "created",
     body: "SSO login fails",
-    createdAt: iso(T0),
+    created_at: iso(T0),
   },
 ] as const;
 
 /** Featured recurrence. */
 export const FEATURED_RECURRENCE = [
-  { id: "rec_1", taskId: "tsk_eng_9", every: "7d", nextAt: "2026-08-18T09:00:00Z" },
+  { id: "rec_1", task_id: "tsk_eng_9", every: "7d", next_at: "2026-08-18T09:00:00Z" },
 ] as const;
 
 /** Featured compose drafts. */
@@ -585,45 +585,45 @@ export const SEED_PNG = Uint8Array.from(
 /** Featured file objects — one `keel` bucket, folders per job. */
 export const FEATURED_FILES: ReadonlyArray<{
   key: string;
-  originalName: string;
+  original_name: string;
   data: string | Uint8Array;
 }> = [
-  { key: "attachments/tsk_eng_12/spec.pdf", originalName: "spec.pdf", data: "spec-bytes:ENG-12" },
+  { key: "attachments/tsk_eng_12/spec.pdf", original_name: "spec.pdf", data: "spec-bytes:ENG-12" },
   {
     key: "attachments/tsk_eng_12/screenshot.png",
-    originalName: "screenshot.png",
+    original_name: "screenshot.png",
     data: SEED_PNG,
   },
   {
     key: "documents/doc_prd_api/prd.md",
-    originalName: "prd.md",
+    original_name: "prd.md",
     data: "# Harbor API PRD\n\nSSO + billing webhook before freeze.\n",
   },
   {
     key: "documents/doc_spec_12/impl-spec.md",
-    originalName: "impl-spec.md",
+    original_name: "impl-spec.md",
     data: "# ENG-12\n\nClaim rotate must keep the session cookie.\n",
   },
-  { key: "avatars/mem_aria.png", originalName: "aria.png", data: SEED_PNG },
-  { key: "avatars/mem_ben.png", originalName: "ben.png", data: SEED_PNG },
+  { key: "avatars/mem_aria.png", original_name: "aria.png", data: SEED_PNG },
+  { key: "avatars/mem_ben.png", original_name: "ben.png", data: SEED_PNG },
   {
     key: "projects/proj_api/brief.md",
-    originalName: "brief.md",
+    original_name: "brief.md",
     data: "# Harbor API\n\nLead: Ben. Target 2026-08-29.\n",
   },
   {
     key: "projects/proj_web/cover.png",
-    originalName: "cover.png",
+    original_name: "cover.png",
     data: SEED_PNG,
   },
   {
     key: "exports/harbor-ga.csv",
-    originalName: "harbor-ga.csv",
+    original_name: "harbor-ga.csv",
     data: "identifier,title,status\nENG-12,SSO login fails,started\n",
   },
   {
     key: "forms/form_customer/intake.json",
-    originalName: "intake.json",
+    original_name: "intake.json",
     data: '{"title":"SSO login fails","body":"Form intake"}\n',
   },
 ];

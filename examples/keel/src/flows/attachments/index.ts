@@ -1,46 +1,38 @@
 import { on, flow, http, fail } from "okengine";
-import { eq } from "drizzle-orm";
+import { like } from "okmodel/pg";
 import { z } from "zod";
 
-import { db, keelFiles, member } from "@/core";
-import { fileObjects, tasks } from "@/db/schema";
-import { fileObjectsZod } from "@/db/zod";
-import { listIn, pageOut } from "@/lib/http";
-import { IdIn, IdOut, Ok } from "@/lib/shapes";
+import { db, keelFiles, member, shapes } from "@/core";
+import { Ok } from "@/lib/shapes";
 
-const FileRef = fileObjectsZod.select.pick({ id: true, objectKey: true });
+const FileRef = shapes.file_objects.row.pick("id", "object_key");
 
 const UploadIn = z.object({
-  taskId: z.string().min(1).optional(),
+  task_id: z.string().min(1).optional(),
   id: z.string().optional(),
   name: z.string().min(1),
   text: z.string().min(1),
-  contentType: z.string().optional(),
+  content_type: z.string().optional(),
 });
 
 /** Upload an attachment. */
 export const upload = on(
-  http.post("/attachments", { in: UploadIn, out: IdOut }).gate(member),
+  http.post("/attachments", { in: UploadIn, out: shapes.file_objects.row.pick("id") }).gate(member),
   flow("attachments.upload", {
     do: async (input, fx) => {
-      const taskId = input.taskId ?? input.id;
-      if (!taskId) return fail.notFound({ id: "task" });
-      const task = await fx.store(db).findById(tasks, taskId);
-      if (!task) return fail.notFound({ id: taskId });
-      const id = fx.id();
-      const key = `attachments/${taskId}/${input.name}`;
+      const task_id = input.task_id ?? input.id;
+      if (!task_id) return fail.notFound({ id: "task" });
+      const { tasks, file_objects } = fx.store(db);
+      if (!(await tasks.exists({ where: { id: task_id } }))) return fail.notFound({ id: task_id });
+      const key = `attachments/${task_id}/${input.name}`;
       await fx.store(keelFiles).put(key, input.text);
-      await fx
-        .store(db)
-        .insert(fileObjects)
-        .values({
-          id,
-          objectKey: key,
-          originalName: input.name,
-          contentType: input.contentType ?? "text/plain",
-          sizeBytes: new TextEncoder().encode(input.text).byteLength,
-          storeRef: keelFiles.ref,
-        });
+      const { id } = await file_objects.insert({
+        object_key: key,
+        original_name: input.name,
+        content_type: input.content_type ?? "text/plain",
+        size_bytes: new TextEncoder().encode(input.text).byteLength,
+        store_ref: keelFiles.ref,
+      });
       return { id };
     },
   }),
@@ -48,45 +40,43 @@ export const upload = on(
 
 /** List attachments for a task. */
 export const list = on(
-  http
-    .get("/tasks/:id/attachments", {
-      in: listIn({ mode: "offset" }, { id: z.string().min(1) }),
-      out: pageOut(FileRef),
-    })
-    .gate(member),
+  http.get("/tasks/:id/attachments", { in: shapes.tasks.key() }).gate(member),
   flow("attachments.list", {
-    do: async (input, fx) => {
-      const rows = await fx.store(db).select().from(fileObjects);
-      const prefix = `attachments/${input.id}/`;
-      const items = rows
-        .filter((r) => String(r.objectKey).startsWith(prefix))
-        .map((r) => ({ id: String(r.id), objectKey: String(r.objectKey) }));
-      return fx.json.withQuery(items, input);
+    do: async ({ id }, fx) => {
+      const { file_objects } = fx.store(db);
+      const rows = await file_objects
+        .find({
+          where: { object_key: like(`attachments/${id}/%`) },
+          select: ["id", "object_key"],
+          orderBy: { object_key: "asc" },
+        })
+        .all("a task's attachments are listed whole");
+      return rows;
     },
   }),
 );
 
 /** Get one attachment row. */
 export const get = on(
-  http.get("/attachments/:id", { in: IdIn, out: FileRef }).gate(member),
+  http.get("/attachments/:id", { in: shapes.file_objects.key(), out: FileRef }).gate(member),
   flow("attachments.get", {
-    do: async (input, fx) => {
-      const row = await fx.store(db).findById(fileObjects, input.id);
-      if (!row) return fail.notFound({ id: input.id });
-      return { id: String(row.id), objectKey: String(row.objectKey) };
+    do: async ({ id }, fx) => {
+      const { file_objects } = fx.store(db);
+      return (await file_objects.one({ where: { id } })) ?? fail.notFound({ id });
     },
   }),
 );
 
 /** Delete attachment + object. */
 export const remove = on(
-  http.delete("/attachments/:id", { in: IdIn, out: Ok }).gate(member),
+  http.delete("/attachments/:id", { in: shapes.file_objects.key(), out: Ok }).gate(member),
   flow("attachments.delete", {
-    do: async (input, fx) => {
-      const row = await fx.store(db).findById(fileObjects, input.id);
-      if (!row) return fail.notFound({ id: input.id });
-      await fx.store(keelFiles).delete(String(row.objectKey));
-      await fx.store(db).delete(fileObjects).where(eq(fileObjects.id, input.id));
+    do: async ({ id }, fx) => {
+      const { file_objects } = fx.store(db);
+      const row = await file_objects.one({ where: { id } });
+      if (!row) return fail.notFound({ id });
+      await fx.store(keelFiles).delete(row.object_key);
+      await file_objects.delete({ where: { id } });
       return { ok: true as const };
     },
   }),

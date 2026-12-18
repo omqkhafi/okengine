@@ -2,9 +2,9 @@ import { signal } from "okengine";
 import { z } from "zod";
 
 const FormRef = z.object({
-  formId: z.string(),
-  taskId: z.string(),
-  customerName: z.string(),
+  form_id: z.string(),
+  task_id: z.string(),
+  customer_name: z.string(),
 });
 
 /** Form submitted — intake mail + inbox (exactly one worker). */

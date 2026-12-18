@@ -55,38 +55,38 @@ test("form submit → task create → assign → mail + inbox", async () => {
   expect(goal.error).toBeNull();
   const spaces = await t.api.spaces!.list!({}, { as: pm });
   expect(spaces.error).toBeNull();
-  const spaceId = (spaces.data as { id: string; key: string }[]).find((s) => s.key === "ENG")?.id;
-  expect(spaceId).toBeDefined();
+  const space_id = (spaces.data as { id: string; key: string }[]).find((s) => s.key === "ENG")?.id;
+  expect(space_id).toBeDefined();
 
   const project = await t.api.projects!.create!(
-    { spaceId: spaceId!, name: "Harbor API", goalId: (goal.data as { id: string }).id },
+    { space_id: space_id!, name: "Harbor API", goal_id: (goal.data as { id: string }).id },
     { as: pm },
   );
   expect(project.error).toBeNull();
-  const projectId = (project.data as { id: string }).id;
+  const project_id = (project.data as { id: string }).id;
 
-  const form = await t.api.forms!.create!({ projectId, name: "Customer request" }, { as: pm });
+  const form = await t.api.forms!.create!({ project_id, name: "Customer request" }, { as: pm });
   expect(form.error).toBeNull();
-  const formId = (form.data as { id: string }).id;
+  const form_id = (form.data as { id: string }).id;
 
   t.ai.mock("form-classify", { title: "SSO login fails", roleNeeded: "developer", priority: 1 });
   const submitted = await t.api.forms!.submit!(
     {
-      id: formId,
+      id: form_id,
       title: "SSO login fails",
       body: "Cannot sign in",
-      customerName: "Harbor Logistics",
+      customer_name: "Harbor Logistics",
     },
     { as: pm },
   );
   expect(submitted.error).toBeNull();
-  const created = submitted.data as { taskId: string; identifier: string };
+  const created = submitted.data as { task_id: string; identifier: string };
   expect(created.identifier).toMatch(/^ENG-\d+$/);
 
   await t.signals.drain();
 
   const assigned = await t.api.tasks!.assign!(
-    { id: created.taskId, assigneeEmail: "ben@keel.dev" },
+    { id: created.task_id, assignee_email: "ben@keel.dev" },
     { as: pm },
   );
   expect(assigned.error).toBeNull();
@@ -98,25 +98,25 @@ test("form submit → task create → assign → mail + inbox", async () => {
 
   const inbox = await t.api.inbox!.list!({}, { as: developer });
   expect(inbox.error).toBeNull();
-  const items = inbox.data as { kind: string; refId: string }[];
-  expect(items.some((i) => i.kind === "task-assigned" && i.refId === created.taskId)).toBe(true);
+  const items = inbox.data as { kind: string; ref_id: string }[];
+  expect(items.some((i) => i.kind === "task-assigned" && i.ref_id === created.task_id)).toBe(true);
 });
 
 test("PM can create project/view/form; developer cannot; guest cannot write tasks", async () => {
   const spaces = await t.api.spaces!.list!({}, { as: pm });
-  const spaceId = (spaces.data as { id: string; key: string }[]).find((s) => s.key === "ENG")!.id;
+  const space_id = (spaces.data as { id: string; key: string }[]).find((s) => s.key === "ENG")!.id;
 
-  const asDev = await t.api.projects!.create!({ spaceId, name: "Should fail" }, { as: developer });
+  const asDev = await t.api.projects!.create!({ space_id, name: "Should fail" }, { as: developer });
   expect(asDev.error).not.toBeNull();
 
   const asGuest = await t.api.tasks!.create!(
-    { title: "Should fail", spaceKey: "ENG" },
+    { title: "Should fail", space_key: "ENG" },
     { as: guest },
   );
   expect(asGuest.error).not.toBeNull();
 
   const viewOk = await t.api.views!.create!(
-    { projectId: "missing", name: "Board", kind: "board" },
+    { project_id: "missing", name: "Board", kind: "board" },
     { as: pm },
   );
   // project may 404 — PM is still authorized past the gate
@@ -125,13 +125,13 @@ test("PM can create project/view/form; developer cannot; guest cannot write task
 
 test("my.tasks + complete → task-completed broadcast", async () => {
   const created = await t.api.tasks!.create!(
-    { title: "Mine", spaceKey: "ENG", assigneeEmail: "ben@keel.dev" },
+    { title: "Mine", space_key: "ENG", assignee_email: "ben@keel.dev" },
     { as: pm },
   );
   expect(created.error).toBeNull();
   const id = (created.data as { id: string }).id;
 
-  await t.api.tasks!.assign!({ id, assigneeEmail: "ben@keel.dev" }, { as: pm });
+  await t.api.tasks!.assign!({ id, assignee_email: "ben@keel.dev" }, { as: pm });
   await t.signals.drain();
 
   const mine = await t.api.my!.tasks!({}, { as: developer });
@@ -145,32 +145,32 @@ test("my.tasks + complete → task-completed broadcast", async () => {
 
   const inbox = await t.api.inbox!.list!({}, { as: developer });
   expect(inbox.error).toBeNull();
-  const rows = inbox.data as { kind: string; refId: string }[];
-  expect(rows.some((i) => i.kind === "task-completed" && i.refId === id)).toBe(true);
+  const rows = inbox.data as { kind: string; ref_id: string }[];
+  expect(rows.some((i) => i.kind === "task-completed" && i.ref_id === id)).toBe(true);
 });
 
 test("comment / project / goal use once + broadcast + live", async () => {
   const spaces = await t.api.spaces!.list!({}, { as: pm });
-  const spaceId = (spaces.data as { id: string; key: string }[]).find((s) => s.key === "ENG")!.id;
+  const space_id = (spaces.data as { id: string; key: string }[]).find((s) => s.key === "ENG")!.id;
 
-  const project = await t.api.projects!.create!({ spaceId, name: "Signal Harbor" }, { as: pm });
+  const project = await t.api.projects!.create!({ space_id, name: "Signal Harbor" }, { as: pm });
   expect(project.error).toBeNull();
-  const projectId = (project.data as { id: string }).id;
+  const project_id = (project.data as { id: string }).id;
 
   const created = await t.api.tasks!.create!(
-    { title: "Wire signals", spaceKey: "ENG", projectId },
+    { title: "Wire signals", space_key: "ENG", project_id },
     { as: pm },
   );
   expect(created.error).toBeNull();
-  const taskId = (created.data as { id: string }).id;
+  const task_id = (created.data as { id: string }).id;
 
   const commented = await t.api.comments!.create!(
-    { id: taskId, body: "Need @ben@keel.dev on the live feed" },
+    { taskId: task_id, body: "Need @ben@keel.dev on the live feed" },
     { as: pm },
   );
   expect(commented.error).toBeNull();
 
-  const archived = await t.api.projects!.archive!({ id: projectId }, { as: pm });
+  const archived = await t.api.projects!.archive!({ id: project_id }, { as: pm });
   expect(archived.error).toBeNull();
 
   await t.signals.drain();
@@ -179,13 +179,15 @@ test("comment / project / goal use once + broadcast + live", async () => {
 
   const mentioned = await t.api.inbox!.list!({}, { as: developer });
   expect(mentioned.error).toBeNull();
-  const mentions = mentioned.data as { kind: string; refId: string }[];
-  expect(mentions.some((i) => i.kind === "mention" && i.refId === taskId)).toBe(true);
+  const mentions = mentioned.data as { kind: string; ref_id: string }[];
+  expect(mentions.some((i) => i.kind === "mention" && i.ref_id === task_id)).toBe(true);
 
   const actorInbox = await t.api.inbox!.list!({}, { as: pm });
   expect(actorInbox.error).toBeNull();
-  const actorItems = actorInbox.data as { kind: string; refId: string }[];
-  expect(actorItems.some((i) => i.kind === "project-updated" && i.refId === projectId)).toBe(true);
+  const actorItems = actorInbox.data as { kind: string; ref_id: string }[];
+  expect(actorItems.some((i) => i.kind === "project-updated" && i.ref_id === project_id)).toBe(
+    true,
+  );
 });
 
 test("overdue clock + digest clock with mocked AI", async () => {

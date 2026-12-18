@@ -9,7 +9,7 @@ import { TaskCreateOut } from "@/flows/tasks/shapes";
 const IngestIn = z.object({
   title: z.string().min(1).optional(),
   body: z.string().optional(),
-  spaceKey: z.string().optional(),
+  space_key: z.string().optional(),
 });
 
 /** Stub GitHub webhook — reads vault, creates a task. No outbound HTTP. */
@@ -27,9 +27,9 @@ export const ingest = on(
       await fx.vault.get(githubToken);
       const created = await fx.call(create, {
         title: input.title ?? "GitHub issue",
-        spaceKey: input.spaceKey ?? "ENG",
+        space_key: input.space_key ?? "ENG",
         description: input.body,
-        roleNeeded: "developer",
+        role_needed: "developer",
       });
       return { id: created.id, identifier: created.identifier };
     },

@@ -1,25 +1,24 @@
 import { signal } from "okengine";
 import { z } from "zod";
-import { tasksZod } from "@/db/zod";
 
-const TaskRef = tasksZod.select.pick({
-  id: true,
-  identifier: true,
-  title: true,
+const TaskRef = z.object({
+  id: z.string(),
+  identifier: z.string(),
+  title: z.string(),
 });
 
 /** Task created — index job (exactly one worker). */
 export const taskCreated = signal.once("task-created", {
   retries: 5,
   deadLetter: true,
-  schema: TaskRef.extend({ assigneeEmail: z.string().nullable() }),
+  schema: TaskRef.extend({ assignee_email: z.string().nullable() }),
 });
 
 /** Task changed — fan-out (notify). */
 export const taskChanged = signal.broadcast("task-changed", {
   retries: 3,
   deadLetter: true,
-  schema: TaskRef.extend({ assigneeEmail: z.string().nullable().optional() }),
+  schema: TaskRef.extend({ assignee_email: z.string().nullable().optional() }),
 });
 
 /** Task completed — fan-out. */

@@ -21,9 +21,9 @@ export const ingest = on(
       await fx.vault.get(slackBot);
       const created = await fx.call(create, {
         title: input.text.slice(0, 200),
-        spaceKey: "ENG",
+        space_key: "ENG",
         description: input.channel ? `from #${input.channel}` : undefined,
-        roleNeeded: "developer",
+        role_needed: "developer",
       });
       return { id: created.id };
     },

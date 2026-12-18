@@ -1,8 +1,7 @@
 import { on, flow } from "okengine";
-import { eq } from "drizzle-orm";
+import { lte } from "okmodel/pg";
 
 import { db, spawnRecurringClock } from "@/core";
-import { recurrence, spaces, tasks } from "@/db/schema";
 
 /** Spawn due recurring tasks — named clock `spawn-recurring`. */
 export const spawn = on(
@@ -10,29 +9,27 @@ export const spawn = on(
   flow("recurring.spawn", {
     plane: "operator",
     do: async (_input, fx) => {
-      const rows = await fx.store(db).select().from(recurrence);
+      const { recurrence, spaces, tasks } = fx.store(db);
       const now = fx.clock.now();
-      const spaceRows = await fx.store(db).select().from(spaces);
-      for (const rule of rows) {
-        const nextAt = Date.parse(String(rule.nextAt));
-        if (!Number.isFinite(nextAt) || nextAt > now) continue;
-        const source = await fx.store(db).findById(tasks, String(rule.taskId));
+      const rules = await recurrence
+        .find({ where: { next_at: lte(new Date(now).toISOString()) } })
+        .all("the clock spawns every rule that has come due");
+      for (const rule of rules) {
+        const source = await tasks.one({ where: { id: rule.task_id } });
         if (!source) continue;
-        const space = spaceRows.find((s) => String(s.id) === String(source.spaceId));
+        const space = await spaces.one({ where: { id: source.space_id } });
         await fx.call("tasks.create", {
-          title: String(source.title),
-          spaceKey: space ? String(space.key) : "ENG",
-          description: source.description == null ? undefined : String(source.description),
-          projectId: source.projectId == null ? undefined : String(source.projectId),
-          priority: Number(source.priority),
+          title: source.title,
+          space_key: space?.key ?? "ENG",
+          description: source.description ?? undefined,
+          project_id: source.project_id ?? undefined,
+          priority: source.priority,
         });
-        const everyMs = String(rule.every) === "7d" ? 7 * 86_400_000 : 86_400_000;
-        const next = new Date(now + everyMs).toISOString();
-        await fx
-          .store(db)
-          .update(recurrence)
-          .set({ nextAt: next })
-          .where(eq(recurrence.id, String(rule.id)));
+        const everyMs = rule.every === "7d" ? 7 * 86_400_000 : 86_400_000;
+        await recurrence.update({
+          where: { id: rule.id },
+          set: { next_at: new Date(now + everyMs).toISOString() },
+        });
       }
     },
   }),

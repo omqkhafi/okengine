@@ -5,9 +5,6 @@ import { defineConfig } from "okengine/config";
  * `oke dev` always uses Docker Compose (dev). Tests use PGLite / memory.
  */
 export default defineConfig({
-  db: {
-    generated: "src/db/drizzle/index.ts",
-  },
   drivers: {
     store: {
       index: {

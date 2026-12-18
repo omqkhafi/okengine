@@ -32,7 +32,7 @@ export const mentionReplyMail = mail.template("mention-reply", {
   description: "Comment mention reply",
   schema: z.object({
     id: z.string(),
-    taskId: z.string(),
+    task_id: z.string(),
     body: z.string(),
   }),
   catalog: {
@@ -94,15 +94,15 @@ export const formReceivedMail = mail.template("form-received", {
   locales: ["en"],
   description: "Form intake received",
   schema: z.object({
-    formId: z.string(),
-    taskId: z.string(),
-    customerName: z.string(),
+    form_id: z.string(),
+    task_id: z.string(),
+    customer_name: z.string(),
   }),
   catalog: {
     en: {
-      subject: "Form received: {{customerName}}",
-      text: "Form {{formId}} created task {{taskId}}.",
-      html: "<p>Form {{formId}} created task {{taskId}} for {{customerName}}.</p>",
+      subject: "Form received: {{customer_name}}",
+      text: "Form {{form_id}} created task {{task_id}}.",
+      html: "<p>Form {{form_id}} created task {{task_id}} for {{customer_name}}.</p>",
     },
   },
 });
