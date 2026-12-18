@@ -573,9 +573,6 @@ describe("fx — wholesale swap", () => {
           const page = dataOrPage as { data: unknown; meta: Record<string, unknown> };
           return { [jsonResultBrand]: true, status: 200, value: page.data, meta: page.meta };
         },
-        withQuery(rows) {
-          return { [jsonResultBrand]: true, status: 200, value: [...rows], meta: {} };
-        },
         stream(chunks) {
           return { [jsonResultBrand]: true, kind: "stream" as const, status: 200 as const, chunks };
         },
@@ -666,27 +663,6 @@ describe("fx.json", () => {
     expect(fromPage).toMatchObject({ status: 200, value: items, meta });
     expect(fromArgs).toMatchObject({ status: 200, value: items, meta });
     expect(() => fx.json.with(items as never)).toThrow(/pass \(data, meta\)/);
-  });
-
-  test("withQuery pages rows and skips auto-eq on id", () => {
-    const fx = createFx({ flow: "x", effects: {} });
-    const rows = [
-      { id: "c_1", issueId: "iss_1", title: "Ship" },
-      { id: "c_2", issueId: "iss_1", title: "Later" },
-      { id: "c_3", issueId: "iss_2", title: "Ship docs" },
-    ];
-    const page = fx.json.withQuery(rows, { id: "c_1", q: "ship", limit: 10 });
-    expect(page).toMatchObject({
-      status: 200,
-      value: [
-        { id: "c_1", issueId: "iss_1", title: "Ship" },
-        { id: "c_3", issueId: "iss_2", title: "Ship docs" },
-      ],
-    });
-    expect(page.meta).toMatchObject({ mode: "offset", total: 2, next: null });
-
-    const filtered = fx.json.withQuery(rows, { issueId: "iss_1", limit: 10 });
-    expect(filtered.value).toEqual(rows.slice(0, 2));
   });
 });
 

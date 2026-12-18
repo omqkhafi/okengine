@@ -107,18 +107,16 @@ export const cleanupClock = clock.every("metrics.cleanup", "1h");
 
 ```typescript title="src/flows/metrics/cleanup.ts"
 import { on, flow } from "okengine";
-import { lt } from "drizzle-orm";
+import { lt } from "okmodel/pg";
 import { cleanupClock } from "@/clocks/metrics";
-import { db, metricLogs } from "@/schema";
+import { db } from "@/core/store";
 
 export const cleanupMetrics = on(
   cleanupClock,
   flow("metrics.cleanup", {
     do: async (_, fx) => {
-      await fx
-        .store(db)
-        .delete(metricLogs)
-        .where(lt(metricLogs.timestamp, fx.clock.ago("7d")));
+      const { metricLogs } = fx.store(db);
+      await metricLogs.delete({ where: { at: lt(new Date(fx.clock.ago("7d")).toISOString()) } });
     },
   }),
 );
@@ -133,21 +131,15 @@ plus `table`, `action`, and `id`:
 
 ```typescript title="src/flows/audit/users.ts"
 import { on, flow } from "okengine";
-import { db } from "@/core";
-import { users, auditLogs } from "@/schema";
+import { db } from "@/core/store";
+import { users } from "@/db/schema";
 
 export const onUserWrite = on(
   db.table(users).changed(),
   flow("audit.users", {
     do: async ({ table, action, id }, fx) => {
-      await fx
-        .store(db)
-        .insert(auditLogs)
-        .values({
-          table,
-          recordId: String(id),
-          action,
-        });
+      const { auditLogs } = fx.store(db);
+      await auditLogs.insert({ table, recordId: String(id), action });
     },
   }),
 );
@@ -538,8 +530,8 @@ drop; the row's `id` is on the surviving image:
 
 ```typescript title="src/flows/search/reindex.ts"
 import { on, flow } from "okengine";
-import { db } from "@/core";
-import { notes } from "@/schema";
+import { db } from "@/core/store";
+import { notes } from "@/db/schema";
 
 export const reindexNotes = on(
   db.table(notes).changed(),
@@ -565,21 +557,15 @@ export const reindexNotes = on(
 
 ```typescript title="src/flows/audit/users.ts"
 import { on, flow } from "okengine";
-import { db } from "@/core";
-import { users, auditLogs } from "@/schema";
+import { db } from "@/core/store";
+import { users } from "@/db/schema";
 
 export const onUserWrite = on(
   db.table(users).changed(),
   flow("audit.users", {
     do: async ({ table, action, id }, fx) => {
-      await fx
-        .store(db)
-        .insert(auditLogs)
-        .values({
-          table,
-          recordId: String(id),
-          action,
-        });
+      const { auditLogs } = fx.store(db);
+      await auditLogs.insert({ table, recordId: String(id), action });
     },
   }),
 );
@@ -618,8 +604,8 @@ payload — filter in `do` when you only care about that field:
 
 ```typescript title="src/flows/tasks/on-status.ts"
 import { on, flow } from "okengine";
-import { db } from "@/core";
-import { tasks } from "@/schema";
+import { db } from "@/core/store";
+import { tasks } from "@/db/schema";
 
 export const onStatus = on(
   db.table(tasks).changed("status"),
@@ -642,7 +628,7 @@ export const onStatus = on(
 <Accordion title="CDC payload">
   `{ before, after }` are always present. `{ table, action, id }` are always populated — `id` is
   the table's declared primary-key value, not a column assumed to be named `"id"`. There is no
-  `record` field and no `{ op }` (that stays on the live-query / outbox path).
+  `record` field and no `{ op }`.
 
 Writes must go through `fx.store`. A raw SQL client bypasses the sink, so no consumer runs.
 
@@ -651,9 +637,6 @@ Writes must go through `fx.store`. A raw SQL client bypasses the sink, so no con
 <Accordion title="Outbox">
   On RLS-capable SQL (`postgres` / `pglite`) the same write is appended to `oke_cdc_outbox`
   for multi-host delivery. Pending backlog is a doctor finding (`cdc_outbox_backlog`).
-
-Live **queries** (`store.resource({ live: true })` / `http.get(path).live(table)`) share this
-CDC path but classify per subscriber — see [HTTP · Live Streams](/docs/elements/flow/http#live-streams).
 
 </Accordion>
 
@@ -782,7 +765,7 @@ Clock drivers: **postgres** in `dev`/`prod`, **frozen** in `test`. Signal driver
   />
   <Card
     title="HTTP"
-    description="Synchronous REST, QUERY, resources, and live SSE."
+    description="Synchronous REST, QUERY, and live SSE."
     href="/docs/elements/flow/http"
   />
 </Cards>

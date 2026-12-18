@@ -38,7 +38,7 @@ No `images["store.sql"]` pin — Neon runs the server.
 
 | Use                                                           | Which string              | Why                                                      |
 | ------------------------------------------------------------- | ------------------------- | -------------------------------------------------------- |
-| App / serverless / Drizzle runtime                            | **Pooled** (`-pooler`)    | PgBouncer transaction mode; up to 10k client connections |
+| App / serverless runtime                                      | **Pooled** (`-pooler`)    | PgBouncer transaction mode; up to 10k client connections |
 | `oke db migrate` / `pg_dump` / logical replication / `LISTEN` | **Direct** (no `-pooler`) | Session features break under transaction pooling         |
 
 Do **not** also put [PgDog](/docs/recipes/pgdog) in front of Neon — one pooler only.

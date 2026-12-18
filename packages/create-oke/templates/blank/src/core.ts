@@ -9,14 +9,18 @@
 import "@/locales";
 
 import { store } from "okengine";
-import * as schema from "@/db/schema";
+import { validators } from "okmodel/validate";
+import { appSchema } from "@/db/schema";
 
 export * from "@/vault";
 
 // --- Store -------------------------------------------------------------------
 
-/** SQL store (`schema.ts`). Drivers: pglite locally · postgres in docker. */
-export const db = store.sql("app", { schema });
+/** SQL store on the OKModel schema (`src/db/schema.ts`). Drivers: pglite in tests · postgres in docker. */
+export const db = store.sql("app", { schema: appSchema });
+
+/** The request boundary per table: `insert`, `update`, `row`, `filters(spec)`, `key()`, `updateBy()`. */
+export const shapes = validators(appSchema);
 
 // --- AI ----------------------------------------------------------------------
 // Appended by `oke ai setup` / `create-oke --ai`.

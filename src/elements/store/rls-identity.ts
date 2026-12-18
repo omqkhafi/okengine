@@ -56,7 +56,7 @@ export function resolveRlsIdentity(input: ResolveRlsIdentityInput): RlsIdentity 
 }
 
 /**
- * Live HTTP / resource-mount bag after Gate passes.
+ * Live HTTP bag after Gate passes.
  *
  * @param input - `fx.auth` + trigger gate names
  */

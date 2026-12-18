@@ -37,8 +37,8 @@ describe("materializeLocalOkengineDependency", () => {
       expect(pkg.peerDependencies).toBeUndefined();
       expect(pkg.dependencies?.["oxc-parser"]).toBeDefined();
       // Peers folded into dependencies so the out-of-tree stage can resolve them.
-      expect(pkg.dependencies?.["drizzle-orm"]).toBe("1.0.0-rc.5-5935859");
-      expect(pkg.dependencies?.["drizzle-kit"]).toBe("1.0.0-rc.5-5935859");
+      expect(pkg.dependencies?.["drizzle-orm"]).toBeUndefined();
+      expect(pkg.dependencies?.["drizzle-kit"]).toBeUndefined();
       expect(pkg.dependencies?.["zod"]).toBeDefined();
       expect(pkg.exports?.["./config"]).toBe("./src/config/index.ts");
       expect(pkg.trustedDependencies).toContain("@duckdb/node-api");
@@ -50,7 +50,7 @@ describe("materializeLocalOkengineDependency", () => {
       expect(existsSync(join(stage, "src/config/index.ts"))).toBe(true);
       expect(existsSync(join(stage, "src/console/ui-next/dist/index.html"))).toBe(true);
       expect(existsSync(join(stage, "node_modules", "zod"))).toBe(true);
-      expect(existsSync(join(stage, "node_modules", "drizzle-kit", "cli.mjs"))).toBe(true);
+      expect(existsSync(join(stage, "node_modules", "drizzle-kit"))).toBe(false);
     },
     { timeout: 60_000 },
   );

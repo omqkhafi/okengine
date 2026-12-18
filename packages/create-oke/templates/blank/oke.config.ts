@@ -6,10 +6,6 @@ import { defineConfig } from "okengine/config";
  * Pin only driver keys that differ from `DRIVER_DEFAULTS` (see okengine/config).
  */
 export default defineConfig({
-  db: {
-    declare: "src/db/schema.ts",
-    generated: "src/db/drizzle/index.ts",
-  },
   drivers: {
     // Built-in encrypted-at-rest store — lives in Postgres, no extra service.
     // Default `vault.dev` is `"env"`; pin built-in for local Docker-first apps.

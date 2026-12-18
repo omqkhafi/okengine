@@ -1,11 +1,10 @@
 /**
  * Built-in hybrid search runtime — BM25F ± LSH ± RRF/weighted fusion,
- * composing {@link parseListQuery} for ordinary filters / pagination.
+ * over one table's `.searchable()` columns.
  */
 
 import type { PromptRef } from "../../manifest/types.ts";
 import type { SqlConnection, SqlRow } from "../../drivers/types.ts";
-import { parseListQuery, resolveListScope, type ListOptions } from "./list-query.ts";
 import { bm25fScore, termFrequencies, tokenize } from "./search-bm25.ts";
 import { SearchConfigError, LSH_DEFAULT_K } from "./search-errors.ts";
 import { fuseLists, type FuseOptions } from "./search-fusion.ts";
@@ -24,18 +23,22 @@ import {
   OKE_SEARCH_STATS,
   OKE_TSV_COL,
 } from "./search-ddl.ts";
-import { compileWhere } from "./sql-condition.ts";
 import { resolveTableName, type TableHandle } from "./table.ts";
 
-/** Search options — `query` / `fuse` / `rerank` are search-specific; rest is list grammar. */
-export interface SqlSearchOptions extends ListOptions {
+/** Result window when `limit` is omitted. */
+const DEFAULT_SEARCH_LIMIT = 20;
+/** Upper bound on `limit`. */
+const MAX_SEARCH_LIMIT = 100;
+
+/** Search options — the relevance query, the window, and optional fusion / rerank. */
+export interface SqlSearchOptions {
   /** Hybrid relevance string (BM25 ± semantic). Not the same as list `?search=` LIKE. */
   readonly query: string;
   readonly fuse?: FuseOptions;
   /** Default `false` — never silently invokes fx.ask. */
   readonly rerank?: false | { readonly model: PromptRef };
-  /** Extra PostgREST-shaped filter input (same as list / live). */
-  readonly filterInput?: unknown;
+  /** Rows to return (default 20, at most 100). */
+  readonly limit?: number;
 }
 
 export interface SqlSearchResult {
@@ -90,16 +93,11 @@ export async function runSqlSearch(deps: RunSqlSearchDeps): Promise<SqlSearchRes
     throw new SearchConfigError(tableName, "*", "no .searchable() columns on this table");
   }
 
-  const { query, fuse, rerank, filterInput, ...listOpts } = options;
-  const scope = resolveListScope(deps.table, listOpts);
-  const parsed = parseListQuery(filterInput ?? {}, scope.query);
-  if (!parsed.ok) {
-    throw parsed.failure instanceof Error
-      ? parsed.failure
-      : new Error(`search(): invalid list filters (${String(parsed.failure)})`);
-  }
-
-  const limit = parsed.page.limit ?? scope.limit;
+  const { query, fuse, rerank } = options;
+  const limit = Math.min(
+    Math.max(Math.trunc(options.limit ?? DEFAULT_SEARCH_LIMIT), 1),
+    MAX_SEARCH_LIMIT,
+  );
   const engines: Array<"bm25" | "lsh"> = ["bm25"];
   const embedFields = searchable.filter((c) => c.embed);
   if (embedFields.length > 0) engines.push("lsh");
@@ -141,16 +139,6 @@ export async function runSqlSearch(deps: RunSqlSearchDeps): Promise<SqlSearchRes
     }
   }
 
-  let filterClause = "";
-  const filterParams: unknown[] = [];
-  if (parsed.page.where) {
-    const compiled = compileWhere(parsed.page.where);
-    if (compiled.clause) {
-      filterClause = ` AND (${compiled.clause})`;
-      filterParams.push(...compiled.params);
-    }
-  }
-
   const selectCols = [
     quoteIdent(pkSqlName),
     ...searchable.map((c) => quoteIdent(c.sqlName)),
@@ -160,7 +148,7 @@ export async function runSqlSearch(deps: RunSqlSearchDeps): Promise<SqlSearchRes
 
   // Oversample candidates for fusion then truncate.
   const fetchLimit = Math.min(Math.max(limit * 5, 50), 500);
-  const lexicalSql = `SELECT ${selectCols} FROM ${tableIdent} WHERE ${OKE_TSV_COL} @@ plainto_tsquery('english', ?)${filterClause} LIMIT ${fetchLimit}`;
+  const lexicalSql = `SELECT ${selectCols} FROM ${tableIdent} WHERE ${OKE_TSV_COL} @@ plainto_tsquery('english', ?) LIMIT ${fetchLimit}`;
 
   // SimHash k-NN: rank by Hamming over the K=64 bit pack, then LIMIT.
   // Hamming-1 equality (`= ANY(65 buckets)`) is not a candidate set — true
@@ -170,12 +158,12 @@ export async function runSqlSearch(deps: RunSqlSearchDeps): Promise<SqlSearchRes
   if (hamExprs.length > 0) {
     const lshPred = embedFields.map((f) => `${lshColumn(f.sqlName)} IS NOT NULL`).join(" OR ");
     const orderExpr = hamExprs.length === 1 ? hamExprs[0]! : `LEAST(${hamExprs.join(", ")})`;
-    const lshSql = `SELECT ${selectCols} FROM ${tableIdent} WHERE (${lshPred})${filterClause} ORDER BY ${orderExpr} ASC NULLS LAST LIMIT ${fetchLimit}`;
+    const lshSql = `SELECT ${selectCols} FROM ${tableIdent} WHERE (${lshPred}) ORDER BY ${orderExpr} ASC NULLS LAST LIMIT ${fetchLimit}`;
     candidateSql = `(${lexicalSql}) UNION (${lshSql})`;
-    params.push(query, ...filterParams, ...hamParams, ...filterParams);
+    params.push(query, ...hamParams);
   } else {
     candidateSql = lexicalSql;
-    params.push(query, ...filterParams);
+    params.push(query);
   }
   const candidates = await conn.query(candidateSql, params);
 

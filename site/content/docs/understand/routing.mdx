@@ -17,10 +17,10 @@ Flow `links.get`, and the client calls `api.links.get({ code })`.
 
 ## When to omit · when to pass
 
-|               | Omit (default)                                                       | Pass explicitly                                                                                                  |
-| ------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| **HTTP path** | Tree file under `src/flows/<unit>/` — `http.get()`, `http.post()`, … | Barrel `index.ts`; a public URL that must not match the folder; `http.resource(path, ops)`; custom live SSE path |
-| **Flow name** | Same tree file — `flow({ do })` stamps `unit.export`                 | Barrel (optional — export still stamps); stable name across moves; call-only Flow you `fx.call` by name          |
+|               | Omit (default)                                                       | Pass explicitly                                                                                         |
+| ------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| **HTTP path** | Tree file under `src/flows/<unit>/` — `http.get()`, `http.post()`, … | Barrel `index.ts`; a public URL that must not match the folder                                          |
+| **Flow name** | Same tree file — `flow({ do })` stamps `unit.export`                 | Barrel (optional — export still stamps); stable name across moves; call-only Flow you `fx.call` by name |
 
 **Consequence:** create-oke `shorter` is this tree — `http.get()` + `flow({ … })` with no
 string path and no string name, except where the public URL must not follow the folder
@@ -277,7 +277,7 @@ http.get(); // pending until stampHttpPath runs
 ```
 
 **Control — explicit path.** Pass the URL template when the folder should not
-own the route (barrel, public API shape, resource mount). The tree never
+own the route (barrel, public API shape). The tree never
 overwrites an explicit path:
 
 ```typescript
@@ -354,7 +354,7 @@ HTTP unless they bind `http.*`.
 ## Reserved Leaves
 
 To avoid `/links/get` and `/orders/list`, these filenames add **no** URL
-segment — the same five CRUD names as `http.resource`, plus folder roots:
+segment — the five CRUD names, plus folder roots:
 
 | Leaf     | Typical trigger | Example file                        | Stamped path    |
 | -------- | --------------- | ----------------------------------- | --------------- |
@@ -510,8 +510,7 @@ Static paths win over `:param` on the same method (`GET /health` beats
 p99 match stays under **1 ms** on the compiled matcher. You do not pick buckets
 by hand — a catch-all in the table selects Trie for the whole app.
 
-Duplicate `METHOD + path` fails boot (**OKE1041**), including a resource mount
-plus a handwritten `http.get("/links")`.
+Duplicate `METHOD + path` fails boot (**OKE1041**).
 
 ## Troubleshooting
 
@@ -542,8 +541,8 @@ plus a handwritten `http.get("/links")`.
 
 <Accordion title="OKE1041 — method + path bound twice">
   Cause: `{method} {path} is bound twice (flow "{flow}").` Two tree files stamped the same verb +
-  path (`list.ts` and `route.ts` both `http.get()`), or a resource mount plus a handwritten route.
-  Drop one binding.
+  path (`list.ts` and `route.ts` both `http.get()`), or a tree file plus a barrel route. Drop one
+  binding.
 </Accordion>
 
 <Accordion title="OKE1045 — HTTP flow unnamed">
@@ -590,7 +589,7 @@ plus a handwritten `http.get("/links")`.
 
 - [The Architecture](/docs/understand/the-architecture) — derived routes, no hand-written table
 - [Try it](/docs/understand/try-it) — scaffold, run, and hit a stamped path
-- [HTTP](/docs/elements/flow/http) — verbs, envelopes, `http.resource`, live SSE
+- [HTTP](/docs/elements/flow/http) — verbs, envelopes, request parsing
 - [Client](/docs/client/calling) — `api.links.get`, REST vs RPC, `$routes`
 - [Errors](/docs/reference/errors) — OKE1040 · OKE1030 · OKE1041 · OKE1045 · OKE1070 · OKE1072
 - [Gate](/docs/elements/gate) — `.gate(...)` / `.public()` on the same trigger
@@ -610,7 +609,7 @@ plus a handwritten `http.get("/links")`.
   />
   <Card
     title="HTTP"
-    description="REST verbs, RFC 10008 QUERY, CRUD mounts, and live SSE on Flow."
+    description="REST verbs, RFC 10008 QUERY, and response envelopes on Flow."
     href="/docs/elements/flow/http"
   />
 </Cards>

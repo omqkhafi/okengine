@@ -213,17 +213,14 @@ Runs retention and redaction — **not** the same key as `drivers.runs`.
 
 ## db
 
-Domain schema sync for `oke db push | generate | migrate` (Drizzle). Unrelated to `oke schema generate`.
+Domain schema sync for `oke db push | generate | migrate`, run on OKModel (`okm`). Unrelated to `oke schema generate`.
 
-| Option      | Default               | Meaning                                                                                                   |
-| ----------- | --------------------- | --------------------------------------------------------------------------------------------------------- |
-| `autoPush`  | `true`                | Auto-run `db push` on schema change under `oke dev`; forced off in `prod`                                 |
-| `config`    | `"drizzle.config.ts"` | Path to the drizzle-kit config                                                                            |
-| `declare`   | auto                  | `schema.ts` (file) if present, else `schema/index.ts` (folder). Set to override.                          |
-| `generated` | auto                  | `src/db/drizzle/index.ts`. Set to override.                                                               |
-| `entry`     | `src/app.ts`          | App entry for collecting plugin table contributions                                                       |
-| `driver`    | `"bun"`               | OKModel adapter for a `store.sql` with an OKModel schema: `bun` · `postgresjs` · `pg` · `pglite` · `neon` |
-| `prepared`  | see below             | Named prepared statements for the OKModel clients: `"named"` · `"unnamed"`                                |
+| Option     | Default      | Meaning                                                                            |
+| ---------- | ------------ | ---------------------------------------------------------------------------------- |
+| `autoPush` | `true`       | Auto-run `db push` on schema change under `oke dev`; forced off in `prod`          |
+| `entry`    | `src/app.ts` | App entry for collecting plugin table contributions                                |
+| `driver`   | `"bun"`      | OKModel adapter for a `store.sql`: `bun` · `postgresjs` · `pg` · `pglite` · `neon` |
+| `prepared` | see below    | Named prepared statements for the OKModel clients: `"named"` · `"unnamed"`         |
 
 ### db.prepared
 

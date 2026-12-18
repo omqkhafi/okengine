@@ -142,7 +142,6 @@ import {
   type SmartRouter,
 } from "./router.ts";
 import { isPendingHttpPath } from "./http-path-pending.ts";
-import { drainPendingResourceLiveMounts } from "./resource-live.ts";
 import type {
   CdcTrigger,
   HttpTrigger,
@@ -352,20 +351,11 @@ export interface OkeOptions {
   /** Store facet declarations to register. */
   readonly stores?: BootOptions["stores"];
   /**
-   * Store-wide behavior options. `{ live: true }` flips NEW
-   * `store.schema.table()` declarations to live-by-default (an automatic
-   * CDC + RLS-per-event live stream, same as `.live(table)` /
-   * `liveQuery()`) unless a table explicitly opts out with
-   * `store.schema.live(false)`. Default `false` — today's explicit-only
-   * behavior, zero change to existing apps. Declaration ergonomics only;
-   * never the runtime cost model.
-   *
-   * `{ search: { embed: { model, dims } } }` sets the project default for
+   * Store-wide options. `{ search: { embed: { model, dims } } }` sets the project default for
    * field `.embed()` so columns can write bare `.embed()` and inherit;
    * per-field `{ model?, dims? }` still overrides.
    */
   readonly store?: {
-    readonly live?: boolean;
     readonly search?: {
       readonly embed?: {
         readonly model: { readonly name: string } | string;
@@ -1237,13 +1227,6 @@ export function oke(options: OkeOptions): OkeApp {
     bindSearchEmbedFlows(adoptBinding, manifest);
     searchEmbedFlowsBound = true;
   }
-
-  // Project-wide `store.live` default — drain deferred resource live mounts
-  // now that the flag is known. Off flag: pending state is discarded and the
-  // behavior is 100% today's explicit-only. On flag: every pending resource
-  // whose table did not opt out with `store.schema.live(false)` adopts its
-  // `GET <path>/live` SSE binding through the normal route path.
-  drainPendingResourceLiveMounts(options.store?.live === true, adoptBinding);
 
   // Phase 1a: mirror tokens into Set-Cookie when gate.auth.cookies.enabled.
   if (gateConfig.auth?.cookies.enabled) {

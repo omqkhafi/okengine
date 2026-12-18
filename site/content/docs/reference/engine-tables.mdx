@@ -110,9 +110,11 @@ A caller's own transaction still carries a step when you pass it. Expired KV row
 
 <Callout type="warn" title="Runs query dialect">
   On the OKModel path `runs.query` reads the stored events and runs DuckDB over them as `FROM runs`.
-  The 0.24 PostgreSQL path accepted `FROM oke_runs`. The store keeps its DuckDB session between
-  queries and loads only the events it has not seen; it closes the session after 30 seconds without
-  a query, and a query that writes to `runs` is discarded before the next one.
+  The 0.24 PostgreSQL path accepted `FROM oke_runs`.
+
+The DuckDB session stays open between queries and closes after 30 seconds idle. A query that
+writes to `runs` is discarded before the next one.
+
 </Callout>
 
 The `test` environment still skips the fleet census and the channel ledger, as before.

@@ -11,15 +11,12 @@ import type { InferBoundaryIn, InferBoundaryOut } from "./boundary-contract.ts";
 import { isFlow, type AnyFlowDef, type FlowDef, type FlowErrorMap } from "./flow.ts";
 import { lazyRequire } from "./lazy-require.ts";
 import {
-  isResourceMount,
   normalizeTrigger,
   type BoundTriggerOf,
   type HttpMethod,
   type HttpTrigger,
   type LiveHttpTrigger,
   type McpToolTrigger,
-  type ResourceFlowBag,
-  type ResourceMount,
   type SignalAsTrigger,
   type SignalSource,
   type Trigger,
@@ -118,53 +115,10 @@ export function on<
 export function on<T extends LiveHttpTrigger<HttpMethod, string>>(
   trigger: T,
 ): FlowDef<unknown, unknown, FlowErrorMap, {}, T>;
-/**
- * Mount a CRUD resource (`http.resource(path, ops)`): registers the five
- * verb bindings and returns the ops bag (unit keys `list` · `create` ·
- * `get` · `update` · `remove`) for `.adopt({ notes })`.
- *
- * @param mount - Branded {@link ResourceMount}
- */
-export function on(mount: ResourceMount): ResourceFlowBag;
 export function on(
-  triggerOrMount: Trigger | SignalSource | ClockDecl | ResourceMount,
+  triggerOrMount: Trigger | SignalSource | ClockDecl,
   flowDef?: FlowDef<any, any, any, any, Trigger | undefined>,
 ): unknown {
-  if (isResourceMount(triggerOrMount)) {
-    if (flowDef !== undefined) {
-      throw new TypeError("on(http.resource(...)) takes no second argument");
-    }
-    const byIdVerb: Partial<Record<string, "get" | "update" | "remove">> = {
-      GET: "get",
-      PATCH: "update",
-      DELETE: "remove",
-    };
-    const baseVerb: Partial<Record<string, "list" | "create">> = {
-      GET: "list",
-      POST: "create",
-    };
-    const ops: Record<string, unknown> = {};
-    for (const { trigger, flow } of triggerOrMount.mounts) {
-      // Live SSE exposure binds through the normal `on()` path below (its
-      // trigger carries a liveSignal) — it is not one of the five CRUD ops.
-      if (trigger.liveSignal !== undefined) continue;
-      const key = trigger.path.endsWith("/:id")
-        ? byIdVerb[trigger.method]
-        : baseVerb[trigger.method];
-      if (key === undefined || !isFlow(flow)) {
-        throw new TypeError("on(http.resource(...)) expects the five CRUD FlowDefs");
-      }
-      on(trigger, flow as FlowDef<any, any, any, any, Trigger | undefined>);
-      ops[key] = flow;
-    }
-    // Live surface — the `<path>/live` mount carries a liveSignal; bind it
-    // through `on()` so SSE synthesis + exposure-uniqueness checks run once.
-    const liveMount = triggerOrMount.mounts.find((m) => m.trigger.liveSignal !== undefined);
-    if (liveMount !== undefined && isFlow(liveMount.flow)) {
-      on(liveMount.trigger, liveMount.flow as FlowDef<any, any, any, any, Trigger | undefined>);
-    }
-    return ops as unknown as ResourceFlowBag;
-  }
   const asHttp =
     typeof triggerOrMount === "object" &&
     triggerOrMount !== null &&
@@ -213,7 +167,7 @@ export function on(
  * Manifest, validation, and typed client (flat `flows.*.in/out/errors`).
  *
  * Inlined so the edge profile does not pull `boundary-contract` helpers
- * (`call()` / live-http / store.resource still import those from their graphs).
+ * (`call()` / live-http still import those from their graphs).
  */
 function stampExposureContract(
   flowDef: AnyFlowDef,

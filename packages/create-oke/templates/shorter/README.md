@@ -65,7 +65,7 @@ aliases cannot be `health`, `links`, or `auth`.
 | ---- | ------- | ---- | ------------ |
 | `links.create` | `POST /links` | `linksMutate` | Persist URL + code + `userId`. Optional custom `code` / `expiresAt`. Auto code is 8-char `okid`. Emit `link-created`. KV cache. |
 | `links.redirect` | `GET /:code` | `linksRedirect` | KV then SQL. Archived / missing / expired → `NotFound`. Else **raw** `302` + `Location` and emit `link-clicked`. |
-| `links.list` | `GET /links` | `member` | Own rows only (`fx.json.withQuery`). |
+| `links.list` | `GET /links` | `member` | Own, non-archived rows. `filters(spec)` reads `code`, `url`, `sort`, `limit`, `after`; keyset pages (`meta.next.cursor`). |
 | `links.get` | `GET /links/:code` | `member` | Own row; `Forbidden` if `userId` mismatches. |
 | `links.archive` | `POST /links/:code/archive` | `linksMutate` | Owner-checked soft-disable; drop KV key. |
 | `links.report` | `GET /links/:code/report` | `member` | Owner-checked per-day click rows. |
@@ -85,13 +85,13 @@ return new Response(null, { status: 302, headers: { Location: url } });
 
 Gates live in `src/gate.ts` (`member`, `linksWriteRate` 60/min per user,
 `linksMutate = member + rate`, `linksRedirect = public + 300/min per IP`).
-Policies cannot touch Store, so owner checks for get / archive / report run
+Owner checks for get / archive / report run
 in Flow `do` (`fail("Forbidden")`). Create stamps `fx.auth.userId`. Redirects
 stay anonymous and rate-limited by IP.
 
-SQL RLS is **insert-only** (`policy.gate("member")` + `policy.owner("userId")`).
-`for: "all"` would hide rows from public `GET /:code` and from
-`links.onClicked` / `links.expire`, which UPDATE with no signed-in user.
+The table has no row-level policy: `GET /:code` must read any row, and
+`links.onClicked` / `links.expire` write with no signed-in user. Add one with
+`okmodel/policy` when your own tables need it.
 
 ### Data
 
@@ -100,7 +100,7 @@ SQL RLS is **insert-only** (`policy.gate("member")` + `policy.owner("userId")`).
 | `links` | `id` PK, unique `code`, `url`, `userId`, `clicks`, optional `expiresAt` / `archivedAt` |
 | `daily` | Per-code UTC day totals; `code` FK → `links.code` `onDelete: "cascade"` |
 
-Relations are Drizzle v2 (`store.schema.relations`). `store.kv("redirects")`
+Tables are OKModel (`src/db/tables/`); `shapes.links` gives the request shapes. `store.kv("redirects")`
 caches `code → { url, expiresAt }` with TTL `24h` (Redis in Docker, memory in
 tests).
 
@@ -109,7 +109,7 @@ tests).
 | Flow | Trigger | What it does |
 | ---- | ------- | ------------ |
 | `links.onCreated` | `link-created` | Email the short URL + destination to `you@localhost`. |
-| `links.onClicked` | `link-clicked` | Lookup by `code`, then `increment(links, row.id, "clicks")` — increment is the **PK**, not the unique code. Upsert `daily`. |
+| `links.onClicked` | `link-clicked` | Look up the link by `code`, add one to `links.clicks` (`inc(1)`), add one to today's `daily` row. |
 | `links.expire` | `clock.every("links.expire", "1h")` | Archive past `expiresAt`; drop KV keys. |
 | `links.reach` | `clock.daily("links.reach", { at: "09:00" })` | Operator plane. Sum yesterday’s `daily` grouped by owner; one `reach-digest` email to `you@localhost`. |
 
@@ -128,7 +128,7 @@ Subject/body for both templates live in `oke({ channel.catalog })` in `src/app.t
 | `.github/workflows/ci.yml` (typecheck + test) | lint, docker, deploy when you need them |
 
 Out of this starter: MCP tools, AI slugs, unfurl, QR/files, Meilisearch,
-passkey / CSRF / CORS, `store.resource` CRUD, live SSE, SMS/WhatsApp.
+passkey / CSRF / CORS, live SSE, SMS/WhatsApp.
 
 ## Layout
 
@@ -139,9 +139,10 @@ passkey / CSRF / CORS, `store.resource` CRUD, live SSE, SMS/WhatsApp.
 | `src/email.ts` | Channel templates (`link-created` · `reach-digest`) |
 | `src/gate.ts` | `member` · write throttle · public IP throttle |
 | `src/vault.ts` | `SHORTER_VAULT` contracts |
-| `src/db/schema.decl.ts` | `links` + `daily` + relations |
+| `src/db/schema.ts` · `src/db/tables/` | OKModel schema · `links` + `daily` |
+| `okmodel.config.ts` | `okm` config (schema path, migrations, database) |
 | `src/db/seed/` | `oke db seed` — sample short links |
-| `src/db/migrations/` | versioned drizzle migrations |
+| `src/db/migrations/` | versioned migrations (`oke db generate`) |
 | `src/flows/links/` | `shapes.ts` contracts · `_shared.ts` helpers · create · list · get · archive · report · redirect · Reach |
 | `src/flows/main/` | root · health |
 | `oke.config.ts` | local env · docker postgres (+ redis/s3/smtp); vault built-in |

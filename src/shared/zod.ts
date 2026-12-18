@@ -2,8 +2,8 @@
  * Lazy access to the optional peer `zod`.
  *
  * `zod` is an optional peer: a package that never builds a Zod schema must
- * import cleanly without it. Engine-owned contracts (auth, console, plugins,
- * `resource()`) therefore build their schemas on first use, through
+ * import cleanly without it. Engine-owned contracts (auth, console, plugins)
+ * therefore build their schemas on first use, through
  * {@link loadZod}, instead of importing `zod` at module load.
  *
  * Type-only imports (`import type … from "zod"`) are erased and stay fine.

@@ -136,9 +136,6 @@ export type DefinitionOf = (
  *   `oke.tenant()` RLS policy on each table; OKModel declares tenancy on the
  *   schema (`schema({ tenancy })`) and refuses a table without a decision when
  *   the schema is built, so the Manifest has no policies to read.
- * - **live** (`applyLiveDefaults`): skipped. Live queries run on the table-record
- *   store; the OKModel client has no live path yet. Tables are not marked
- *   `live` and no `oke/live/*` signals are synthesized.
  * - **search** (`resolveSearchEmbedDefaults`, `assertSearchConfig`): skipped.
  *   Facts carry no `.searchable()`/`.embed()` declarations, so there is nothing
  *   to resolve or to refuse.

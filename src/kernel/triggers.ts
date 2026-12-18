@@ -10,7 +10,6 @@ import type { ClockDecl } from "../elements/clock/declare.ts";
 import type { BoundaryContract } from "./boundary-contract.ts";
 import type { NamedRef } from "./fx.ts";
 import { HTTP_PATH_PENDING, type HttpPathPending } from "./http-path-pending.ts";
-import { lazyRequire } from "./lazy-require.ts";
 
 export { HTTP_PATH_PENDING, isPendingHttpPath, type HttpPathPending } from "./http-path-pending.ts";
 export type { BoundaryContract } from "./boundary-contract.ts";
@@ -24,7 +23,7 @@ export type GateRef = NamedRef;
 /** One `.gate(...)` argument — a named ref, an `all` handle, or an array. */
 export type GateArg = GateRef | GateAllDecl | readonly GateArg[];
 
-/** Attach gates on an HTTP trigger / resource mount. */
+/** Attach gates on an HTTP trigger. */
 export type GateAttach<T> = (...gates: GateArg[]) => T;
 
 /**
@@ -67,15 +66,6 @@ export interface HttpTrigger<
    * @param signal - Live signal handle
    */
   live(signal: SignalSource): LiveHttpTrigger<M, P, C>;
-  /**
-   * Declare a live query surface over a table on this GET: same CDC +
-   * per-subscriber RLS classification physics as
-   * `store.resource(…, { live: true })`, for a hand-written flow. The
-   * flow body opens the stream via `liveQuery(fx, table, input)`.
-   *
-   * @param table - `store.schema.table` (or drizzle/table handle) binding
-   */
-  live(table: object): LiveHttpTrigger<M, P, C>;
 }
 
 /**
@@ -170,7 +160,7 @@ export type Trigger =
 export type TriggerKind = Trigger["kind"];
 
 /**
- * Callable `.gate(...)` on a trigger or resource mount.
+ * Callable `.gate(...)` on a trigger.
  *
  * @param apply - Rebuild the host with the flattened gate list
  * @param current - Gates already attached
@@ -238,80 +228,11 @@ export function createHttpTrigger<
     public() {
       return createHttpTrigger(method, path, [...gates, GATE_PUBLIC_NAME], liveSignal, contract);
     },
-    live(source: SignalSource | object) {
-      if (typeof source === "object" && !("name" in source)) {
-        // Table binding — declare a live query surface over this table.
-        // Same signal name the `store.resource` live surface synthesizes;
-        // resolved lazily so triggers.ts stays free of store imports.
-        const storeTable = lazyRequire<typeof import("../elements/store/table.ts")>(
-          "../elements/store",
-          "table",
-        );
-        const signal = { name: `oke/live/sql:${storeTable.resolveTableName(source)}` };
-        return createHttpTrigger(method, path, gates, signal, contract);
-      }
-      return createHttpTrigger(method, path, gates, source as SignalSource, contract);
+    live(source: SignalSource) {
+      return createHttpTrigger(method, path, gates, source, contract);
     },
   };
   return trigger as HttpTrigger<M, P, C>;
-}
-
-/** Flow shape accepted by {@link http.resource} (duck-typed — any FlowDef). */
-export type ResourceFlow = { readonly name: string };
-
-/** The five CRUD ops {@link http.resource} mounts. */
-export interface ResourceFlowBag {
-  readonly list: unknown;
-  readonly create: unknown;
-  readonly get: unknown;
-  readonly update: unknown;
-  readonly remove: unknown;
-  /** Live surface when present — `store.resource(…, { live: true }).all()`. */
-  readonly live?: { readonly signal: string; readonly flow: unknown };
-}
-
-/**
- * A mounted resource — the single argument to the `on(http.resource(…))`
- * overload. Branded so `on` can tell it apart from a plain trigger.
- * Same chain as {@link HttpTrigger}: `.gate(...)` / `.public()`.
- */
-export interface ResourceMount {
-  readonly [resourceMountBrand]: true;
-  readonly mounts: ReadonlyArray<{ readonly trigger: HttpTrigger; readonly flow: unknown }>;
-  readonly gates: readonly GateRef[];
-  /**
-   * Optional live surface — set by `httpResource` when the ops bag carries
-   * `live` (from `store.resource(…, { live: true }).all()`). `on()` then
-   * synthesizes the SSE exposure on `<path>/live`.
-   */
-  readonly live?: { readonly signal: string; readonly flow: unknown };
-  /**
-   * Attach gates to every verb (registration order). `gate.all` and arrays flatten.
-   */
-  readonly gate: GateAttach<ResourceMount>;
-  /**
-   * Attach the unauthenticated public sentinel to every verb.
-   */
-  public(): ResourceMount;
-}
-/** Brand for {@link ResourceMount}. */
-export const resourceMountBrand: unique symbol = Symbol.for("oke.resource.mount");
-
-/** True when `value` is a {@link ResourceMount}. */
-export function isResourceMount(value: unknown): value is ResourceMount {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    (value as ResourceMount)[resourceMountBrand] === true
-  );
-}
-
-/**
- * Sync-load `http.resource` only when called. A static import would pin the
- * five-verb mount on every `http` graph, including edge ping apps.
- */
-function loadHttpResource(): typeof import("./http-resource.ts") {
-  return lazyRequire(import.meta.dir, ["http", "resource"].join("-"));
 }
 
 /**
@@ -425,12 +346,6 @@ export interface HttpTriggerNamespace {
     contract?: C,
   ): HttpTrigger<"QUERY", P, C>;
   /**
-   * Mount a CRUD resource (list/create on `path`, get/update/remove on
-   * `path/:id`) for the `on(http.resource(…))` overload. Chain `.gate(...)`
-   * and `.public()` like {@link HttpTrigger}.
-   */
-  resource<P extends string>(path: P, ops: ResourceFlowBag): ResourceMount;
-  /**
    * Default live firehose: `GET /_oke/live/{signal}`. Chain `.gate(...)`.
    *
    * @param signal - `delivery: "live"` handle
@@ -491,7 +406,6 @@ export const http: HttpTriggerNamespace = {
   options: httpVerb("OPTIONS"),
   head: httpVerb("HEAD"),
   query: httpVerb("QUERY"),
-  resource: (path, ops) => loadHttpResource().httpResource(path, ops),
   live(signal) {
     const path = `/_oke/live/${encodeURIComponent(signal.name)}`;
     return createHttpTrigger("GET", path, [], signal);

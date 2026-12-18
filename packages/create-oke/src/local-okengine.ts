@@ -15,6 +15,9 @@ import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } fr
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
+/** Optional peers of the old SQL path — never staged. */
+const DRIZZLE_PEERS: ReadonlySet<string> = new Set(["drizzle-orm", "drizzle-kit"]);
+
 /** Fields kept on the staged consumer package.json. */
 type ConsumerOkenginePackageJson = {
   readonly name: string;
@@ -69,10 +72,13 @@ export function materializeLocalOkengineDependency(localOkengineRoot: string): s
   };
   // Peers are provided by the app at publish time; for a file: stage whose
   // package root sits outside the app, install them beside the stage too.
-  // Prefer monorepo pin versions over peer ranges (`>=1.0.0-rc.0` can resolve
-  // a broken drizzle-kit channel build without `drizzle-kit/cli`).
+  // Prefer monorepo pin versions over peer ranges. The Drizzle peers stay out:
+  // no starter uses them, and a stage that carried them would hide a starter
+  // that imports one without declaring it.
   const stagePeers = Object.fromEntries(
-    Object.entries(peers).map(([name, range]) => [name, pins[name] ?? range]),
+    Object.entries(peers)
+      .filter(([name]) => !DRIZZLE_PEERS.has(name))
+      .map(([name, range]) => [name, pins[name] ?? range]),
   );
   const stageDependencies = { ...deps, ...stagePeers };
 
@@ -100,7 +106,6 @@ export function materializeLocalOkengineDependency(localOkengineRoot: string): s
   const stagePkgPath = join(stage, "package.json");
   const stageReady =
     existsSync(join(stage, "node_modules", "zod")) &&
-    existsSync(join(stage, "node_modules", "drizzle-kit", "cli.mjs")) &&
     existsSync(stagePkgPath) &&
     readFileSync(stagePkgPath, "utf8") === pkgBody;
 

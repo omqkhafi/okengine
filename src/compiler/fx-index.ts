@@ -71,7 +71,7 @@ interface NamespaceImport {
 
 interface IntrinsicImport {
   readonly kind: "intrinsic";
-  readonly name: "liveQuery" | "applySearchEmbedCdc";
+  readonly name: "applySearchEmbedCdc";
 }
 
 type ImportBinding = NamedImport | NamespaceImport | IntrinsicImport;
@@ -97,12 +97,10 @@ interface FileFx {
   readonly stars: string[];
 }
 
-const INTRINSIC_SOURCES: Readonly<
-  Record<string, Readonly<Record<string, "liveQuery" | "applySearchEmbedCdc">>>
-> = {
-  okengine: { liveQuery: "liveQuery" },
-  "okengine/store": { liveQuery: "liveQuery", applySearchEmbedCdc: "applySearchEmbedCdc" },
-};
+const INTRINSIC_SOURCES: Readonly<Record<string, Readonly<Record<string, "applySearchEmbedCdc">>>> =
+  {
+    "okengine/store": { applySearchEmbedCdc: "applySearchEmbedCdc" },
+  };
 
 /**
  * Read `compilerOptions.paths` from `tsconfig.json` when `rootDir` is set.

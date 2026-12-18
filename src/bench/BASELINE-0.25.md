@@ -157,16 +157,15 @@ The 20 largest files of `okengine`:
 
 What ships that is not library code (the categories overlap, for example a seed's test is in both; the union is 618 files, 3,806,455 B, 23.8 % of the unpacked size):
 
-| Kind                                                      | Files | Bytes     |
-| --------------------------------------------------------- | ----- | --------- |
-| Tests (`*.test.ts`)                                       | 542   | 3,318,945 |
-| Benches (`*.bench.ts`, `src/bench/**`)                    | 33    | 235,897   |
-| Seeds (`*seed*.ts`, including their tests)                | 18    | 219,584   |
-| Fixtures (`fixtures/`, `*.fixture.ts`)                    | 27    | 30,988    |
-| Golden file (`src/elements/store/list-query.golden.json`) | 1     | 16,341    |
-| Test-helper modules (`*test-helpers*`)                    | 5     | 25,629    |
+| Kind                                       | Files | Bytes     |
+| ------------------------------------------ | ----- | --------- |
+| Tests (`*.test.ts`)                        | 542   | 3,318,945 |
+| Benches (`*.bench.ts`, `src/bench/**`)     | 33    | 235,897   |
+| Seeds (`*seed*.ts`, including their tests) | 18    | 219,584   |
+| Fixtures (`fixtures/`, `*.fixture.ts`)     | 27    | 30,988    |
+| Test-helper modules (`*test-helpers*`)     | 5     | 25,629    |
 
-Seed, fixture and golden files that ship, by path: `src/compiler/fixtures/**` (the `skyport` sample app and its expected manifest, `raw/`, `triggers/`), `src/manifest/fixtures/*.json` (3), `src/elements/ai/decisions/fixtures/*.json` (4), `src/elements/store/resource-list-docs.fixture.ts`, `src/elements/store/list-query.golden.json`, the Console fixtures `src/console/ui-next/src/features/{flows,vault}/lib/fixture.ts` and `…/observability/lib/run-fixture.ts`, and the Console seed scripts `src/console/ui-next/{seed-*,ui-next-seed*}.ts`. Of the seeds, `src/elements/store/seed.ts`, `src/cli/db-seed.ts` and `src/cli/ask-seed.ts` are product code (`oke db seed`, `oke ask`), not test data. `create-oke` ships 10 test files (90,591 B) and no fixtures or seeds. The `okengine/test` export (`src/testing.ts`) is shipped on purpose.
+Seed and fixture files that ship, by path (measured at `09f0a32`; the golden file and the list fixture that were then counted here were deleted with the resource layer, and the other counts are left as measured): `src/compiler/fixtures/**` (the `skyport` sample app and its expected manifest, `raw/`, `triggers/`), `src/manifest/fixtures/*.json` (3), `src/elements/ai/decisions/fixtures/*.json` (4), the Console fixtures `src/console/ui-next/src/features/{flows,vault}/lib/fixture.ts` and `…/observability/lib/run-fixture.ts`, and the Console seed scripts `src/console/ui-next/{seed-*,ui-next-seed*}.ts`. Of the seeds, `src/elements/store/seed.ts`, `src/cli/db-seed.ts` and `src/cli/ask-seed.ts` are product code (`oke db seed`, `oke ask`), not test data. `create-oke` ships 10 test files (90,591 B) and no fixtures or seeds. The `okengine/test` export (`src/testing.ts`) is shipped on purpose.
 
 ## Findings
 

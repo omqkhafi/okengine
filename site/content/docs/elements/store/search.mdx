@@ -17,6 +17,13 @@ For developers ranking rows on okengine — mark columns, query with `fx.store(d
   element.
 </Callout>
 
+<Callout type="info" title="Table-map stores only">
+  `.searchable()` / `.embed()` live on `store.schema.table` declarations, which a `store.sql` table
+  map accepts. An [OKModel](/docs/elements/store/sql#okmodel-schema) store carries no search
+  columns, so `fx.store(db).search` does not apply to it. Declare a separate table-map store for
+  searchable tables, or use OKModel's own `matches` and `relevance`.
+</Callout>
+
 ## Smallest Example
 
 <Steps>
@@ -201,22 +208,14 @@ SearchConfigError: articles.body: .embed() needs model and dims — set oke({ st
 
 ## Query Options
 
-`fx.store(db).search(table, options)` — `query` / `fuse` / `rerank` are search-specific.
-The rest is the same list grammar used by `store.resource` lists and `liveQuery`.
+`fx.store(db).search(table, options)` takes exactly four options.
 
-| Option        | Type                           | Default                           | Meaning                                                                |
-| ------------- | ------------------------------ | --------------------------------- | ---------------------------------------------------------------------- |
-| `query`       | `string`                       | _(required)_                      | Relevance string (BM25 ± LSH). **Not** list-grammar `?search=`         |
-| `fuse`        | `{ strategy?, k?, weights? }`  | RRF, `k: 60`                      | Rank fusion when LSH hits exist                                        |
-| `rerank`      | `false` \| `{ model }`         | `false`                           | Opt-in `fx.ask` after fusion                                           |
-| `limit`       | `number`                       | `20`                              | Page size (capped by `maxLimit`)                                       |
-| `maxLimit`    | `number`                       | `100`                             | Cap on `limit` / `?limit=`                                             |
-| `filter`      | `"all"` \| columns \| `"none"` | `"none"`                          | Whitelist for `filterInput` column filters                             |
-| `filterInput` | object                         | `{}`                              | PostgREST-shaped filters (`status: "eq.active"`, `limit`, `cursor`, …) |
-| `mode`        | `"cursor"` \| `"offset"`       | `"offset"` unless `cursor` is set | Pagination                                                             |
-| `cursor`      | columns                        | `[]`                              | Keyset columns                                                         |
-| `order`       | column scope                   | cursor columns, else `"all"`      | `?order=`                                                              |
-| `search`      | column scope                   | `"none"`                          | List-grammar `?search=` / `?q=` LIKE — unused by hybrid `query`        |
+| Option   | Type                          | Default      | Meaning                         |
+| -------- | ----------------------------- | ------------ | ------------------------------- |
+| `query`  | `string`                      | _(required)_ | Relevance string (BM25 ± LSH)   |
+| `fuse`   | `{ strategy?, k?, weights? }` | RRF, `k: 60` | Rank fusion when LSH hits exist |
+| `rerank` | `false` \| `{ model }`        | `false`      | Opt-in `fx.ask` after fusion    |
+| `limit`  | `number`                      | `20`         | Rows to return (at most `100`)  |
 
 Result:
 
@@ -228,50 +227,14 @@ Result:
 | `meta.rrfK`    | RRF damping constant — omitted unless RRF ran                                                   |
 | `meta.limit`   | Effective page size                                                                             |
 
-```typescript title="src/flows/articles/search.ts"
-const { data, meta } = await fx.store(db).search(articles, {
-  query: "refund policy",
-  filter: [articles.status],
-  filterInput: { status: "eq.active" },
-  limit: 20,
-});
-```
-
-**Consequence:** `filter: "none"` (the default) rejects unknown column keys in
-`filterInput` — `unknown list param "status"`. Pass `filter: [articles.status]` or
-`filter: "all"` before sending column filters.
-
 ## Two Surfaces
 
-These share English words and are **not** the same API. Mixing them up ranks the
-wrong way (or does not rank at all).
+These share English words and are **not** the same API.
 
-| Surface              | Call                                                     | Parameter           | Physics                                                          |
-| -------------------- | -------------------------------------------------------- | ------------------- | ---------------------------------------------------------------- |
-| List / live grammar  | `store.resource` lists, `liveQuery`                      | `?search=` or `?q=` | Substring `LIKE %term%` on a column whitelist (default `"none"`) |
-| Hybrid SQL search    | `fx.store(db).search(table, { query })`                  | `query`             | BM25 (± LSH) relevance ranking                                   |
-| Index / embed helper | `fx.search(embed, query)` / `fx.store(indexDecl).search` | vector or text      | External `store.index` engine — not this table                   |
-
-Side by side:
-
-```typescript
-// 1) List grammar — substring filter (NOT BM25)
-// GET /articles?search=refund&status=eq.active
-await liveQuery(fx, articles, input, {
-  search: [articles.title],
-  filter: [articles.status],
-});
-
-// 2) Hybrid search — BM25 / LSH relevance (NOT LIKE)
-await fx.store(db).search(articles, {
-  query: "refund policy",
-  filter: [articles.status],
-  filterInput: { status: "eq.active", limit: "20" },
-});
-```
-
-`search()` reuses the list grammar for ordinary column filters, limit, and cursor
-pagination. Only `query`, `fuse`, and `rerank` are search-specific.
+| Surface              | Call                                                     | Physics                                        |
+| -------------------- | -------------------------------------------------------- | ---------------------------------------------- |
+| Hybrid SQL search    | `fx.store(db).search(table, { query })`                  | BM25 (± LSH) relevance ranking                 |
+| Index / embed helper | `fx.search(embed, query)` / `fx.store(indexDecl).search` | External `store.index` engine — not this table |
 
 ## Declaring Columns
 
@@ -388,7 +351,7 @@ searchable({ weight }) must be a finite number > 0 (got …)
 
 Bind a Flow, pass `query`, return `data` + `meta`:
 
-<Tabs items={["BM25 route", "Filtered", "Hybrid response", "Cursor"]}>
+<Tabs items={["BM25 route", "Hybrid response"]}>
 
 <Tab value="BM25 route">
 
@@ -422,44 +385,6 @@ curl -X GET "http://localhost:6530/articles/search?q=refund+policy" \
 
 </Tab>
 
-<Tab value="Filtered">
-
-Whitelist columns, then pass PostgREST-shaped filters in `filterInput`:
-
-```typescript title="src/flows/articles/search.ts"
-import { on, flow, http } from "okengine";
-import { z } from "zod";
-import { articles, db } from "@/schema";
-
-export const search = on(
-  http.get({
-    in: z.object({
-      q: z.string().min(1),
-      status: z.string().optional(),
-    }),
-  }),
-  flow({
-    do: async ({ q, status }, fx) => {
-      const result = await fx.store(db).search(articles, {
-        query: q,
-        filter: [articles.status],
-        filterInput: {
-          ...(status ? { status: `eq.${status}` } : {}),
-          limit: "20",
-        },
-        limit: 20,
-      });
-      return fx.json.ok(result.data, { meta: result.meta });
-    },
-  }),
-);
-```
-
-Filter ops match resource lists: `eq` · `neq` · `gt` · `gte` · `lt` · `lte` ·
-`like` · `ilike` · `in` · `is` (+ `not.` prefix).
-
-</Tab>
-
 <Tab value="Hybrid response">
 
 When `.embed()` columns exist and vectors score, `meta` gains fusion fields:
@@ -479,25 +404,6 @@ When `.embed()` columns exist and vectors score, `meta` gains fusion fields:
 
 If query embedding is not wired at boot, ranking stays lexical — `fusedBy` is
 omitted even when `meta.engine` lists `"lsh"` from the schema.
-
-</Tab>
-
-<Tab value="Cursor">
-
-Keyset pagination reuses list-grammar `cursor` / `filterInput`:
-
-```typescript
-const result = await fx.store(db).search(articles, {
-  query: q,
-  mode: "cursor",
-  cursor: [articles.createdAt, articles.id],
-  filterInput: { cursor: lastCursor, limit: "20" },
-  limit: 20,
-});
-```
-
-**Consequence:** keyset pages stay stable under inserts the same way resource
-lists do — prefer cursor when the corpus grows under concurrent writes.
 
 </Tab>
 
@@ -866,11 +772,6 @@ Built-in hybrid search is a SQL-facet capability — not a fourth store facet.
   fields you want ranked before calling `.search()`.
 </Accordion>
 
-<Accordion title="unknown list param / unfilterable column">
-  Default `filter: "none"` rejects extra keys (`unknown list param "status"`). Whitelist with
-  `filter: […]` or `filter: "all"`. `limit` / `cursor` / `order` are always parsed.
-</Accordion>
-
 <Accordion title="missing hyperplanes">
   Cause: `missing hyperplanes — run oke db search-backfill or ensure push applied search DDL`. Push
   (or backfill) must run after `.embed()` is declared so LSH planes exist.
@@ -912,18 +813,12 @@ Built-in hybrid search is a SQL-facet capability — not a fourth store facet.
   rerun.
 </Accordion>
 
-<Accordion title="I passed ?search= and got LIKE, not BM25">
-  Resource lists and `liveQuery` treat `?search=` / `?q=` as substring `LIKE`. Hybrid ranking is
-  `fx.store(db).search(table, {query})` — see [Two Surfaces](#two-surfaces).
-</Accordion>
-
 </Accordions>
 
 ## Learn more
 
 - [Store](/docs/elements/store) — four facets; `fx.store` handles
-- [SQL](/docs/elements/store/sql) — `store.schema.table`, `field.*`, list grammar
-- [HTTP · Resources](/docs/elements/flow/http#resources) — list grammar (`?search=` LIKE, filters, cursor)
+- [SQL](/docs/elements/store/sql) — OKModel schema, session handle, lists
 - [AI](/docs/elements/ai) — `ai.model`, `ai.prompt`, `fx.ask` / `fx.embed`
 - [fx](/docs/reference/fx) — `fx.store(db).search` is a SQL read; `fx.search(embed, query)` is the index helper
 - [Meilisearch](/docs/recipes/meilisearch) — `store.index` full-text driver
@@ -934,7 +829,7 @@ Built-in hybrid search is a SQL-facet capability — not a fourth store facet.
 <Cards>
   <Card
     title="SQL"
-    description="Schema tables, field helpers, and store.resource CRUD."
+    description="OKModel schema, table client, and keyset lists."
     href="/docs/elements/store/sql"
   />
   <Card

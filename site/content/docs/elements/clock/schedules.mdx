@@ -302,19 +302,17 @@ export const cleanupClock = clock.every("metrics.cleanup", "1h");
 
 ```typescript title="src/flows/metrics/cleanup.ts"
 import { on, flow } from "okengine";
-import { lt } from "drizzle-orm";
+import { lt } from "okmodel/pg";
 import { cleanupClock } from "@/clocks/metrics";
-import { db, metricLogs } from "@/schema";
+import { db } from "@/core/store";
 
 export const cleanup = on(
   cleanupClock,
   flow("metrics.cleanup", {
     plane: "operator",
     do: async (_, fx) => {
-      await fx
-        .store(db)
-        .delete(metricLogs)
-        .where(lt(metricLogs.timestamp, fx.clock.ago("7d")));
+      const { metricLogs } = fx.store(db);
+      await metricLogs.delete({ where: { at: lt(new Date(fx.clock.ago("7d")).toISOString()) } });
       return { at: new Date(fx.clock.now()).toISOString() };
     },
   }),

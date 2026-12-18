@@ -44,9 +44,9 @@ describe("loadCreateFlowSnippet", () => {
     expect(existsSync(STARTER_CREATE)).toBe(true);
     const snippet = loadCreateFlowSnippet();
     expect(snippet.startsWith("export const create = on(")).toBe(true);
-    expect(snippet).toContain("http.post({");
+    expect(snippet).toContain(".post({");
     expect(snippet).toContain(".gate(linksMutate)");
-    expect(snippet).toContain("fx.store(db).insert(links)");
+    expect(snippet).toContain("links.insert(");
   });
 
   test("every homepage fx-walk needle is in the displayed source, once per element", () => {
@@ -60,9 +60,9 @@ describe("loadCreateFlowSnippet", () => {
     const create = loadCreateFlowSnippet();
     const onCreated = loadOnCreatedFlowSnippet();
     expect(create.includes("fx.vault.get(publicApiUrl)")).toBe(true);
-    expect(create.includes("fx.clock.now()")).toBe(true);
-    expect(create.includes("fx.store(db).insert(links)")).toBe(true);
-    expect(create.includes("fx.emit(linkCreated")).toBe(true);
+    expect(create.includes("fx.store(db)")).toBe(true);
+    expect(create.includes("links.insert(")).toBe(true);
+    expect(/fx\.emit\(\s*linkCreated/.test(create)).toBe(true);
     expect(onCreated.includes("fx.send(linkCreatedMail")).toBe(true);
   });
 });

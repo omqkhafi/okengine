@@ -80,7 +80,7 @@ export interface InferBinding {
 /** What a callee that is passed `fx` resolves to. */
 export type FxCalleeResolution =
   | { readonly kind: "function"; readonly fn: AstNode; readonly file?: string }
-  | { readonly kind: "intrinsic"; readonly name: "liveQuery" | "applySearchEmbedCdc" }
+  | { readonly kind: "intrinsic"; readonly name: "applySearchEmbedCdc" }
   | { readonly kind: "unresolved"; readonly label: string };
 
 /** Options for {@link inferEffects}. */
@@ -224,7 +224,7 @@ export function inferEffects(options: InferEffectsOptions): InferredEffects {
   const opaque: string[] = [];
   const userIdRoots: AstNode[] = [options.doNode];
   const intrinsics: Array<{
-    name: "liveQuery" | "applySearchEmbedCdc";
+    name: "applySearchEmbedCdc";
     call: CallExpression;
   }> = [];
   const bareIrreversible = new Set<"fetch" | "send">();
@@ -428,7 +428,7 @@ export function inferEffects(options: InferEffectsOptions): InferredEffects {
   if (model.usesRaw) usesRaw = true;
 
   for (const item of intrinsics) {
-    noteIntrinsic(item.name, item.call, options.bindings, reads, writes, embeds, (detail) => {
+    noteIntrinsic(item.call, reads, writes, embeds, (detail) => {
       opaque.push(detail);
     });
   }
@@ -948,7 +948,7 @@ function collectFxChains(
   options: InferEffectsOptions,
   opaque: string[],
   userIdRoots: AstNode[],
-  intrinsics: Array<{ name: "liveQuery" | "applySearchEmbedCdc"; call: CallExpression }>,
+  intrinsics: Array<{ name: "applySearchEmbedCdc"; call: CallExpression }>,
   bareIrreversible: Set<"fetch" | "send">,
 ): ChainHit[] {
   const isModelStoreCall = (rootCall: CallExpression): boolean => {
@@ -1055,7 +1055,7 @@ function collectFxChains(
     locals: ReadonlyMap<string, AstNode>,
     file: string,
     reasons: string[],
-    foundIntrinsics: Array<{ name: "liveQuery" | "applySearchEmbedCdc"; call: CallExpression }>,
+    foundIntrinsics: Array<{ name: "applySearchEmbedCdc"; call: CallExpression }>,
     enter: (
       fn: AstNode,
       file: string,
@@ -1129,23 +1129,12 @@ function resolveCallee(
 }
 
 function noteIntrinsic(
-  name: "liveQuery" | "applySearchEmbedCdc",
   call: CallExpression,
-  bindings: ReadonlyMap<string, InferBinding>,
   reads: Set<ResourceRef | SignalResourceRef | AuthApiKeysResourceRef | AuthTenantsResourceRef>,
   writes: Set<ResourceRef | AuthApiKeysResourceRef | AuthTenantsResourceRef>,
   embeds: Set<EmbedRef>,
   opaque: (detail: string) => void,
 ): void {
-  if (name === "liveQuery") {
-    const ref = sqlRefFromArg(call.arguments[1], bindings);
-    if (!ref) {
-      opaque("calls liveQuery with a table inference cannot resolve");
-      return;
-    }
-    reads.add(ref as ResourceRef);
-    return;
-  }
   const sqlRef = stringArg(unwrapValueNode(call.arguments[5]));
   if (!sqlRef) {
     opaque("calls applySearchEmbedCdc with a sqlRef inference cannot resolve");
@@ -1160,20 +1149,6 @@ function noteIntrinsic(
     return;
   }
   for (const model of models) embeds.add(model);
-}
-
-function sqlRefFromArg(
-  arg: AstNode | undefined,
-  bindings: ReadonlyMap<string, InferBinding>,
-): string | undefined {
-  if (!arg) return undefined;
-  const node = unwrapValue(arg);
-  const lit = stringArg(node);
-  if (lit) return lit.includes(":") ? lit : `sql:${lit}`;
-  const binding = resolveBinding(node, bindings);
-  if (binding?.kind === "table") return sqlTableRef(binding.ref);
-  if (binding?.kind === "store") return binding.ref;
-  return undefined;
 }
 
 function embedModelsFromColumns(arg: AstNode | undefined): string[] | null {

@@ -405,7 +405,6 @@ Next steps:
 
   cd ${formatCdPath(result.targetDir)}
   bun install
-  bunx oke schema generate   # system stubs → .oke/schema/oke.ts (also runs on db push)
   bun run dev                # app :6530 · Console :6533 · MCP :6535
                              # Windows: bunx oke dev  (PowerShell has no local oke on PATH)
 
@@ -1149,15 +1148,6 @@ async function runScaffold(
         return 1;
       }
       if (interactive) log.success("Installed.");
-      // System stubs under `.oke/schema/` — refresh after install so published
-      // create-oke (no monorepo import) still gets them; re-run after plugins.
-      const schemaOk = await runCommand(["bunx", "oke", "schema", "generate"], targetDir, {
-        inherit: false,
-      });
-      if (interactive) {
-        if (schemaOk) log.success("System schema generated (.oke/schema/oke.ts).");
-        else log.warn("oke schema generate skipped — run it after plugins / auth tables.");
-      }
     }
 
     const message = nextStepsText(result);
