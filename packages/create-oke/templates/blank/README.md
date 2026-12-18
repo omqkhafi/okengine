@@ -29,7 +29,7 @@ Flow names in the `oke dev` log are stable (`main.health`, …) — never anonym
 | Ships ready | You still own |
 | ----------- | ------------- |
 | `main.health` + root welcome | your domain Flows and routes |
-| empty `schema.decl` + seed stub | tables, seed policy |
+| an OKModel schema with the engine tables + seed stub | your tables, seed policy |
 | stack Vault contracts | app secrets / `vault.config` as needed |
 | `.github/workflows/ci.yml` (typecheck + test) | lint, docker, deploy when you need them |
 
@@ -38,15 +38,41 @@ Flow names in the `oke dev` log are stable (`main.health`, …) — never anonym
 | Path | Role |
 | ---- | ---- |
 | `src/app.ts` | `oke({ name, secrets })` |
-| `src/core.ts` | store · vault re-exports |
+| `src/core.ts` | store (`db`, `shapes`) · vault re-exports |
 | `src/vault.ts` | `APP_VAULT` contracts |
 | `src/locales/` | English catalog (extra locales via `create-oke --locales`) |
-| `src/db/schema.decl.ts` | domain tables (empty — add yours) |
+| `src/db/schema.ts` | OKModel `schema({ casing: "snake", tables })` — add your tables |
 | `src/db/seed/` | `oke db seed` stub |
-| `src/db/migrations/` | versioned drizzle migrations |
+| `src/db/migrations/` | versioned migrations (`oke db generate`) |
+| `okmodel.config.ts` | where `okm` finds the schema and the migrations |
 | `src/flows/main/` | root · health · `shapes.ts` contracts |
 | `oke.config.ts` | local env · docker postgres (+ redis/s3/smtp); vault built-in |
 | `.github/workflows/ci.yml` | `bun run typecheck` + `bun test` on push/PR |
+
+## Add a table
+
+```ts
+// src/db/tables/notes.ts
+import { okid } from "okmodel/ids";
+import { table, t } from "okmodel/pg";
+import { global } from "okmodel/tenancy";
+
+export const notes = table(
+  "notes",
+  {
+    id: t.text().primaryKey().default(okid()),
+    title: t.text(),
+    createdAt: t.timestamptz().defaultNow(),
+  },
+  { tenancy: global("Notes") },
+);
+```
+
+Add `notes` to `tables` in `src/db/schema.ts`. A Flow reads the typed client
+with `const { notes } = fx.store(db)`, and a route takes its input from
+`shapes.notes.insert`, `shapes.notes.key()` or `shapes.notes.filters(spec)`.
+`oke dev` pushes the change; before a deploy run `oke db generate` and commit
+the migration.
 
 Switch mode anytime: `oke mode docker` then `oke dev` (or `oke dev --docker`).
 

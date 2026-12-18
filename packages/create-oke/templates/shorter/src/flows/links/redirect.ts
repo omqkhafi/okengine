@@ -1,13 +1,13 @@
-import { on, flow, http, fail, isFlowFailure } from "okengine/http";
+import { on, flow, http, fail } from "okengine/http";
 
-import { linksRedirect, redirects } from "@/core";
+import { linksRedirect, redirects, shapes } from "@/core";
 import {
   asRedirectCache,
   isExpired,
   loadLiveUrl,
   redirectTo,
 } from "./_shared";
-import { LinkCodeIn, NotFound } from "./shapes";
+import { NotFound } from "./shapes";
 import { linkClicked } from "./signals";
 
 /**
@@ -22,7 +22,7 @@ import { linkClicked } from "./signals";
  * 4. Emit `link-clicked` — clicks increment in the subscriber
  */
 export const redirect = on(
-  http.get("/:code", { in: LinkCodeIn, errors: { NotFound } }).gate(linksRedirect),
+  http.get("/:code", { in: shapes.links.key("code"), errors: { NotFound } }).gate(linksRedirect),
   flow({
     do: async (input, fx) => {
       const cached = asRedirectCache(await fx.store(redirects).get(input.code));
@@ -38,7 +38,7 @@ export const redirect = on(
       }
 
       const url = await loadLiveUrl(fx, input.code);
-      if (isFlowFailure(url)) return url;
+      if (url === null) return fail.notFound({ code: input.code });
       await fx.emit(linkClicked, { code: input.code }, { key: fx.id() });
       return redirectTo(url);
     },

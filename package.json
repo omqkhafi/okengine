@@ -30,8 +30,7 @@
     "!src/bench/**",
     "!src/**/fixtures/**",
     "!src/**/*.fixture.ts",
-    "!src/**/*.fixtures.ts",
-    "!src/elements/store/list-query.golden.json"
+    "!src/**/*.fixtures.ts"
   ],
   "type": "module",
   "sideEffects": false,
@@ -151,7 +150,8 @@
     "bench:load": "OKE_BENCH=1 bun test ./src/bench/*.bench.ts --timeout 600000 --pass-with-no-tests",
     "budgets": "bun src/release/publish.ts",
     "budgets:core": "bun test src/kernel/budget.test.ts src/client/budget.test.ts",
-    "gate": "PUBLISH_GATE=1 bun test src/cli/doc-staleness.test.ts src/cli/competitor-mention-removal.test.ts src/drivers/vault-driver-removal.test.ts src/kernel/errors.registry.test.ts src/upgrade/codemods.test.ts scripts/publish.gate.test.ts && bun scripts/check-pack.ts",
+    "check:starters": "bun packages/create-oke/scripts/check-starters.ts",
+    "gate": "PUBLISH_GATE=1 bun test src/cli/doc-staleness.test.ts src/cli/competitor-mention-removal.test.ts src/drivers/vault-driver-removal.test.ts src/kernel/errors.registry.test.ts src/upgrade/codemods.test.ts scripts/publish.gate.test.ts && bun scripts/check-pack.ts && bun run check:starters",
     "dev": "turbo run dev --filter=site",
     "site:build": "turbo run build --filter=site",
     "boundaries": "turbo boundaries",

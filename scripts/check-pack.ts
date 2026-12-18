@@ -17,8 +17,8 @@
  *   6. the packed tarball, installed into a fresh project with only its
  *      required dependencies, imports every subpath export under Bun. Optional
  *      peers (`zod`, `ajv`, …) must load lazily, so no subpath may need one
- *      just to import. `KNOWN_PEER_EXCEPTIONS` lists the subpaths still
- *      blocked by `drizzle-orm` until the old SQL path is deleted.
+ *      just to import. `KNOWN_PEER_EXCEPTIONS` lists any subpath still
+ *      blocked by a peer (none today).
  *
  * `dist/` is built first, the same way `scripts/publish.ts` builds it before
  * `npm publish`, so the check sees what consumers will install.
@@ -273,14 +273,8 @@ for (const w of [...new Set(warnings)]) console.warn(`check-pack: warning: ${w}`
 /**
  * Subpaths that still need an optional peer to import, with the peer. Each
  * entry must still fail for that peer: when it starts importing, delete it.
- * `drizzle-orm` goes away with the old SQL path (`src/drivers/pgvector.ts`).
  */
-const KNOWN_PEER_EXCEPTIONS: Readonly<Record<string, string>> = {
-  "./test": "drizzle-orm",
-  "./testing": "drizzle-orm",
-  "./console": "drizzle-orm",
-  "./drivers": "drizzle-orm",
-};
+const KNOWN_PEER_EXCEPTIONS: Readonly<Record<string, string>> = {};
 
 const importable: string[] = [];
 if (failures.length === 0) {
@@ -338,7 +332,10 @@ if (failures.length === 0) {
         const total = results.length;
         console.log(
           `check-pack: ${importable.length}/${total} subpaths import with only required dependencies` +
-            ` (${total - importable.length} blocked by known peers: ${Object.keys(KNOWN_PEER_EXCEPTIONS).join(", ")})`,
+            total ===
+            importable.length
+            ? ""
+            : ` (${total - importable.length} blocked by known peers: ${Object.keys(KNOWN_PEER_EXCEPTIONS).join(", ")})`,
         );
       }
     }

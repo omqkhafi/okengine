@@ -367,14 +367,6 @@ export interface Table {
   /** When `false`, skip fail-loud tenant-policy requirement. */
   tenantScoped?: boolean;
   /**
-   * Live-query posture for this table. `false` is the explicit per-table
-   * opt-out taken when the project-wide `store.live` flag is on. Defaults to
-   * `true` for every NEW table under that flag; `undefined` otherwise. Never
-   * changes the underlying CDC / RLS-per-event cost model — only declaration
-   * defaulting.
-   */
-  live?: boolean;
-  /**
    * Derived hybrid-search posture for Console / doctor inspectability.
    * Present when any column has `.searchable()` / `.embed()`.
    */
@@ -623,10 +615,8 @@ export interface Plugin {
   tables?: Record<string, PluginTable>;
 }
 
-/** Store-wide live-query / search defaulting configuration. */
-export interface StoreLive {
-  /** `oke({ store: { live: true } })` is on — new tables are live by default. */
-  live?: boolean;
+/** Store-wide search defaulting configuration. */
+export interface StoreDefaults {
   /**
    * Project default for field `.embed()` — `oke({ store: { search: { embed } } })`.
    * Per-field `.embed({ model?, dims? })` overrides these when set.
@@ -681,8 +671,8 @@ export interface Manifest {
   plugins?: Record<string, Plugin>;
   drivers?: Record<string, string[]>;
   tenancy?: Tenancy;
-  /** Store-wide live defaulting — `oke({ store: { live: true } })`. */
-  store?: StoreLive;
+  /** Store-wide defaults — `oke({ store: { search: { embed } } })`. */
+  store?: StoreDefaults;
   i18n?: I18n;
   journeys?: Record<string, Journey>;
   topology?: Topology;

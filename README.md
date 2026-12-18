@@ -130,13 +130,13 @@ Theory: [Introduction](https://oke.omqkhafi.dev/docs/get-started/introduction) Â
 | Wantâ€¦                       | Go to                                                                  |
 | --------------------------- | ---------------------------------------------------------------------- |
 | Scaffold details & modes    | [Installation](https://oke.omqkhafi.dev/docs/get-started/installation) |
-| Declarative CRUD            | [`store.resource`](https://oke.omqkhafi.dev/docs/elements/store)       |
+| Tables & queries            | [Store](https://oke.omqkhafi.dev/docs/elements/store)                  |
 | Auth, rate limits, sessions | [Gate](https://oke.omqkhafi.dev/docs/elements/gate)                    |
 | Queues & live events        | [Signal](https://oke.omqkhafi.dev/docs/elements/signal)                |
 | Email / SMS / push          | [Channel](https://oke.omqkhafi.dev/docs/elements/channel)              |
 | `oke` commands              | [CLI](https://oke.omqkhafi.dev/docs/reference/cli)                     |
 
-Store apps sync schema with `oke db push|generate|migrate` (local `oke dev` auto-pushes). Prefer `store.schema.table` + `field.*`, or keep a hand-written Drizzle `schema.ts`.
+Store apps sync schema with `oke db push|generate|migrate` (local `oke dev` auto-pushes). Tables are [OKModel](https://oke.omqkhafi.dev/docs/elements/store) tables in `src/db/schema.ts`.
 
 ## Documentation
 

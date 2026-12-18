@@ -1,10 +1,9 @@
 import { on, flow, signal } from "okengine";
 import type { Fx } from "okengine";
-import { and, eq } from "drizzle-orm";
+import { inc } from "okmodel/pg";
 import { z } from "zod";
 
 import { db, linkCreatedMail } from "@/core";
-import { daily, links } from "@/db/schema";
 import { utcDay } from "./_shared";
 
 /** Fired after a link is persisted — subscriber sends email. */
@@ -37,7 +36,7 @@ export const onCreated = on(
   }),
 );
 
-/** Fired on public redirect — subscriber increments clicks + daily. */
+/** Fired on public redirect — subscriber adds the click to links + daily. */
 export const linkClicked = signal.once("link-clicked", {
   retries: 3,
   deadLetter: true,
@@ -47,40 +46,33 @@ export const linkClicked = signal.once("link-clicked", {
 });
 
 /**
- * Increment PK `links.clicks` and upsert today's `daily` row.
+ * Add one click to `links` and to today's `daily` row.
  *
- * Missing row is a no-op (archived / deleted between redirect and drain).
+ * A missing link is a no-op (archived / deleted between redirect and drain).
  *
  * @param fx - Flow effects
  * @param code - Short code from `link-clicked`
  */
 async function recordClick(fx: Fx, code: string): Promise<void> {
-  const [row] = await fx.store(db).select({ id: links.id }).from(links).where(eq(links.code, code));
-  if (!row) return;
-  await fx.store(db).increment(links, String(row.id), "clicks");
+  const { links, daily } = fx.store(db);
+  const link = await links.one({ where: { code } });
+  if (!link) return;
+  await links.update({ where: { id: link.id }, set: { clicks: inc(1) } });
+
   const day = utcDay(fx.clock.now());
-  const [existing] = await fx
-    .store(db)
-    .select({ id: daily.id })
-    .from(daily)
-    .where(and(eq(daily.code, code), eq(daily.day, day)));
-  if (existing) {
-    await fx.store(db).increment(daily, String(existing.id), "clicks");
-    return;
+  const today = await daily.one({ where: { code, day } });
+  if (today) {
+    await daily.update({ where: { id: today.id }, set: { clicks: inc(1) } });
+  } else {
+    await daily.insert({ code, day, clicks: 1 });
   }
-  await fx.store(db).insert(daily).values({
-    id: fx.id(),
-    code,
-    day,
-    clicks: 1,
-  });
 }
 
 /**
  * Off the redirect hot path — tally the click.
  *
- * 1. Increment `links.clicks` by PK
- * 2. Upsert `daily` for today's UTC day
+ * 1. Add one to `links.clicks`
+ * 2. Add one to `daily` for today's UTC day
  */
 export const onClicked = on(
   linkClicked,

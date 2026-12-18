@@ -69,18 +69,19 @@ Open Console at **6533** and claim it with the code in the terminal. Health is l
 
 OKE does not ship one folder layout. Roles matter: **Flow** is behavior, **Store** is data at rest, **root** is how the process boots. Names below are common — not a law.
 
-| Role        | Meaning                                                                                | Often lives at                          |
-| ----------- | -------------------------------------------------------------------------------------- | --------------------------------------- |
-| Root config | Drivers and Docker images for `dev` / `test` / `prod`                                  | `oke.config.ts`                         |
-| Boot        | `oke({ name })` — the process                                                          | `src/app.ts`                            |
-| Flow        | Behavior: a URL, a job, a worker. A folder is a router; a file is a route (or several) | `src/flows/<router>/`                   |
-| Store       | Tables and other data at rest. `db.declare` in config points here                      | `src/db/schema.ts` or `src/db/schema/`  |
-| Vault       | Secret and config _names_ — not values                                                 | `src/vault.ts` or `src/core/vault.ts`   |
-| Wiring      | Imported before `oke()` so store, mail, gates exist                                    | `src/core.ts` or `src/core/`            |
-| Generated   | Catalog of Flows; SQL emit from your tables. Do not hand-edit                          | `src/flows/index.ts`, `src/db/drizzle/` |
-| Tests       | `createTestApp` — deterministic drivers                                                | `tests/`                                |
+| Role        | Meaning                                                                                | Often lives at                        |
+| ----------- | -------------------------------------------------------------------------------------- | ------------------------------------- |
+| Root config | Drivers and Docker images for `dev` / `test` / `prod`                                  | `oke.config.ts`                       |
+| Boot        | `oke({ name })` — the process                                                          | `src/app.ts`                          |
+| Flow        | Behavior: a URL, a job, a worker. A folder is a router; a file is a route (or several) | `src/flows/<router>/`                 |
+| Store       | OKModel tables and the schema that lists them. `okmodel.config.ts` points `okm` here   | `src/db/schema.ts`, `src/db/tables/`  |
+| Vault       | Secret and config _names_ — not values                                                 | `src/vault.ts` or `src/core/vault.ts` |
+| Wiring      | Imported before `oke()` so store, mail, gates exist                                    | `src/core.ts` or `src/core/`          |
+| Migrations  | Versioned SQL from `oke db generate`; commit it                                        | `src/db/migrations/`                  |
+| Generated   | Catalog of Flows. Do not hand-edit                                                     | `src/flows/index.ts`                  |
+| Tests       | `createTestApp` — deterministic drivers                                                | `tests/`                              |
 
-The blank starter is one arrangement of those roles (`main/health.ts` is `GET /health`). Shorter splits `core/` and uses one file per verb. Both are OKE.
+The blank starter is one arrangement of those roles (`main/health.ts` is `GET /health`). Shorter splits `core/`, puts tables in `db/tables/`, and uses one file per verb. Both are OKE.
 
 <Callout title="Write the path in a many-routes file">
   One file, one URL can omit the path. Next you put `GET` and `POST` in one file, so you write
@@ -271,11 +272,12 @@ curl -X POST http://localhost:6530/users \
 
 ## First Store
 
-`src/db/schema.ts` was empty. `src/core.ts` already has `store.sql("app", { schema })` — do not move it.
+`src/db/schema.ts` lists only the engine's own tables. `src/core.ts` already has `db = store.sql("app", { schema: appSchema })` and `shapes = validators(appSchema)` — do not move them.
 
 ```text
-src/db/schema.ts     # you fill this
-src/core.ts          # db is already here
+src/db/tables/users.ts   # you add this
+src/db/schema.ts         # add users to tables
+src/core.ts              # db and shapes are already here
 src/flows/users/index.ts
 ```
 
@@ -284,70 +286,82 @@ src/flows/users/index.ts
 <Step>
 ### Declare the table
 
-```typescript title="src/db/schema.ts"
-import { store, field } from "okengine";
+```typescript title="src/db/tables/users.ts"
+import { okid } from "okmodel/ids";
+import { table, t } from "okmodel/pg";
+import { global } from "okmodel/tenancy";
+import { v } from "okmodel/validate";
 
-// [!code focus:6]
-export const users = store.schema.table("users", {
-  id: field.id().primaryKey(),
-  email: field.text().notNull(),
-  name: field.text().notNull(),
-  createdAt: field.timestamp().notNull().now(),
+// [!code focus:9]
+export const users = table(
+  "users",
+  {
+    id: t.text().primaryKey().default(okid()),
+    email: t
+      .text()
+      .unique()
+      .validate([v.lowercase(), v.email("email_invalid")]),
+    name: t.text().validate([v.trim(), v.min(1, "name_required")]),
+    createdAt: t.timestamptz().defaultNow(),
+  },
+  { tenancy: global("Users") },
+);
+```
+
+```typescript title="src/db/schema.ts"
+import { users } from "./tables/users"; // [!code focus]
+
+export const appSchema = schema({
+  casing: "snake",
+  defaults: { bigint: "number" },
+  tables: [...okeTables, users], // [!code focus]
+  tenancy: columnTenancy({ key: "tenantId", type: "text" }),
 });
 ```
 
-`oke dev` pushes schema. Identity and time go through `fx` — `fx.id()`, not a hand-rolled uuid.
+Keys are camelCase; `casing: "snake"` writes `created_at`. `oke dev` pushes the schema. Ids and timestamps come from column defaults — no hand-rolled uuid.
 
 </Step>
 
 <Step>
 ### Read and write in the routes file
 
-Widen `UserOut` with `id` and `createdAt` — same file as the other contracts (`index.ts` or `shapes.ts`):
-
-```typescript
-export const UserOut = z.object({
-  id: z.string(), // [!code focus]
-  email: z.string().email(),
-  name: z.string(),
-  createdAt: z.iso.datetime(), // [!code focus]
-});
-```
+The table now gives you the contracts. `shapes.users.insert.pick(...)` checks the body with the column rules; `shapes.users.row` is what comes back. Replace the Zod `CreateIn` / `UserOut` from the Contracts step:
 
 ```typescript title="src/flows/users/index.ts"
-import { db } from "@/core"; // [!code focus]
-import { users } from "@/db/schema"; // [!code focus]
+import { on, flow, http } from "okengine/http";
+import { db, shapes } from "@/core"; // [!code focus]
 
 export const list = on(
-  http.get("/users", { out: z.array(UserOut) }).public(),
+  http.get("/users").public(),
   flow("users.list", {
     // [!code focus:6]
     do: async (_input, fx) => {
-      return await fx.store(db).page(users, {
-        orderBy: [users.createdAt],
-        limit: 20,
-      });
+      const { users } = fx.store(db);
+      const page = await users.page({ orderBy: { createdAt: "desc" }, limit: 20 });
+      return page.items;
     },
   }),
 );
 
 export const create = on(
-  http.post("/users", { in: CreateIn, out: UserOut }).public(),
+  http
+    .post("/users", {
+      in: shapes.users.insert.pick("email", "name"), // [!code focus]
+      out: shapes.users.row, // [!code focus]
+    })
+    .public(),
   flow("users.create", {
-    // [!code focus:8]
+    // [!code focus:4]
     do: async (input, fx) => {
-      const [row] = await fx
-        .store(db)
-        .insert(users)
-        .values({ id: fx.id(), email: input.email, name: input.name })
-        .returning();
-      return fx.json.create(row);
+      const { users } = fx.store(db);
+      return fx.json.create(await users.insert(input));
     },
   }),
 );
 ```
 
-`fx.json.create` is **201**. Declared `out` projects the row — extra columns strip; timestamps become ISO-8601.
+`insert` returns the stored row. `fx.json.create` is **201**. Declared `out` projects the row — timestamps become ISO-8601. `page` returns `{ items, next }`; `next` is the cursor for the following page.
 
 </Step>
 
@@ -383,8 +397,9 @@ let t: TestApp<App>;
 
 // [!code focus:3]
 beforeAll(async () => {
-  t = await createTestApp(app);
-});
+  // Same vaultSecrets block as tests/blank.test.ts
+  t = await createTestApp(app, { vaultSecrets: {/* … */} });
+}, 30_000);
 
 afterAll(async () => {
   await t.close();
@@ -405,7 +420,7 @@ test("creates a user", async () => {
 bun test # [!code focus]
 ```
 
-`createTestApp` swaps every driver behind `fx` for a deterministic one. It stamps Manifest tokens. Inline flows that are not an app pass `capability: "open"`. An app whose store is an OKModel schema runs on a shared PGlite: see [Testing](/docs/reference/testing).
+`createTestApp` swaps every driver behind `fx` for a deterministic one; the OKModel schema runs on a shared PGlite — see [Testing](/docs/reference/testing). Inline flows that are not an app pass `capability: "open"`.
 
 </Step>
 
@@ -482,15 +497,13 @@ In `create`, after the insert. `{ key: row.id }` is one job per user — retries
 import { userRegistered } from "@/signals/users"; // [!code focus]
 
 export const create = on(
-  http.post("/users", { in: CreateIn, out: UserOut }).public(),
+  http
+    .post("/users", { in: shapes.users.insert.pick("email", "name"), out: shapes.users.row })
+    .public(),
   flow("users.create", {
     do: async (input, fx) => {
-      const [row] = await fx
-        .store(db)
-        .insert(users)
-        .values({ id: fx.id(), email: input.email, name: input.name })
-        .returning();
-      if (!row) return; // [!code focus]
+      const { users } = fx.store(db);
+      const row = await users.insert(input);
       // [!code focus:5]
       await fx.emit(
         userRegistered,
@@ -578,71 +591,74 @@ Open Mailpit at `http://127.0.0.1:8025` (`MAILPIT_UI_URL` in `src/vault.ts`). PO
 
 </Steps>
 
-## Split files or one mount
+## By id, or split files
 
-Optional. You already have a working routes file. These two shapes omit hand-written paths — **never mix them with `users/index.ts`**, and never put `list.ts` next to `route.ts`.
+Optional. You already have a working routes file.
 
-<Tabs items={["Split files", "One mount"]}>
+<Tabs items={["By id", "Split files"]}>
+
+<Tab value="By id">
+
+Add `GET` and `PATCH` for one user to the same `index.ts`. `shapes.users.key()` reads `:id` from the path; `updateBy()` reads the key plus the fields to change.
+
+```typescript title="src/flows/users/index.ts"
+import { fail } from "okengine/http";
+
+// [!code focus:8]
+export const get = on(
+  http.get("/users/:id", { in: shapes.users.key(), out: shapes.users.row }).public(),
+  flow("users.get", {
+    do: async ({ id }, fx) => {
+      const { users } = fx.store(db);
+      return (await users.one({ where: { id } })) ?? fail.notFound({ id });
+    },
+  }),
+);
+
+// [!code focus:10]
+export const update = on(
+  http.patch("/users/:id", { in: shapes.users.updateBy(), out: shapes.users.row }).public(),
+  flow("users.update", {
+    do: async ({ id, ...set }, fx) => {
+      const { users } = fx.store(db);
+      const [row] = await users.update({ where: { id }, set }, { returning: true });
+      return row ?? fail.notFound({ id });
+    },
+  }),
+);
+```
+
+`fail.notFound` answers **404**. Client: `api.users.get({ id })`, `api.users.update({ id, name })`.
+
+</Tab>
 
 <Tab value="Split files">
 
-Delete `users/index.ts`. One verb per file. `list` / `create` / `get` do **not** add `/list` to the URL.
+Delete `users/index.ts`. One verb per file. These omit the hand-written path — **never mix them with `users/index.ts`**, and never put `list.ts` next to `route.ts`. `list` / `create` / `get` do **not** add `/list` to the URL.
 
 ```text
 src/flows/users/
   list.ts        # GET /users
   create.ts      # POST /users
   [id]/get.ts    # GET /users/:id
-  shapes.ts
 ```
 
 ```typescript title="src/flows/users/list.ts"
 import { on, flow, http } from "okengine/http";
+import { db } from "@/core";
 
 export const list = on(
   http.get().public(), // [!code focus]
   flow({
-    do: async (_input, fx) => fx.store(db).page(users, { orderBy: [users.createdAt], limit: 20 }),
+    do: async (_input, fx) => {
+      const { users } = fx.store(db);
+      return (await users.page({ orderBy: { createdAt: "desc" }, limit: 20 })).items;
+    },
   }),
 );
 ```
 
 Pathless `http.get()` is correct **here**. Shorter (`-t shorter`) is this tree in a real app.
-
-</Tab>
-
-<Tab value="One mount">
-
-`store.resource` builds list / create / get / update / remove. `http.resource` mounts them. There is no pathless resource — pass `"/users"`.
-
-```typescript title="src/flows/users/resource.ts"
-import { store } from "okengine";
-import { z } from "zod";
-import { db } from "@/core";
-import { users } from "@/db/schema";
-
-// [!code focus:11]
-export const usersResource = store.resource(db, users, {
-  in: z.object({
-    email: z.string().email(),
-    name: z.string().min(1),
-  }),
-  out: z.object({
-    id: z.string(),
-    email: z.string(),
-    name: z.string(),
-  }),
-});
-```
-
-```typescript title="src/flows/users/index.ts"
-import { on, http } from "okengine/http";
-import { usersResource } from "./resource";
-
-export const usersApi = on(http.resource("/users", usersResource.all()).public()); // [!code focus]
-```
-
-Client: `api.users.list` / `.create` / `.get` / `.update` / `.remove`. Update is **PATCH**. Full table: [HTTP · Resources](/docs/elements/flow/http#resources).
 
 </Tab>
 
@@ -779,7 +795,11 @@ return await fx.ask(triage, { message }); // [!code focus]
   />
   <Card title="Flow" description="on(trigger) → do through fx." href="/docs/elements/flow" />
   <Card title="Signal" description="Move work off the request." href="/docs/elements/signal" />
-  <Card title="Store" description="Tables, fx.store, and resources." href="/docs/elements/store" />
+  <Card
+    title="Store"
+    description="OKModel tables, fx.store, and the other facets."
+    href="/docs/elements/store"
+  />
   <Card
     title="The Architecture"
     description="Why this shape stops month-eight drift."

@@ -14,7 +14,8 @@ import type { JournalEntry, JournalRun } from "../kernel/journal.ts";
 import { okeTestSchema } from "../tables/test-helpers.ts";
 import { signal } from "../elements/signal/declare.ts";
 import { createEngineState } from "./index.ts";
-import { openModelSignal } from "./signals.ts";
+import { createTableSignalBus } from "../drivers/signal-table-bus.ts";
+import { createModelSignalTable } from "./signals.ts";
 import { counting, countingVariants, type Seen } from "./test-counting.ts";
 
 const run = (id: string): JournalRun => ({
@@ -111,7 +112,12 @@ for (const variant of countingVariants) {
     test("emitting one signal message is one statement, with no transaction", async () => {
       await withModel(async (state, log) => {
         const order = signal.once("order-placed", { optional: true });
-        const bus = await openModelSignal(state.db, { signals: new Map([[order.name, order]]) });
+        // No listener: the emit's own `pg_notify` would wake this bus and start a
+        // drain, whose read lands in the log whenever it beats the assertion.
+        const table = { ...createModelSignalTable(state.db), listen: undefined };
+        const bus = await createTableSignalBus(table, {
+          signals: new Map([[order.name, order]]),
+        });
         try {
           await bus.emit("order-placed", { n: 0 }); // warm
           reset(log);

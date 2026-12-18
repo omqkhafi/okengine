@@ -209,7 +209,7 @@ describe("OKModel store — checks that read store.tables", () => {
 import { appSchema } from "../db/schema.ts";
 store.sql("main", { schema: appSchema });
 ${extra}
-oke({ name: "x", gate: { auth: { tenant: true } }, store: { live: true } });`,
+oke({ name: "x", gate: { auth: { tenant: true } } });`,
     },
     { path: "db/schema.ts", source: "export const appSchema = 1;" },
   ];
@@ -231,16 +231,6 @@ oke({ name: "x", gate: { auth: { tenant: true } }, store: { live: true } });`,
     );
     await expect(extractManifest({ files, schemaFacts: { file: facts } })).rejects.toThrow(
       /needs store.schema.policy.tenant/,
-    );
-  });
-
-  test("live: skipped on purpose — no live path on the OKModel client; no table is marked, no signal added", async () => {
-    const facts = await fixtureFacts();
-    const manifest = await extractManifest({ files: tenantApp(""), schemaFacts: { file: facts } });
-    const notes = manifest.stores!["main"]!.tables!["notes"]!;
-    expect(notes.live).toBeUndefined();
-    expect(Object.keys(manifest.signals ?? {}).filter((k) => k.startsWith("oke/live/"))).toEqual(
-      [],
     );
   });
 

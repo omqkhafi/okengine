@@ -590,6 +590,8 @@ describe("scaffold structure", () => {
             okengine: string;
             "@duckdb/node-api"?: string;
             "oxc-parser"?: string;
+            okmodel?: string;
+            "drizzle-orm"?: string;
           };
           trustedDependencies?: readonly string[];
           scripts: {
@@ -604,6 +606,7 @@ describe("scaffold structure", () => {
             vite?: string;
             "@electric-sql/pglite"?: string;
             "@electric-sql/pglite-pgvector"?: string;
+            "drizzle-kit"?: string;
           };
         };
         expect(pkg.name).toBe(`app-${id}`);
@@ -622,13 +625,15 @@ describe("scaffold structure", () => {
         expect(pkg.devDependencies.typescript).toBeTruthy();
         expect(pkg.devDependencies["@electric-sql/pglite"]).toBe("^0.6.3");
         expect(pkg.devDependencies["@electric-sql/pglite-pgvector"]).toBe("^0.1.3");
-        const drizzle = readFileSync(join(result.targetDir, "drizzle.config.ts"), "utf8");
-        expect(drizzle).toContain('dialect: "postgresql"');
-        expect(drizzle).toContain("DATABASE_URL");
-        expect(drizzle).toContain("OKE_STORE_SQL_URL");
-        expect(drizzle).not.toContain("OKE_SQLITE_URL");
-        expect(drizzle).toContain(".oke/schema/oke.ts");
-        expect(existsSync(join(result.targetDir, ".oke/schema/oke.ts"))).toBe(true);
+        const okm = readFileSync(join(result.targetDir, "okmodel.config.ts"), "utf8");
+        expect(okm).toContain("OKE_STORE_SQL_URL");
+        expect(okm).toContain("DATABASE_URL");
+        expect(okm).toContain("./src/db/schema.ts");
+        expect(pkg.dependencies.okmodel).toBe("^0.12.2");
+        expect(pkg.dependencies["drizzle-orm"]).toBeUndefined();
+        expect(pkg.devDependencies["drizzle-kit"]).toBeUndefined();
+        expect(existsSync(join(result.targetDir, "drizzle.config.ts"))).toBe(false);
+        expect(existsSync(join(result.targetDir, ".oke/schema/oke.ts"))).toBe(false);
         const sqlYml = readFileSync(join(result.targetDir, "docker/docker-compose.yml"), "utf8");
         expect(sqlYml).toMatch(/healthcheck/);
         expect(sqlYml).toMatch(/pg_isready/);
@@ -661,9 +666,9 @@ describe("scaffold structure", () => {
         expect(result.files).toContain(path);
       }
       expect(existsSync(join(result.targetDir, "src/flows/notes"))).toBe(false);
-      expect(readFileSync(join(result.targetDir, "src/db/schema.ts"), "utf8")).not.toMatch(
-        /store\.schema\.table\s*\(/,
-      );
+      const blankSchema = readFileSync(join(result.targetDir, "src/db/schema.ts"), "utf8");
+      expect(blankSchema).toContain("okmodel/pg");
+      expect(blankSchema).not.toMatch(/store\.schema\.table\s*\(/);
       expect(readFileSync(join(result.targetDir, "src/core.ts"), "utf8")).not.toContain(
         "notesWrite",
       );
@@ -706,11 +711,11 @@ describe("scaffold structure", () => {
         "src/flows/links/redirect.ts",
         "src/flows/links/[code]/get.ts",
         "src/flows/links/reach.ts",
-        "src/db/schema/index.ts",
-        "src/db/schema/links.ts",
-        "src/db/schema/daily.ts",
-        "src/db/schema/relations.ts",
+        "src/db/schema.ts",
+        "src/db/tables/links.ts",
+        "src/db/tables/daily.ts",
         "src/db/seed/index.ts",
+        "okmodel.config.ts",
         "src/app.ts",
         ".vscode/settings.json",
       ]) {
@@ -745,12 +750,11 @@ describe("scaffold structure", () => {
       expect(readFileSync(join(result.targetDir, "src/core/ai.ts"), "utf8")).toContain(
         "oke ai setup",
       );
-      expect(existsSync(join(result.targetDir, "src/db/schema.ts"))).toBe(false);
-      expect(readFileSync(join(result.targetDir, "src/db/schema/index.ts"), "utf8")).toContain(
-        'export * from "./links.ts"',
+      expect(readFileSync(join(result.targetDir, "src/core/store.ts"), "utf8")).toContain(
+        "validators(appSchema)",
       );
-      expect(readFileSync(join(result.targetDir, "src/db/schema/links.ts"), "utf8")).toMatch(
-        /store\.schema\.table\(\s*"links"/,
+      expect(readFileSync(join(result.targetDir, "src/db/tables/links.ts"), "utf8")).toMatch(
+        /table\(\s*"links"/,
       );
       expect(readFileSync(join(result.targetDir, "src/locales/en.ts"), "utf8")).toMatch(
         /\blinks\s*:/,
@@ -761,9 +765,9 @@ describe("scaffold structure", () => {
       const createTs = readFileSync(join(result.targetDir, "src/flows/links/create.ts"), "utf8");
       expect(createTs).toContain("fx.json.create(row)");
       expect(createTs).not.toContain("toLinkOut");
-      expect(readFileSync(join(result.targetDir, "src/flows/links/list.ts"), "utf8")).toContain(
-        "fx.json.withQuery(rows, input)",
-      );
+      const listTs = readFileSync(join(result.targetDir, "src/flows/links/list.ts"), "utf8");
+      expect(listTs).toContain("filters(linkListSpec)");
+      expect(listTs).toContain("links.page(");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -859,7 +863,7 @@ describe("scaffold structure", () => {
     }
   });
 
-  test("--sql postgres pins store.sql (abstract schema stays dialect-agnostic)", async () => {
+  test("--sql postgres pins store.sql (the OKModel schema is Postgres)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "create-oke-sql-pg-"));
     try {
       const result = await scaffold({
@@ -869,18 +873,14 @@ describe("scaffold structure", () => {
         sqlDriver: "postgres",
       });
       expect(result.sqlDriver).toBe("postgres");
-      const decl = readFileSync(join(result.targetDir, "src/db/schema/links.ts"), "utf8");
-      expect(decl).toContain("store.schema.table(");
+      const decl = readFileSync(join(result.targetDir, "src/db/tables/links.ts"), "utf8");
+      expect(decl).toContain("okmodel/pg");
       expect(decl).not.toContain("sqliteTable");
       expect(decl).not.toContain("pgTable");
-      expect(existsSync(join(result.targetDir, "src/db/schema.ts"))).toBe(false);
-      expect(readFileSync(join(result.targetDir, "src/db/schema/index.ts"), "utf8")).toContain(
-        'export * from "./links.ts"',
+      expect(readFileSync(join(result.targetDir, "src/db/schema.ts"), "utf8")).toContain(
+        "appSchema",
       );
-      const drizzle = readFileSync(join(result.targetDir, "drizzle.config.ts"), "utf8");
-      expect(drizzle).toContain('dialect: "postgresql"');
-      expect(drizzle).toContain("drizzle/index.ts");
-      expect(drizzle).toContain(".oke/schema/oke.ts");
+      expect(existsSync(join(result.targetDir, "drizzle.config.ts"))).toBe(false);
       const config = readFileSync(join(result.targetDir, "oke.config.ts"), "utf8");
       // postgres is DRIVER_DEFAULTS — sparse templates omit the sql map entirely.
       expect(config).not.toMatch(/^\s*sql:\s*\{/m);

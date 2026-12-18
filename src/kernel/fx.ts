@@ -19,7 +19,6 @@ import {
 import type { Effects, ResourceRef, SignalResourceRef } from "../manifest/types.ts";
 import type { FlowInput, FlowOutput } from "./flow.ts";
 import { isMcpToolRef } from "../manifest/mcp-ref.ts";
-import type { QueryPageSpec } from "./list-page.ts";
 import type {
   FilesStoreDecl,
   FilesStoreFxHandle,
@@ -522,11 +521,6 @@ export interface FxJson {
   /** 200 — body `{ data, meta, error: null }` (paginated lists). */
   with<T>(data: T, meta: Record<string, unknown>): JsonResult<T>;
   /**
-   * 200 — page an in-memory list from `input`. Zero-config: `q` searches
-   * every string field; extra keys auto-eq except `id`.
-   */
-  withQuery<T>(rows: readonly T[], input: unknown, spec?: QueryPageSpec<T>): JsonResult<T[]>;
-  /**
    * 200 — `text/event-stream` of JSON `data:` frames, then `data: [DONE]`.
    * Pass {@link Fx.stream} or any async iterable of chunks.
    */
@@ -561,34 +555,10 @@ function jsonWith<T>(dataOrPage: T | JsonPage<T>, meta?: Record<string, unknown>
 }
 
 /**
- * Sync-load the PostgREST list grammar only when `fx.json.withQuery` runs.
- * A static import would pin ~4 kB gzip on every `createFx` — including the
- * edge profile and Store-only `oke()` graphs that never page a list.
- */
-function loadListPage(): typeof import("./list-page.ts") {
-  return lazyRequire(import.meta.dir, ["list", "page"].join("-"));
-}
-
-/**
  * Sync-load i18n catalogs only when `fx.t` runs.
  */
 function loadMessages(): typeof import("../i18n/messages.ts") {
   return lazyRequire(`${import.meta.dir}/../i18n`, ["mes", "sages"].join(""));
-}
-
-/**
- * Page rows from a list query and wrap them as {@link FxJson.with}.
- *
- * @param rows - Already-loaded items
- * @param input - List query / path fields
- * @param spec - Optional mode, keyset, or column lock
- */
-function jsonWithQuery<T>(
-  rows: readonly T[],
-  input: unknown,
-  spec?: QueryPageSpec<T>,
-): JsonResult<T[]> {
-  return jsonWith(loadListPage().listPage(rows, input, spec));
 }
 
 /** Options for {@link FxVault.set}. */
@@ -2322,7 +2292,6 @@ export function createFxContext(options: CreateFxOptions): FxContext {
         return { [jsonResultBrand]: true, status: 204 } as JsonResult<never>;
       },
       with: jsonWith,
-      withQuery: jsonWithQuery,
       stream(chunks) {
         const carrier = {
           [jsonResultBrand]: true,

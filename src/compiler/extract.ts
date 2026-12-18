@@ -122,8 +122,6 @@ type DeclaredSchemaTable = {
   readonly rls?: boolean;
   readonly policies?: Record<string, TablePolicy>;
   readonly tenantScoped?: boolean;
-  /** `false` when `store.schema.live(false)` opted out (project flag on). */
-  readonly live?: boolean;
 };
 
 interface ProjectScope {
@@ -162,32 +160,13 @@ interface ProjectScope {
   i18n?: Manifest["i18n"];
   topology?: Manifest["topology"];
   images?: Record<string, string>;
-  /** Store-wide live defaulting — `oke({ store: { live: true } })`. */
+  /** Store-wide defaults — `oke({ store: { search: { embed } } })`. */
   store?: Manifest["store"];
   flows: Record<string, Flow>;
   /** Project functions that can receive `fx`, built once per extract. */
   fxIndex: FxIndex;
   /** Export name → flow id (for agent tools). */
   flowExports: Map<string, string>;
-  /** Local binding name → store.resource declaration (for on(http.resource)). */
-  resources: Map<
-    string,
-    {
-      storeName: string;
-      storeRef: string;
-      breaking?: boolean;
-      /** Physical table name (second argument or schema-table binding ref). */
-      tableName?: string;
-      /**
-       * Raw `live` option on `store.resource(…, { live })` — `undefined`
-       * when omitted. Resolved against the project-wide `store.live` flag
-       * and the table's `live: false` opt-out in pass 2.
-       */
-      liveOpt?: boolean;
-      /** `true` when the resource carries a live query surface. */
-      live?: boolean;
-    }
-  >;
   /** Local binding name → medium, for `const x = channel.email(…)` binders. */
   channelMediumBindings: Map<string, ChannelMedium>;
 }
@@ -225,7 +204,6 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
     drivers: {},
     flows: {},
     flowExports: new Map(),
-    resources: new Map(),
     channelMediumBindings: new Map(),
   };
 
@@ -334,7 +312,6 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
   if (scope.tenancy) manifest.tenancy = scope.tenancy;
   if (scope.store) {
     const storeManifest: NonNullable<Manifest["store"]> = {};
-    if (scope.store.live === true) storeManifest.live = true;
     if (scope.store.search?.embed) {
       storeManifest.search = {
         embed: {
@@ -343,7 +320,7 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
         },
       };
     }
-    if (storeManifest.live === true || storeManifest.search?.embed) {
+    if (storeManifest.search?.embed) {
       manifest.store = storeManifest;
     }
   }
@@ -353,7 +330,6 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
 
   applyTenancyDefaults(manifest);
   assertTenantSafeSchema(manifest);
-  applyLiveDefaults(manifest, scope);
   resolveSearchEmbedDefaults(manifest);
   assertSearchConfig(manifest);
 
@@ -441,7 +417,6 @@ function collectDeclarations(filePath: string, program: AstNode, scope: ProjectS
     const name = stringProp(opts, "name");
     if (name) scope.app = name;
     applyOkeTenantConfig(opts, scope);
-    applyOkeStoreLiveConfig(opts, scope);
     applyOkeStoreSearchConfig(opts, scope);
   });
 }
@@ -675,7 +650,6 @@ function tableFromDeclared(t: DeclaredSchemaTable): {
   rls?: boolean;
   policies?: Record<string, TablePolicy>;
   tenantScoped?: boolean;
-  live?: boolean;
   search?: { engines: Array<"bm25" | "lsh"> };
 } {
   const engines = searchEnginesFromColumns(t.columns);
@@ -684,7 +658,6 @@ function tableFromDeclared(t: DeclaredSchemaTable): {
     ...(t.rls ? { rls: true } : {}),
     ...(t.policies ? { policies: t.policies } : {}),
     ...(t.tenantScoped === false ? { tenantScoped: false } : {}),
-    ...(t.live === false ? { live: false } : {}),
     ...(engines ? { search: { engines } } : {}),
   };
 }
@@ -707,13 +680,12 @@ function searchEnginesFromColumns(
 
 function parseSchemaTableExtras(
   node: AstNode | undefined,
-): Pick<DeclaredSchemaTable, "rls" | "policies" | "tenantScoped" | "live"> {
+): Pick<DeclaredSchemaTable, "rls" | "policies" | "tenantScoped"> {
   if (!node || node.type !== "ArrayExpression") return {};
   const els = (node as AstNode & { elements?: AstNode[] }).elements ?? [];
   const policies: Record<string, TablePolicy> = {};
   let rls = false;
   let tenantScoped: boolean | undefined;
-  let live: boolean | undefined;
   for (const el of els) {
     if (!el || el.type !== "CallExpression") continue;
     const extra = parseSchemaTableExtra(el as CallExpression);
@@ -726,10 +698,6 @@ function parseSchemaTableExtras(
       tenantScoped = false;
       continue;
     }
-    if (extra.kind === "live") {
-      live = false;
-      continue;
-    }
     policies[extra.name] = extra.policy;
     rls = true;
   }
@@ -737,7 +705,6 @@ function parseSchemaTableExtras(
     ...(rls ? { rls: true } : {}),
     ...(Object.keys(policies).length > 0 ? { policies } : {}),
     ...(tenantScoped === false ? { tenantScoped: false } : {}),
-    ...(live === false ? { live: false } : {}),
   };
 }
 
@@ -746,7 +713,6 @@ function parseSchemaTableExtra(
 ):
   | { kind: "rls" }
   | { kind: "unscoped" }
-  | { kind: "live" }
   | { kind: "policy"; name: string; policy: TablePolicy }
   | undefined {
   const callee = call.callee;
@@ -758,9 +724,6 @@ function parseSchemaTableExtra(
   }
   if (method === "unscoped" && isStoreSchemaCallee(member.object)) {
     return { kind: "unscoped" };
-  }
-  if (method === "live" && isStoreSchemaCallee(member.object)) {
-    return { kind: "live" };
   }
   if (method === "policy" && isStoreSchemaCallee(member.object)) {
     const name = stringArg(call.arguments[0]);
@@ -1267,41 +1230,6 @@ function visitDeclarationCall(
             ...(facet === "sql" && isModelSchemaOption(call.arguments[1])
               ? { model: true as const }
               : {}),
-          });
-        }
-      }
-
-      // store.resource(db, table, { … }) — remember for on(http.resource(…))
-      if (prop === "resource") {
-        const bindingName = enclosingConstName(call, program);
-        const dbName = identifierName(call.arguments[0]);
-        const storeBinding = dbName ? scope.bindings.get(dbName) : undefined;
-        const ref =
-          storeBinding?.kind === "store" ? storeBinding.ref : (`sql:${dbName ?? "store"}` as const);
-        const storeName = ref.split(":")[1] ?? dbName ?? "store";
-        const opts = objectArg(call.arguments[2]);
-        const breaking = opts ? boolProp(opts, "breaking") === true : false;
-        // Table name: the second argument may be a schema-table binding
-        // (resolve to its declared name) or a bare string literal.
-        const tableArgName = identifierName(call.arguments[1]);
-        const tableName =
-          (tableArgName
-            ? scope.bindings.get(tableArgName)?.kind === "table"
-              ? scope.bindings.get(tableArgName)?.ref
-              : undefined
-            : undefined) ?? stringArg(call.arguments[1]);
-        if (bindingName) {
-          // Raw declaration: `{ live: true }` opts in, `{ live: false }`
-          // opts out of the project-wide default, omitted defers to the
-          // project flag resolved in pass 2 (scope/store live stamp complete
-          // and `schemaTables` populated regardless of file order).
-          const liveOpt = opts ? boolProp(opts, "live") : undefined;
-          scope.resources.set(bindingName, {
-            storeName,
-            storeRef: ref,
-            ...(breaking ? { breaking: true } : {}),
-            ...(tableName !== undefined ? { tableName } : {}),
-            ...(liveOpt !== undefined ? { liveOpt } : {}),
           });
         }
       }
@@ -2382,10 +2310,9 @@ function collectFlows(file: SourceFile, program: AstNode, scope: ProjectScope): 
       const flowNode = call.arguments[1];
       if (!triggerNode) return;
 
-      // on(http.resource(...)) or on(http.get(...).live(signal))
+      // on(http.get(...).live(signal)) — one argument, synthesized stream flow
       if (!flowNode) {
-        if (registerLiveHttpMount(call, triggerNode, file, program, scope)) return;
-        registerResourceMount(call, triggerNode, file, program, scope);
+        registerLiveHttpMount(call, triggerNode, file, program, scope);
         return;
       }
 
@@ -2416,7 +2343,7 @@ function collectFlows(file: SourceFile, program: AstNode, scope: ProjectScope): 
       return;
     }
 
-    // bindNamedTableCrud / bindCrud({ unit, path, table }) — expand like http.resource.
+    // bindNamedTableCrud / bindCrud({ unit, path, table }) — expand the five CRUD flows.
     if (callee === "bindNamedTableCrud" || callee === "bindCrud") {
       registerNamedTableCrud(call, file, scope);
     }
@@ -2597,18 +2524,6 @@ function registerFlow(args: {
   assertDecisionPlacement(name, flow, args.scope);
   if (typeof liveFromTrigger === "string") {
     flow.live = liveFromTrigger;
-    // Manual live surface — `.live(tableBinding)` on the trigger. Synthesize
-    // the internal signal exactly like `store.resource({ live: true })` so
-    // the Manifest stays a faithful mirror of what booted, and enforce the
-    // same guardrails (PK required; updatedAt / RLS warnings).
-    const liveTable = trigger?.liveTable;
-    if (liveTable !== undefined) {
-      assertLiveGuardrails(args.scope, liveTable, `sql:${liveTable}`);
-      args.scope.signals[`oke/live/sql:${liveTable}`] = {
-        delivery: "live",
-        description: `Live query CDC fan-out for ${liveTable} (synthesized by .live(table))`,
-      };
-    }
   }
   if (boolProp(opts, "breaking") || boolProp(trigger?.contract, "breaking")) flow.breaking = true;
 
@@ -2749,177 +2664,6 @@ function registerLiveHttpMount(
 }
 
 /**
- * `http.resource(path, bag).gate(...).public()` — find the resource call
- * and collect the same chain {@link parseHttpTrigger} reads on a single verb.
- *
- * @param node - First argument to `on(…)`
- * @param scope - Project scope (gate name expansion)
- */
-function unwrapResourceMount(
-  node: AstNode,
-  scope: ProjectScope,
-): { httpCall: CallExpression; gates?: string[] } | undefined {
-  const chain = flattenMemberCallChain(node);
-  let httpCall: CallExpression | undefined;
-  const gateNames: string[] = [];
-  for (const item of chain) {
-    if (item.type === "CallExpression") {
-      const c = item as CallExpression;
-      const callee = c.callee;
-      if (callee.type !== "MemberExpression") continue;
-      const member = callee as AstNode & { object: AstNode; property: AstNode };
-      const prop = identifierName(member.property);
-      const obj = member.object;
-      if (obj.type === "Identifier" && identifierName(obj) === "http" && prop === "resource") {
-        httpCall = c;
-        continue;
-      }
-      if (prop === "gate") {
-        for (const arg of c.arguments) {
-          gateNames.push(...gateNamesFromArg(arg, scope));
-        }
-        continue;
-      }
-      if (prop === "public") gateNames.push("public");
-    }
-  }
-  if (!httpCall) return undefined;
-  return {
-    httpCall,
-    gates: gateNames.length > 0 ? gateNames : undefined,
-  };
-}
-
-/**
- * Expand `on(http.resource(path, bag))` into the five CRUD flows.
- *
- * The flows are synthesized at runtime by `store.resource(…)`; statically we
- * register list/create/get/update/remove with their HTTP triggers and the
- * resource's store effects so the Manifest stays complete.
- *
- * @param onCall - The outer `on(…)` call
- * @param triggerNode - `http.resource(…)` expression
- * @param file - Source file
- * @param program - Program root (for export-name lookup)
- * @param scope - Project scope
- */
-function registerResourceMount(
-  onCall: CallExpression,
-  triggerNode: AstNode,
-  file: SourceFile,
-  program: AstNode,
-  scope: ProjectScope,
-): void {
-  const parsed = unwrapResourceMount(triggerNode, scope);
-  if (!parsed) return;
-  const { httpCall, gates } = parsed;
-
-  const path = stringArg(httpCall.arguments[0]);
-  if (!path) return;
-
-  // bag: `notesR.all()` → resolve `notesR` to its store.resource declaration.
-  const bagNode = httpCall.arguments[1];
-  let baseName: string | undefined;
-  if (bagNode?.type === "CallExpression") {
-    const bagCallee = (bagNode as CallExpression).callee;
-    if (bagCallee.type === "MemberExpression") {
-      baseName = identifierName((bagCallee as AstNode & { object: AstNode }).object);
-    }
-  } else if (bagNode?.type === "Identifier") {
-    baseName = identifierName(bagNode);
-  }
-  const resource = baseName ? scope.resources.get(baseName) : undefined;
-
-  // Resolve the table's live posture once: an explicit `{ live: false }`
-  // opts out, an explicit `{ live: true }` opts in, and an omitted `live`
-  // defers to the project-wide `store.live` flag unless the table itself
-  // declared `store.schema.live(false)`. The raw option stays on the
-  // resource; this pass-2 resolution relies on the fully-populated scope
-  // (project flag stamped in pass 1, `schemaTables` regardless of file order).
-  const resourceLive =
-    resource?.liveOpt !== undefined
-      ? resource.liveOpt
-      : resource?.tableName !== undefined &&
-        scope.store?.live === true &&
-        scope.schemaTables.get(resource.tableName)?.live !== false;
-
-  const storeRef: ResourceRef | undefined =
-    resource?.storeRef !== undefined ? (resource.storeRef as ResourceRef) : undefined;
-  const effects: Effects | undefined = storeRef
-    ? { reads: [storeRef], writes: [storeRef] }
-    : undefined;
-  const idPath = `${path}/:id`;
-  const line = lineAt(file.source, onCall.start ?? 0);
-
-  const verbs = [
-    { op: "list", method: "GET", p: path, eff: storeRef ? { reads: [storeRef] } : undefined },
-    { op: "create", method: "POST", p: path, eff: storeRef ? { writes: [storeRef] } : undefined },
-    { op: "get", method: "GET", p: idPath, eff: storeRef ? { reads: [storeRef] } : undefined },
-    { op: "update", method: "PATCH", p: idPath, eff: effects },
-    {
-      op: "remove",
-      method: "DELETE",
-      p: idPath,
-      eff: storeRef ? { writes: [storeRef] } : undefined,
-    },
-  ] as const;
-
-  for (const v of verbs) {
-    // Short op names match `export const list = mounted.list` so Manifest Diff
-    // keeps flow identity across a handwritten → store.resource migration.
-    const name = v.op;
-    const flow: Flow = {
-      trigger: { http: { method: v.method as never, path: v.p } },
-      ...(v.eff ? { effects: v.eff as Effects } : {}),
-      ...(gates && gates.length > 0 ? { gates } : {}),
-      ...(resource?.breaking ? { breaking: true } : {}),
-      source: `${file.path}:${line}`,
-    };
-    scope.flows[name] = flow;
-    scope.bindings.set(name, { kind: "flow", ref: name });
-  }
-
-  // Live query surface — synthesize GET <path>/live + the internal signal
-  // exactly like `store.resource({ live: true })` does at runtime so the
-  // Manifest stays a faithful mirror of what booted. Gate is the resolved
-  // `resourceLive` (explicit opt-in/opt-out, else the project-wide
-  // `store.live` flag minus the table's `live: false` opt-out). Requires a
-  // statically known table name; runtime `resolveTableName` throws for
-  // anything else, so an unresolvable table never boots a live surface either.
-  if (resourceLive === true && resource !== undefined) {
-    const tableName = resource.tableName;
-    if (tableName !== undefined) {
-      const resourceStoreRef = resource.storeRef;
-      assertLiveGuardrails(scope, tableName, resourceStoreRef);
-      const signalName = `oke/live/sql:${tableName}`;
-      scope.signals[signalName] = {
-        delivery: "live",
-        description: `Live query CDC fan-out for ${tableName} (synthesized by store.resource live)`,
-      };
-      const flowName = `_live_${tableName}`;
-      scope.flows[flowName] = {
-        trigger: { http: { method: "GET", path: `${path}/live` } },
-        effects: {
-          reads: [
-            (resourceStoreRef ?? sqlTableRef(tableName)) as ResourceRef,
-            `signal:${signalName}` as ResourceRef,
-          ],
-        },
-        ...(gates && gates.length > 0 ? { gates } : {}),
-        ...(resource.breaking ? { breaking: true } : {}),
-        source: `${file.path}:${line}`,
-      };
-      scope.bindings.set(flowName, { kind: "flow", ref: flowName });
-    }
-  }
-
-  const exportName = enclosingConstName(onCall, program);
-  if (exportName) {
-    scope.bindings.set(exportName, { kind: "flow", ref: baseName ?? exportName });
-  }
-}
-
-/**
  * Expand `bindNamedTableCrud` / `bindCrud({ unit, path, table })` into the
  * five CRUD flows. The helper builds `flow(\`${unit}.list\`)` at runtime;
  * statically we register the same names + inferred table effects so
@@ -3032,10 +2776,8 @@ function registerNamedTableCrud(call: CallExpression, file: SourceFile, scope: P
 interface ParsedTrigger {
   trigger: Trigger;
   gates?: string[];
-  /** Live signal name from `.live(signal)` / `http.live(signal)` / `.live(table)`. */
+  /** Live signal name from `.live(signal)` / `http.live(signal)`. */
   live?: string;
-  /** Physical table name when `.live(tableBinding)` — manual live surface. */
-  liveTable?: string;
   /** Invoke contract bag authored on `http.*` / `mcp.tool`. */
   contract?: AstNode;
 }
@@ -3281,19 +3023,6 @@ function resolveSignalName(node: AstNode | undefined, scope: ProjectScope): stri
   return id;
 }
 
-/**
- * Resolve a `.live(tableBinding)` argument — a `store.schema.table(...)`
- * (or `table(...)`) binding — to the internal live-signal name
- * `oke/live/sql:<table>`. Returns `undefined` for anything that is not a
- * table binding (signal handles resolve through {@link resolveSignalName}).
- */
-function resolveLiveTableName(node: AstNode | undefined, scope: ProjectScope): string | undefined {
-  const id = identifierName(node);
-  if (!id) return undefined;
-  const binding = scope.bindings.get(id);
-  return binding?.kind === "table" ? binding.ref : undefined;
-}
-
 function parseHttpTrigger(
   leaf: AstNode,
   scope: ProjectScope,
@@ -3304,8 +3033,6 @@ function parseHttpTrigger(
   let method: string | undefined;
   let path: string | undefined;
   let live: string | undefined;
-  /** Table name when `.live(tableBinding)` — a manual live query surface. */
-  let liveTable: string | undefined;
   let contract: AstNode | undefined;
   const gateNames: string[] = [];
 
@@ -3321,16 +3048,11 @@ function parseHttpTrigger(
       if (obj.type === "Identifier" && (obj as Identifier).name === "http" && prop) {
         if (prop === "live") {
           method = "GET";
-          const tableName = resolveLiveTableName(c.arguments[0], scope);
-          const signalName =
-            tableName !== undefined
-              ? `oke/live/sql:${tableName}`
-              : resolveSignalName(c.arguments[0], scope);
+          const signalName = resolveSignalName(c.arguments[0], scope);
           if (signalName) {
             live = signalName;
-            if (tableName !== undefined) liveTable = tableName;
             // Keep any explicit GET path chained so far (e.g.
-            // `http.get("/tasks/live").live(tasks)`); only synthesize the
+            // `http.get("/tasks/live").live(feed)`); only synthesize the
             // firehose path for the bare `http.live(signal)` form.
             if (path === undefined) {
               path = `/_oke/live/${encodeURIComponent(signalName)}`;
@@ -3359,15 +3081,8 @@ function parseHttpTrigger(
 
       if (prop === "public") gateNames.push("public");
       if (prop === "live") {
-        const tableName = resolveLiveTableName(c.arguments[0], scope);
-        const signalName =
-          tableName !== undefined
-            ? `oke/live/sql:${tableName}`
-            : resolveSignalName(c.arguments[0], scope);
-        if (signalName) {
-          live = signalName;
-          if (tableName !== undefined) liveTable = tableName;
-        }
+        const signalName = resolveSignalName(c.arguments[0], scope);
+        if (signalName) live = signalName;
       }
     }
   }
@@ -3399,7 +3114,6 @@ function parseHttpTrigger(
     },
     gates: gateNames.length > 0 ? gateNames : undefined,
     ...(live !== undefined ? { live } : {}),
-    ...(liveTable !== undefined ? { liveTable } : {}),
     ...(contract !== undefined ? { contract } : {}),
   };
 }
@@ -4103,20 +3817,6 @@ function applyTenancyDefaults(manifest: Manifest): void {
 }
 
 /**
- * Stamp the project-wide store-live default from `oke({ store: { live: true } })`.
- *
- * Mirrors {@link applyOkeTenantConfig} — the proven "opt-in flag flips the
- * default posture for NEW declarations" pattern. Only `live: true` flips the
- * default; `false` / omitted leaves today's explicit-only behavior untouched.
- */
-function applyOkeStoreLiveConfig(opts: AstNode | undefined, scope: ProjectScope): void {
-  const store = objectProp(opts, "store");
-  const live = boolProp(store, "live");
-  if (live !== true) return;
-  scope.store = { ...scope.store, live: true };
-}
-
-/**
  * Stamp project default for field `.embed()` from
  * `oke({ store: { search: { embed: { model, dims } } } })`.
  *
@@ -4162,80 +3862,6 @@ function applyOkeStoreSearchConfig(opts: AstNode | undefined, scope: ProjectScop
     ...scope.store,
     search: { embed: { model, dims } },
   };
-}
-
-/**
- * Default every SQL table to live when `oke({ store: { live: true } })` is
- * on, unless the table explicitly opted out with `store.schema.live(false)`.
- *
- * The default flip is declaration ergonomics only: each live table is
- * recorded in the Manifest and its DX Pack A guardrails run through the exact
- * same {@link assertLiveGuardrails} path as an explicit `live: true` — no
- * separate, weaker code path. RLS-per-event fan-out cost is unchanged.
- */
-function applyLiveDefaults(manifest: Manifest, scope: ProjectScope): void {
-  if (manifest.store?.live !== true) return;
-  for (const [storeName, store] of Object.entries(manifest.stores ?? {})) {
-    // OKModel stores are skipped on purpose: no live path on the OKModel client yet.
-    if (store.facet !== "sql" || !store.tables || isModelStore(store)) continue;
-    for (const [tableName, table] of Object.entries(store.tables)) {
-      if (table.live === false) continue;
-      table.live = true;
-      const signalName = `oke/live/sql:${tableName}`;
-      if (manifest.signals?.[signalName] === undefined) {
-        manifest.signals = manifest.signals ?? {};
-        manifest.signals[signalName] = {
-          delivery: "live",
-          description: `Live query CDC fan-out for ${tableName} (synthesized by store.live project default)`,
-        };
-      }
-      assertLiveGuardrails(scope, tableName, `sql:${storeName}`);
-    }
-  }
-}
-
-/**
- * DX Pack A guardrails for live query surfaces (Realtime Hardening plan) —
- * enforced identically for `store.resource({ live: true })` and manual
- * `.live(table)` flows:
- *
- * - **error** — table has no primary key column (upsert/revoked/delete are
- *   PK-addressed; without one classification cannot address rows).
- * - **warn** — no `updatedAt`/`updated_at` timestamp column (`rowVersion`
- *   LWW guard unavailable; optimistic races rely on `mutationId` only).
- * - **warn** — table carries no RLS policies (live without RLS is
- *   operator-bypass territory — confirm intent).
- *
- * Column information lives on the declared schema table; when the compiler
- * could not resolve columns statically (bare string table), checks skip.
- *
- * @param scope - Project scope (declared tables + resolved drivers)
- * @param tableName - Physical SQL table name
- * @param storeRef - ResourceRef of the owning store (`sql:<name>`)
- */
-function assertLiveGuardrails(scope: ProjectScope, tableName: string, storeRef: string): void {
-  const declared = scope.schemaTables.get(tableName);
-  if (!declared) return;
-  const columns = Object.values(declared.columns);
-  if (columns.length > 0 && !columns.some((c) => c.primaryKey === true)) {
-    throw new Error(
-      `extract: live: true on table "${tableName}" requires a primary key column (upsert/revoked/delete address rows by PK)`,
-    );
-  }
-  const hasUpdatedAt = columns.some((c) => c.sqlName === "updated_at" || c.sqlName === "updatedAt");
-  if (columns.length > 0 && !hasUpdatedAt) {
-    console.warn(
-      `[oke extract] warn: live: true on "${tableName}" has no updatedAt/updated_at column — rowVersion LWW guard unavailable; optimistic races rely on mutationId`,
-    );
-  }
-  if (
-    (declared.rls !== true || Object.keys(declared.policies ?? {}).length === 0) &&
-    storeRef.startsWith("sql:")
-  ) {
-    console.warn(
-      `[oke extract] warn: live: true on "${tableName}" without RLS policies — every gated subscriber sees every row; confirm this is intended`,
-    );
-  }
 }
 
 function assertTenantSafeSchema(manifest: Manifest): void {

@@ -19,7 +19,7 @@ export type HeroFxBeat = {
 export const HERO_FX_BEATS: readonly HeroFxBeat[] = [
   {
     preview: "flow",
-    needle: "http.post({ in: LinkCreateIn, out: LinkOut })",
+    needle: "http.post({ in: shapes.links.insert, out: shapes.links.row })",
     code: "on(http.post({ in, out })",
     note: "the trigger is a typed value",
   },
@@ -49,8 +49,8 @@ export const HERO_FX_BEATS: readonly HeroFxBeat[] = [
   },
   {
     preview: "store",
-    needle: "fx.store(db).insert(links)",
-    code: "fx.store(db).insert(links)",
+    needle: "fx.store(db).links.insert(",
+    code: "fx.store(db).links.insert(…)",
     note: "writes are inferred, not annotated",
   },
   {

@@ -24,8 +24,8 @@
 - Invoke contracts (`in` / `out` / `errors`) are authored on exposures (`http.*`, `call`, `mcp.tool`), not on `flow()`. Emit schemas stay on Signal / Channel.
 - World access goes through `fx` — effects are inferred.
 - Use `zod` for all runtime schema validation.
-- Use `drizzle-orm` for database operations; prefer `store.resource` for declarative CRUD.
-- Use `drizzle-orm/zod` to bridge Drizzle tables with Zod when needed.
+- Use OKModel for tables (`table`, `t`, `schema` from `okmodel/pg`); in a flow read and write through `fx.store(db)` (`one`, `find`, `page`, `insert`, `update`).
+- Build route contracts from the schema: `shapes = validators(appSchema)` → `shapes.<table>.insert`, `.row`, `.key()`, `.updateBy()`, `.filters(spec)`.
 
 # ---------- Flow Patterns ----------
 - A Flow with no trigger is call-only (internal / private).
@@ -39,9 +39,8 @@
 
 # ---------- Store Patterns ----------
 - Store facets: `sql`, `kv`, `files`, `index`.
-- Prefer `store.resource` over hand-written Drizzle schemas for standard CRUD.
-- If hand-writing schema, place it in a `schema.ts` and use Drizzle's column builders.
-- Use `field.*` helpers (e.g., `field.text()`, `field.integer()`) when available.
+- One OKModel `table()` per entity under `src/db/tables/`; list them in `schema({ casing: "snake", tables })` in `src/db/schema.ts`.
+- Use `t.*` column builders (e.g., `t.text()`, `t.integer()`, `t.timestamptz()`); keys are camelCase.
 - Classify columns with `pii`, `sensitive`, and `retain` tags where applicable.
 
 # ---------- Gate Patterns ----------
@@ -74,7 +73,7 @@
 # ---------- Database & Migrations ----------
 - Use `oke db push` for local dev schema sync (auto-pushes in `oke dev`).
 - Use `oke db generate` or `oke db migrate` for production migrations.
-- Drizzle Kit is the migration tool; config is in `drizzle.config.ts`.
+- OKModel (`okm`) is the migration tool; config is in `okmodel.config.ts`.
 
 # ---------- Testing & CI ----------
 - Use `bun test --pass-with-no-tests` as the default test runner for targeted tests.

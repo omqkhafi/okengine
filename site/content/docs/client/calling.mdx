@@ -365,22 +365,16 @@ await api.orders.remove({ id: "ord_9c2e" }); // DELETE → 204, data undefined
 
 </Tabs>
 
-## Resources
+## List routes
 
-Mount a resource, adopt the returned ops, then call the five Flows like any other:
+A list route answers `{ data, meta }`; build it with `fx.json.with` and OKModel's `table.page(...)`. See [Store · SQL](/docs/elements/store/sql). The call then carries the pager:
 
 ```typescript
-const ordersR = store.resource(db, orders, {/* in, out, list */});
-const mounted = on(http.resource("/orders", ordersR.all()).gate(member));
-// .adopt({ orders: mounted }) →
 const page = await api.orders.list({ limit: 20, status: "open" });
-await api.orders.get({ id: "ord_9c2e" }); // GET /orders/:id — NotFound when missing
-await api.orders.remove({ id: "ord_9c2e" }); // DELETE → 204
+const more = await page.next();
 ```
 
-See [Store](/docs/elements/store) for the list query language. Handwritten lists use
-`fx.json.withQuery(rows, input)` for the same envelope. Auth posture:
-[Gate](/docs/elements/gate). Live mounts: [Live](/docs/client/live).
+Auth posture: [Gate](/docs/elements/gate).
 
 ## Options
 
@@ -534,11 +528,7 @@ Restart `oke dev` after renaming exports.
     description="Sessions and gate denials on the client."
     href="/docs/client/auth"
   />
-  <Card
-    title="Live"
-    description="SSE subscribe and live resource queries."
-    href="/docs/client/live"
-  />
+  <Card title="Live" description="SSE subscribe and resume gaps." href="/docs/client/live" />
   <Card
     title="Routing"
     description="Folders stamp HTTP paths and client units."

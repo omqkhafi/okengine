@@ -25,15 +25,36 @@ For developers persisting domain data on okengine — one handle shape, drivers 
 ### Declare a SQL store
 
 ```typescript title="src/db/schema.ts"
-import { store, field } from "okengine";
+import { okeTables } from "okengine/tables";
+import { okid } from "okmodel/ids";
+import { schema, table, t } from "okmodel/pg";
+import { columnTenancy, global } from "okmodel/tenancy";
+import { v } from "okmodel/validate";
 
-export const notes = store.schema.table("notes", {
-  id: field.id().primaryKey(),
-  title: field.text().notNull(),
-  createdAt: field.timestamp().notNull().now(),
+export const notes = table(
+  "notes",
+  {
+    id: t.text().primaryKey().default(okid()),
+    title: t.text().validate([v.min(1, "title_required")]),
+    createdAt: t.timestamptz().defaultNow(),
+  },
+  { tenancy: global("Notes") },
+);
+
+export const appSchema = schema({
+  casing: "snake",
+  tables: [...okeTables, notes],
+  tenancy: columnTenancy({ key: "tenantId", type: "text" }),
 });
+```
 
-export const db = store.sql("app", { schema: { notes } });
+```typescript title="src/core.ts"
+import { store } from "okengine";
+import { validators } from "okmodel/validate";
+import { appSchema } from "@/db/schema";
+
+export const db = store.sql("app", { schema: appSchema });
+export const shapes = validators(appSchema);
 ```
 
 </Step>
@@ -43,25 +64,23 @@ export const db = store.sql("app", { schema: { notes } });
 
 ```typescript title="src/flows/notes/create.ts"
 import { on, flow, http } from "okengine";
-import { z } from "zod";
-import { db, notes } from "@/schema";
+import { db, shapes } from "@/core";
 
 export const create = on(
-  http.post({
-    in: z.object({ title: z.string().min(1) }),
-    out: z.object({ id: z.string(), title: z.string() }),
+  http.post("/notes", {
+    in: shapes.notes.insert.pick("title"),
+    out: shapes.notes.row,
   }),
-  flow({
-    do: async ({ title }, fx) => {
-      const id = fx.id();
-      const [row] = await fx.store(db).insert(notes).values({ id, title }).returning();
-      return fx.json.create(row);
+  flow("notes.create", {
+    do: async (input, fx) => {
+      const { notes } = fx.store(db);
+      return fx.json.create(await notes.insert(input));
     },
   }),
 );
 ```
 
-`out` projects the insert row — `createdAt` strips; Date timestamps become ISO-8601.
+`in` checks the body before `do` runs; `out` projects the inserted row.
 
 </Step>
 
@@ -78,7 +97,7 @@ Response:
 
 ```json
 {
-  "data": { "id": "…", "title": "Ship notes" },
+  "data": { "id": "…", "title": "Ship notes", "createdAt": "…" },
   "error": null
 }
 ```
@@ -87,9 +106,9 @@ Response:
 
 </Steps>
 
-<Callout title="Two declare layouts">
-  One file (`schema.ts`) or a folder (`schema/`, one table per file). Both import as `@/db/schema`.
-  Pick one — see [SQL](/docs/elements/store/sql#declaring-stores).
+<Callout title="OKModel is the SQL schema">
+  Tables are OKModel `table()` declarations; the engine's own tables come from `okeTables`. See
+  [SQL](/docs/elements/store/sql).
 </Callout>
 
 <Callout title="Effects are inferred">
@@ -106,29 +125,22 @@ Same `fx.store(decl)` from a row insert to cache, blobs, and hybrid search:
 
 <Tab value="SQL">
 
-Declare tables with `store.schema.table` + `field.*`, then use the session handle:
+Declare tables with OKModel, then take them off the session handle:
 
-```typescript title="src/flows/notes/[id]/get.ts"
-import { on, flow, http } from "okengine";
-import { z } from "zod";
-import { eq } from "drizzle-orm";
-import { db, notes } from "@/schema";
+```typescript title="src/flows/notes/get.ts"
+import { on, flow, http, fail } from "okengine";
+import { db, shapes } from "@/core";
 
 export const get = on(
-  http.get({
-    in: z.object({ id: z.string() }),
-  }),
-  flow({
+  http.get("/notes/:id", { in: shapes.notes.key(), out: shapes.notes.row }),
+  flow("notes.get", {
     do: async ({ id }, fx) => {
-      const [note] = await fx.store(db).select().from(notes).where(eq(notes.id, id));
-      if (!note) return fx.fail.notFound({ id });
-      return note;
+      const { notes } = fx.store(db);
+      return (await notes.one({ where: { id } })) ?? fail.notFound({ id });
     },
   }),
 );
 ```
-
-Prefer [`store.resource`](/docs/elements/store/sql#resources) when you want five CRUD Flows in one factory.
 
 </Tab>
 
@@ -235,7 +247,7 @@ export default defineConfig({
 
 | Facet   | Protocol ids                                    | Best for                                   |
 | ------- | ----------------------------------------------- | ------------------------------------------ |
-| `sql`   | `postgres` · `pglite` · `memory`                | Domain tables, RLS, live queries, BM25     |
+| `sql`   | `postgres` · `pglite` · `memory`                | Domain tables, tenancy, BM25               |
 | `kv`    | `redis` · `memory` (+ durable SQL via `oke_kv`) | Sessions, caches, short-lived locks        |
 | `files` | `s3` · `fs` · `memory`                          | Uploads, exports, image variants           |
 | `index` | `memory` · `pgvector` · `meilisearch`           | Hosted FTS / ANN outside the primary table |
@@ -245,7 +257,7 @@ export default defineConfig({
 <Cards>
   <Card
     title="SQL"
-    description="Schema tables, field tags, store.resource CRUD, RLS, and list grammar."
+    description="OKModel tables, the session handle, validated contracts, and keyset lists."
     href="/docs/elements/store/sql"
   />
   <Card
@@ -293,8 +305,7 @@ export default defineConfig({
 
 ## Learn more
 
-- [SQL](/docs/elements/store/sql) — `store.schema.table`, `store.resource`, RLS
-- [HTTP · Resources](/docs/elements/flow/http#resources) — mount CRUD + live
+- [SQL](/docs/elements/store/sql) — OKModel schema, session handle, lists
 - [fx](/docs/reference/fx) — `fx.store`, `fx.json.*`
 - [Configuration](/docs/reference/configuration) — `drivers.store.*`
 - [Errors](/docs/reference/errors) — OKE1110 and friends
@@ -304,7 +315,7 @@ export default defineConfig({
 <Cards>
   <Card
     title="SQL"
-    description="Design tables, classify columns, and mount store.resource."
+    description="OKModel tables, contracts, and the session handle."
     href="/docs/elements/store/sql"
   />
   <Card
@@ -314,7 +325,7 @@ export default defineConfig({
   />
   <Card
     title="HTTP"
-    description="REST verbs, CRUD mounts, and live SSE on Flow."
+    description="REST verbs and contracts on Flow."
     href="/docs/elements/flow/http"
   />
 </Cards>

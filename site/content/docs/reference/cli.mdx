@@ -43,7 +43,7 @@ Compose comes up (pull / create / start progress streams into the boot status
 lines), the backend listens on **6530**, Console on **6533**, app MCP on **6535**,
 docs MCP on **6536**. Open `http://localhost:6533`. Quit with **Ctrl+C**.
 
-On an [OKModel](/docs/reference/schema-facts) app the schema push is `okm push` (see [`oke dev` on OKModel](#oke-dev-on-okmodel)); on a legacy app it is drizzle-kit.
+The schema push is `okm push` (see [`oke dev` on OKModel](#oke-dev-on-okmodel)).
 
 On a TTY, after schema push, `oke dev` also:
 
@@ -76,7 +76,7 @@ oke doctor --diff       # CI gate: undeclared contract breaks
 
 ```bash
 oke db push             # sync domain schema (dev; auto under oke dev)
-oke db generate         # versioned SQL under drizzle/
+oke db generate         # versioned SQL under migrations/
 oke db migrate          # apply migrations (prod)
 oke db status           # OKModel: pending migrations, drift inputs
 oke db check            # OKModel: lint the schema, compare with the database
@@ -84,7 +84,7 @@ oke schema generate     # core + plugin stub → .oke/schema/oke.ts
 ```
 
 **Consequence:** `oke schema generate` is not `oke db generate`. The first writes the
-framework stub; the second emits your app's migrations (OKModel SQL under `migrations/`, or Drizzle SQL on a legacy app).
+framework stub; the second emits your app's migrations (OKModel SQL under `migrations/`).
 
 </Tab>
 
@@ -168,7 +168,7 @@ oke db search-backfill notes --batch 500
 
 ### `oke db` on OKModel
 
-An app with an `okmodel.config.ts` and an OKModel schema runs `push`, `generate`, `migrate`, `status` and `check` on OKModel: no drizzle-kit, no run-time DDL. A legacy app keeps drizzle-kit for `push`, `generate` and `migrate`, and refuses the OKModel-only flags and subcommands in the words it always used. `seed` and `studio` are unchanged.
+An app with an `okmodel.config.ts` and an OKModel schema runs `push`, `generate`, `migrate`, `status` and `check` on OKModel, with no run-time DDL. `seed` and `studio` are unchanged.
 
 | Command    | Runs                                        | Why                                                                                    |
 | ---------- | ------------------------------------------- | -------------------------------------------------------------------------------------- |
@@ -240,11 +240,11 @@ For an OKModel app `oke doctor` adds database checks for one target (`--target n
 | `okmodel_check`  | error / warn | Another finding of `okm check`.                                                                                                                                                                |
 | `engine_state`   | warn / error | The engine-state selection of [`oke check`](/docs/reference/check) (several stores is the error).                                                                                              |
 
-`--json` adds an `okmodel` key: `{ target, serverVersion, minPostgres, extensions }`. Exit codes are unchanged: `0` clean, `2` when an error finding exists. A legacy app keeps the stub and drizzle drift checks and gets none of this.
+`--json` adds an `okmodel` key: `{ target, serverVersion, minPostgres, extensions }`. Exit codes are unchanged: `0` clean, `2` when an error finding exists.
 
 ### `oke dev` on OKModel
 
-`oke dev` runs `okm push --json` on boot and again when a file the schema module imports changes (the same debounce and runner as before). `oke dev` also never writes a `drizzle.config.ts` for an OKModel app.
+`oke dev` runs `okm push --json` on boot and again when a file the schema module imports changes (the same debounce and runner as before).
 
 A failing push is one status line naming the file, for example `okm push (schema change) failed — src/db/schema.ts: …`. The line ends `(the database and the last good state are unchanged)` only when `okm` finished and its document lists nothing applied. A push that was stopped at the time limit says `stopped` and names `oke db status`, and so does one that crashed or stopped mid-step. The session keeps running, and the next save pushes again (after a stopped push, once its process has exited). `--no-db-push` turns the push off.
 
@@ -318,7 +318,7 @@ inside the project (`o1`), not the parent `oke` directory.
 
 <Accordion title="Confusion: oke schema generate vs oke db generate">
   `oke schema generate` emits framework / plugin stub tables under `.oke/schema/`. `oke db generate`
-  emits versioned domain SQL via Drizzle. Use `db` for your app tables; use `schema` when the stub
+  emits versioned domain SQL via OKModel. Use `db` for your app tables; use `schema` when the stub
   drifted after a plugin change.
 </Accordion>
 

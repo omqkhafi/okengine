@@ -1,11 +1,11 @@
 ---
 title: "HTTP"
-description: "Synchronous REST endpoints, RFC 10008 QUERY, CRUD mounts, live SSE streams, and gate chains on Flow."
+description: "Synchronous REST endpoints, RFC 10008 QUERY, live SSE streams, and gate chains on Flow."
 icon: "Globe"
 source: "docs/spec/unified-theory.md"
 ---
 
-HTTP triggers bind web requests directly to Flows. Every standard REST verb is available alongside RFC 10008 QUERY for safe body reads, multi-verb CRUD mounts, and live Server-Sent Events (SSE).
+HTTP triggers bind web requests directly to Flows. Every standard REST verb is available alongside RFC 10008 QUERY for safe body reads, and live Server-Sent Events (SSE).
 
 For developers building APIs on okengine — declare the route, attach gates, return typed data.
 
@@ -114,18 +114,14 @@ Declare typed domain errors on `errors:`. Built-in codes use helpers (`fx.fail.n
 
 ```typescript title="src/flows/orders/[id]/get.ts"
 import { on, flow, http } from "okengine";
-import { z } from "zod";
+import { db, shapes } from "@/core/store";
 
 export const get = on(
-  http.get({
-    in: z.object({ id: z.string() }),
-    out: z.object({ id: z.string(), sku: z.string(), qty: z.number() }),
-  }),
+  http.get({ in: shapes.orders.key(), out: shapes.orders.row }),
   flow({
     do: async ({ id }, fx) => {
-      const [order] = await fx.store(db).select().from(orders).where(eq(orders.id, id));
-      if (!order) return fx.fail.notFound({ id });
-      return order;
+      const { orders } = fx.store(db);
+      return (await orders.one({ where: { id } })) ?? fx.fail.notFound({ id });
     },
   }),
 );
@@ -140,8 +136,7 @@ Chain policies and rate limits on the trigger with `.gate(...)`.
 
 ```typescript title="src/flows/account/delete.ts"
 import { on, flow, http, gate } from "okengine";
-import { eq } from "drizzle-orm";
-import { db, users } from "@/schema";
+import { db } from "@/core/store";
 
 const member = gate.policy("member", ({ auth }) => !!auth.verified);
 const admin = gate.scope("admin");
@@ -151,7 +146,8 @@ export const deleteAccount = on(
   http.delete().gate(member, admin, deleteRate),
   flow({
     do: async (_, fx) => {
-      await fx.store(db).delete(users).where(eq(users.id, fx.auth.userId!));
+      const { users } = fx.store(db);
+      await users.delete({ where: { id: fx.auth.userId! } });
       return fx.json.empty();
     },
   }),
@@ -164,18 +160,17 @@ export const deleteAccount = on(
 
 ## Method Reference
 
-| Method          | Signature                  | Purpose                                 | Body Allowed    | Idempotent     |
-| --------------- | -------------------------- | --------------------------------------- | --------------- | -------------- |
-| `http.get`      | `http.get(path?)`          | Fetch a resource or list                | No              | Yes            |
-| `http.post`     | `http.post(path?)`         | Create resource / command               | Yes             | No             |
-| `http.put`      | `http.put(path?)`          | Replace entire resource                 | Yes             | Yes            |
-| `http.patch`    | `http.patch(path?)`        | Partial resource update                 | Yes             | No             |
-| `http.delete`   | `http.delete(path?)`       | Remove a resource                       | Optional        | Yes            |
-| `http.query`    | `http.query(path?)`        | Safe read with JSON body                | Yes (RFC 10008) | Yes            |
-| `http.head`     | `http.head(path?)`         | Retrieve response headers               | No              | Yes            |
-| `http.options`  | `http.options(path?)`      | Discover allowed methods                | No              | Yes            |
-| `http.resource` | `http.resource(path, ops)` | Five CRUD verbs; live when on           | Verb-dependent  | Verb-dependent |
-| `http.live`     | `http.live(signal)`        | Firehose SSE on `GET /_oke/live/{name}` | No              | Yes            |
+| Method         | Signature             | Purpose                                 | Body Allowed    | Idempotent |
+| -------------- | --------------------- | --------------------------------------- | --------------- | ---------- |
+| `http.get`     | `http.get(path?)`     | Fetch a resource or list                | No              | Yes        |
+| `http.post`    | `http.post(path?)`    | Create resource / command               | Yes             | No         |
+| `http.put`     | `http.put(path?)`     | Replace entire resource                 | Yes             | Yes        |
+| `http.patch`   | `http.patch(path?)`   | Partial resource update                 | Yes             | No         |
+| `http.delete`  | `http.delete(path?)`  | Remove a resource                       | Optional        | Yes        |
+| `http.query`   | `http.query(path?)`   | Safe read with JSON body                | Yes (RFC 10008) | Yes        |
+| `http.head`    | `http.head(path?)`    | Retrieve response headers               | No              | Yes        |
+| `http.options` | `http.options(path?)` | Discover allowed methods                | No              | Yes        |
+| `http.live`    | `http.live(signal)`   | Firehose SSE on `GET /_oke/live/{name}` | No              | Yes        |
 
 ## Path Conventions
 
@@ -212,8 +207,7 @@ the trigger's `in`:
 ```typescript title="src/flows/items/[id]/update.ts"
 import { on, flow, http } from "okengine";
 import { z } from "zod";
-import { eq } from "drizzle-orm";
-import { db, items } from "@/schema";
+import { db } from "@/core/store";
 
 export const update = on(
   http.patch({
@@ -225,7 +219,8 @@ export const update = on(
   }),
   flow({
     do: async ({ id, title }, fx) => {
-      await fx.store(db).update(items).set({ title }).where(eq(items.id, id));
+      const { items } = fx.store(db);
+      await items.update({ where: { id }, set: { title } });
       return { id, title };
     },
   }),
@@ -282,20 +277,14 @@ Fetch a resource or collection:
 
 ```typescript title="src/flows/notes/[id]/get.ts"
 import { on, flow, http } from "okengine";
-import { z } from "zod";
-import { eq } from "drizzle-orm";
-import { db, notes } from "@/schema";
+import { db, shapes } from "@/core/store";
 
 export const get = on(
-  http.get({
-    in: z.object({ id: z.string() }),
-    out: z.object({ id: z.string(), title: z.string() }),
-  }),
+  http.get({ in: shapes.notes.key(), out: shapes.notes.row }),
   flow({
     do: async ({ id }, fx) => {
-      const [note] = await fx.store(db).select().from(notes).where(eq(notes.id, id));
-      if (!note) return fx.fail.notFound({ id });
-      return note;
+      const { notes } = fx.store(db);
+      return (await notes.one({ where: { id } })) ?? fx.fail.notFound({ id });
     },
   }),
 );
@@ -303,29 +292,25 @@ export const get = on(
 
 Declared `out` projects the row — return it as-is (Date or `fx.clock.now()` epoch-ms → ISO-8601; extra columns strip).
 
+List routes build their `in` with `shapes.<table>.filters(spec)`; see [Contracts from `validators(app)`](/docs/elements/store/sql#contracts-from-validatorsapp).
+
 </Tab>
 
 <Tab value="POST">
 
 Create a resource or run a command. `fx.json.create(row)` returns `201 Created` with
 `{ data: value, error: null }`. Declared `out` projects the store row (Date / epoch-ms → ISO).
-HTTP `in` timestamps are ISO (`z.iso.datetime()`); store writes coerce them to `Date`.
 
 ```typescript title="src/flows/notes/create.ts"
 import { on, flow, http } from "okengine";
-import { z } from "zod";
-import { db, notes } from "@/schema";
+import { db, shapes } from "@/core/store";
 
 export const create = on(
-  http.post({
-    in: z.object({ title: z.string().min(1) }),
-    out: z.object({ id: z.string(), title: z.string() }),
-  }),
+  http.post({ in: shapes.notes.insert.pick("title"), out: shapes.notes.row }),
   flow({
-    do: async ({ title }, fx) => {
-      const id = fx.id();
-      const [row] = await fx.store(db).insert(notes).values({ id, title }).returning();
-      return fx.json.create(row);
+    do: async (input, fx) => {
+      const { notes } = fx.store(db);
+      return fx.json.create(await notes.insert(input));
     },
   }),
 );
@@ -340,8 +325,7 @@ Replace an entire resource (idempotent full write):
 ```typescript title="src/flows/notes/[id]/replace.ts"
 import { on, flow, http } from "okengine";
 import { z } from "zod";
-import { eq } from "drizzle-orm";
-import { db, notes } from "@/schema";
+import { db } from "@/core/store";
 
 export const replace = on(
   http.put({
@@ -354,7 +338,8 @@ export const replace = on(
   }),
   flow({
     do: async ({ id, title, body }, fx) => {
-      await fx.store(db).update(notes).set({ title, body }).where(eq(notes.id, id));
+      const { notes } = fx.store(db);
+      await notes.update({ where: { id }, set: { title, body } });
       return { id, title, body };
     },
   }),
@@ -369,26 +354,15 @@ Apply a partial update (only declared fields change):
 
 ```typescript title="src/flows/notes/[id]/update.ts"
 import { on, flow, http } from "okengine";
-import { z } from "zod";
-import { eq } from "drizzle-orm";
-import { db, notes } from "@/schema";
+import { db, shapes } from "@/core/store";
 
 export const update = on(
-  http.patch({
-    in: z.object({
-      id: z.string(),
-      title: z.string().min(1).optional(),
-    }),
-    out: z.object({ id: z.string(), title: z.string() }),
-  }),
+  http.patch({ in: shapes.notes.updateBy(), out: shapes.notes.row }),
   flow({
-    do: async ({ id, title }, fx) => {
-      if (title !== undefined) {
-        await fx.store(db).update(notes).set({ title }).where(eq(notes.id, id));
-      }
-      const [note] = await fx.store(db).select().from(notes).where(eq(notes.id, id));
-      if (!note) return fx.fail.notFound({ id });
-      return note;
+    do: async ({ id, ...set }, fx) => {
+      const { notes } = fx.store(db);
+      const [note] = await notes.update({ where: { id }, set }, { returning: true });
+      return note ?? fx.fail.notFound({ id });
     },
   }),
 );
@@ -402,15 +376,14 @@ Remove a resource. `fx.json.empty()` returns `204 No Content` with no body:
 
 ```typescript title="src/flows/notes/[id]/remove.ts"
 import { on, flow, http } from "okengine";
-import { z } from "zod";
-import { eq } from "drizzle-orm";
-import { db, notes } from "@/schema";
+import { db, shapes } from "@/core/store";
 
 export const remove = on(
-  http.delete({ in: z.object({ id: z.string() }) }),
+  http.delete({ in: shapes.notes.key() }),
   flow({
     do: async ({ id }, fx) => {
-      await fx.store(db).delete(notes).where(eq(notes.id, id));
+      const { notes } = fx.store(db);
+      await notes.delete({ where: { id } });
       return fx.json.empty();
     },
   }),
@@ -426,7 +399,8 @@ Safe, idempotent read with a JSON body (RFC 10008) — filters that would overfl
 ```typescript title="src/flows/orders/search.ts"
 import { on, flow, http } from "okengine";
 import { z } from "zod";
-import { db } from "@/schema";
+import { gte, inList } from "okmodel/pg";
+import { db } from "@/core/store";
 
 export const search = on(
   http.query({
@@ -438,7 +412,11 @@ export const search = on(
   }),
   flow({
     do: async ({ filters, dateRange }, fx) => {
-      return await fx.store(db).queryOrders(filters, dateRange);
+      const { orders } = fx.store(db);
+      const rows = await orders
+        .find({ where: { status: inList(filters), createdAt: gte(dateRange.from) } })
+        .all("one search window, bounded by the date range");
+      return rows.map((o) => ({ id: o.id, total: o.total }));
     },
   }),
 );
@@ -459,21 +437,14 @@ leaf, so pass the path when the URL must match GET (`/notes/:id`):
 
 ```typescript title="src/flows/notes/[id]/head.ts"
 import { on, flow, http } from "okengine";
-import { z } from "zod";
-import { eq } from "drizzle-orm";
-import { db, notes } from "@/schema";
+import { db, shapes } from "@/core/store";
 
 export const head = on(
-  http.head("/notes/:id", {
-    in: z.object({ id: z.string() }),
-  }),
+  http.head("/notes/:id", { in: shapes.notes.key() }),
   flow({
     do: async ({ id }, fx) => {
-      const [note] = await fx
-        .store(db)
-        .select({ id: notes.id })
-        .from(notes)
-        .where(eq(notes.id, id));
+      const { notes } = fx.store(db);
+      const note = await notes.one({ where: { id }, select: ["id"] });
       if (!note) return fx.fail.notFound({ id });
       return;
     },
@@ -504,231 +475,6 @@ export const options = on(
 </Tab>
 
 </Tabs>
-
-## Resources
-
-<Callout title="Detailed section">
-  If you only need the basic mount, jump to the example below. `on(http.resource(path, ops))` takes
-  **no Flow as a second argument** — `.all()` is the bag; options live on `store.resource`. A second
-  argument throws `on(http.resource(...)) takes no second argument`.
-</Callout>
-
-`http.resource(path, ops)` mounts five CRUD Flows in one `on()` call. Pass
-`store.resource(…).all()` or any bag with `list` · `create` · `get` · `update` · `remove`.
-
-Chain `.gate(...)` / `.public()` once — every verb (and live, when present) gets the same gates.
-
-<Tabs items={["Define", "Mount"]}>
-
-<Tab value="Define">
-
-`store.resource` builds the five Flows. The factory registers no routes.
-
-```typescript title="src/flows/notes/resource.ts"
-import { store } from "okengine";
-import { z } from "zod";
-import { db, notesTable } from "@/schema";
-
-export const notesResource = store.resource(db, notesTable, {
-  in: z.object({ title: z.string().min(1) }),
-  out: z.object({ id: z.string(), title: z.string() }),
-});
-```
-
-</Tab>
-
-<Tab value="Mount">
-
-`.gate(member)` stamps every verb. The client sees `api.notes.list` / `.create` / `.get` /
-`.update` / `.remove` after `oke({ name: "app" }).adopt({ notes })`.
-
-```typescript title="src/flows/notes/index.ts"
-import { on, http } from "okengine";
-import { member } from "@/core/gate";
-import { notesResource } from "./resource";
-
-export const notes = on(http.resource("/notes", notesResource.all()).gate(member));
-```
-
-</Tab>
-
-</Tabs>
-
-The URL id segment is always `:id`. Update is **PATCH**, not PUT. There is no
-pathless `http.resource()` — pass an explicit base path.
-
-| Op       | Method   | Path          | Typical status                     |
-| -------- | -------- | ------------- | ---------------------------------- |
-| `list`   | `GET`    | `/notes`      | `200` + `{ data, error, meta }`    |
-| `create` | `POST`   | `/notes`      | `201 Created` (`fx.json.create`)   |
-| `get`    | `GET`    | `/notes/:id`  | `200`, or `NotFound`               |
-| `update` | `PATCH`  | `/notes/:id`  | `200`, or `NotFound`               |
-| `remove` | `DELETE` | `/notes/:id`  | `204 No Content` (`fx.json.empty`) |
-| `live`   | `GET`    | `/notes/live` | SSE — only when live is on         |
-
-<Accordions>
-
-<Accordion title="Resource Options">
-  Third argument to `store.resource(db, table, options)`:
-
-| Option     | Type      | Default                          | Meaning                                                                  |
-| ---------- | --------- | -------------------------------- | ------------------------------------------------------------------------ |
-| `in`       | Schema    | _(required)_                     | Create body (`POST`)                                                     |
-| `out`      | Schema    | _(required)_                     | Item shape (get / list / update return)                                  |
-| `update`   | Schema    | `in`                             | Patch fields. Wire body is `{ id, ...patch }`                            |
-| `idSchema` | Schema    | `update`/`in` + `{ id: string }` | Replaces the update Flow `in` when set (include the id key)              |
-| `errors`   | error map | —                                | Extra domain codes. Built-in `NotFound` is always on                     |
-| `id`       | column    | table PK                         | Column bound to `:id`                                                    |
-| `list`     | object    | see List Options                 | List query grammar (`GET /notes`)                                        |
-| `breaking` | `boolean` | `false`                          | Marks the five Flows `breaking: true` (handwritten → resource migration) |
-| `live`     | `boolean` | omitted                          | Live query surface; see Resource Live                                    |
-
-</Accordion>
-
-<Accordion title="List Options">
-  Nested on `store.resource(…, { list: { … } })`. Search / filter / order / select
-  use a column scope: `"all"` · column array · `"none"`.
-
-| Option      | Type                     | Default                                          | Meaning                        |
-| ----------- | ------------------------ | ------------------------------------------------ | ------------------------------ |
-| `mode`      | `"cursor"` \| `"offset"` | `"cursor"` when `cursor` is set, else `"offset"` | Pagination                     |
-| `cursor`    | columns                  | `[]`                                             | Keyset columns                 |
-| `direction` | `"asc"` \| `"desc"`      | `"desc"`                                         | Default sort when no `?order=` |
-| `limit`     | `number`                 | `20`                                             | Default page size              |
-| `maxLimit`  | `number`                 | `100`                                            | Cap on `?limit=`               |
-| `count`     | `"exact"` \| `"none"`    | `"exact"`                                        | Offset-only `COUNT(*)`         |
-| `search`    | column scope             | `"none"`                                         | `?search=` / `?q=`             |
-| `filter`    | column scope             | `"none"`                                         | `?col=eq.x` grammar            |
-| `order`     | column scope             | cursor columns, else `"all"`                     | `?order=`                      |
-| `select`    | column scope             | `"all"`                                          | `?select=` projection          |
-
-</Accordion>
-
-<Accordion title="Resource Members">
-
-| Member                                          | Kind                | Meaning                                                                                   |
-| ----------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------- |
-| `all()`                                         | method, no args     | Bag for `http.resource(path, notesResource.all())` — five Flows, plus `live` when enabled |
-| `list` · `create` · `get` · `update` · `remove` | Flow                | One verb. Bind with `http.get` / `http.post` / `http.patch` / `http.delete`               |
-| `page(input)`                                   | method              | Compile list-query input for a handwritten `fx.store(db).page`                            |
-| `live`                                          | `{ signal, flow }?` | Live surface when `live: true` (or the project default drained on)                        |
-
-</Accordion>
-
-<Accordion title="Resource Live">
-  A sixth route appears only when the resource is live. It is **not** a signal
-  firehose — each subscriber gets classified row events (RLS + list filters).
-
-| `live` on the resource           | Result                                                                                   |
-| -------------------------------- | ---------------------------------------------------------------------------------------- |
-| `{ live: true }`                 | Mount `GET <path>/live` now                                                              |
-| omitted                          | Mount only if `oke({ store: { live: true } })`                                           |
-| `{ live: false }`                | Never mount live for this resource                                                       |
-| table `store.schema.live(false)` | Opts that table out of the project default. `{ live: true }` on the resource still wins. |
-
-```typescript title="src/flows/notes/resource.ts"
-const notesResource = store.resource(db, notesTable, {
-  in: z.object({ title: z.string().min(1) }),
-  out: z.object({ id: z.string(), title: z.string() }),
-  live: true,
-});
-
-export const notes = on(http.resource("/notes", notesResource.all()).gate(member));
-```
-
-**Consequence:** `GET /notes/live` rides the same `.gate(...)` chain as list/get.
-
-Query-string filters use the resource list grammar; pagination cursors do **not**
-gate membership — a row enters or leaves the window when filters / RLS change.
-
-Wire events (consumed with `useLiveQuery` on the [typed client](/docs/client/react)):
-
-| `kind`    | Meaning                                                     |
-| --------- | ----------------------------------------------------------- |
-| `upsert`  | Row visible under stamp + query — merge by primary key      |
-| `revoked` | Row left visibility (`reason: "rls"` or `"query"`) — remove |
-| `delete`  | Row deleted — remove                                        |
-
-Live queries need an RLS-capable SQL driver (`postgres` / `pglite`) and a gated
-identity on the request. Extract fails without a primary key:
-
-```text
-extract: live: true on table "notes" requires a primary key column (upsert/revoked/delete address rows by PK)
-```
-
-Missing `updatedAt` / `updated_at`, or no RLS policies, warn at extract — they
-do not fail the build.
-
-</Accordion>
-
-<Accordion title="Subset & Override">
-  `http.resource` always mounts all five CRUD keys. To expose only some verbs,
-  bind those Flows on individual triggers. To replace one verb, spread `.all()`
-  and override that key — the other four stay:
-
-```typescript title="src/flows/notes/list.ts"
-import { on, http, store } from "okengine";
-import { z } from "zod";
-import { member } from "@/core/gate";
-import { db, notesTable } from "@/schema";
-
-const notesResource = store.resource(db, notesTable, {
-  in: z.object({ title: z.string().min(1) }),
-  out: z.object({ id: z.string(), title: z.string() }),
-});
-
-export const list = on(http.get().gate(member), notesResource.list);
-```
-
-```typescript title="src/flows/notes/[id]/get.ts"
-export const get = on(http.get().gate(member), notesResource.get);
-```
-
-Override one verb on a resource mount — path is required on `http.resource`:
-
-```typescript title="src/flows/notes/index.ts"
-import { on, flow, http } from "okengine";
-import { eq } from "drizzle-orm";
-
-export const notes = on(
-  http
-    .resource("/notes", {
-      ...notesResource.all(),
-      remove: flow({
-        do: async ({ id }, fx) => {
-          await fx
-            .store(db)
-            .update(notesTable)
-            .set({ archived: true })
-            .where(eq(notesTable.id, id));
-          return fx.json.empty();
-        },
-      }),
-    })
-    .gate(member),
-);
-```
-
-A handwritten bag works the same way — each value must be a `flow(…)`:
-
-```typescript
-on(
-  http.resource("/notes", {
-    list: flow("notes.list", { do: () => [] }),
-    create: flow("notes.create", { do: () => ({ id: "n1" }) }),
-    get: flow("notes.get", { do: () => ({ id: "n1" }) }),
-    update: flow("notes.update", { do: () => ({ id: "n1" }) }),
-    remove: flow("notes.remove", { do: (_, fx) => fx.json.empty() }),
-  }),
-);
-```
-
-Missing or non-Flow keys throw `on(http.resource(...)) expects the five CRUD FlowDefs`.
-A `GET /notes` you also declared by hand collides at boot (**OKE1041**).
-
-</Accordion>
-
-</Accordions>
 
 ## Live Streams
 
@@ -768,14 +514,12 @@ Response `Content-Type` is `text/event-stream`. Frames are JSON `data:` lines
 <Accordions>
 
 <Accordion title="Exposure Shapes">
-  Three GET shapes expose a live SSE body. Pick the physics first, then the path.
+  Two GET shapes expose a live SSE body. Pick the path first.
 
-| Declaration                                        | Path                    | Physics                                        |
-| -------------------------------------------------- | ----------------------- | ---------------------------------------------- |
-| `on(http.live(signal))`                            | `GET /_oke/live/{name}` | Signal tape — every event                      |
-| `on(http.get(path).live(signal))`                  | Your path               | Signal tape — auto-match on `:params`          |
-| `on(http.get(path).live(table), flow)`             | Your path               | Live **query** — `liveQuery(fx, table, input)` |
-| `store.resource({ live: true })` + `http.resource` | `GET <path>/live`       | Same live-query physics as `.live(table)`      |
+| Declaration                       | Path                    | Physics                               |
+| --------------------------------- | ----------------------- | ------------------------------------- |
+| `on(http.live(signal))`           | `GET /_oke/live/{name}` | Signal tape — every event             |
+| `on(http.get(path).live(signal))` | Your path               | Signal tape — auto-match on `:params` |
 
 Signal names in the default firehose path are `encodeURIComponent`'d
 (`chat.message` stays readable; slashes in internal names are escaped).
@@ -827,34 +571,6 @@ firehoses that share signal **and** gates fail uniqueness — see Uniqueness.
 
 </Accordion>
 
-<Accordion title="Live Queries">
-  For a handwritten list that should stream the same classified CDC as
-  `store.resource({ live: true })`, bind the table on GET and open the window
-  with `liveQuery`:
-
-```typescript title="src/flows/tasks/live.ts"
-import { on, flow, http, liveQuery } from "okengine";
-import { member } from "@/core/gate";
-import { tasks } from "@/schema";
-
-export const tasksLive = on(
-  http.get("/tasks/live").gate(member).live(tasks),
-  flow("tasks.live", {
-    do: async (input, fx) =>
-      liveQuery(fx, tasks, input, {
-        filter: [tasks.status],
-        search: [tasks.title],
-        order: "all",
-      }),
-  }),
-);
-```
-
-Same driver, identity, and extract guardrails as Resource Live. Prefer
-`http.resource` + `{ live: true }` when you already mount the five CRUD ops.
-
-</Accordion>
-
 <Accordion title="Uniqueness">
   Boot keys each live HTTP route as `(signal, gates, match)`. Match is the
   sorted path-param names, or `custom:<flow>` when you passed a Flow, or
@@ -903,8 +619,7 @@ Flow. Reconnects send `Last-Event-ID` from the last `id:` received.
 A **410** `LiveResumeGap` (**OKE1210**) means that cursor is gone — drop it
 and replay the remaining tape (`autoResubscribe: true`).
 
-Resource live queries use `useLiveQuery` (snapshot + classified events), not
-`api.live`. See [Client · Live](/docs/client/live).
+See [Client · Live](/docs/client/live).
 
 </Accordion>
 
@@ -913,8 +628,6 @@ Resource live queries use `useLiveQuery` (snapshot + classified events), not
 ## Trigger Modifiers
 
 Every HTTP trigger supports fluent modifier chaining before binding to `on()`.
-Resource mounts accept `.gate(...)` and `.public()` only — live on a resource
-comes from `store.resource({ live: true })`, not `.live()`.
 
 **Gates** — attach policy and rate handles. They evaluate in declaration order; first denial wins:
 
@@ -1023,8 +736,8 @@ Standard status code mappings:
 </Accordion>
 
 <Accordion title="I mapped Date columns to ISO by hand">
-  Declared `out` already projects store rows. `fx.json.create(row)`, `return row`, and
-  `fx.json.withQuery(rows, input)` are enough — extra columns strip. A miss is not a client error.
+  Declared `out` already projects store rows. `fx.json.create(row)` and `return row` are enough —
+  extra columns strip. A miss is not a client error.
 </Accordion>
 
 <Accordion title="Browser blocked by CORS / missing Access-Control-*">
@@ -1033,20 +746,9 @@ Standard status code mappings:
   plugin even when the path is bound to other methods.
 </Accordion>
 
-<Accordion title="TypeError: on(http.resource(...)) takes no second argument">
-  The ops bag already holds the five Flows. Call `on(http.resource("/notes",
-  notesResource.all()).gate(member))` — do not pass a `flow(...)` as the second argument.
-</Accordion>
-
-<Accordion title="TypeError: on(http.resource(...)) expects the five CRUD FlowDefs">
-  The bag must include `list`, `create`, `get`, `update`, and `remove`, each a `flow(...)`. To
-  expose fewer verbs, bind those Flows on `http.get` / `http.post` yourself instead of
-  `http.resource`.
-</Accordion>
-
 <Accordion title="OKE1041 — method + path bound twice">
-  Cause: `{method} {path} is bound twice (flow "{flow}").` A resource mount plus a handwritten
-  `http.get("/notes")` (or two mounts on the same base path) collide. Drop one binding.
+  Cause: `{method} {path} is bound twice (flow "{flow}").` Two Flows on the same method and path
+  collide — for example a file-tree stamp plus an explicit path. Drop one binding.
 </Accordion>
 
 <Accordion title="TypeError: live exposure must be GET">
@@ -1065,19 +767,13 @@ Standard status code mappings:
   Reconnect without it; remaining events replay. `autoResubscribe: true` does this after backoff.
 </Accordion>
 
-<Accordion title="live query requires a primary key / RLS driver">
-  Extract: `live: true on table "…" requires a primary key column`. Runtime: `live query for "…"
-  requires an RLS-capable SQL driver (postgres / pglite)` or `requires a gated identity`. Attach
-  `.gate(...)` and declare a PK.
-</Accordion>
-
 </Accordions>
 
 ## Learn more
 
-- [Store](/docs/elements/store) — `store.resource`, list query grammar, SQL facet
+- [Store · SQL](/docs/elements/store/sql) — OKModel tables, `validators(app)` route shapes
 - [Signal · Live](/docs/elements/signal/live) — `signal.live` tapes
-- [Client](/docs/client/live) — `api.live`, `useLive`, `useLiveQuery`
+- [Client](/docs/client/live) — `api.live`, `useLive`
 - [fx](/docs/reference/fx) — `fx.live`, `fx.json.stream`, `fx.json.create`
 - [Gate](/docs/elements/gate) — `.gate(...)` / `.public()` on triggers
 - [Errors](/docs/reference/errors) — OKE1041 · OKE1050 · OKE1210

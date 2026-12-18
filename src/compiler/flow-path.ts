@@ -6,7 +6,7 @@
  * must not leak into inferred paths or generated import specifiers.
  */
 
-/** Reserved leaves that do not add a URL segment (same five as `http.resource`, plus `index` / `route`). */
+/** Reserved leaves that do not add a URL segment (the five verb names, plus `index` / `route`). */
 export const RESERVED_LEAVES: ReadonlySet<string> = new Set([
   "list",
   "create",

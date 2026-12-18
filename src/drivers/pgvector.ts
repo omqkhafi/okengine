@@ -1,9 +1,8 @@
 /**
  * `pgvector` driver — vector index facet over Postgres + pgvector.
  *
- * Real ANN via drizzle-orm's pg vector API: `vector(dims)` column, HNSW index
- * (`vector_cosine_ops`), `cosineDistance` ordering — no JS-side distance math
- * on the SQL path. One implementation serves both the `postgres` and `pglite`
+ * Real ANN in SQL: `vector(dims)` column, HNSW index (`vector_cosine_ops`),
+ * cosine-distance (`<=>`) ordering — no JS-side distance math on the SQL path. One implementation serves both the `postgres` and `pglite`
  * sql drivers (identical wire dialect); the caller injects the already-open
  * {@link SqlConnection} (shared with `store.sql`, never a second connection).
  *
@@ -11,8 +10,6 @@
  * so the conformance suite runs without a live Postgres.
  */
 
-import { cosineDistance } from "drizzle-orm";
-import { PgDialect, index as pgIndex, pgTable, text, vector } from "drizzle-orm/pg-core";
 import type {
   IndexHit,
   IndexOpenOptions,
@@ -34,8 +31,6 @@ export async function openPgvectorIndex(options: IndexOpenOptions): Promise<Vect
   return openPgvectorMemory(options.dims);
 }
 
-const pgDialect = new PgDialect();
-
 async function openPgvectorSql(
   name: string,
   dims: number,
@@ -50,16 +45,6 @@ async function openPgvectorSql(
 
   const tableName = `oke_idx_${name.replace(/[^a-zA-Z0-9_]/g, "_")}`;
   const indexName = `${tableName}_hnsw`;
-  const table = pgTable(
-    tableName,
-    {
-      id: text("id").primaryKey(),
-      embedding: vector("embedding", { dimensions: dims }).notNull(),
-      meta: text("meta"),
-    },
-    (t) => [pgIndex(indexName).using("hnsw", t.embedding.op("vector_cosine_ops"))],
-  );
-
   // Extension + DDL — fail loud when pgvector is not installed (never fall back).
   await sql.exec(`CREATE EXTENSION IF NOT EXISTS vector`);
   await sql.exec(
@@ -82,12 +67,10 @@ async function openPgvectorSql(
       );
     },
     async search(vec, topK = 10): Promise<IndexHit[]> {
-      const distance = pgDialect.sqlToQuery(cosineDistance(table.embedding, [...vec]));
-      const distanceSql = distance.sql.replace(/\$\d+/g, "?");
       const rows = await sql.query(
-        `SELECT "id", "meta", ${distanceSql} AS "distance" FROM "${tableName}" ` +
+        `SELECT "id", "meta", "embedding" <=> ?::vector AS "distance" FROM "${tableName}" ` +
           `ORDER BY "distance" ASC LIMIT ?`,
-        [...distance.params, Math.max(1, Math.floor(topK))],
+        [JSON.stringify(vec), Math.max(1, Math.floor(topK))],
       );
       return rows.map((row) => {
         const metaRaw = row.meta;

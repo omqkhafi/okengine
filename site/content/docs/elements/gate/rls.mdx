@@ -15,6 +15,13 @@ same identity.
 For developers shipping multi-user SQL on okengine — declare Gate policies, attach them
 on the trigger, and mirror them on the table with `store.schema.policy.*`.
 
+<Callout type="info" title="Table-map stores">
+  The identity stamp and `store.schema.policy.*` belong to table-map stores. The OKModel client that
+  `fx.store(db)` returns for an OKModel `store.sql` is scoped to the caller's tenant, and does not
+  stamp `oke.user` or scopes yet; keep per-user rules in the Flow or in OKModel policies. See [Store
+  · SQL](/docs/elements/store/sql).
+</Callout>
+
 <Callout title="The one rule">
   Put row predicates on the **table** (`store.schema.policy.gate` / `owner` / `scope` / `tenant`).
   Put permission to **act** on the **trigger** (`.gate(...)`). Never invent a separate middleware
@@ -215,7 +222,8 @@ export const bookings = store.schema.table(
 
 <Callout title="Detailed section">
   Schema extras, relations, and emit live under [Store · SQL · Schema Extras &
-  RLS](/docs/elements/store/sql#schema-extras--rls). This page is the Gate ↔ row identity contract.
+  RLS](/docs/elements/store/sql#tenancy-and-policies). This page is the Gate ↔ row identity
+  contract.
 </Callout>
 
 ## Composition
@@ -233,14 +241,6 @@ any permissive policy passes. **RESTRICTIVE** policies AND with the rest (`as: "
 A `member` principal sees rows that pass the gate predicate **or** the owner predicate
 (for SELECT). Tighten with restrictive policies or a single compound raw `using`.
 
-## Live Queries & Resources
-
-Resource live (`store.resource({ live: true })`) and handwritten `liveQuery` classify
-CDC events through the same RLS stamp. Needs `postgres` / `pglite` and a gated identity.
-
-See [HTTP · Resource Live](/docs/elements/flow/http#resources) and
-[Store · SQL](/docs/elements/store/sql).
-
 ## Troubleshooting
 
 <Accordions>
@@ -255,11 +255,6 @@ See [HTTP · Resource Live](/docs/elements/flow/http#resources) and
   Cause: `extract: table "{store}.{table}" needs store.schema.policy.tenant(...) or
   store.schema.unscoped() when gate.auth.tenant is on`. Add a tenant column policy or mark the table
   shared.
-</Accordion>
-
-<Accordion title="live query requires an RLS-capable SQL driver">
-  Cause: `live query for "…" requires an RLS-capable SQL driver (postgres / pglite)`. Switch the SQL
-  driver and attach a Gate chain so the stamp has a principal.
 </Accordion>
 
 <Accordion title="Operator / Console sees all rows">
@@ -280,7 +275,7 @@ See [HTTP · Resource Live](/docs/elements/flow/http#resources) and
 - [Authorization](/docs/elements/gate/authorization) — `gate.policy` / `gate.scope` on triggers
 - [Tenancy](/docs/elements/gate/tenancy) — `fx.tenant.id` and `policy.tenant`
 - [Store · SQL](/docs/elements/store/sql) — schema extras, session handle, drivers
-- [HTTP](/docs/elements/flow/http) — resource live + RLS
+- [HTTP](/docs/elements/flow/http) — `.gate(...)` on routes
 
 ## Next
 

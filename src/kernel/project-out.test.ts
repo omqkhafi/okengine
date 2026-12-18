@@ -146,31 +146,4 @@ describe("execute — out projects fx.json.create(row)", () => {
     });
     await app.bootResult?.close();
   });
-
-  test("withQuery page projects Date rows onto array out", async () => {
-    resetBindings();
-    resetFlowSeq();
-    const createdAt = new Date("2026-09-14T12:00:00.000Z");
-    on(
-      http.get("/links", { out: z.array(LinkOut) }).public(),
-      flow("links.list", {
-        do: (input, fx) =>
-          fx.json.withQuery(
-            [{ id: "lnk_1", clicks: 0, expiresAt: null, createdAt, extra: true }],
-            input,
-          ),
-      }),
-    );
-    const app = oke({ name: "project-out-list", env: "test" });
-    await app.boot({ env: "test" });
-    const flowDef = app.flow("links.list")!;
-    const result = await app.execute(flowDef, { limit: 10 }, flowDef.triggers[0]!);
-    expect(result.failure).toBeUndefined();
-    expect(isJsonResult(result.output)).toBe(true);
-    if (!isJsonResult(result.output)) return;
-    expect(result.output.value).toEqual([
-      { id: "lnk_1", clicks: 0, expiresAt: null, createdAt: "2026-09-14T12:00:00.000Z" },
-    ]);
-    await app.bootResult?.close();
-  });
 });
