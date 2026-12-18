@@ -4,10 +4,11 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runBuild } from "./build.ts";
+import { bundleOptions, formatBundlerErrors, runBuild } from "./build.ts";
 
 async function makeUnit(root: string, name: string): Promise<void> {
   const dir = join(root, "src/flows", name);
@@ -169,4 +170,134 @@ describe("oke build — OKModel schema facts", () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+});
+
+describe("oke build — bundler errors", () => {
+  test("a failed Bun.build prints the real message with file and line, never a bare failure", async () => {
+    const root = await mkdtemp(join(tmpdir(), "oke-build-err-"));
+    try {
+      await mkdir(join(root, "src"), { recursive: true });
+      await writeFile(join(root, "src/app.ts"), 'import "./nope-missing.ts";\nexport {};\n');
+      const errors: string[] = [];
+      const original = console.error;
+      console.error = (m: unknown) => void errors.push(String(m));
+      try {
+        const code = await runBuild({
+          rootDir: root,
+          entry: join(root, "src/app.ts"),
+          outdir: join(root, "dist"),
+          write: () => undefined,
+          syncAdoptBarrel: async () => [],
+          assertDriver: async () => undefined,
+        });
+        expect(code).toBe(1);
+      } finally {
+        console.error = original;
+      }
+      const out = errors.join("\n");
+      expect(out).toContain("src/app.ts:1:");
+      expect(out).toContain("nope-missing.ts");
+      expect(out).not.toBe("Bundle failed");
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("an AggregateError lists every message; warnings are left out", () => {
+    const text = formatBundlerErrors(
+      new AggregateError(
+        [
+          {
+            message: 'Could not resolve: "pg"',
+            level: "error",
+            position: { file: "/r/a.ts", line: 3, column: 9 },
+          },
+          { message: "no position" },
+          { message: "just a warning", level: "warning" },
+        ],
+        "Bundle failed",
+      ),
+      "/r",
+    );
+    expect(text).toBe('a.ts:3:9: Could not resolve: "pg"\nno position');
+  });
+
+  test("an empty failure still says something", () => {
+    expect(formatBundlerErrors([], "/r")).toContain("the bundler failed without a message");
+  });
+
+  test("an injected failure with empty logs is not a bare message", async () => {
+    const errors: string[] = [];
+    const original = console.error;
+    console.error = (m: unknown) => void errors.push(String(m));
+    try {
+      const code = await runBuild({
+        rootDir: "/fake/root",
+        syncAdoptBarrel: async () => [],
+        assertDriver: async () => undefined,
+        bundle: async () => ({ success: false, logs: "" }),
+      });
+      expect(code).toBe(1);
+    } finally {
+      console.error = original;
+    }
+    expect(errors.join("\n")).toContain("no message from the bundler");
+  });
+});
+
+describe("oke build — packages", () => {
+  test("server targets keep packages external; edge bundles them and minifies", () => {
+    expect(bundleOptions("bun")).toEqual({ packages: "external", minify: false });
+    expect(bundleOptions("node")).toEqual({ packages: "external", minify: false });
+    expect(bundleOptions("edge")).toEqual({ packages: "bundle", minify: true });
+  });
+
+  test("a bare import the app does not install builds on a server target and fails on edge", async () => {
+    const root = await mkdtemp(join(tmpdir(), "oke-build-pkg-"));
+    try {
+      await mkdir(join(root, "src"), { recursive: true });
+      await writeFile(
+        join(root, "src/app.ts"),
+        'export const load = () => import("not-installed-optional-peer");\n',
+      );
+      const base = {
+        rootDir: root,
+        entry: join(root, "src/app.ts"),
+        write: () => undefined,
+        syncAdoptBarrel: async () => [] as string[],
+        assertDriver: async () => undefined,
+      };
+      expect(await runBuild({ ...base, target: "bun", outdir: join(root, "d1") })).toBe(0);
+      const original = console.error;
+      console.error = () => undefined;
+      try {
+        expect(await runBuild({ ...base, target: "edge", outdir: join(root, "d2") })).toBe(1);
+      } finally {
+        console.error = original;
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("oke build — the app's own apps", () => {
+  const keel = join(import.meta.dir, "../../examples/keel");
+  const installed = existsSync(join(keel, "node_modules/okmodel"));
+  test.skipIf(!installed)(
+    "Keel builds on the bun target",
+    async () => {
+      const outdir = await mkdtemp(join(tmpdir(), "oke-build-keel-"));
+      try {
+        let out = "";
+        const code = await runBuild({ rootDir: keel, outdir, write: (t) => (out += t) });
+        expect(code).toBe(0);
+        expect(out).toContain("oke build: bun → ");
+        expect(existsSync(join(outdir, "app.js"))).toBe(true);
+      } finally {
+        await rm(outdir, { recursive: true, force: true });
+      }
+    },
+    120_000,
+  );
 });

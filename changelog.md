@@ -135,6 +135,8 @@ needed). Large groups add `####` area headings so the list stays scannable.
 #### Dev, Keel & create-oke
 
 - The `blank` starter's test failed with `VaultBootError` (its vault contracts had no value under test) and hard-coded the app name `app`, which scaffolding renames. The test gives the contracts values and checks the name as a string.
+- `oke build` bundles Keel and both create-oke starters again, and says why when it cannot. The server targets (`bun`, `node`) leave packages external and bundle only your code: okengine's `import()` of every OKModel adapter no longer pulls `pg` and `@neondatabase/serverless` into a build that never installed them, and the app runs from its own `node_modules`, as `oke start` and the production image already do. The `edge` target still bundles everything for the size budget. A failed bundle prints every message with `file:line:column`, from the `AggregateError` `Bun.build` throws and from `success: false` logs; a bare "Bundle failed" is gone.
+- `oke build` fails with the new OKE1904 when `oke.config.ts` selects a `db.driver` (`postgresjs`, `pg`, `pglite`, `neon`), or PGlite as the prod SQL driver, whose package is not installed, naming the package and the `bun add` command. `--entry` and `--outdir` are now relative to the project root. `bun run check:starters` also builds each starter.
 
 ## v0.24.1 — 2026-10-10
 

@@ -53,3 +53,16 @@ export const ROUTE_PATH_KEY_MISMATCH: OkeErrorDefinition = {
   cause: "Route {method} {path} and its `in` shape disagree about the path params ({detail}).",
   fix: 'Read every :param with a route shape: shapes.tasks.updateBy({ taskId: "id" }) for PATCH /tasks/:taskId, key(…) for GET and DELETE, insertIn(…) and scope(…) for a parent key.',
 };
+
+/**
+ * `oke build` found that the app's `oke.config.ts` selects an OKModel adapter
+ * whose driver package the app does not install. Server targets leave
+ * `node_modules` external, so only this check can catch it before the app starts.
+ */
+export const DB_DRIVER_NOT_INSTALLED: OkeErrorDefinition = {
+  code: 1904,
+  domain: "compiler",
+  cause:
+    'oke.config.ts selects db.driver "{driver}", but the package "{package}" is not installed.',
+  fix: "Run `bun add {package}`, or select another db.driver.",
+};

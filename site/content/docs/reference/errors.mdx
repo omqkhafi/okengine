@@ -346,6 +346,13 @@ Thrown by specific subsystems — each names its own cause:
   `scope(…)` for a parent key.
 </Accordion>
 
+<Accordion title="OKE1904 selected db.driver is not installed">
+  Cause: `oke build` read `db.driver` in `oke.config.ts` (or PGlite as the prod SQL driver) and the
+  adapter's package is not in the app's `node_modules`: `postgres` for `postgresjs`, `pg` for `pg`,
+  `@electric-sql/pglite` for `pglite`, `@neondatabase/serverless` for `neon`. Fix: `bun add` the
+  package the message names, or select another `db.driver`. The default `bun` adapter needs nothing.
+</Accordion>
+
 <Accordion title="OKE1040 pathless HTTP never stamped">
   Import `@/flows`, or pass an explicit path: `http.get("/users/:id")`.
 </Accordion>

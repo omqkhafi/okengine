@@ -34,7 +34,7 @@ async function run(cwd: string, cmd: string[]): Promise<number> {
 }
 
 /**
- * Scaffold one template and run install · typecheck · test.
+ * Scaffold one template and run install · typecheck · test · build.
  *
  * @param id - Template id
  */
@@ -50,6 +50,7 @@ async function checkTemplate(id: TemplateId): Promise<boolean> {
       ["install", ["bun", "install"]],
       ["typecheck", ["bunx", "tsc", "--noEmit"]],
       ["test", ["bun", "run", "test"]],
+      ["build", ["bunx", "--bun", "oke", "build"]],
     ];
     for (const [label, cmd] of steps) {
       console.log(`\n── ${id}: ${label} ──`);
