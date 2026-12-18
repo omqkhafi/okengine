@@ -325,6 +325,11 @@ const OKE_ERROR_ROWS = {
   STORE_OUTCOME_UNKNOWN: { code: 1112, domain: "store" },
   /** The same, with no key: answered 503 `OutcomeUnknownUnkeyed`; a retry may run the write twice. */
   STORE_OUTCOME_UNKNOWN_UNKEYED: { code: 1113, domain: "store" },
+  /**
+   * The runtime's `DATABASE_URL` connects as a superuser, a role with BYPASSRLS, or the
+   * owner of the tables: row-level security would not hold. Refused at boot.
+   */
+  STORE_ROLE_REFUSED: { code: 1114, domain: "store" },
 } as const satisfies Record<string, { readonly code: number; readonly domain: OkeErrorDomain }>;
 
 type OkeErrorRowTable = typeof OKE_ERROR_ROWS;

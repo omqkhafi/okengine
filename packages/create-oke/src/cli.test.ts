@@ -626,8 +626,19 @@ describe("scaffold structure", () => {
         expect(pkg.devDependencies["@electric-sql/pglite"]).toBe("^0.6.3");
         expect(pkg.devDependencies["@electric-sql/pglite-pgvector"]).toBe("^0.1.3");
         const okm = readFileSync(join(result.targetDir, "okmodel.config.ts"), "utf8");
-        expect(okm).toContain("OKE_STORE_SQL_URL");
+        // The admin URL (`OKE_STORE_SQL_URL`) is never a role URL: migrations use the migration role.
+        expect(okm).not.toContain("OKE_STORE_SQL_URL");
+        expect(okm).toContain("MIGRATE_DATABASE_URL");
         expect(okm).toContain("DATABASE_URL");
+        // Three roles, one per kind of database work.
+        expect(okm).toContain('name: "oke_migrate", env: "MIGRATE_DATABASE_URL"');
+        expect(okm).toContain('name: "oke_app", env: "DATABASE_URL"');
+        expect(okm).toContain('name: "oke_console"');
+        expect(okm).toContain('bypassRls: "Console data admin"');
+        expect(okm).toContain('memberOf: ["oke_app"]');
+        const envExample = readFileSync(join(result.targetDir, ".env.example"), "utf8");
+        expect(envExample).toContain("MIGRATE_DATABASE_URL=");
+        expect(envExample).toContain("CONSOLE_DATABASE_URL=");
         expect(okm).toContain("./src/db/schema.ts");
         expect(pkg.dependencies.okmodel).toBe("^0.12.2");
         expect(pkg.dependencies["drizzle-orm"]).toBeUndefined();

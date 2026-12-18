@@ -1,0 +1,133 @@
+/**
+ * `oke doctor`: the three database URLs and the role each one connects as.
+ *
+ * `DATABASE_URL` (the runtime) must be the app login — the runtime refuses a superuser,
+ * a `BYPASSRLS` role or the table owner (OKE1114), and doctor says so before boot does.
+ * `MIGRATE_DATABASE_URL` and `CONSOLE_DATABASE_URL` are reported as they are. Without the
+ * console URL, cross-tenant editing in the Console is off.
+ */
+import {
+  appRoleRefusal,
+  isPostgresUrl,
+  OKE_DB_ROLES,
+  OKE_DB_URL_ENV,
+  probeLoginRole,
+  type LoginRole,
+  type OkeDbRoleKey,
+} from "../drivers/pg-roles.ts";
+
+/** One URL of the three. */
+export interface RoleUrlReport {
+  readonly key: OkeDbRoleKey;
+  /** The variable (`DATABASE_URL`, …). */
+  readonly url: string;
+  /** The role the project declares for this work (`oke_app`, …). */
+  readonly expected: string;
+  readonly set: boolean;
+  /** What the URL connects as. Absent when unset or not reachable. */
+  readonly login?: LoginRole;
+  /** Why there is no `login` although the URL is set. */
+  readonly unreachable?: string;
+}
+
+/** A finding in `oke doctor`'s own shape. */
+export interface RoleFinding {
+  readonly code: "db_role";
+  readonly severity: "error" | "warn";
+  readonly message: string;
+}
+
+/** Options for {@link rolesReport}. */
+export interface RolesReportOptions {
+  /** Reads a variable (process env, then `.env.local` for `--env dev`). */
+  readonly env: (name: string) => string | undefined;
+  /** Reads the login behind a URL (tests inject one). */
+  readonly probe?: (url: string) => Promise<LoginRole>;
+}
+
+/**
+ * Read the three URLs. `undefined` when the app has no postgres `DATABASE_URL`
+ * (PGlite or memory: there are no roles to report).
+ *
+ * @param options - Env reader and probe
+ */
+export async function rolesReport(options: RolesReportOptions): Promise<
+  | {
+      readonly urls: readonly RoleUrlReport[];
+      readonly findings: readonly RoleFinding[];
+      readonly lines: readonly string[];
+    }
+  | undefined
+> {
+  const appUrl = options.env(OKE_DB_URL_ENV.app)?.trim();
+  if (appUrl === undefined || appUrl === "" || !isPostgresUrl(appUrl)) return undefined;
+  const probe = options.probe ?? probeLoginRole;
+  const urls: RoleUrlReport[] = [];
+  const findings: RoleFinding[] = [];
+  for (const key of ["app", "migrate", "console"] as const) {
+    const variable = OKE_DB_URL_ENV[key];
+    const expected = OKE_DB_ROLES[key];
+    const value = options.env(variable)?.trim();
+    if (value === undefined || value === "" || !isPostgresUrl(value)) {
+      urls.push({ key, url: variable, expected, set: false });
+      continue;
+    }
+    try {
+      urls.push({ key, url: variable, expected, set: true, login: await probe(value) });
+    } catch (error) {
+      urls.push({
+        key,
+        url: variable,
+        expected,
+        set: true,
+        unreachable: error instanceof Error ? error.message.split("\n")[0]! : String(error),
+      });
+    }
+  }
+  for (const entry of urls) {
+    if (entry.key === "app" && entry.login !== undefined) {
+      const reason = appRoleRefusal(entry.login);
+      if (reason !== undefined) {
+        findings.push({
+          code: "db_role",
+          severity: "error",
+          message: `DATABASE_URL connects as ${entry.login.name}, ${reason} — the runtime refuses it (OKE1114). Set DATABASE_URL to the ${entry.expected} login; \`oke dev\` creates the roles, elsewhere run \`okm roles apply\``,
+        });
+      }
+    }
+    if (entry.key === "migrate" && !entry.set) {
+      findings.push({
+        code: "db_role",
+        severity: "warn",
+        message: `MIGRATE_DATABASE_URL is not set — \`oke migrate\` falls back to DATABASE_URL, the ${OKE_DB_ROLES.app} login, which cannot run DDL. Set it to the ${entry.expected} login`,
+      });
+    }
+    if (entry.key === "console" && !entry.set) {
+      findings.push({
+        code: "db_role",
+        severity: "warn",
+        message: `CONSOLE_DATABASE_URL is not set — cross-tenant editing in the Console is off. To turn it on, set it to the ${entry.expected} login (\`oke dev\` creates it; elsewhere \`okm roles apply\` creates it from okmodel.config.ts)`,
+      });
+    }
+  }
+  const lines = urls.map((entry) => {
+    const status = !entry.set
+      ? "not set"
+      : entry.login !== undefined
+        ? `connects as ${entry.login.name}${attributes(entry.login)}`
+        : `unreachable (${entry.unreachable ?? "unknown"})`;
+    return `${entry.url.padEnd(21)} ${status}`;
+  });
+  return { urls, findings, lines };
+}
+
+/** `  (superuser · BYPASSRLS · owns tables)` — the attributes that matter, or nothing. */
+function attributes(login: LoginRole): string {
+  const parts = [
+    ...(login.superuser ? ["superuser"] : []),
+    ...(login.bypassRls ? ["BYPASSRLS"] : []),
+    ...(login.ownsTables ? ["owns tables"] : []),
+    ...(login.canCreate ? ["can run DDL"] : []),
+  ];
+  return parts.length === 0 ? "" : ` (${parts.join(" · ")})`;
+}

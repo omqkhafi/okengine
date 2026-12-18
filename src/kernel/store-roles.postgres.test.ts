@@ -1,0 +1,312 @@
+/**
+ * The three database roles on a real PostgreSQL (`OKE_TEST_POSTGRES_URL`, an admin login;
+ * skipped without one).
+ *
+ * Roles are cluster-wide and other suites use `oke_app`, so this suite declares the same
+ * three roles under a unique suffix and runs everything the real names would: `okm roles
+ * apply` (through `provisionDevRoles`), `okm push` as the migration role, then each login.
+ * What the names themselves are is pinned in `pg-roles.test.ts`.
+ */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { connect } from "okmodel/pg/bun";
+
+import { openConsoleData, type ConsoleData } from "../console/server/console-db.ts";
+import { openConsolePersistence } from "../console/server/operator-db.ts";
+import { provisionDevRoles, provisionDevRolesIntoStack } from "../cli/okmodel/roles.ts";
+import { runOkm } from "../cli/okmodel/okm.ts";
+import { assertAppLogin } from "../elements/store/app-role.ts";
+import { devRoleUrls, OKE_DB_URL_ENV, probeLoginRole } from "../drivers/pg-roles.ts";
+import { isolatedPostgres, OKE_TEST_POSTGRES_URL } from "../tables/test-helpers.ts";
+
+const available = OKE_TEST_POSTGRES_URL !== undefined;
+const db = await isolatedPostgres();
+const adminUrl = db?.url ?? "";
+
+const suffix = crypto.randomUUID().replaceAll("-", "").slice(0, 8);
+const names = {
+  migrate: `oke_migrate_${suffix}`,
+  app: `oke_app_${suffix}`,
+  console: `oke_console_${suffix}`,
+} as const;
+const urls = available ? devRoleUrls(adminUrl, names) : undefined;
+const MIGRATE = urls?.[OKE_DB_URL_ENV.migrate] ?? "";
+const APP = urls?.[OKE_DB_URL_ENV.app] ?? "";
+const CONSOLE = urls?.[OKE_DB_URL_ENV.console] ?? "";
+
+const repoNodeModules = new URL("../../node_modules", import.meta.url).pathname;
+let root = "";
+
+const SCHEMA = `import { schema, table, t } from "okmodel/pg";
+import { rlsTenancy } from "okmodel/tenancy";
+const notes = table("notes", { id: t.identity(), title: t.text() });
+export const appSchema = schema({ tables: [notes], tenancy: rlsTenancy({ key: "tenantId", type: "text" }) });
+`;
+
+/** The config the starter ships, with this suite's role names. */
+const CONFIG = `import { defineConfig } from "okmodel/migrate";
+export default defineConfig({
+  schema: "./db/schema.ts",
+  migrations: "./db/migrations",
+  database: process.env.MIGRATE_DATABASE_URL ?? process.env.DATABASE_URL!,
+  roles: {
+    migration: { name: "${names.migrate}", env: "MIGRATE_DATABASE_URL" },
+    app: { name: "${names.app}", env: "DATABASE_URL" },
+    console: { name: "${names.console}", env: "CONSOLE_DATABASE_URL", bypassRls: "Console data admin", memberOf: ["${names.app}"] },
+  },
+});
+`;
+
+async function as<T>(url: string, fn: (sql: Bun.SQL) => Promise<T>): Promise<T> {
+  const sql = new Bun.SQL(url, { max: 1 });
+  try {
+    return await fn(sql);
+  } finally {
+    await sql.close();
+  }
+}
+
+/** The error a statement raises, or `undefined`. */
+async function failure(url: string, statement: string): Promise<string | undefined> {
+  return as(url, async (sql) => {
+    try {
+      await sql.unsafe(statement);
+      return undefined;
+    } catch (error) {
+      return (error as Error).message;
+    }
+  });
+}
+
+describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
+  let provisioned: Awaited<ReturnType<typeof provisionDevRoles>>;
+  let console_: ConsoleData | undefined;
+
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "oke-roles-"));
+    await mkdir(join(root, "db"), { recursive: true });
+    await symlink(repoNodeModules, join(root, "node_modules"));
+    await Bun.write(join(root, "okmodel.config.ts"), CONFIG);
+    await Bun.write(join(root, "db/schema.ts"), SCHEMA);
+    provisioned = await provisionDevRoles({ cwd: root, adminUrl, roles: names });
+    const push = await runOkm(root, ["push"], { overlay: urls! });
+    if (push.envelope?.ok !== true) throw new Error(`okm push failed: ${JSON.stringify(push)}`);
+    // Two tenants' rows, written by the console login (it bypasses RLS).
+    await as(CONSOLE, async (sql) => {
+      await sql.unsafe(`INSERT INTO notes ("tenantId", title) VALUES ('t1', 'one'), ('t2', 'two')`);
+    });
+  });
+
+  afterAll(async () => {
+    await console_?.close();
+    await db?.drop();
+    await as(OKE_TEST_POSTGRES_URL!, async (sql) => {
+      for (const role of Object.values(names)) {
+        await sql.unsafe(`DROP ROLE IF EXISTS "${role}"`).catch(() => undefined);
+      }
+    });
+    if (root !== "") await rm(root, { recursive: true, force: true });
+  });
+
+  test("oke dev provisioning creates the three roles with the declared attributes", async () => {
+    expect(provisioned.ok).toBe(true);
+    const rows = await as(adminUrl, (sql) =>
+      sql.unsafe(
+        `SELECT rolname, rolsuper, rolbypassrls, rolcanlogin FROM pg_roles WHERE rolname LIKE '%\\_${suffix}' ORDER BY rolname`,
+      ),
+    );
+    const byName = new Map(
+      (
+        rows as {
+          rolname: string;
+          rolsuper: boolean;
+          rolbypassrls: boolean;
+          rolcanlogin: boolean;
+        }[]
+      ).map((r) => [r.rolname, r]),
+    );
+    for (const name of Object.values(names)) {
+      expect(byName.get(name)?.rolcanlogin).toBe(true);
+      expect(byName.get(name)?.rolsuper).toBe(false);
+    }
+    expect(byName.get(names.console)?.rolbypassrls).toBe(true);
+    expect(byName.get(names.app)?.rolbypassrls).toBe(false);
+    expect(byName.get(names.migrate)?.rolbypassrls).toBe(false);
+  });
+
+  test("provisioning is idempotent: a second run changes nothing and still works", async () => {
+    const again = await provisionDevRoles({ cwd: root, adminUrl, roles: names });
+    expect(again.ok).toBe(true);
+    if (again.ok) {
+      expect(again.text).toContain(`exists ${names.app}`);
+      expect(again.text).not.toContain("created");
+    }
+    // The same passwords still log in.
+    expect((await probeLoginRole(APP)).name).toBe(names.app);
+  });
+
+  test("the dev stack is pointed at the three role URLs and `.env.local` is merged, admin kept", async () => {
+    await Bun.write(
+      join(root, ".env.local"),
+      `OKE_STORE_SQL_URL=${adminUrl}\nDATABASE_URL=${adminUrl}\nKEEP=1\n`,
+    );
+    const stackEnv: Record<string, string> = {
+      OKE_STORE_SQL_URL: adminUrl,
+      DATABASE_URL: adminUrl,
+    };
+    const result = await provisionDevRolesIntoStack({ cwd: root, stackEnv, roles: names });
+    expect(result.ok).toBe(true);
+    expect(stackEnv).toMatchObject({ OKE_STORE_SQL_URL: adminUrl, ...urls });
+    const file = await Bun.file(join(root, ".env.local")).text();
+    expect(file).toContain(`DATABASE_URL=${APP}`);
+    expect(file).toContain(`MIGRATE_DATABASE_URL=${MIGRATE}`);
+    expect(file).toContain(`CONSOLE_DATABASE_URL=${CONSOLE}`);
+    expect(file).toContain(`OKE_STORE_SQL_URL=${adminUrl}`);
+    expect(file).toContain("KEEP=1");
+  });
+
+  test("the schema belongs to the migration role", async () => {
+    const owner = await as(adminUrl, (sql) =>
+      sql.unsafe(`SELECT tableowner FROM pg_tables WHERE tablename = 'notes'`),
+    );
+    expect((owner as { tableowner: string }[])[0]?.tableowner).toBe(names.migrate);
+    expect((await probeLoginRole(MIGRATE)).ownsTables).toBe(true);
+  });
+
+  test("oke_app is under RLS and cannot run DDL", async () => {
+    expect(await failure(APP, "CREATE TABLE intruder (id int)")).toMatch(/permission denied/);
+    expect(await failure(APP, "ALTER TABLE notes ADD COLUMN x int")).toMatch(/must be owner/);
+    expect(await failure(APP, "DROP TABLE notes")).toMatch(/must be owner/);
+    // No tenant set: row-level security hides every row from the app.
+    const seen = await as(APP, (sql) => sql.unsafe(`SELECT count(*)::int AS n FROM notes`));
+    expect((seen as { n: number }[])[0]?.n).toBe(0);
+    // With the tenant set it sees that tenant's rows only.
+    const scoped = await as(APP, (sql) =>
+      sql.begin(async (tx) => {
+        await tx.unsafe(`SELECT set_config('app.tenant', 't1', true)`);
+        return tx.unsafe(`SELECT title FROM notes`);
+      }),
+    );
+    expect((scoped as { title: string }[]).map((r) => r.title)).toEqual(["one"]);
+    const login = await probeLoginRole(APP);
+    expect(login).toMatchObject({ superuser: false, bypassRls: false, ownsTables: false });
+  });
+
+  test("oke_console sees every tenant and cannot run DDL", async () => {
+    const all = await as(CONSOLE, (sql) => sql.unsafe(`SELECT count(*)::int AS n FROM notes`));
+    expect((all as { n: number }[])[0]?.n).toBe(2);
+    expect(await failure(CONSOLE, "CREATE TABLE intruder (id int)")).toMatch(/permission denied/);
+    expect(await failure(CONSOLE, "ALTER TABLE notes ADD COLUMN x int")).toMatch(/must be owner/);
+    expect(await failure(CONSOLE, "DROP TABLE notes")).toMatch(/must be owner/);
+    const login = await probeLoginRole(CONSOLE);
+    expect(login).toMatchObject({ superuser: false, bypassRls: true, ownsTables: false });
+  });
+
+  test("SET LOCAL ROLE oke_app works on the console connection and resets after commit and after an error", async () => {
+    // `openConsoleData(url, appRole)` issues `SET LOCAL ROLE <appRole>`; the suite's app role carries the suffix.
+    console_ = await openConsoleData(CONSOLE, names.app);
+    const open = console_;
+    const who = async () =>
+      ((await open.connection.query("SELECT current_user AS u")) as { u: string }[])[0]?.u;
+    const count = async () =>
+      ((await open.connection.query("SELECT count(*)::int AS n FROM notes")) as { n: number }[])[0]
+        ?.n;
+    expect(await who()).toBe(names.console);
+    expect(await count()).toBe(2);
+
+    const inside = await open.asApp(async (tx) => ({
+      user: ((await tx.query("SELECT current_user AS u")) as { u: string }[])[0]?.u,
+      rows: ((await tx.query("SELECT count(*)::int AS n FROM notes")) as { n: number }[])[0]?.n,
+    }));
+    expect(inside).toEqual({ user: names.app, rows: 0 }); // the app role, under RLS
+    expect(await who()).toBe(names.console); // after COMMIT
+    expect(await count()).toBe(2); // the bypass is back
+
+    await expect(
+      open.asApp(async (tx) => {
+        await tx.exec("SELECT 1/0");
+      }),
+    ).rejects.toThrow();
+    expect(await who()).toBe(names.console); // after an error
+    expect(await count()).toBe(2);
+  });
+
+  test("OKM1707 still refuses the OKModel client on the console role (and on the owner)", async () => {
+    const { appSchema } = (await import(join(root, "db/schema.ts"))) as {
+      appSchema: Parameters<typeof connect>[1]["schema"];
+    };
+    const open = async (url: string) => {
+      const client = connect(url, { schema: appSchema });
+      try {
+        await client.connected;
+        return await (
+          client as never as { for(i: object): { notes: { find(o: object): Promise<unknown> } } }
+        )
+          .for({ tenantId: "t1" })
+          .notes.find({ limit: 1 });
+      } finally {
+        await client.close();
+      }
+    };
+    await expect(open(CONSOLE)).rejects.toMatchObject({ code: "OKM1707" });
+    await expect(open(MIGRATE)).rejects.toMatchObject({ code: "OKM1707" });
+    // The app login is the one OKModel accepts.
+    expect(await open(APP)).toHaveLength(1);
+  });
+
+  test("the runtime refuses a superuser or owner DATABASE_URL, and accepts the app login", async () => {
+    const refusal = async (url: string) => {
+      try {
+        await assertAppLogin(url);
+        return undefined;
+      } catch (error) {
+        return error as Error & { code?: number; fix?: string };
+      }
+    };
+    const superuser = await refusal(adminUrl);
+    expect(superuser?.name).toBe("OkeError");
+    expect(superuser?.code).toBe(1114);
+    expect(superuser?.message).toContain("DATABASE_URL");
+    expect(superuser?.message).toContain("a superuser");
+    const owner = await refusal(MIGRATE);
+    expect(owner?.code).toBe(1114);
+    expect(owner?.message).toContain("the owner of the tables");
+    const bypass = await refusal(CONSOLE);
+    expect(bypass?.code).toBe(1114);
+    expect(bypass?.message).toContain("BYPASSRLS");
+    expect(await refusal(APP)).toBeUndefined();
+  });
+
+  test("the Console operator plane: DDL as the migration role, rows as the app login", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "oke-console-"));
+    try {
+      const persistence = await openConsolePersistence(cwd, {
+        env: { DATABASE_URL: APP, MIGRATE_DATABASE_URL: MIGRATE },
+        envSecret: "test-secret",
+      });
+      try {
+        const owner = await as(adminUrl, (sql) =>
+          sql.unsafe(
+            `SELECT tableowner FROM pg_tables WHERE schemaname = 'oke_console' AND tablename = 'oke_operators'`,
+          ),
+        );
+        // `openConsolePersistence` reads its env from `options.env`, but the migrate URL only
+        // applies without an explicit `url`/`connection`: here the runtime connection is `DATABASE_URL`.
+        expect((owner as { tableowner: string }[])[0]?.tableowner).toBe(names.migrate);
+        expect(await failure(APP, `CREATE TABLE oke_console.intruder (id int)`)).toMatch(
+          /permission denied/,
+        );
+        expect(
+          await failure(APP, `SELECT count(*) FROM oke_console.oke_operators`),
+        ).toBeUndefined();
+      } finally {
+        await persistence.close();
+      }
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+});

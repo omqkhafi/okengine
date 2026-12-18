@@ -27,6 +27,7 @@ import type {
   SessionRow,
 } from "../../auth/tables.ts";
 import { AUTH_TABLES } from "../../auth/tables.ts";
+import { quotePgIdent } from "../../drivers/pg-rls.ts";
 import type { SqlConnection } from "../../drivers/types.ts";
 
 /** Relative paths under project cwd. */
@@ -138,7 +139,26 @@ export async function openConsolePersistence(
   const owned = options.connection === undefined;
   const sql = options.connection ?? (await connectConsoleSql(cwd, url));
 
-  await migrateOperatorSchema(sql);
+  // DDL belongs to the migration role. With `MIGRATE_DATABASE_URL` set, the schema is made
+  // on a short connection as that role and the runtime connection (`oke_app`) only reads and
+  // writes rows; without it (one URL, PGlite, tests) the one connection does both, as before.
+  const ddlUrl =
+    options.url === undefined && options.connection === undefined
+      ? env.MIGRATE_DATABASE_URL
+      : undefined;
+  if (ddlUrl !== undefined && ddlUrl !== "" && /^postgres(ql)?:\/\//.test(ddlUrl)) {
+    const ddl = await connectConsoleSql(cwd, ddlUrl);
+    try {
+      await migrateOperatorSchema(ddl);
+      // The runtime connection's own login is the app role, whatever it is called.
+      const [login] = await sql.query("SELECT current_user AS name");
+      await grantOperatorSchema(ddl, String(login?.name));
+    } finally {
+      await ddl.close();
+    }
+  } else {
+    await migrateOperatorSchema(sql);
+  }
   const operators = await loadOperatorStore(sql);
   const sessions = await loadSessionStore(sql);
 
@@ -254,6 +274,21 @@ export async function migrateOperatorSchema(sql: SqlConnection): Promise<void> {
     );
   `);
   await ensureSessionColumns(sql);
+}
+
+/**
+ * Let the app role read and write the operator tables, and nothing more. Run by the
+ * migration role (the tables' owner) after {@link migrateOperatorSchema}.
+ *
+ * @param sql - Connection as the migration role
+ * @param appRole - The login the runtime connects as (`oke_app`)
+ */
+export async function grantOperatorSchema(sql: SqlConnection, appRole: string): Promise<void> {
+  const role = quotePgIdent(appRole);
+  await sql.exec(`GRANT USAGE ON SCHEMA "${CONSOLE_PG_SCHEMA}" TO ${role}`);
+  await sql.exec(
+    `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "${CONSOLE_PG_SCHEMA}" TO ${role}`,
+  );
 }
 
 /**

@@ -22,6 +22,7 @@ import { OUTBOX_PRUNE_INTERVAL_MS } from "../drivers/cdc-outbox.ts";
 import { isPortInUse } from "./ports.ts";
 import { schemaFingerprint, readSchemaFingerprint } from "./schema.ts";
 import { findOkModelConfig } from "../schema-facts/read.ts";
+import { readComposeEnv } from "./drizzle-env.ts";
 
 export { isPortInUse } from "./ports.ts";
 
@@ -130,6 +131,8 @@ export interface DoctorFinding {
     | "okmodel_schema"
     | "okmodel_target"
     | "okmodel_check"
+    // The three database URLs and the role each connects as (`./doctor-roles.ts`).
+    | "db_role"
     | "engine_state"
     | "db_unreachable"
     | "db_sslmode"
@@ -169,6 +172,8 @@ export interface DoctorOptions {
   readonly skipDbDrift?: boolean;
   /** OKModel database target (`--target`). */
   readonly target?: string;
+  /** Reads the login behind a database URL (tests). */
+  readonly loginProbe?: (url: string) => Promise<import("../drivers/pg-roles.ts").LoginRole>;
   /** Test seams for an OKModel app. */
   readonly okmodel?: Pick<
     import("./okmodel/doctor.ts").OkModelDoctorOptions,
@@ -424,6 +429,18 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
     if (okmodel !== undefined) findings.push(...okmodel.findings);
   }
 
+  // The three database URLs, and the role each one connects as.
+  let roles: Awaited<ReturnType<typeof import("./doctor-roles.ts").rolesReport>>;
+  if (options.skipDbDrift !== true) {
+    const { rolesReport } = await import("./doctor-roles.ts");
+    const compose = configEnv === "dev" ? await readComposeEnv(cwd) : new Map<string, string>();
+    roles = await rolesReport({
+      env: (name) => env(name) ?? compose.get(name),
+      ...(options.loginProbe !== undefined ? { probe: options.loginProbe } : {}),
+    });
+    if (roles !== undefined) findings.push(...roles.findings);
+  }
+
   const current =
     options.currentSchemaFingerprint !== undefined
       ? options.currentSchemaFingerprint
@@ -506,6 +523,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
           findings,
           drivers: { env: configEnv, resolved: effectiveDrivers },
           ...(okmodel !== undefined ? { okmodel: okmodel.summary } : {}),
+          ...(roles !== undefined ? { databaseRoles: roles.urls } : {}),
         },
         null,
         2,
@@ -517,7 +535,9 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
     return { code, findings };
   }
 
-  const okmodelLine = okmodel === undefined ? "" : `${formatOkModelSummary(okmodel.summary)}\n`;
+  const okmodelLine =
+    (okmodel === undefined ? "" : `${formatOkModelSummary(okmodel.summary)}\n`) +
+    (roles === undefined ? "" : roles.lines.map((line) => `${line}\n`).join(""));
   if (findings.length === 0) {
     write("oke doctor: ok\n");
     write(okmodelLine);

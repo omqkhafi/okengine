@@ -129,4 +129,8 @@ export const OKE_ERROR_TEXT: Readonly<Record<string, OkeErrorText>> = {
       'Flow "{flow}" lost the reply of a write ({okm}); it may or may not have been applied, and the request had no Idempotency-Key.',
     fix: "Check whether the write landed before retrying: a retry may run it twice. Send an Idempotency-Key to make the retry safe.",
   },
+  STORE_ROLE_REFUSED: {
+    cause: "{url} connects as {login}, which is {reason}: row-level security would not hold.",
+    fix: "Set {url} to the {app} login (not the owner, a superuser, or BYPASSRLS). Migrations use {migrate}; the Console data tool uses {console}. Create the roles with `okm roles apply`.",
+  },
 };

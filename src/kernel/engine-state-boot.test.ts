@@ -19,7 +19,12 @@ import { signal } from "../elements/signal/declare.ts";
 import { store, field, id } from "../elements/store.ts";
 import { resetStores } from "../elements/store/declare.ts";
 import { EngineStateSelectionError } from "../elements/store/engine-model.ts";
-import { OKE_TEST_POSTGRES_URL, okeModelVariants, okeTestSchema } from "../tables/test-helpers.ts";
+import {
+  appLoginFor,
+  OKE_TEST_POSTGRES_URL,
+  okeModelVariants,
+  okeTestSchema,
+} from "../tables/test-helpers.ts";
 import { oke } from "./app.ts";
 import { flow, resetFlowSeq } from "./flow.ts";
 import { on, resetBindings } from "./on.ts";
@@ -101,7 +106,8 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
   "boot — engine state on real PostgreSQL",
   () => {
     test("instances, durable KV, channel ledger, labels, agent events, and runs use the OKModel client", async () => {
-      process.env.DATABASE_URL = OKE_TEST_POSTGRES_URL!;
+      const appLogin = await appLoginFor(OKE_TEST_POSTGRES_URL!);
+      process.env.DATABASE_URL = appLogin.url;
       const harness = await okeModelVariants()
         .find((variant) => variant.name === "postgres")!
         .open();
@@ -207,11 +213,13 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
         }
       } finally {
         await harness.close();
+        await appLogin.drop();
       }
     });
 
     test("the journal, the clock, and the signal queue use the OKModel client", async () => {
-      process.env.DATABASE_URL = OKE_TEST_POSTGRES_URL!;
+      const appLogin = await appLoginFor(OKE_TEST_POSTGRES_URL!);
+      process.env.DATABASE_URL = appLogin.url;
       const harness = await okeModelVariants()
         .find((variant) => variant.name === "postgres")!
         .open();
@@ -290,6 +298,7 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
         }
       } finally {
         await harness.close();
+        await appLogin.drop();
       }
     });
   },

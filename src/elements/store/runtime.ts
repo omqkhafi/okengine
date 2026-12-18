@@ -60,6 +60,7 @@ import type {
   StoreModelClient,
 } from "./okmodel.ts";
 import { isOkModelSchema, type OkModelSchemaLike } from "./okmodel-schema.ts";
+import type { LoginProbe } from "./app-role.ts";
 import { withStoreErrorMap } from "./store-errors.ts";
 import { createGatedFilesStoreHandle, type GatedFilesFxBridge } from "./files-fx.ts";
 import {
@@ -143,6 +144,12 @@ export interface CreateStoreRuntimeOptions {
    * `bindStore`, so a store whose schema is an OKModel schema runs on a shared PGlite).
    */
   readonly modelConnect?: (adapter: DbDriverId) => Promise<ModelConnect>;
+  /**
+   * Refuse a postgres URL that logs in as a superuser, a `BYPASSRLS` role, or the table
+   * owner (OKE1114) before any connection serves a flow. Boot sets it for `dev` and `prod`;
+   * `probe` is the test seam.
+   */
+  readonly appRole?: { readonly probe?: LoginProbe };
   /**
    * Shared SQL URL for durable KV (and apps with no `store.sql()` decl).
    * Durable namespaces open via `sharedSqlConn`, never a second Redis.
@@ -423,6 +430,16 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     stopInvalidation = () => bus.stop();
   }
   const declarations = new Map<string, StoreDecl>();
+  // Loaded on first use: a runtime without `appRole` never imports the check.
+  let appLoginGuard: Promise<(url: string | undefined) => Promise<void>> | undefined;
+  const verifyAppLogin = async (url: string | undefined): Promise<void> => {
+    const appRole = options.appRole;
+    if (appRole === undefined) return;
+    appLoginGuard ??= import("./app-role.ts").then((m) => m.createAppLoginGuard(appRole.probe));
+    await (
+      await appLoginGuard
+    )(url);
+  };
   const sqlConns = new Map<string, SqlConnection>();
   const kvNs = new Map<string, KvNamespace>();
   const fileBuckets = new Map<string, FilesBucket>();
@@ -513,7 +530,16 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     const adapter =
       options.modelAdapter ?? (options.drivers.sql?.id === "pglite" ? "pglite" : "bun");
     lostCommitPolicy = await module.loadLostCommitPolicy(adapter);
-    models ??= createModelLifecycle(adapter, modelTargets, options.modelConnect);
+    if (models === undefined) {
+      const lifecycle = createModelLifecycle(adapter, modelTargets, options.modelConnect);
+      models = {
+        ...lifecycle,
+        async start() {
+          for (const target of modelTargets()) await verifyAppLogin(target.url);
+          return lifecycle.start();
+        },
+      };
+    }
     return models;
   }
 
@@ -553,6 +579,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     const cacheKey = `${driver.id}:${role}:${connectOptions.url ?? ""}${clientTag(connectOptions.client)}`;
     let conn = sqlConns.get(cacheKey);
     if (!conn) {
+      if (driver.id === "postgres") await verifyAppLogin(connectOptions.url);
       conn = await driver.connect({ ...connectOptions, role });
       sqlConns.set(cacheKey, conn);
     }

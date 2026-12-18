@@ -86,6 +86,10 @@ export const builtinEn = {
         'Flow "{flow}" lost the reply of a write ({okm}); it may or may not have been applied, and the request had no Idempotency-Key.',
       fix: "Check whether the write landed before retrying: a retry may run it twice. Send an Idempotency-Key to make the retry safe.",
     },
+    "1114": {
+      cause: "{url} connects as {login}, which is {reason}: row-level security would not hold.",
+      fix: "Set {url} to the {app} login (not the owner, a superuser, or BYPASSRLS). Migrations use {migrate}; the Console data tool uses {console}. Create the roles with `okm roles apply`.",
+    },
     "1510": {
       cause: "{count} secrets have no value in any resolution layer.",
       fix: "Set each name (`oke vault set <name>`, or `.env.local`).",

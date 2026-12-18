@@ -8,6 +8,8 @@
  * `maxAge` / `maxCount` discipline — this is not the one table without it.
  */
 
+import { tableExists } from "./pg-ddl.ts";
+
 /** Wire shape of one row drained from the outbox. */
 export interface OutboxRow {
   readonly id: string;
@@ -103,6 +105,8 @@ export class CdcOutbox {
   async ensure(): Promise<void> {
     if (!this.ensuring) {
       this.ensuring = (async () => {
+        // Made by the migration role (`okeTables`): the runtime login runs no DDL.
+        if (await tableExists(this.conn, "oke_cdc_outbox")) return;
         for (const stmt of OKE_CDC_OUTBOX_DDL.split(";").filter((s) => s.trim())) {
           await this.conn.exec(stmt.trim());
         }
