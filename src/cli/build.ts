@@ -2,6 +2,8 @@
  * `oke build --target edge` — tree-shaken kernel profile.
  */
 
+import { isAbsolute, relative, resolve } from "node:path";
+
 import { findOkModelConfig } from "../schema-facts/read.ts";
 import type { RefreshFactsResult } from "../schema-facts/run.ts";
 
@@ -27,10 +29,85 @@ export interface BuildOptions {
    */
   readonly syncAdoptBarrel?: (rootDir: string) => Promise<readonly string[]>;
   /**
+   * Inject the selected-driver check (tests). Default: load `oke.config.ts` and
+   * fail with OKE1904 when the adapter it selects has no installed driver.
+   */
+  readonly assertDriver?: (rootDir: string) => Promise<void>;
+  /**
    * Inject the OKModel schema-facts step (tests). Default: the real step,
    * run only when the app has an `okmodel.config.ts`.
    */
   readonly refreshSchemaFacts?: (rootDir: string) => Promise<RefreshFactsResult>;
+}
+
+/** One bundler message, as `Bun.build` reports it (a `BuildMessage` or `ResolveMessage`). */
+interface BundlerMessage {
+  readonly message?: string;
+  readonly level?: string;
+  readonly position?: {
+    readonly file?: string;
+    readonly line?: number;
+    readonly column?: number;
+  } | null;
+}
+
+/**
+ * One line per bundler message: `file:line:column: text`.
+ *
+ * @param message - A `BuildMessage`, an `Error`, or a string
+ * @param rootDir - Paths inside it print relative to it
+ */
+function formatBundlerMessage(message: unknown, rootDir: string): string {
+  if (typeof message === "string") return message;
+  const m = (message ?? {}) as BundlerMessage;
+  const text = m.message ?? String(message);
+  const pos = m.position;
+  if (!pos?.file) return text;
+  const file = isAbsolute(pos.file) ? relative(rootDir, pos.file) : pos.file;
+  const where = `${file.startsWith("..") ? pos.file : file}${pos.line === undefined ? "" : `:${pos.line}${pos.column === undefined ? "" : `:${pos.column}`}`}`;
+  return `${where}: ${text}`;
+}
+
+/**
+ * Every message of a failed bundle. `Bun.build` rejects with an `AggregateError`
+ * whose `errors` are the messages (`throw: true`, the default), or resolves with
+ * `success: false` and `logs`. Both print every message, never a bare "Bundle failed".
+ *
+ * @param error - A rejection, or the `logs` of a failed result
+ * @param rootDir - Paths inside it print relative to it
+ */
+export function formatBundlerErrors(error: unknown, rootDir: string): string {
+  const list = Array.isArray(error)
+    ? error
+    : error instanceof AggregateError
+      ? error.errors
+      : [error];
+  const lines = list
+    .filter((m) => (m as BundlerMessage | undefined)?.level !== "warning")
+    .map((m) => formatBundlerMessage(m, rootDir));
+  const text = lines.join("\n");
+  return text.trim() === "" || text.trim() === "Bundle failed"
+    ? `oke build: the bundler failed without a message (${String(error)})`
+    : text;
+}
+
+/**
+ * `Bun.build` options for a target.
+ *
+ * Server targets (`bun`, `node`) leave every package external. The app runs
+ * from its own `node_modules` (`oke start`, the production image installs
+ * them), so bundling them only follows okengine's literal `import()` of every
+ * OKModel adapter into drivers the app never installed (`pg`,
+ * `@neondatabase/serverless`). The edge target bundles everything: it is the
+ * one the kernel size budget measures.
+ *
+ * @param target - `oke build --target`
+ */
+export function bundleOptions(target: NonNullable<BuildOptions["target"]>): {
+  packages: "bundle" | "external";
+  minify: boolean;
+} {
+  return { packages: target === "edge" ? "bundle" : "external", minify: target === "edge" };
 }
 
 /**
@@ -52,6 +129,24 @@ async function defaultSyncAdoptBarrel(rootDir: string): Promise<readonly string[
 }
 
 /**
+ * The selected-driver check. An app with no `oke.config.*` has none to check.
+ *
+ * @param rootDir - Project root
+ */
+async function defaultAssertDriver(rootDir: string): Promise<void> {
+  const { loadOkeConfig } = await import("./load-config.ts");
+  let config;
+  try {
+    config = (await loadOkeConfig(rootDir)).config;
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith("oke: no oke.config.ts found")) return;
+    throw err;
+  }
+  const { assertSelectedDriverInstalled } = await import("./build-drivers.ts");
+  assertSelectedDriverInstalled(config, rootDir);
+}
+
+/**
  * Build a deployable bundle. Edge target aims at the &lt;17 kB kernel budget.
  *
  * @param options - Target / entry
@@ -59,25 +154,29 @@ async function defaultSyncAdoptBarrel(rootDir: string): Promise<readonly string[
 export async function runBuild(options: BuildOptions = {}): Promise<number> {
   const write = options.write ?? ((t) => process.stdout.write(t));
   const target = options.target ?? "bun";
-  const entry = options.entry ?? "src/app.ts";
-  const outdir = options.outdir ?? "dist";
   const rootDir = options.rootDir ?? process.cwd();
+  const entry = resolve(rootDir, options.entry ?? "src/app.ts");
+  const outdir = resolve(rootDir, options.outdir ?? "dist");
   const bunTarget = target === "edge" ? "browser" : target === "node" ? "node" : "bun";
 
   const bundle =
     options.bundle ??
     (async ({ entry: e, outdir: o, target: t }) => {
-      const result = await Bun.build({
-        entrypoints: [e],
-        outdir: o,
-        target: t,
-        minify: target === "edge",
-        sourcemap: "none",
-      });
-      return {
-        success: result.success,
-        logs: result.logs.map((l) => String(l)).join("\n"),
-      };
+      try {
+        const result = await Bun.build({
+          entrypoints: [e],
+          outdir: o,
+          target: t,
+          ...bundleOptions(target),
+          sourcemap: "none",
+        });
+        return {
+          success: result.success,
+          logs: result.success ? "" : formatBundlerErrors(result.logs, rootDir),
+        };
+      } catch (err) {
+        return { success: false, logs: formatBundlerErrors(err, rootDir) };
+      }
     });
   const syncAdoptBarrel = options.syncAdoptBarrel ?? defaultSyncAdoptBarrel;
 
@@ -100,12 +199,18 @@ export async function runBuild(options: BuildOptions = {}): Promise<number> {
         `oke build: schema facts → .oke/schema-facts.json (${step.facts.tables.length} tables, catalog ${step.facts.catalogHash.slice(0, 12)})\n`,
       );
     }
+    const assertDriver = options.assertDriver ?? defaultAssertDriver;
+    await assertDriver(rootDir);
     const result = await bundle({ entry, outdir, target: bunTarget });
     if (!result.success) {
-      console.error(result.logs || "oke build: failed");
+      console.error(
+        result.logs.trim() === ""
+          ? "oke build: bundling failed (no message from the bundler)"
+          : result.logs,
+      );
       return 1;
     }
-    write(`oke build: ${target} → ${outdir}\n`);
+    write(`oke build: ${target} → ${options.outdir ?? "dist"}\n`);
     return 0;
   } catch (err) {
     console.error(err instanceof Error ? err.message : String(err));

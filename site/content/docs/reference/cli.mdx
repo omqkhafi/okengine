@@ -92,7 +92,7 @@ framework stub; the second emits your app's migrations (OKModel SQL under `migra
 
 ```bash
 oke docker --prod       # derive production Compose
-oke build --target bun  # tree-shaken bundle
+oke build --target bun  # bundle your code; packages stay in node_modules
 oke start               # production entry (Docker CMD)
 ```
 
