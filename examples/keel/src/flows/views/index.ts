@@ -1,59 +1,90 @@
 import { on, flow, http, fail } from "okengine";
+import { inList } from "okmodel/pg";
 import { z } from "zod";
 
-import { db, member, projectAdminWrite, viewPrefsKv } from "@/core";
-import { sections, tasks, views } from "@/db/schema";
-import { viewsZod } from "@/db/zod";
-import { listIn, pageOut, queryPage } from "@/lib/http";
-import { IdOut } from "@/lib/shapes";
-import { bindCrud } from "@/lib/resource";
+import { db, member, projectAdminWrite, shapes, viewPrefsKv } from "@/core";
+import { views as viewTable } from "@/db/schema";
+import { listResponse, pageSize } from "@/lib/page";
+import { Ok } from "@/lib/shapes";
 
-const createIn = z.object({
-  projectId: z.string().min(1),
-  name: z.string().min(1),
-  kind: z.enum(["list", "board", "timeline", "calendar"]),
-  filtersJson: z.string().optional(),
-  ownerEmail: z.string().optional(),
-});
+const listSpec = {
+  allow: { projectId: ["eq"], kind: ["eq", "in"], name: ["eq", "ilike"] },
+  sort: ["name", "kind", "createdAt"],
+} as const;
+const viewFilters = viewTable.filters(listSpec);
 
-export const { list, get, update, remove } = bindCrud({
-  unit: "views",
-  path: "/views",
-  table: views,
-  read: member,
-  write: projectAdminWrite,
-  createIn,
-  out: viewsZod.select,
-  search: ["name", "kind"],
-  skipCreate: true,
-});
+/** List saved views. */
+export const list = on(
+  http.get("/views", { in: shapes.views.filters(listSpec) }).gate(member),
+  flow("views.list", {
+    do: async (input, fx) => {
+      const { views } = fx.store(db);
+      const { where, orderBy } = await viewFilters.parse(input);
+      const limit = pageSize(input);
+      const page = await views.page({
+        where,
+        orderBy: orderBy ?? { createdAt: "desc" },
+        limit,
+        ...(input.after ? { after: input.after } : {}),
+      });
+      return fx.json.with(listResponse(page, limit));
+    },
+  }),
+);
+
+/** Fetch one view. */
+export const get = on(
+  http.get("/views/:id", { in: shapes.views.key(), out: shapes.views.row }).gate(member),
+  flow("views.get", {
+    do: async ({ id }, fx) => {
+      const { views } = fx.store(db);
+      return (await views.one({ where: { id } })) ?? fail.notFound({ id });
+    },
+  }),
+);
+
+/** Patch a view. */
+export const update = on(
+  http
+    .patch("/views/:id", { in: shapes.views.updateBy(), out: shapes.views.row })
+    .gate(projectAdminWrite),
+  flow("views.update", {
+    do: async ({ id, ...set }, fx) => {
+      const { views } = fx.store(db);
+      const row =
+        Object.keys(set).length > 0
+          ? (await views.update({ where: { id }, set }, { returning: true }))[0]
+          : await views.one({ where: { id } });
+      return row ?? fail.notFound({ id });
+    },
+  }),
+);
+
+/** Delete a view. */
+export const remove = on(
+  http.delete("/views/:id", { in: shapes.views.key(), out: Ok }).gate(projectAdminWrite),
+  flow("views.delete", {
+    do: async ({ id }, fx) => {
+      const { views } = fx.store(db);
+      const { count } = await views.delete({ where: { id } });
+      return count === 0 ? fail.notFound({ id }) : { ok: true as const };
+    },
+  }),
+);
 
 /** Create a saved view. */
 export const create = on(
   http
-    .post("/views", {
-      in: createIn.extend({
-        projectId: z.string().min(1),
-        name: z.string().min(1),
-        kind: z.enum(["list", "board", "timeline", "calendar"]),
-      }),
-      out: IdOut,
-    })
+    .post("/views", { in: shapes.views.insert, out: shapes.views.row.pick("id") })
     .gate(projectAdminWrite),
   flow("views.create", {
     do: async (input, fx) => {
-      const id = fx.id();
-      await fx
-        .store(db)
-        .insert(views)
-        .values({
-          id,
-          projectId: input.projectId,
-          name: input.name,
-          kind: input.kind,
-          filtersJson: input.filtersJson ?? "{}",
-          ownerEmail: fx.auth.userId ?? input.ownerEmail ?? null,
-        });
+      const { views } = fx.store(db);
+      const { id } = await views.insert({
+        ...input,
+        filtersJson: input.filtersJson ?? "{}",
+        ownerEmail: fx.auth.userId ?? input.ownerEmail ?? null,
+      });
       await fx.store(viewPrefsKv).set(id, { kind: input.kind, projectId: input.projectId });
       return { id };
     },
@@ -64,8 +95,8 @@ export const create = on(
 export const board = on(
   http
     .get("/views/:id/board", {
-      in: listIn({ mode: "offset" }, { id: z.string().min(1) }),
-      out: pageOut(
+      in: shapes.views.key(),
+      out: z.array(
         z.object({
           sectionId: z.string(),
           name: z.string(),
@@ -75,27 +106,32 @@ export const board = on(
     })
     .gate(member),
   flow("views.board", {
-    do: async (input, fx) => {
-      const view = await fx.store(db).findById(views, input.id);
-      if (!view) return fail.notFound({ id: input.id });
-      const projectId = String(view.projectId);
-      const sectionRows = await fx.store(db).select().from(sections);
-      const taskRows = await fx.store(db).select().from(tasks);
-      const cols = sectionRows
-        .filter((s) => String(s.projectId) === projectId)
-        .sort((a, b) => Number(a.sortOrder) - Number(b.sortOrder))
-        .map((s) => ({
-          sectionId: String(s.id),
-          name: String(s.name),
-          tasks: taskRows
-            .filter((t) => String(t.sectionId) === String(s.id) && t.archivedAt == null)
-            .map((t) => ({
-              id: String(t.id),
-              title: String(t.title),
-              identifier: String(t.identifier),
-            })),
-        }));
-      return fx.json.with(queryPage(cols, input, { mode: "offset", search: ["name"] }));
+    do: async ({ id }, fx) => {
+      const { views, sections } = fx.store(db);
+      const view = await views.one({ where: { id } });
+      if (!view) return fail.notFound({ id });
+      const columns = await sections.find({
+        where: { projectId: view.projectId },
+        orderBy: { sortOrder: "asc" },
+        limit: 100,
+      });
+      const cards =
+        columns.length === 0
+          ? []
+          : await fx
+              .store(db)
+              .tasks.find({
+                where: { sectionId: inList(columns.map((c) => c.id)), archivedAt: null },
+                select: ["id", "title", "identifier", "sectionId"],
+              })
+              .all("the board shows every open card in its sections");
+      return columns.map((column) => ({
+        sectionId: column.id,
+        name: column.name,
+        tasks: cards
+          .filter((card) => card.sectionId === column.id)
+          .map(({ id, title, identifier }) => ({ id, title, identifier })),
+      }));
     },
   }),
 );

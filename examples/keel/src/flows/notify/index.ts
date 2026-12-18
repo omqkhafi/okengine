@@ -1,7 +1,6 @@
 import { on, flow, type Fx } from "okengine";
 
 import { db, formReceivedMail, goalAtRiskMail, mentionReplyMail, taskAssignedMail } from "@/core";
-import { comments, inbox, taskAssignees } from "@/db/schema";
 import { commentAdded } from "@/flows/comments/signals";
 import { draftExpired } from "@/flows/drafts/signals";
 import { formSubmitted } from "@/flows/forms/signals";
@@ -17,18 +16,15 @@ async function pushInbox(
   refId: string,
 ): Promise<void> {
   if (!memberEmail) return;
-  await fx
-    .store(db)
-    .insert(inbox)
-    .values({
-      id: fx.id(),
-      memberEmail,
-      kind,
-      title,
-      refId,
-      readAt: null,
-      createdAt: new Date(fx.clock.now()).toISOString(),
-    });
+  const { inbox } = fx.store(db);
+  await inbox.insert({
+    memberEmail,
+    kind,
+    title,
+    refId,
+    readAt: null,
+    createdAt: new Date(fx.clock.now()).toISOString(),
+  });
 }
 
 /** On task change → assignee email + inbox. */
@@ -57,7 +53,6 @@ export const onComment = on(
   commentAdded,
   flow("notify.onComment", {
     do: async (payload, fx) => {
-      await fx.store(db).findById(comments, payload.id);
       const mentions = payload.body.match(/@([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})/gi) ?? [];
       const to = mentions[0]?.slice(1) ?? "ops@keel.dev";
       await fx.send(mentionReplyMail, {
@@ -119,10 +114,18 @@ export const onComplete = on(
   taskCompleted,
   flow("notify.onComplete", {
     do: async (payload, fx) => {
-      const rows = await fx.store(db).select().from(taskAssignees);
-      const email =
-        rows.find((r) => String(r.taskId) === payload.id)?.assigneeEmail ?? "ops@keel.dev";
-      await pushInbox(fx, String(email), "task-completed", payload.title, payload.id);
+      const { task_assignees } = fx.store(db);
+      const assignee = await task_assignees.one({
+        where: { taskId: payload.id },
+        orderBy: { assigneeEmail: "asc" },
+      });
+      await pushInbox(
+        fx,
+        assignee?.assigneeEmail ?? "ops@keel.dev",
+        "task-completed",
+        payload.title,
+        payload.id,
+      );
     },
   }),
 );

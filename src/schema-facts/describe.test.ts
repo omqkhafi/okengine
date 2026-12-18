@@ -75,3 +75,25 @@ describe("schema facts — catalogHash", () => {
     expect((await describeSchemaFacts(okeTestSchema())).version).toBe(2);
   });
 });
+
+describe("schema facts — field keys", () => {
+  test("a column carries its field key when it differs from the SQL name (casing or .sqlName())", async () => {
+    const built = schema({
+      casing: "snake",
+      tables: [
+        table("jobs", {
+          id: t.text().primaryKey(),
+          dueDate: t.text(),
+          owner: t.text().sqlName("owned_by"),
+        }),
+      ],
+    });
+    const columns = (await describeSchemaFacts(built)).tables.find(
+      (x) => x.name === "jobs",
+    )!.columns;
+    const field = (name: string) => columns.find((c) => c.name === name)?.field;
+    expect(field("due_date")).toBe("dueDate");
+    expect(field("owned_by")).toBe("owner");
+    expect(field("id")).toBeUndefined();
+  });
+});

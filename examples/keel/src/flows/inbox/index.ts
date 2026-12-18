@@ -1,72 +1,49 @@
-import { on, flow, http, fail, store } from "okengine";
-import { eq } from "drizzle-orm";
-import { z } from "zod";
+import { on, flow, http, fail } from "okengine";
 
-import { db, member } from "@/core";
-import { inbox } from "@/db/schema";
-import { inboxZod } from "@/db/zod";
-import { listIn, pageOut, queryPage } from "@/lib/http";
-import { IdIn, Ok } from "@/lib/shapes";
+import { db, member, shapes } from "@/core";
+import { inbox as inboxTable } from "@/db/schema";
+import { listResponse, pageSize } from "@/lib/page";
+import { Ok } from "@/lib/shapes";
 
-const InboxHit = inboxZod.select.pick({
-  id: true,
-  kind: true,
-  title: true,
-  refId: true,
-  readAt: true,
-});
+const listSpec = {
+  allow: { kind: ["eq", "in"], readAt: ["eq"] },
+  sort: ["createdAt", "kind"],
+} as const;
+const inboxFilters = inboxTable.filters(listSpec);
 
 /**
- * Live query surface for the member inbox — `GET /inbox/live` streams
- * classified upsert/revoked/delete events. Clients filter to their own rows
- * with `?memberEmail=eq.<userId>` (same PostgREST grammar as list).
+ * The caller's inbox, newest first. The member is the caller — `memberEmail` is
+ * not a filter a request can name.
  */
-const inboxR = store.resource(db, inbox, {
-  in: z.object({
-    memberEmail: z.string().email(),
-    kind: z.string().min(1),
-    title: z.string().min(1),
-    refId: z.string().min(1),
+export const list = on(
+  http.get("/inbox", { in: shapes.inbox.filters(listSpec) }).gate(member),
+  flow("inbox.list", {
+    do: async (input, fx) => {
+      const { inbox } = fx.store(db);
+      const { where, orderBy } = await inboxFilters.parse(input);
+      const limit = pageSize(input);
+      const page = await inbox.page({
+        where: { ...where, memberEmail: fx.auth.userId ?? "" },
+        orderBy: orderBy ?? { createdAt: "desc" },
+        limit,
+        ...(input.after ? { after: input.after } : {}),
+      });
+      return fx.json.with(listResponse(page, limit));
+    },
   }),
-  out: InboxHit,
-  live: true,
-});
-
-if (inboxR.live) {
-  on(
-    http
-      .get("/inbox/live", { in: listIn({ mode: "offset" }), out: pageOut(InboxHit) })
-      .gate(member)
-      .live({ name: inboxR.live.signal }),
-    flow("inbox.list", {
-      do: async (input, fx) => {
-        const email = fx.auth.userId ?? "";
-        const rows = await fx.store(db).select().from(inbox);
-        const items = rows
-          .filter((r) => String(r.memberEmail) === email)
-          .map((r) => ({
-            id: String(r.id),
-            kind: String(r.kind),
-            title: String(r.title),
-            refId: String(r.refId),
-            readAt: r.readAt == null ? null : String(r.readAt),
-          }));
-        return fx.json.with(queryPage(items, input, { mode: "offset", search: ["title", "kind"] }));
-      },
-    }),
-  );
-}
+);
 
 /** Mark one inbox row read. */
 export const read = on(
-  http.post("/inbox/:id/read", { in: IdIn, out: Ok }).gate(member),
+  http.post("/inbox/:id/read", { in: shapes.inbox.key(), out: Ok }).gate(member),
   flow("inbox.read", {
-    do: async (input, fx) => {
-      const row = await fx.store(db).findById(inbox, input.id);
-      if (!row) return fail.notFound({ id: input.id });
-      const readAt = new Date(fx.clock.now()).toISOString();
-      await fx.store(db).update(inbox).set({ readAt }).where(eq(inbox.id, input.id));
-      return { ok: true as const };
+    do: async ({ id }, fx) => {
+      const { inbox } = fx.store(db);
+      const { count } = await inbox.update({
+        where: { id },
+        set: { readAt: new Date(fx.clock.now()).toISOString() },
+      });
+      return count === 0 ? fail.notFound({ id }) : { ok: true as const };
     },
   }),
 );

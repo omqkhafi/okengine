@@ -29,7 +29,7 @@ export const routes = {
   comments: {
     create: {
       method: "POST",
-      path: "/tasks/:id/comments",
+      path: "/tasks/:taskId/comments",
       gates: ["member", "task:write", "rate:sliding-window-counter:60/1m"] as const,
     },
     get: {
@@ -39,7 +39,7 @@ export const routes = {
     },
     list: {
       method: "GET",
-      path: "/tasks/:id/comments",
+      path: "/tasks/:taskId/comments",
       gates: ["member"] as const,
     },
     remove: {
@@ -189,6 +189,11 @@ export const routes = {
     },
   },
   inbox: {
+    list: {
+      method: "GET",
+      path: "/inbox",
+      gates: ["member"] as const,
+    },
     read: {
       method: "POST",
       path: "/inbox/:id/read",
@@ -262,7 +267,7 @@ export const routes = {
   projects: {
     addSection: {
       method: "POST",
-      path: "/projects/:id/sections",
+      path: "/projects/:projectId/sections",
       gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
     },
     archive: {
@@ -287,17 +292,17 @@ export const routes = {
     },
     listSections: {
       method: "GET",
-      path: "/projects/:id/sections",
+      path: "/projects/:projectId/sections",
       gates: ["member"] as const,
     },
     listUpdates: {
       method: "GET",
-      path: "/projects/:id/updates",
+      path: "/projects/:projectId/updates",
       gates: ["member"] as const,
     },
     postUpdate: {
       method: "POST",
-      path: "/projects/:id/updates",
+      path: "/projects/:projectId/updates",
       gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
     },
     remove: {
@@ -449,20 +454,11 @@ export const routes = {
       path: "/tasks",
       gates: ["member"] as const,
     },
-    live: {
-      method: "GET",
-      path: "/tasks/live",
-      live: "tasks",
-      stream: true as const,
-      matchKey: [] as const,
-      gates: ["member"] as const,
-    },
     move: {
       method: "POST",
       path: "/tasks/:id/move",
       gates: ["member", "task:write", "rate:sliding-window-counter:60/1m"] as const,
     },
-    onStatus: {},
     remove: {
       method: "DELETE",
       path: "/tasks/:id",

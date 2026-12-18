@@ -1,11 +1,10 @@
 import { signal } from "okengine";
 import { z } from "zod";
-import { tasksZod } from "@/db/zod";
 
-const TaskRef = tasksZod.select.pick({
-  id: true,
-  identifier: true,
-  title: true,
+const TaskRef = z.object({
+  id: z.string(),
+  identifier: z.string(),
+  title: z.string(),
 });
 
 /** Task created — index job (exactly one worker). */

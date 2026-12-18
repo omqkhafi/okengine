@@ -454,7 +454,7 @@ function routePath(
     const keys = table?.columns.filter((c) => c.primaryKey) ?? [];
     return keys.length === 0
       ? `table "${table?.name ?? "?"}" has no primary key in the schema facts`
-      : keys.map((c) => ({ param: c.name, column: c.name }));
+      : keys.map((c) => ({ param: c.field ?? c.name, column: c.field ?? c.name }));
   }
   const only = args[0]!;
   if (args.length === 1 && only.type === "ObjectExpression") {
@@ -500,7 +500,10 @@ function routeDocument(
   for (const { param, column } of path) {
     const field = fields[column];
     if (field === undefined) {
-      return `column "${column}" is not one OKModel accepts in a path (a key, a unique column or a foreign key)`;
+      const failed = validators.pathErrors?.[column];
+      if (failed !== undefined)
+        return `OKModel could not write the path schema of field "${column}": ${failed}`;
+      return `field "${column}" is not one OKModel accepts in a path (a key, a unique field or a foreign key)`;
     }
     pathProps[param] = { ...field, "x-okmodel": { in: "path", param, column } };
   }

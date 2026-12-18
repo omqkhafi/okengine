@@ -27,6 +27,6 @@
     "tests/**/*.ts",
     "scripts/**/*.ts",
     "oke.config.ts",
-    "drizzle.config.ts"
+    "okmodel.config.ts"
   ]
 }

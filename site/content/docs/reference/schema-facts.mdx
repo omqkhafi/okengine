@@ -73,6 +73,8 @@ A store whose schema comes from another module or export gets no tables from the
 - A table is `engine: true` when `okengine/tables` declares it (`okeTables`, `okeVaultTables`, `okeAuthTables`, `okeConsoleTables`).
 - Readers ignore keys they do not know, so later steps can add per-column flags without a new `version`. A file of a newer `version` is an error that names the CLI that wrote it (`generator`); the file is never overwritten. A file of an older version is replaced by the next `oke build`, `oke check` or `oke dev` run.
 - `validators` is each of your tables' request-boundary schemas (version 2). Engine tables have none.
+- A column's `name` is its SQL name. When the schema declares it under another field key (`projectId` with `casing: "snake"`, or `.sqlName()`), the column also has `field`. OKModel's route shapes (`key`, `updateBy`, `insertIn`, `scope`) and its `insert`, `update` and `row` schemas name fields, so `validators.pathFields` is keyed by field key, and a route shape's `{ param: "field" }` map names a field key too.
+- `validators.pathErrors` appears only when OKModel failed on a field for a reason other than "not a key or foreign key". It holds OKModel's message by field key, and `oke build` warns with it for a route shape that names that field.
 
 ### When the schema module throws
 

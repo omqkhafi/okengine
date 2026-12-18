@@ -3,10 +3,14 @@
  */
 
 import { store } from "okengine";
-import * as schema from "@/db/schema";
+import { validators } from "okmodel/validate";
+import { appSchema } from "../db/schema.ts";
 
-/** Primary keel SQL. */
-export const db = store.sql("db", { schema, description: "Primary keel SQL" });
+/** Primary keel SQL — the OKModel schema in `src/db/schema.ts`. */
+export const db = store.sql("db", { schema: appSchema, description: "Primary keel SQL" });
+
+/** Request boundary per table: `insert`, `update`, `row`, `filters(spec)` and the path-key shapes. */
+export const shapes = validators(appSchema);
 
 /** Compose drafts — durable so `oke db seed` survives a Redis recreate. */
 export const draftsKv = store.kv("drafts", {

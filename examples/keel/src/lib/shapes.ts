@@ -16,12 +16,15 @@ export const Unavailable = z.object({
   message: z.string(),
 });
 
-/** Id-only input (path `:id`). */
+/**
+ * Id-only input (path `:id`) for the KV-backed units (drafts, webhooks). A table
+ * route reads its key with `shapes.<table>.key()` instead.
+ */
 export const IdIn = z.object({
   id: z.string().min(1),
 });
 
-/** Id-only output. */
+/** Id-only output for the KV-backed units. */
 export const IdOut = z.object({
   id: z.string(),
 });

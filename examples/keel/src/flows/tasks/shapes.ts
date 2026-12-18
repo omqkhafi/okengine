@@ -1,7 +1,30 @@
 import { z } from "zod";
-import { listIn, pageOut } from "@/lib/http";
 
-/** Create a task. */
+import { tasks as taskTable } from "@/db/schema";
+
+/**
+ * What `GET /tasks` and `GET /me/tasks` accept: the columns a caller may filter
+ * and the keys it may sort by. `shapes.tasks.filters(spec)` is the route's `in`;
+ * `taskFilters.parse` turns the same request into `where` / `orderBy`.
+ */
+export const taskListSpec = {
+  allow: {
+    status: ["eq", "in"],
+    projectId: ["eq"],
+    spaceId: ["eq"],
+    sectionId: ["eq"],
+    priority: ["eq", "lte", "gte"],
+    dueDate: ["lt", "lte", "gt", "gte"],
+    title: ["ilike"],
+    identifier: ["eq", "startsWith"],
+  },
+  sort: ["createdAt", "dueDate", "priority", "identifier", "title"],
+} as const;
+
+/** Parser for {@link taskListSpec}. */
+export const taskFilters = taskTable.filters(taskListSpec);
+
+/** Create a task — `spaceKey` and `assigneeEmail` are not columns, so this body is custom. */
 export const TaskCreateIn = z.object({
   title: z.string().min(1).max(500),
   spaceKey: z.string().min(1),
@@ -23,51 +46,6 @@ export const TaskCreateOut = z.object({
   identifier: z.string(),
   userId: z.string().nullable(),
 });
-
-/** Task row for list/get. */
-export const TaskOut = z.object({
-  id: z.string(),
-  identifier: z.string(),
-  title: z.string(),
-  description: z.string().nullable(),
-  kind: z.string(),
-  priority: z.number(),
-  estimate: z.number().nullable(),
-  status: z.string(),
-  spaceId: z.string(),
-  projectId: z.string().nullable(),
-  sectionId: z.string().nullable(),
-  parentId: z.string().nullable(),
-  dueDate: z.string().nullable(),
-  completedAt: z.string().nullable(),
-  archivedAt: z.string().nullable(),
-  roleNeeded: z.string().nullable(),
-});
-
-/** Patch fields. */
-export const TaskUpdateIn = z.object({
-  id: z.string().min(1),
-  title: z.string().min(1).optional(),
-  description: z.string().optional(),
-  priority: z.number().int().optional(),
-  estimate: z.number().int().nullable().optional(),
-  status: z.string().optional(),
-  dueDate: z.string().nullable().optional(),
-  roleNeeded: z.string().nullable().optional(),
-});
-
-/** List query. */
-export const TaskListIn = listIn(
-  { mode: "offset" },
-  {
-    spaceKey: z.string().optional(),
-    projectId: z.string().optional(),
-    status: z.string().optional(),
-  },
-);
-
-/** List page. */
-export const TaskListOut = pageOut(TaskOut);
 
 /** Assign body. */
 export const AssignIn = z.object({

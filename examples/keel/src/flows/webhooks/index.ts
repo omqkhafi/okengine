@@ -2,7 +2,7 @@ import { on, flow, http } from "okengine";
 import { z } from "zod";
 
 import { webhookAdminWrite, webhookSecret, webhooksKv } from "@/core";
-import { listIn, pageOut } from "@/lib/http";
+import { listIn, pageOut, queryPage } from "@/lib/http";
 import { IdIn, IdOut, Ok } from "@/lib/shapes";
 
 const WebhookIn = z.object({
@@ -27,7 +27,7 @@ export const list = on(
         const value = (await fx.store(webhooksKv).get(key)) as { url?: string } | null;
         items.push({ id: key, url: value?.url ?? "" });
       }
-      return fx.json.withQuery(items, input);
+      return fx.json.with(queryPage(items, input, { mode: "offset", search: ["url"] }));
     },
   }),
 );

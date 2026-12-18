@@ -152,12 +152,12 @@ describe("a route and its shape must agree about the path (OKE1903)", () => {
     await expect(run).rejects.toThrow(/use shapes\.tasks\.updateBy\(\{ taskId: "id" \}\)/);
   });
 
-  test("a parent key suggests the snake-case column", async () => {
+  test("a parent key suggests the field of the same name", async () => {
     const run = build(
       route("post", "/projects/:projectId/tasks", 'shapes.tasks.insertIn({ orgId: "org_id" })'),
     );
     await expect(run).rejects.toThrow(
-      /use shapes\.tasks\.insertIn\(\{ projectId: "project_id" \}\)/,
+      /use shapes\.tasks\.insertIn\(\{ projectId: "projectId" \}\)/,
     );
   });
 
@@ -224,5 +224,104 @@ describe("the shared check", () => {
         { kind: "route", path: [{ param: "id", column: "id" }] },
       ),
     ).toBeUndefined();
+  });
+});
+
+describe("route shapes read fields by field key, whatever the SQL column is called", () => {
+  const items = table("items", { id: t.text().primaryKey(), name: t.text() });
+  const taskRows = table("task_rows", {
+    taskId: t.text().primaryKey(),
+    itemId: t.text().references("items").nullable(),
+    dueDate: t.timestamptz().nullable(),
+    title: t.text(),
+  });
+  const members = table(
+    "members",
+    { id: t.text().primaryKey(), orgId: t.text().references("items"), handle: t.text() },
+    { indexes: (c) => [index(c.orgId, c.handle).unique()] },
+  );
+  const camelApp = schema({ casing: "snake", tables: [items, taskRows, members] });
+  const camelShapes = validators(camelApp);
+  let camelFacts: SchemaFacts;
+  beforeEach(async () => {
+    camelFacts ??= await describeSchemaFacts(camelApp, {
+      source: { path: "src/core/store.ts", export: "app" },
+      generator: "okengine@test",
+      now: () => new Date(0),
+    });
+  });
+  const buildCamel = (flowLines: string) =>
+    extractManifest({ files: files(flowLines), schemaFacts: { file: camelFacts } });
+
+  test("the facts carry the field key beside the SQL name, and path fields by field key", () => {
+    const table = camelFacts.tables.find((tb) => tb.name === "task_rows")!;
+    expect(table.columns.find((c) => c.name === "due_date")?.field).toBe("dueDate");
+    expect(table.columns.find((c) => c.name === "title")?.field).toBeUndefined();
+    expect(Object.keys(table.validators!.pathFields!).sort()).toEqual(["itemId", "taskId"]);
+    expect(table.validators!.pathErrors).toBeUndefined();
+  });
+
+  const cases: [string, string, string, string, () => { jsonSchema(t?: string): object }][] = [
+    ["get", "/rows/:taskId", "shapes.taskRows.key()", "key()", () => camelShapes.task_rows.key()],
+    [
+      "patch",
+      "/rows/:rowId",
+      'shapes.task_rows.updateBy({ rowId: "taskId" })',
+      "updateBy with a map",
+      () => camelShapes.task_rows.updateBy({ rowId: "taskId" }),
+    ],
+    [
+      "post",
+      "/items/:itemId/rows",
+      'shapes.task_rows.insertIn({ itemId: "itemId" })',
+      "insertIn",
+      () => camelShapes.task_rows.insertIn({ itemId: "itemId" }),
+    ],
+    [
+      "get",
+      "/items/:itemId/rows",
+      'shapes.task_rows.scope({ itemId: "itemId" })',
+      "scope",
+      () => camelShapes.task_rows.scope({ itemId: "itemId" }),
+    ],
+    [
+      "get",
+      "/orgs/:orgId/members/:handle",
+      'shapes.members.key({ orgId: "orgId", handle: "handle" })',
+      "a composite key",
+      () => camelShapes.members.key({ orgId: "orgId", handle: "handle" }),
+    ],
+  ];
+  for (const [method, path, expr, label, real] of cases) {
+    test(`${method.toUpperCase()} ${path} with ${label}`, async () => {
+      const expression = expr.replace("shapes.taskRows", "shapes.task_rows");
+      const manifest = await buildCamel(route(method, path, expression));
+      expect(manifest.flows!["r"]!.in).toEqual(real().jsonSchema(JSON_TARGET) as never);
+      expect(manifest.flows!["r"]!.in).not.toBe("…");
+    });
+  }
+
+  test("an OKModel error that is not 'not a path field' is kept for the build warning", async () => {
+    const broken: SchemaFacts = {
+      ...camelFacts,
+      tables: camelFacts.tables.map((tb) =>
+        tb.name === "task_rows" && tb.validators
+          ? {
+              ...tb,
+              validators: {
+                ...tb.validators,
+                pathFields: { itemId: tb.validators.pathFields!["itemId"]! },
+                pathErrors: { taskId: "boom" },
+              },
+            }
+          : tb,
+      ),
+    };
+    const manifest = await extractManifest({
+      files: files(route("get", "/rows/:taskId", "shapes.task_rows.key()")),
+      schemaFacts: { file: broken },
+    });
+    expect(manifest.flows!["r"]!.in).toBe("…");
+    expect(warn.mock.calls.flat().join("\n")).toContain("boom");
   });
 });

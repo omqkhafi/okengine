@@ -27,6 +27,12 @@ export const SCHEMA_FACTS_FILE = ".oke/schema-facts.json";
 export interface SchemaFactsColumn {
   /** SQL column name. */
   readonly name: string;
+  /**
+   * The field key the schema declares it under (`projectId` for `project_id`),
+   * what OKModel's route shapes, `insert` and `row` name. Present only when it
+   * differs from `name`; files from an earlier CLI have none.
+   */
+  readonly field?: string;
   /** Catalog data type (`bigint`, `text`, `timestamptz`, `varchar(10)`, `text[]`, …). */
   readonly type: string;
   readonly nullable: boolean;
@@ -65,12 +71,17 @@ export interface SchemaFactsValidators {
   /** The row a read returns. Hidden and sensitive columns are not in it. */
   readonly row: SchemaFactsJsonSchema;
   /**
-   * What a column reads as when the path carries it (`key`, `updateBy`, `insertIn`,
-   * `scope`), by column name: OKModel's own schema for the field, without its
-   * `x-okmodel` mark. A column OKModel does not accept in a path is absent.
+   * What a field reads as when the path carries it (`key`, `updateBy`, `insertIn`,
+   * `scope`), by field key: OKModel's own schema for the field, without its
+   * `x-okmodel` mark. A field OKModel does not accept in a path is absent.
    * Files from an earlier CLI have none: the Manifest then keeps `"…"` for a route shape.
    */
   readonly pathFields?: Readonly<Record<string, SchemaFactsJsonSchema>>;
+  /**
+   * Fields OKModel failed on for a reason other than "not a key or foreign key",
+   * by field key: its message. A route shape naming one warns with it in `oke build`.
+   */
+  readonly pathErrors?: Readonly<Record<string, string>>;
 }
 
 /** One table. */

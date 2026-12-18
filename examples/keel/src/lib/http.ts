@@ -1,6 +1,7 @@
 /**
- * Keel list input helpers. Paging is `fx.json.withQuery` — `out` is the
- * item array; pagination sits on HTTP `meta`.
+ * Keel list input helpers for lists that are not an OKModel table (KV, search).
+ * Paging is `fx.json.with(queryPage(…))` — `out` is the item array; pagination
+ * sits on HTTP `meta`. Table lists page in `src/lib/page.ts`.
  */
 
 import { fail } from "okengine";
@@ -178,7 +179,7 @@ export type QueryPageSpec = {
 
 /**
  * In-memory list page for handwritten lists (inbox, my tasks, board).
- * Resource CRUD uses `store.resource` / `fx.json.withQuery` instead.
+ * Table lists use `listResponse` in `src/lib/page.ts` instead.
  *
  * @param items - Already-mapped rows
  * @param input - List query
