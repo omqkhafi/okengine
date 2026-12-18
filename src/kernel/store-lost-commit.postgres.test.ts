@@ -24,7 +24,7 @@ import { z } from "zod";
 import { gate } from "../elements/gate.ts";
 import { resetSignals, signal } from "../elements/signal/declare.ts";
 import { resetStores, store } from "../elements/store/declare.ts";
-import { isolatedPostgres, type IsolatedPostgres } from "../tables/test-helpers.ts";
+import { appLoginFor, isolatedPostgres, type IsolatedPostgres } from "../tables/test-helpers.ts";
 import { okeTables } from "../tables/index.ts";
 import { lossyPostgres, type LossyPostgres } from "../tables/test-lossy-postgres.ts";
 import { oke, type OkeApp } from "./app.ts";
@@ -54,6 +54,7 @@ const database: IsolatedPostgres | undefined = await isolatedPostgres();
 describe.skipIf(database === undefined)("a lost COMMIT on real PostgreSQL", () => {
   let harness: { readonly db: any; close(): Promise<void> };
   let proxy: LossyPostgres;
+  let appLogin: Awaited<ReturnType<typeof appLoginFor>>;
   let app: OkeApp;
   let runs: number;
   let published: string[];
@@ -63,12 +64,15 @@ describe.skipIf(database === undefined)("a lost COMMIT on real PostgreSQL", () =
     harness = (await testing(openBun({ url: database!.url }), {
       schema: ledgerSchema,
     })) as unknown as typeof harness;
-    proxy = await lossyPostgres(database!.url);
+    // The runtime refuses the admin login as `DATABASE_URL` (OKE1114): it runs as an app login.
+    appLogin = await appLoginFor(database!.url);
+    proxy = await lossyPostgres(appLogin.url);
   }, 60_000);
 
   afterAll(async () => {
     await proxy.close();
     await harness.close();
+    await appLogin.drop();
     if (savedUrl === undefined) delete process.env.DATABASE_URL;
     else process.env.DATABASE_URL = savedUrl;
   });

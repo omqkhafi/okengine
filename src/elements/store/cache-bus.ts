@@ -9,7 +9,7 @@
  * bounded by the cache TTL.
  */
 
-import { execIfNotExists } from "../../drivers/pg-ddl.ts";
+import { execIfNotExists, tableExists } from "../../drivers/pg-ddl.ts";
 import type { ResourceRef } from "../../manifest/types.ts";
 import type { StoreCache } from "./cache.ts";
 
@@ -299,6 +299,8 @@ function openPostgres(
 }
 
 async function ensure(conn: CacheBusSql): Promise<void> {
+  // Made by the migration role (`okeTables`): the runtime login runs no DDL.
+  if (await tableExists(conn, CACHE_INVALIDATIONS_TABLE)) return;
   await execIfNotExists(conn, CREATE_SQL);
   await execIfNotExists(conn, INDEX_SQL);
 }

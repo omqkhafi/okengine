@@ -109,7 +109,7 @@ export function bindStore(
   env: ConfigEnv,
   now: () => number,
   docker = false,
-  lend?: Pick<CreateStoreRuntimeOptions, "modelConnect">,
+  lend?: Pick<CreateStoreRuntimeOptions, "modelConnect" | "appRole">,
 ): StoreRuntime {
   const sqlId = resolveSqlDriverId(options, env, docker);
   const kvId = resolveKvDriverId(options, env, docker);
@@ -206,6 +206,10 @@ export function bindStore(
     domainDdl,
     sqlUrl,
     ...(lend?.modelConnect !== undefined ? { modelConnect: lend.modelConnect } : {}),
+    // A real postgres in `dev` / `prod`: `DATABASE_URL` must be the app login (OKE1114).
+    ...(sqlId === "postgres" && env !== "test" && lend?.modelConnect === undefined
+      ? { appRole: lend?.appRole ?? {} }
+      : {}),
     ...(options.config?.db?.driver !== undefined ? { modelAdapter: options.config.db.driver } : {}),
     ...(options.config?.db?.prepared !== undefined
       ? { modelPrepared: options.config.db.prepared }

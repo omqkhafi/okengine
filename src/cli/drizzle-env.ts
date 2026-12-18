@@ -9,6 +9,7 @@ import {
   type OkeDrizzleKitDialect,
 } from "../drivers/drizzle-dialect.ts";
 import { parseDotenv } from "../drivers/vault-dotenv-parse.ts";
+import { OKE_DB_URL_ENV } from "../drivers/pg-roles.ts";
 import { resolveComposeEnvPath } from "../elements/vault/chain.ts";
 
 /** Resolved drizzle env context for one project env. */
@@ -70,15 +71,23 @@ export async function composeEnvFor(cwd: string, env: ConfigEnv): Promise<Map<st
 }
 
 /**
- * `DATABASE_URL` for a child process: the process env first, then the compose
- * file's `DATABASE_URL` or `OKE_STORE_SQL_URL`. Empty when none is set.
+ * The database URLs for a child process. `DATABASE_URL` (the app login): the process env
+ * first, then the compose file's `DATABASE_URL` or `OKE_STORE_SQL_URL`.
+ * `MIGRATE_DATABASE_URL` and `CONSOLE_DATABASE_URL`: the process env, then the compose
+ * file, and absent when neither has one. Empty when none is set.
  *
  * @param compose - Compose env from {@link composeEnvFor}
  */
 export function databaseUrlOverlay(compose: ReadonlyMap<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
   const url =
     process.env.DATABASE_URL ?? compose.get("DATABASE_URL") ?? compose.get("OKE_STORE_SQL_URL");
-  return url === undefined ? {} : { DATABASE_URL: url };
+  if (url !== undefined) out.DATABASE_URL = url;
+  for (const name of [OKE_DB_URL_ENV.migrate, OKE_DB_URL_ENV.console]) {
+    const value = process.env[name] ?? compose.get(name);
+    if (value !== undefined) out[name] = value;
+  }
+  return out;
 }
 
 /**

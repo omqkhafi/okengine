@@ -265,6 +265,16 @@ export interface DevOptions {
     env: Record<string, string>,
   ) => Promise<string>;
   /**
+   * Create the three database roles on the local database (injectable). Default:
+   * `okm roles apply` through {@link provisionDevRolesIntoStack}.
+   *
+   * @param input - App root and the stack env (the three role URLs are written back into it)
+   */
+  readonly provisionRoles?: (input: {
+    readonly cwd: string;
+    readonly stackEnv: Record<string, string>;
+  }) => Promise<import("./okmodel/roles.ts").ProvisionResult>;
+  /**
    * Regenerate client types (injectable).
    *
    * @param appUrl - App base URL
@@ -788,6 +798,29 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
             };
           }
           bootProgress.set("compose", formatStatusLine("docker compose up", undefined, "ready"));
+        }
+
+        // Three database roles (`oke_migrate`, `oke_app`, `oke_console`) on the local
+        // database: idempotent, so a project that never ran SQL by hand just works.
+        if (stackEnv.OKE_STORE_SQL_URL !== undefined || stackEnv.DATABASE_URL !== undefined) {
+          const provision =
+            options.provisionRoles ??
+            (await import("./okmodel/roles.ts")).provisionDevRolesIntoStack;
+          const roles = await provision({ cwd, stackEnv });
+          bootProgress.set(
+            "roles",
+            roles.ok
+              ? formatStatusLine(
+                  "database roles oke_migrate · oke_app · oke_console",
+                  undefined,
+                  "ready",
+                )
+              : formatStatusLine(
+                  `database roles not provisioned — ${roles.reason}`,
+                  undefined,
+                  "error",
+                ),
+          );
         }
 
         // Compose no longer ships local AI recipes — BYO `OKE_AI_URL` watch

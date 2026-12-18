@@ -14,6 +14,15 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### ✨ Added
 
+#### Database roles
+
+- Three database roles, one per kind of work, declared in `okmodel.config.ts` (`roles`) and created by `okm roles apply`: `oke_migrate` (owns the schema, runs DDL; `MIGRATE_DATABASE_URL`), `oke_app` (the runtime, DML only, always under RLS; `DATABASE_URL`), and `oke_console` (`bypassRls: "Console data admin"`, `memberOf: ["oke_app"]`, no DDL; `CONSOLE_DATABASE_URL`). `oke_console` is the developer team's data tool, not an end-user role. Migrations and `oke migrate` use the migrate URL, the runtime the app URL, the Console the console URL.
+- OKE1114 `STORE_ROLE_REFUSED`: at start, in `dev` and `prod`, the runtime refuses a postgres `DATABASE_URL` that logs in as a superuser, a role with `BYPASSRLS`, or the owner of the tables. The message names the URL to set. Tests and PGlite are not checked.
+- `oke dev` creates the three roles on its local database through the app's own `okm roles apply` (fixed dev passwords, safe to run again), writes the three URLs to `.env.local`, and keeps the admin login in `OKE_STORE_SQL_URL`. A project with no `okmodel.config.ts` keeps its admin `DATABASE_URL` and says so.
+- `oke doctor` prints `DATABASE_URL`, `MIGRATE_DATABASE_URL`, and `CONSOLE_DATABASE_URL` with the login each connects as (`databaseRoles` in `--json`), as the new finding `db_role`: an error for a superuser, `BYPASSRLS`, or owner `DATABASE_URL`; a warning for a missing migrate URL; and, without `CONSOLE_DATABASE_URL`, the note that cross-tenant editing in the Console is off and how to turn it on.
+- The cache bus (`oke_cache_invalidations`) and the CDC outbox (`oke_cdc_outbox`) no longer run `CREATE TABLE IF NOT EXISTS` when the table is already there. Both are in `okeTables`, so the migration role makes them; the `oke_app` login has no `CREATE` and would fail the statement even for an existing table. A missing table is still created when the login can.
+- The Console's data connection (`src/console/server/console-db.ts`): `openConsoleData(CONSOLE_DATABASE_URL)` gives the `oke_console` connection and `asApp(fn)`, one transaction after `SET LOCAL ROLE oke_app`. The role is back after `COMMIT` and after an error. OKModel's refusal of its client on a `BYPASSRLS` login (OKM1707) is unchanged; the Console does not use the OKModel client.
+
 #### Runtime
 
 - `fx.identity` is the `Principal` every piece of work runs as: `id`, `kind` (`user` · `service` · `system` · `operator`), `tenant`, `scopes`, `surface` (`http` · `console` · `worker` · `clock` · `mcp`), `actor`, and `request`. Gate builds it for HTTP, the Console builds an operator, and workers and Clock jobs build `system:<handler>`. Identity, authorization, and context (today the database stamp) are separate modules that read in one direction. `fx.store(db)` takes its identity from the Principal. Database stamping is unchanged.
@@ -70,6 +79,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 💥 Breaking Changes
 
+- `DATABASE_URL` is the `oke_app` login in `dev` and `prod`: a superuser or table-owner URL stops the start with OKE1114. Migrations connect with `MIGRATE_DATABASE_URL` (the create-oke starters' `okmodel.config.ts` reads it first, then `DATABASE_URL`, and no longer `OKE_STORE_SQL_URL`). The Console creates its `oke_console` operator tables with `MIGRATE_DATABASE_URL` when it is set, and grants the app login row access only; with one URL it keeps creating them on that connection.
 - In a durable Flow, a call on the OKModel client (`fx.store(db)`) outside `fx.step` is refused per call, not per run. Before, a run-wide counter let a bare call pass whenever any step was running, so under `fx.all` a bare call next to a step went through. Now it is refused with OKE1111, reads included. Calls inside a step, through helpers and nested steps, behave as before. Migration: wrap each client call of a durable Flow in `fx.step`.
 - An unknown write outcome (OKModel `outcome_unknown`: OKM1401, OKM1402, OKM1403) is no longer retried by `flow.retry`, `fx.retry`, or any resume, and no longer answers `500`. An HTTP request answers `503` `OutcomeUnknown` (OKE1112, with an `Idempotency-Key`) or `OutcomeUnknownUnkeyed` (OKE1113). An `unavailable` database error answers `503 ServiceUnavailable`. Before, both were `500 InternalError`. Migration: handle `503` where you handled this `500`.
 - Bun `>=1.4.5` is required (`engines.bun`, `packageManager`, CI, and the create-oke starters). Migration: run `bun upgrade`, then `bun --version`; in CI set `bun-version: "1.4.5"` or newer.

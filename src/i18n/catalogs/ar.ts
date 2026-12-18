@@ -85,6 +85,10 @@ export const builtinAr = {
         'فقد التدفق "{flow}" ردّ عملية كتابة ({okm})؛ ربما طُبّقت وربما لم تُطبّق، ولم يحمل الطلب Idempotency-Key.',
       fix: "تحقّق هل وقعت الكتابة قبل إعادة المحاولة: قد تُنفَّذ مرتين. أرسل Idempotency-Key لتكون إعادة المحاولة آمنة.",
     },
+    "1114": {
+      cause: "{url} يتصل بصفته {login}، وهو {reason}: لن تُطبَّق سياسات أمان الصفوف.",
+      fix: "اجعل {url} حساب {app} (لا المالك ولا superuser ولا BYPASSRLS). الترحيلات تستخدم {migrate}، وأداة بيانات الـ Console تستخدم {console}. أنشئ الأدوار بـ `okm roles apply`.",
+    },
     "1510": {
       cause: "{count} أسرار بلا قيمة في أي طبقة حل.",
       fix: "عيّن كل اسم (`oke vault set <name>` أو `.env.local`).",

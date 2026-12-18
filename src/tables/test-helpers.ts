@@ -95,6 +95,48 @@ export async function isolatedPostgres(
   return { url: url.toString(), drop };
 }
 
+/**
+ * A login for the runtime on the database `baseUrl` names: not a superuser, not
+ * `BYPASSRLS`, owns nothing, with DML on every table in `public` (now and later,
+ * for tables `baseUrl`'s login creates). The runtime refuses `baseUrl` itself as
+ * `DATABASE_URL` (OKE1114), so a suite that boots an app on a real server runs it
+ * as this login. Call it from a `beforeAll` (or at the top of the file) and run `drop`
+ * after the suite.
+ *
+ * @param baseUrl - An admin URL for the database (the login that creates the tables)
+ */
+export async function appLoginFor(
+  baseUrl: string,
+): Promise<{ readonly url: string; drop(): Promise<void> }> {
+  const name = `oke_test_app_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
+  const password = `pw${crypto.randomUUID().replaceAll("-", "")}`;
+  const onServer = async (...statements: string[]) => {
+    const admin = new Bun.SQL(baseUrl, { max: 1 });
+    try {
+      for (const statement of statements) await admin.unsafe(statement);
+    } finally {
+      await admin.close();
+    }
+  };
+  await onServer(
+    `CREATE ROLE "${name}" LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '${password}'`,
+    `DO $grant$ BEGIN EXECUTE format('GRANT CONNECT ON DATABASE %I TO "${name}"', current_database()); END $grant$`,
+    `GRANT USAGE ON SCHEMA public TO "${name}"`,
+    `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "${name}"`,
+    `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "${name}"`,
+    `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "${name}"`,
+    `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO "${name}"`,
+  );
+  const url = new URL(baseUrl);
+  url.username = name;
+  url.password = password;
+  return {
+    url: url.toString(),
+    drop: () =>
+      onServer(`DROP OWNED BY "${name}"`, `DROP ROLE IF EXISTS "${name}"`).catch(() => undefined),
+  };
+}
+
 /** One database an engine-state suite runs on. */
 export interface OkeModelVariant {
   /** `pglite` (in-process) or `postgres` (real, through Bun.sql). */

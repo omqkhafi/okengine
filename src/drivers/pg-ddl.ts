@@ -66,6 +66,23 @@ export async function execIfNotExists(
   }
 }
 
+/**
+ * True when a table named `name` is already in the search path. `CREATE TABLE IF NOT
+ * EXISTS` on an existing table still needs `CREATE` on the schema, which the runtime's
+ * `oke_app` login does not have; a table the migration role made is found here instead,
+ * and the runtime runs no DDL.
+ *
+ * @param sql - Query runner
+ * @param name - Unqualified table name
+ */
+export async function tableExists(
+  sql: { query(statement: string): PromiseLike<ReadonlyArray<Record<string, unknown>>> },
+  name: string,
+): Promise<boolean> {
+  const rows = await sql.query(`SELECT to_regclass('${name.replaceAll("'", "''")}') AS found`);
+  return rows[0]?.found !== null && rows[0]?.found !== undefined;
+}
+
 function codesOf(err: unknown, depth = 0): string[] {
   if (depth > 4 || err === null || typeof err !== "object") return [];
   const row = err as { code?: unknown; errno?: unknown; cause?: unknown; message?: unknown };

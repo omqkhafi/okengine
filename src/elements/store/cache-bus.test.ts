@@ -102,6 +102,7 @@ test("postgres invalidation is polled once and skips the sender", async () => {
       if (statement.includes("cache_clock")) {
         return [{ db_now: now }, ...rows.map((row) => ({ ...row, db_now: now }))];
       }
+      if (statement.includes("to_regclass")) return [{ found: null }];
       if (statement.includes("db_now")) return [{ db_now: now }];
       if (statement.includes("oke_instances")) return [{ n: 1 }];
       if (statement.includes("FROM oke_cache_invalidations"))
@@ -160,6 +161,7 @@ test("a row that already exists at open is not applied, and the first later poll
       if (statement.includes("cache_clock")) {
         return [{ db_now: now }, ...rows.map((row) => ({ ...row, db_now: now }))];
       }
+      if (statement.includes("to_regclass")) return [{ found: null }];
       if (statement.includes("db_now")) return [{ db_now: now }];
       if (statement.includes("oke_instances")) return [{ n: 1 }];
       if (statement.includes("FROM oke_cache_invalidations"))

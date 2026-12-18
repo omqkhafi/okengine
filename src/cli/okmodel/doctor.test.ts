@@ -46,6 +46,15 @@ async function doctor(root: string, extra: Parameters<typeof runDoctor>[0] = {})
     currentSchemaFingerprint: null,
     expectedSchemaFingerprint: undefined,
     env: () => undefined,
+    // These cases are about OKModel's checks; the fixture's URL is the admin login of a throwaway
+    // database, so the role report is answered as the app login (the report has its own tests).
+    loginProbe: async () => ({
+      name: "oke_app",
+      superuser: false,
+      bypassRls: false,
+      ownsTables: false,
+      canCreate: false,
+    }),
     write: (t) => (out += t),
     writeErr: () => {},
     ...extra,
