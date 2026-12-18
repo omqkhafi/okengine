@@ -6,7 +6,7 @@
 
 # ---------- Runtime & Tooling ----------
 - okengine requires Bun &gt;=1.5.0. All code MUST be ESNext ESM modules (no CommonJS).
-- Use `bun test` for tests, `oxlint` for linting, `bun fmt` for formatting.
+- Use `bun test` for tests, `bun lint` for linting, `bun fmt` for formatting.
 - TypeScript strict mode is enforced: `noUnusedLocals`, `noUnusedParameters`, `noUncheckedIndexedAccess`, `noImplicitOverride`, `erasableSyntaxOnly`.
 - Prefer `verbatimModuleSyntax: true` — use `import type` for type-only imports.
 - `allowImportingTsExtensions` is enabled; import `.ts` files directly without `.js` rewrite.
@@ -99,7 +99,7 @@
 - Use `const` assertions for literal unions where applicable.
 - Keep Flow definitions declarative and close to the `on()` call.
 - Avoid `any` — the project enforces strict TypeScript.
-- Use `oxlint` rules; do not introduce lint errors.
+- Use the `bun lint` rules (`.oxlintrc.json`); do not introduce lint errors.
 
 # ---------- What NOT to do ----------
 - Do NOT run `bun run ci` automatically after finishing tasks unless the user explicitly requested it.
