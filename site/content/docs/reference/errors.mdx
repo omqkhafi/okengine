@@ -346,6 +346,16 @@ Thrown by specific subsystems — each names its own cause:
   `scope(…)` for a parent key.
 </Accordion>
 
+<Accordion title="OKE1905 import names no source file (tsconfig alias)">
+  Cause: a warning. The compiler followed an import to read a contract (`shapes` from
+  `validators(app)`), a helper that takes `fx`, or a const, and found no source file for it. The
+  import matches a `paths` entry whose target holds no file, or looks like an alias (`@/…`, `~/…`)
+  that no `paths` entry matches, or is a relative path to a file that is not there. The same code is
+  used when `tsconfig.json` (or a config it `extends`) cannot be read. What depends on the import
+  stays `"…"` in the Manifest. Fix: correct the path, or the `paths` / `baseUrl` entry in
+  `tsconfig.json` (targets are relative to `baseUrl`, else to the config that declares `paths`).
+</Accordion>
+
 <Accordion title="OKE1904 selected db.driver is not installed">
   Cause: `oke build` read `db.driver` in `oke.config.ts` (or PGlite as the prod SQL driver) and the
   adapter's package is not in the app's `node_modules`: `postgres` for `postgresjs`, `pg` for `pg`,

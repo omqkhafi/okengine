@@ -361,6 +361,18 @@ export function createValidatorResolver(ctx: ValidatorContext): {
         const route = routeResolution(call, method, file, seen, depth);
         if (route !== undefined) return route;
       }
+      if (method.name === "filters") {
+        const base = tableOf(method.object, file, seen, depth + 1);
+        if (base !== undefined) {
+          return {
+            kind: "unresolved",
+            reason:
+              base === "unresolved"
+                ? "its validators(app) argument is not a schema the schema facts describe"
+                : "filters(spec) takes its schema from the spec, which only OKModel can turn into one",
+          };
+        }
+      }
       const inner = resolveChain(method.object, file, seen, depth + 1);
       if (inner === undefined || inner.kind === "unresolved") return inner;
       if (inner.shape === "route") {

@@ -10,12 +10,11 @@ import {
   type AstNode,
   type FxCalleeResolution,
 } from "./effects-infer.ts";
-
-/** One `tsconfig` `paths` entry (`@/*` → `./src/*`). */
-export interface TsconfigPath {
-  readonly pattern: string;
-  readonly targets: readonly string[];
-}
+import {
+  createModuleResolver,
+  type ModuleResolution,
+  type TsconfigResolution,
+} from "./module-resolver.ts";
 
 /** Resolve a callee in one indexed file. */
 export interface FxIndex {
@@ -102,72 +101,52 @@ const INTRINSIC_SOURCES: Readonly<Record<string, Readonly<Record<string, "applyS
     "okengine/store": { applySearchEmbedCdc: "applySearchEmbedCdc" },
   };
 
-/**
- * Read `compilerOptions.paths` from `tsconfig.json` when `rootDir` is set.
- *
- * @param rootDir - App root
- */
-export async function readTsconfigPaths(rootDir: string): Promise<readonly TsconfigPath[]> {
-  const file = Bun.file(`${rootDir}/tsconfig.json`);
-  if (!(await file.exists())) return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(await file.text()) as unknown;
-  } catch {
-    return [];
-  }
-  if (typeof parsed !== "object" || parsed === null) return [];
-  const options = (parsed as { compilerOptions?: unknown }).compilerOptions;
-  if (typeof options !== "object" || options === null) return [];
-  const paths = (options as { paths?: unknown }).paths;
-  if (typeof paths !== "object" || paths === null) return [];
-  const out: TsconfigPath[] = [];
-  for (const [pattern, target] of Object.entries(paths)) {
-    if (!Array.isArray(target)) continue;
-    const targets = target.filter((item): item is string => typeof item === "string");
-    if (targets.length > 0) out.push({ pattern, targets });
-  }
-  return out;
+/** An import the index could not follow, reported once per file and specifier. */
+export interface UnresolvedImport {
+  /** Importing file. */
+  readonly file: string;
+  /** The result of the resolver, `kind: "unresolved"`. */
+  readonly resolution: Extract<ModuleResolution, { kind: "unresolved" }>;
+}
+
+/** What {@link buildFxIndex} reads besides the sources. */
+export interface FxIndexOptions {
+  /** `baseUrl` / `paths` of the app's tsconfig; relative imports only when absent. */
+  readonly tsconfig?: TsconfigResolution;
+  /** Called once for each import that names no source file while the index follows it. */
+  readonly onUnresolved?: (found: UnresolvedImport) => void;
 }
 
 /**
  * Index top-level functions and import/export bindings for `fx` following.
  *
+ * Every import is followed through one {@link ModuleResolver}, so `baseUrl`,
+ * `paths` and `extends` of the app's tsconfig apply to inference, the
+ * `validators(app)` reader and the const lookup alike.
+ *
  * @param files - Parsed sources (path → program)
- * @param paths - `tsconfig` paths, empty when there is no root
+ * @param options - tsconfig resolution and the unresolved-import callback
  */
 export function buildFxIndex(
   files: readonly { readonly path: string; readonly program: AstNode }[],
-  paths: readonly TsconfigPath[] = [],
+  options: FxIndexOptions = {},
 ): FxIndex {
   const known = new Set(files.map((file) => normalizePosix(file.path)));
+  const resolver = createModuleResolver(known, options.tsconfig);
+  const reported = new Set<string>();
   const byFile = new Map<string, FileFx>();
   for (const file of files) {
     byFile.set(normalizePosix(file.path), indexFile(file.program));
   }
 
   function resolveModule(fromFile: string, spec: string): string | undefined {
-    if (spec.startsWith(".")) {
-      const dir = posixDir(fromFile);
-      return matchFile(normalizePosix(dir.length > 0 ? `${dir}/${spec}` : spec), known);
-    }
-    for (const entry of paths) {
-      const star = entry.pattern.indexOf("*");
-      if (star < 0) {
-        if (spec !== entry.pattern) continue;
-        for (const target of entry.targets) {
-          const hit = matchFile(normalizePosix(target), known);
-          if (hit) return hit;
-        }
-        continue;
-      }
-      const prefix = entry.pattern.slice(0, star);
-      const suffix = entry.pattern.slice(star + 1);
-      if (!spec.startsWith(prefix) || !spec.endsWith(suffix)) continue;
-      const mid = spec.slice(prefix.length, spec.length - suffix.length);
-      for (const target of entry.targets) {
-        const hit = matchFile(normalizePosix(target.replace("*", mid)), known);
-        if (hit) return hit;
+    const hit = resolver.resolve(fromFile, spec);
+    if (hit.kind === "file") return hit.file;
+    if (hit.kind === "unresolved" && options.onUnresolved) {
+      const key = `${fromFile}\0${spec}`;
+      if (!reported.has(key)) {
+        reported.add(key);
+        options.onUnresolved({ file: fromFile, resolution: hit });
       }
     }
     return undefined;
@@ -493,23 +472,6 @@ function unwrapValue(node: AstNode): AstNode {
   return current;
 }
 
-function matchFile(path: string, known: ReadonlySet<string>): string | undefined {
-  const stripped = path.replace(/\.(ts|tsx|mts|cts)$/, "");
-  const candidates = [
-    path,
-    stripped,
-    `${stripped}.ts`,
-    `${stripped}.tsx`,
-    `${stripped}.mts`,
-    `${stripped}/index.ts`,
-    `${stripped}/index.tsx`,
-  ];
-  for (const candidate of candidates) {
-    if (known.has(candidate)) return candidate;
-  }
-  return undefined;
-}
-
 function normalizePosix(path: string): string {
   const parts: string[] = [];
   for (const part of path.replaceAll("\\", "/").split("/")) {
@@ -518,9 +480,4 @@ function normalizePosix(path: string): string {
     else parts.push(part);
   }
   return parts.join("/");
-}
-
-function posixDir(file: string): string {
-  const slash = file.lastIndexOf("/");
-  return slash < 0 ? "" : file.slice(0, slash);
 }
