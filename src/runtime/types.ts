@@ -67,6 +67,13 @@ export interface ServeOptions {
    */
   readonly id?: string;
   /**
+   * Bun.serve development mode (error page, HTML-import hot reload). Bun 1.5
+   * serves in production mode unless `--hot` / `--watch` or this option says
+   * otherwise; `NODE_ENV=development` no longer switches it. Unset leaves
+   * Bun's default. Never turns on `reusePort`.
+   */
+  readonly development?: boolean;
+  /**
    * Extra hostnames accepted in `Host` / `Origin` (reverse proxies).
    * Always merged with loopback defaults and the listen hostname —
    * never replaces the mandatory check.

@@ -1160,6 +1160,8 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
 
   const env: Record<string, string> = {
     ...(process.env as Record<string, string>),
+    // OKE's own dev/prod target. Bun 1.5 ignores it for Bun.serve; the child
+    // gets development mode from `bun --hot` and `development: true`.
     NODE_ENV: "development",
     PORT: String(appPort),
     OKE_DEV_REQUEST_LOG: "1",

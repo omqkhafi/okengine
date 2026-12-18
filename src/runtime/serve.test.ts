@@ -155,6 +155,30 @@ describe("Bun.serve — real HTTP", () => {
     }
   });
 
+  test("Bun 1.5: production by default, development only when asked, never reusePort", () => {
+    const prior = process.env.NODE_ENV;
+    process.env.NODE_ENV = "development";
+    const opts = { port: 0, hostname: "127.0.0.1", fetch: async () => new Response("ok") };
+    const servers: Array<ReturnType<typeof serveBunHttp>> = [];
+    try {
+      const plain = serveBunHttp(opts);
+      servers.push(plain);
+      // NODE_ENV=development no longer switches Bun.serve to development mode.
+      expect(plain.development).toBe(false);
+      const dev = serveBunHttp({ ...opts, development: true });
+      servers.push(dev);
+      expect(dev.development).toBe(true);
+      // `development: false` no longer implies reusePort: a second listener on a
+      // taken port must fail loudly instead of silently sharing it.
+      expect(plain.port).toBeGreaterThan(0);
+      expect(() => serveBunHttp({ ...opts, port: plain.port ?? 0, development: false })).toThrow();
+    } finally {
+      if (prior === undefined) delete process.env.NODE_ENV;
+      else process.env.NODE_ENV = prior;
+      for (const server of servers) server.stop(true);
+    }
+  });
+
   test("QUERY is omitted from native routes so Bun.serve still boots", async () => {
     on(
       http.query("/search").public(),

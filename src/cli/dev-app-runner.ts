@@ -114,6 +114,8 @@ const handle = createBunRuntime().serve(app, {
   port,
   hostname,
   id: DEV_APP_SERVE_ID,
+  // Bun 1.5 no longer reads NODE_ENV=development for Bun.serve; say it outright.
+  development: true,
 });
 const { watchDecisionLockfile } = await import("./decision-lock-watch.ts");
 const decisionLockWatch = watchDecisionLockfile(process.env.OKE_ROOT_DIR ?? process.cwd());
