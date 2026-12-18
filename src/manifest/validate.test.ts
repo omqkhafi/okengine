@@ -96,11 +96,11 @@ describe("validateManifest", () => {
   });
 
   test("parseManifest throws ManifestValidationError on invalid JSON", async () => {
-    expect(parseManifest("{")).rejects.toBeInstanceOf(ManifestValidationError);
+    await expect(parseManifest("{")).rejects.toBeInstanceOf(ManifestValidationError);
   });
 
   test("parseManifest throws on schema-invalid documents", async () => {
-    expect(parseManifest(JSON.stringify({ oke: "1.0" }))).rejects.toBeInstanceOf(
+    await expect(parseManifest(JSON.stringify({ oke: "1.0" }))).rejects.toBeInstanceOf(
       ManifestValidationError,
     );
   });

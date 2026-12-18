@@ -39,6 +39,10 @@ createBunRuntime().serve(app, {
 `localhost` · `127.0.0.1` · `::1` and the listen hostname when it is not a
 wildcard bind.
 
+`serve` also takes `development`. Bun 1.5 serves in production mode unless
+`bun --hot` / `bun --watch` or `development: true` says otherwise;
+`NODE_ENV=development` no longer switches it.
+
 </Step>
 
 <Step>
