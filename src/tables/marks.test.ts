@@ -38,7 +38,7 @@ const built = () => okeTestSchema({ auth: true, vault: true });
 
 /** `catalogHash` of {@link built}, measured before any mark existed. */
 const CATALOG_HASH_BEFORE_MARKS =
-  "44747705ec4536c8e5aa7f96b6b8887998c4aea50eb90bf6c90e3c2fd2fe3c27";
+  "9bb3f3b1a6ebc7beb42c492584cc3bed11eac0e296ac8bdcceaa069a4476f409";
 
 describe("engine table marks", () => {
   test("describe() reports exactly the marks above, and no other column is marked", () => {

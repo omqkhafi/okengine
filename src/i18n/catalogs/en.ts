@@ -65,8 +65,8 @@ export const builtinEn = {
       fix: "Use a name from this app's Manifest catalog (never console:*).",
     },
     "1840": {
-      cause: 'The {surface} job "{handler}" has no tenant and its flow touches tenant tables.',
-      fix: "Emit from a tenant request, use a per-tenant clock, or set flow({ tenantScoped: false }) for global work.",
+      cause: 'The {surface} job "{handler}" has no tenant and touched the tenant table "{table}".',
+      fix: "Emit from a tenant request, use a per-tenant clock, or touch only global tables. Set flow({ tenantScoped: false }) for work that is global on purpose.",
     },
     "1110": {
       cause: "domain table not found — migrations have not been applied.",

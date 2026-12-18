@@ -6,7 +6,7 @@
  * pipeline, and wires `fx.call` to untriggered (and triggered) flows.
  */
 
-import { surfaceOf, type JobIdentity, type PrincipalSurface } from "./principal.ts";
+import { surfaceOf, type JobIdentity, type JobVia, type PrincipalSurface } from "./principal.ts";
 import type { SignalMeta } from "../drivers/signal-types.ts";
 import { bindAgentApprovalFlows } from "../elements/ai/approval-http.ts";
 import { compileRoute } from "../compiler/dynamic.ts";
@@ -49,6 +49,7 @@ import { isFlow, type AnyFlowDef } from "./flow.ts";
 import { failureFromUnknown, runCompensationPhase } from "./compensate.ts";
 import { runDetached, withAbortSignal } from "./abort-scope.ts";
 import { withCdcMutationId } from "../elements/store/sql-session.ts";
+import type { SqlStoreDecl } from "../elements/store/declare.ts";
 import { MUTATION_ID_HEADER } from "./mutation-id.ts";
 import { fxRetry } from "./concurrency.ts";
 import { isOkmUnavailable, isOutcomeUnknown, requestFailureOf } from "./outcome-unknown.ts";
@@ -1387,6 +1388,25 @@ export function oke(options: OkeOptions): OkeApp {
   /** Runs whose undeclared flow was already logged (sweep ticks must not spam). */
   const warnedOrphanRuns = new Set<string>();
 
+  /**
+   * The grants a job registration holds now. Read on every attempt and every
+   * resume, never stored, so narrowing a registration narrows a run in flight.
+   */
+  function grantsOfJob(
+    flowDef: AnyFlowDef | undefined,
+    via: JobVia | undefined,
+  ): readonly string[] {
+    if (via === undefined) return [];
+    if (via.kind === "signal") return bootResult?.signal?.declarations.get(via.name)?.grants ?? [];
+    for (const t of flowDef?.triggers ?? []) {
+      if (via.kind === "clock" && t.kind === "clock" && t.name === via.name) {
+        return t.clock?.grants ?? [];
+      }
+      if (via.kind === "cdc" && t.kind === "cdc" && t.table === via.name) return t.grants ?? [];
+    }
+    return [];
+  }
+
   async function resumeDurableRun(
     runId: string,
     flowName: string,
@@ -1422,6 +1442,23 @@ export function oke(options: OkeOptions): OkeApp {
             ...durableResumeFx(),
             ...(gateConfig.auth?.tenant ? (loadAppTenant().w(5, gateConfig.auth) as object) : {}),
             ...(existing?.tenant ? { tenant: { id: existing.tenant } } : {}),
+            // A job run comes back as the same `system:<handler>`: its origin,
+            // tenant, and request id from the run, its scopes from the grants now.
+            ...(existing?.origin !== undefined
+              ? {
+                  surface: existing.origin.surface,
+                  requestId: runId,
+                  flowTenantScoped: flowDef.tenantScoped ?? gateConfig.auth?.tenant !== undefined,
+                  job: {
+                    handler: flowName,
+                    grants: grantsOfJob(flowDef, existing.origin.via),
+                    ...(existing.origin.via !== undefined ? { via: existing.origin.via } : {}),
+                    ...(existing.origin.origin !== undefined
+                      ? { origin: existing.origin.origin }
+                      : {}),
+                  },
+                }
+              : {}),
             callHandler: async (name, callInput) => {
               const target = flowsByName.get(name);
               if (!target) return undefined;
@@ -2038,7 +2075,23 @@ export function oke(options: OkeOptions): OkeApp {
     // A claim starts the journal only after it wins, so a replay or a 409
     // does not open a run. Auto with no header keeps the start here.
     if (booted && flowDef.durable && !claiming) {
-      journalSession = await openJournal().start(flowDef.name, input);
+      const job = extras?.job;
+      // A job run keeps who it ran as, so a resume after a crash is the same job.
+      const surface = extras?.surface ?? surfaceOf(trigger.kind, false);
+      journalSession = await openJournal().start(
+        flowDef.name,
+        input,
+        job !== undefined
+          ? {
+              origin: {
+                surface: surface === "clock" ? "clock" : "worker",
+                ...(job.via !== undefined ? { via: job.via } : {}),
+                ...(job.origin !== undefined ? { origin: job.origin } : {}),
+              },
+              tenant: extras?.tenant?.id ?? job.origin?.tenant ?? null,
+            }
+          : undefined,
+      );
       inflightRuns.add(journalSession.runId);
     }
 
@@ -2969,7 +3022,7 @@ export function oke(options: OkeOptions): OkeApp {
       const results: ExecuteResult[] = [];
       // Grants are read from the live registration on every attempt, so a
       // retry after they were narrowed runs with the narrower set.
-      const grants = bootResult?.signal?.declarations.get(name)?.grants ?? [];
+      const grants = grantsOfJob(undefined, { kind: "signal", name });
       const origin = meta?.origin;
       for (const b of adopted) {
         if (b.trigger.kind === "signal" && b.trigger.name === name) {
@@ -2977,7 +3030,12 @@ export function oke(options: OkeOptions): OkeApp {
             await execute(b.flow, payload, b.trigger as SignalAsTrigger, {
               ...(meta?.parentRunId !== undefined ? { parentId: meta.parentRunId } : {}),
               ...(origin !== undefined ? { tenant: { id: origin.tenant } } : {}),
-              job: { handler: b.flow.name, grants, ...(origin !== undefined ? { origin } : {}) },
+              job: {
+                handler: b.flow.name,
+                grants,
+                via: { kind: "signal", name },
+                ...(origin !== undefined ? { origin } : {}),
+              },
             }),
           );
         }
@@ -2991,11 +3049,16 @@ export function oke(options: OkeOptions): OkeApp {
           (b.trigger.kind === "clock" && b.trigger.name === interval) ||
           (b.trigger.kind === "every" && b.trigger.interval === interval)
         ) {
-          const grants = b.trigger.kind === "clock" ? (b.trigger.clock?.grants ?? []) : [];
+          const via: JobVia | undefined =
+            b.trigger.kind === "clock" ? { kind: "clock", name: b.trigger.name } : undefined;
           results.push(
             await execute(b.flow, undefined, b.trigger, {
               ...extras,
-              job: { handler: b.flow.name, grants },
+              job: {
+                handler: b.flow.name,
+                grants: grantsOfJob(b.flow, via),
+                ...(via !== undefined ? { via } : {}),
+              },
             }),
           );
         }
@@ -3003,6 +3066,7 @@ export function oke(options: OkeOptions): OkeApp {
       return results;
     },
     async dispatchCdc(tableName, payload, column) {
+      const tenantEnabled = gateConfig.auth?.tenant !== undefined;
       const enriched = enrichCdcPayload(
         tableName,
         payload.before ?? null,
@@ -3017,7 +3081,27 @@ export function oke(options: OkeOptions): OkeApp {
         if (column !== undefined && t.column !== undefined && t.column !== column) {
           continue;
         }
-        results.push(await execute(b.flow, enriched, t));
+        // The job runs as `system:<flow>` with the grants of its registration.
+        // The tenant is the change record's own, where its table has one.
+        const via: JobVia = { kind: "cdc", name: tableName };
+        const store = effectiveStores.find(
+          (s): s is SqlStoreDecl => s.facet === "sql" && s.name === t.store,
+        );
+        const tenant =
+          tenantEnabled && store !== undefined
+            ? (await import("./principal-tenant.ts")).tenantOfRecord(
+                store,
+                tableName,
+                enriched.before,
+                enriched.after,
+              )
+            : null;
+        results.push(
+          await execute(b.flow, enriched, t, {
+            ...(tenant !== null ? { tenant: { id: tenant } } : {}),
+            job: { handler: b.flow.name, grants: grantsOfJob(b.flow, via), via },
+          }),
+        );
       }
       return results;
     },

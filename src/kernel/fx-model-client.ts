@@ -41,6 +41,12 @@ export interface ModelGuardOptions {
    * before `switchTenant` is refused afterwards, not served from the old tenant.
    */
   readonly tenant: () => string | null;
+  /**
+   * Set for a worker, Clock, or CDC job that may have no tenant. Called with
+   * each call's table (`undefined` when it names none); throws OKE1840 for a
+   * tenant table while the job has no tenant.
+   */
+  readonly refuseTenantTable?: (table: string | undefined) => void;
   /** Ledger the guard records each allowed call in. Omit to record nothing. */
   readonly ledger?: EffectLedger;
   /** Epoch-ms clock for ledger entries. */
@@ -87,6 +93,7 @@ export function createModelGuard(options: ModelGuardOptions): ModelCallGuard {
         "Use the engine's own surfaces (fx.auth, fx.vault, fx.runs, the Console); no effect declaration lifts this",
       );
     }
+    options.refuseTenantTable?.(table);
     const scope = call.scope;
     if (scope?.unscoped !== undefined) {
       refuse(
@@ -238,4 +245,41 @@ export function wrapModelTx(client: StoreModelClient, options: ModelTxOptions): 
       }
     },
   });
+}
+
+/**
+ * A tenant-less job's client carries only the global tables: OKModel leaves the
+ * tenant tables off a client that is in no tenant. Reading one of them off the
+ * client (or off a `tx` client) is the job touching a tenant table, so it is
+ * refused with OKE1840 instead of OKModel's missing property.
+ *
+ * @param client - The derived client
+ * @param tenantTables - Names (and camel-case names) of the schema's tenant tables
+ * @param refuse - Throws OKE1840 for a table while the job has no tenant
+ */
+export function refuseTenantTablesOf<C extends object>(
+  client: C,
+  tenantTables: ReadonlySet<string>,
+  refuse: (table: string) => void,
+): C {
+  const wrap = <T extends object>(target: T): T =>
+    new Proxy(target, {
+      get(obj, key, receiver) {
+        if (typeof key === "string" && tenantTables.has(key) && !(key in obj)) refuse(key);
+        const value = Reflect.get(obj, key, receiver) as unknown;
+        if (key !== "tx" || typeof value !== "function") return value;
+        return (...args: unknown[]): unknown => {
+          const last = args.length - 1;
+          const body = args[last];
+          if (typeof body !== "function") return value.apply(obj, args);
+          const wrapped = [...args];
+          wrapped[last] = (tx: unknown) =>
+            (body as (c: unknown) => unknown)(
+              typeof tx === "object" && tx !== null ? wrap(tx) : tx,
+            );
+          return value.apply(obj, wrapped);
+        };
+      },
+    });
+  return wrap(client);
 }

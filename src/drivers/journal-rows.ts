@@ -7,7 +7,7 @@
  * maps its snake-case result columns onto them with {@link runRowFromSql} and
  * {@link entryRowFromSql}.
  */
-import type { JournalEntry, JournalRun } from "../kernel/journal.ts";
+import type { JournalEntry, JournalRun, RunOrigin } from "../kernel/journal.ts";
 
 /** One `oke_journal_runs` row. */
 export interface RunRow {
@@ -27,6 +27,8 @@ export interface RunRow {
   readonly tenant: string | null;
   readonly leaseToken: number | null;
   readonly codeVersion: string | null;
+  /** JSON of {@link JournalRun.origin}; `null` for an HTTP or call run. */
+  readonly origin: string | null;
 }
 
 /** One `oke_journal_entries` row. */
@@ -72,6 +74,7 @@ export function runRowFromSql(row: Record<string, unknown>): RunRow {
     tenant: textOrNull(row.tenant),
     leaseToken: numOrNull(row.lease_token),
     codeVersion: textOrNull(row.code_version),
+    origin: textOrNull(row.origin),
   };
 }
 
@@ -117,6 +120,9 @@ export function runFromRow(row: RunRow, entries?: readonly JournalEntry[]): Jour
   if (row.tenant !== null && row.tenant.length > 0) run.tenant = row.tenant;
   if (row.leaseToken !== null) run.leaseToken = row.leaseToken;
   if (row.codeVersion !== null && row.codeVersion.length > 0) run.codeVersion = row.codeVersion;
+  if (row.origin !== null && row.origin.length > 0) {
+    run.origin = JSON.parse(row.origin) as RunOrigin;
+  }
   return run;
 }
 
@@ -142,6 +148,7 @@ export function runToRow(run: JournalRun): RunRow {
     tenant: run.tenant ?? null,
     leaseToken: run.leaseToken ?? null,
     codeVersion: run.codeVersion ?? null,
+    origin: run.origin === undefined ? null : JSON.stringify(run.origin),
   };
 }
 

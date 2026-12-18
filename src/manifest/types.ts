@@ -152,6 +152,8 @@ export interface CdcTrigger {
   table: string;
   column?: string;
   store?: string;
+  /** Scopes the flow holds (`system:<flow>`) when it runs for a change. */
+  grants?: string[];
 }
 
 /**
@@ -242,7 +244,7 @@ export interface Flow {
    */
   tenantScoped?: boolean;
   /**
-   * Scopes this handler holds when a Signal or Clock runs it, copied from the
+   * Scopes this handler holds when a Signal, Clock, or CDC trigger runs it, copied from the
    * registration it is bound to. Absent for HTTP, MCP, and call-only flows.
    */
   grants?: string[];

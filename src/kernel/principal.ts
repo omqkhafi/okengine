@@ -52,6 +52,15 @@ export interface JobIdentity {
   readonly grants: readonly string[];
   /** Who caused the job. Absent for a schedule. */
   readonly origin?: SignalOrigin;
+  /** The registration the job runs for, so a resume reads that registration's grants. */
+  readonly via?: JobVia;
+}
+
+/** A job registration: a Signal, a Clock, or a CDC table. */
+export interface JobVia {
+  readonly kind: "signal" | "clock" | "cdc";
+  /** Signal name, Clock name, or table name. */
+  readonly name: string;
 }
 
 /** What authentication left on the request, as read by {@link identityOf}. */

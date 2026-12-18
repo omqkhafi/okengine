@@ -28,6 +28,7 @@ const journalRuns = table(
     tenant: t.text().nullable(),
     leaseToken: ms().nullable().sqlName("lease_token"),
     codeVersion: t.text().nullable().sqlName("code_version"),
+    origin: t.text().nullable(),
   },
   {
     ...ENGINE_TABLE,
