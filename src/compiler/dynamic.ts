@@ -12,6 +12,7 @@ import type { SchemaInput } from "../validation/standard-schema.ts";
 import type { CompiledRoute, CompileRouteOptions } from "./aot.ts";
 import { FULL_INFERENCE } from "./http-parse.ts";
 import { createInterpretedParseValidate } from "./interpret.ts";
+import { checkRoutePath, routeShapeOf } from "./route-shape.ts";
 
 /**
  * Load AoT codegen. Computed stem so the edge profile keeps the interpreted path only.
@@ -34,12 +35,26 @@ export function compileDynamic(options: CompileRouteOptions): CompiledRoute {
 }
 
 /**
+ * Boot check: a route's `:params` and the path fields of its OKModel `in` shape agree.
+ *
+ * @param options - Route metadata
+ * @throws Error `OKE1903`
+ */
+function assertRoutePath(options: CompileRouteOptions): void {
+  const shape = routeShapeOf(options.schema);
+  if (shape === undefined) return;
+  const message = checkRoutePath({ method: options.method, path: options.path }, shape);
+  if (message !== undefined) throw new Error(message);
+}
+
+/**
  * Compile with AoT when `aot` is true (default), else dynamic.
  *
  * @param options - Route metadata
  * @param aot - When `false`, force the dynamic path
  */
 export function compileRoute(options: CompileRouteOptions, aot: boolean = true): CompiledRoute {
+  assertRoutePath(options);
   if (!aot) return compileDynamic(options);
   return loadAot().compileAot(options);
 }

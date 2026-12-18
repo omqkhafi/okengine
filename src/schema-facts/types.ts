@@ -64,6 +64,13 @@ export interface SchemaFactsValidators {
   readonly update: SchemaFactsJsonSchema;
   /** The row a read returns. Hidden and sensitive columns are not in it. */
   readonly row: SchemaFactsJsonSchema;
+  /**
+   * What a column reads as when the path carries it (`key`, `updateBy`, `insertIn`,
+   * `scope`), by column name: OKModel's own schema for the field, without its
+   * `x-okmodel` mark. A column OKModel does not accept in a path is absent.
+   * Files from an earlier CLI have none: the Manifest then keeps `"…"` for a route shape.
+   */
+  readonly pathFields?: Readonly<Record<string, SchemaFactsJsonSchema>>;
 }
 
 /** One table. */

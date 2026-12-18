@@ -99,3 +99,14 @@ describe("request bodies", () => {
     ).resolves.toBeUndefined();
   });
 });
+
+describe("assembleInput: path params win a name clash", () => {
+  test("a body or query value never replaces a path param", () => {
+    const input = assembleInput({
+      params: { id: "7" },
+      query: { id: "8", page: "2" },
+      body: { id: 9, title: "x" },
+    });
+    expect(input).toEqual({ id: "7", page: "2", title: "x" });
+  });
+});

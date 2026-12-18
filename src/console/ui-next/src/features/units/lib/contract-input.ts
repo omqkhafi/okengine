@@ -41,8 +41,9 @@ export type ContractInputSplit = {
  */
 export function splitContractInput(
   input: readonly FormField[],
-  pathParams: readonly string[] = [],
+  declaredPathParams: readonly string[] = [],
 ): ContractInputSplit {
+  const pathParams = withMarkedPathFields(input, declaredPathParams);
   const seen = new Set<string>();
   const parameters: FormField[] = [];
   for (const name of pathParams) {
@@ -57,6 +58,15 @@ export function splitContractInput(
     else fields.push(field);
   }
   return { parameters, fields };
+}
+
+/** The route's `:params` plus any field OKModel marks `in: "path"` (a route shape). */
+function withMarkedPathFields(
+  input: readonly FormField[],
+  declared: readonly string[],
+): readonly string[] {
+  const marked = input.filter((f) => f.in === "path" && !declared.includes(f.name));
+  return marked.length === 0 ? declared : [...declared, ...marked.map((f) => f.name)];
 }
 
 function pathParamField(name: string): FormField {
@@ -93,7 +103,7 @@ export function splitCallApiInput(
     readonly http?: boolean;
   } = {},
 ): CallApiInputSplit {
-  const pathParams = options.pathParams ?? [];
+  const pathParams = withMarkedPathFields(input, options.pathParams ?? []);
   const pathSet = new Set(pathParams);
   if (options.http !== true) {
     return { path: [], query: [], body: input };

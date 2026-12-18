@@ -39,6 +39,8 @@ export interface FormField {
   readonly unique?: boolean;
   /** Declared FK target, when present on the schema property. */
   readonly references?: { readonly table: string; readonly column?: string };
+  /** `path` when OKModel marks the field `x-okmodel: { in: "path" }`: a parameter, not a body field. */
+  readonly in?: "path";
   /** Human meaning per allowed value (`oneOf` const + title). */
   readonly valueMeanings?: readonly FieldValueMeaning[];
 }
@@ -145,13 +147,20 @@ function fieldFromProp(
 export function schemaFieldFlags(
   name: string,
   prop: Record<string, unknown>,
-): Pick<FormField, "pii" | "sensitive" | "primaryKey" | "foreignKey" | "unique" | "references"> {
+): Pick<
+  FormField,
+  "pii" | "sensitive" | "primaryKey" | "foreignKey" | "unique" | "references" | "in"
+> {
   const inferred = inferFieldConstraints(name);
   const references = schemaReferences(prop.references);
   const primaryKey = prop.primaryKey === true || inferred.primaryKey === true;
   const foreignKey = references !== undefined || inferred.foreignKey === true;
   const unique = !primaryKey && (prop.unique === true || inferred.unique === true);
+  const okmodel = prop["x-okmodel"];
+  const inPath =
+    typeof okmodel === "object" && okmodel !== null && (okmodel as { in?: unknown }).in === "path";
   return {
+    ...(inPath ? { in: "path" as const } : {}),
     ...(prop.pii === true ? { pii: true } : {}),
     ...(prop.sensitive === true ? { sensitive: true } : {}),
     ...(primaryKey ? { primaryKey: true } : {}),

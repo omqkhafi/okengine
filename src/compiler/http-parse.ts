@@ -315,7 +315,8 @@ export function parseCookie(request: Request): Record<string, string> {
 /**
  * Assemble handler input from extracted parts.
  *
- * Order: params → query → body fields (object merge) → headers/cookie bags.
+ * Order: query → body fields (object merge) → path params → headers/cookie bags.
+ * Path params last, so they win a name clash.
  * Matches the historical `oke().fetch` merge so AoT and dynamic agree.
  *
  * @param parts - Extracted request parts
@@ -323,9 +324,6 @@ export function parseCookie(request: Request): Record<string, string> {
 export function assembleInput(parts: InputParts): unknown {
   const out: Record<string, unknown> = {};
 
-  if (parts.params !== undefined) {
-    Object.assign(out, parts.params);
-  }
   if (parts.query !== undefined) {
     Object.assign(out, parts.query);
   }
@@ -339,6 +337,14 @@ export function assembleInput(parts: InputParts): unknown {
       }
     } else {
       out.body = parts.body;
+    }
+  }
+
+  // Path params go in last: the URL names the resource, so a body or query value
+  // of the same name never replaces it.
+  if (parts.params !== undefined) {
+    for (const [key, value] of Object.entries(parts.params)) {
+      if (key !== "__proto__") out[key] = value;
     }
   }
 

@@ -21,13 +21,33 @@
  * `filters(spec)` is not read: its document depends on the spec, which only
  * OKModel can turn into a schema, and the facts step does not know the specs.
  */
-import type { SchemaFacts, SchemaFactsInput } from "../schema-facts/types.ts";
+import type { SchemaFacts, SchemaFactsInput, SchemaFactsTable } from "../schema-facts/types.ts";
 import { identifierName, stringArg, type AstNode, type CallExpression } from "./ast-util.ts";
 
-/** Which of a table's three validators an expression names. */
-export type ValidatorShape = "insert" | "update" | "row";
+/** Which of a table's validators an expression names; `route` is one of the four route shapes. */
+export type ValidatorShape = "insert" | "update" | "row" | "route";
 
-const SHAPES: ReadonlySet<string> = new Set<ValidatorShape>(["insert", "update", "row"]);
+/** The route shapes of a table: they read a key from the path of a route. */
+export type RouteForm = "key" | "updateBy" | "insertIn" | "scope";
+
+const ROUTE_FORMS: ReadonlySet<string> = new Set<RouteForm>([
+  "key",
+  "updateBy",
+  "insertIn",
+  "scope",
+]);
+
+/** What a route shape reads from the path, as far as the source says. */
+export interface RouteShapeInfo {
+  readonly form: RouteForm;
+  readonly table: string;
+  /** `shapes.tasks`: the source of the table, for a message. */
+  readonly receiver: string;
+  /** Every path field the call names, in order; `undefined` when the source does not say. */
+  readonly path: readonly { readonly param: string; readonly column: string }[] | undefined;
+}
+
+const SHAPES: ReadonlySet<string> = new Set(["insert", "update", "row"]);
 const MAX_DEPTH = 16;
 
 /** Module that exports `validators`. */
@@ -37,9 +57,16 @@ type Doc = Record<string, unknown>;
 
 /** What a recognised chain came to. */
 export type ValidatorResolution =
-  | { readonly kind: "schema"; readonly schema: Doc; readonly shape: ValidatorShape }
+  | {
+      readonly kind: "schema";
+      readonly schema: Doc;
+      readonly shape: ValidatorShape;
+      readonly route?: RouteShapeInfo;
+      /** `shapes.tasks`: the source of the table, for a message. */
+      readonly receiver?: string;
+    }
   /** A `validators(app)` chain the Manifest cannot read; `reason` is for the warning. */
-  | { readonly kind: "unresolved"; readonly reason: string };
+  | { readonly kind: "unresolved"; readonly reason: string; readonly route?: RouteShapeInfo };
 
 /** Where the resolver reads the project from. */
 export interface ValidatorContext {
@@ -279,6 +306,39 @@ export function createValidatorResolver(ctx: ValidatorContext): {
     return { table: member.name, facts };
   }
 
+  /** `<shapes>.<table>.key(…)` and the other route shapes. */
+  function routeResolution(
+    call: CallExpression,
+    method: { object: AstNode; name: string },
+    file: string,
+    seen: Set<string>,
+    depth: number,
+  ): ValidatorResolution | undefined {
+    const base = tableOf(method.object, file, seen, depth + 1);
+    if (base === undefined) return undefined;
+    if (base === "unresolved") {
+      return {
+        kind: "unresolved",
+        reason: "its validators(app) argument is not a schema the schema facts describe",
+      };
+    }
+    const form = method.name as RouteForm;
+    const owner = memberOf(unwrap(method.object));
+    const receiverHead = owner ? identifierName(unwrap(owner.object)) : undefined;
+    const table = base.facts.tables.find((tb) => tb.name === base.table);
+    const read = routePath(form, call.arguments.map(unwrap), table);
+    const info: RouteShapeInfo = {
+      form,
+      table: base.table,
+      receiver: `${receiverHead ?? "shapes"}.${base.table}`,
+      path: typeof read === "string" ? undefined : read,
+    };
+    if (typeof read === "string") return { kind: "unresolved", reason: read, route: info };
+    const doc = routeDocument(form, read, table?.validators);
+    if (typeof doc === "string") return { kind: "unresolved", reason: doc, route: info };
+    return { kind: "schema", schema: doc, shape: "route", route: info };
+  }
+
   function resolveChain(
     node: AstNode,
     file: string,
@@ -297,11 +357,22 @@ export function createValidatorResolver(ctx: ValidatorContext): {
       const call = cur as CallExpression;
       const method = memberOf(unwrap(call.callee));
       if (!method) return undefined;
+      if (ROUTE_FORMS.has(method.name)) {
+        const route = routeResolution(call, method, file, seen, depth);
+        if (route !== undefined) return route;
+      }
       const inner = resolveChain(method.object, file, seen, depth + 1);
       if (inner === undefined || inner.kind === "unresolved") return inner;
+      if (inner.shape === "route") {
+        return { kind: "unresolved", reason: `a route shape has no .${method.name}(…)` };
+      }
       const args = call.arguments.map((arg) => stringArg(unwrap(arg)));
       let step: ValidatorStep | undefined;
-      if (method.name === "strip" && call.arguments.length === 0 && inner.shape !== "row") {
+      if (
+        method.name === "strip" &&
+        call.arguments.length === 0 &&
+        (inner.shape === "insert" || inner.shape === "update")
+      ) {
         step = { op: "strip" };
       } else if (
         (method.name === "pick" || method.name === "omit") &&
@@ -317,7 +388,12 @@ export function createValidatorResolver(ctx: ValidatorContext): {
       }
       const next = applyValidatorStep(inner.schema, step);
       return next
-        ? { kind: "schema", schema: next, shape: inner.shape }
+        ? {
+            kind: "schema",
+            schema: next,
+            shape: inner.shape,
+            ...(inner.receiver !== undefined ? { receiver: inner.receiver } : {}),
+          }
         : {
             kind: "unresolved",
             reason: `.${method.name}(…) names a field the ${inner.shape} schema does not list, or the schema has a shape this does not read`,
@@ -334,7 +410,7 @@ export function createValidatorResolver(ctx: ValidatorContext): {
         reason: "its validators(app) argument is not a schema the schema facts describe",
       };
     }
-    const kind = shape.name as ValidatorShape;
+    const kind = shape.name as Exclude<ValidatorShape, "route">;
     const doc = base.facts.tables.find((t) => t.name === base.table)?.validators?.[kind];
     if (doc === undefined) {
       return {
@@ -342,12 +418,118 @@ export function createValidatorResolver(ctx: ValidatorContext): {
         reason: `the schema facts hold no ${kind} schema for table "${base.table}" (run \`oke build\`, or check the table name)`,
       };
     }
-    return { kind: "schema", schema: structuredClone(doc) as Doc, shape: kind };
+    const owner = memberOf(unwrap(shape.object));
+    const head = owner ? identifierName(unwrap(owner.object)) : undefined;
+    return {
+      kind: "schema",
+      schema: structuredClone(doc) as Doc,
+      shape: kind,
+      receiver: `${head ?? "shapes"}.${base.table}`,
+    };
   }
 
   return {
     resolve(node, file) {
       return resolveChain(node, file, new Set(), 0);
     },
+  };
+}
+
+type PathFieldList = readonly { readonly param: string; readonly column: string }[];
+
+/**
+ * The path fields a route shape call names, the way OKModel reads its arguments:
+ * nothing (the primary key), column names (each its own param), or one
+ * `{ param: column }` map of string literals.
+ *
+ * @returns The fields, or why the source does not say
+ */
+function routePath(
+  form: RouteForm,
+  args: readonly AstNode[],
+  table: SchemaFacts["tables"][number] | undefined,
+): PathFieldList | string {
+  if (args.length === 0) {
+    if (form === "insertIn" || form === "scope") return `${form}(…) needs a { param: column } map`;
+    const keys = table?.columns.filter((c) => c.primaryKey) ?? [];
+    return keys.length === 0
+      ? `table "${table?.name ?? "?"}" has no primary key in the schema facts`
+      : keys.map((c) => ({ param: c.name, column: c.name }));
+  }
+  const only = args[0]!;
+  if (args.length === 1 && only.type === "ObjectExpression") {
+    const fields: { param: string; column: string }[] = [];
+    for (const prop of (only as AstNode & { properties: AstNode[] }).properties) {
+      const entry = prop as AstNode & { key?: AstNode; value?: AstNode; computed?: boolean };
+      const param =
+        prop.type !== "Property" || entry.computed === true
+          ? undefined
+          : (identifierName(entry.key) ?? stringArg(entry.key));
+      const column = entry.value ? stringArg(unwrap(entry.value)) : undefined;
+      if (param === undefined || column === undefined) {
+        return `${form}(…) takes a { param: "column" } map of literals`;
+      }
+      fields.push({ param, column });
+    }
+    return fields.length === 0 ? `${form}({}) names no column` : fields;
+  }
+  if (form !== "key" && form !== "updateBy") return `${form}(…) takes a { param: column } map`;
+  const names = args.map((arg) => stringArg(arg));
+  return names.every((name) => name !== undefined)
+    ? (names as string[]).map((name) => ({ param: name, column: name }))
+    : `${form}(…) takes column names as string literals`;
+}
+
+/**
+ * The JSON Schema of a route shape: the path fields first, then what the body
+ * may set. Each path field is OKModel's own schema for its column (read by the
+ * facts step), marked `x-okmodel: { in: "path" }`; the body is the table's
+ * insert or update schema without the columns the path names.
+ *
+ * @returns The document, or why the facts cannot give it
+ */
+function routeDocument(
+  form: RouteForm,
+  path: PathFieldList,
+  validators: SchemaFactsTable["validators"],
+): Doc | string {
+  if (validators === undefined) return "the schema facts hold no validators for this table";
+  const fields = validators.pathFields;
+  if (fields === undefined) return "the schema facts hold no path fields (run `oke build`)";
+  const pathProps: Record<string, unknown> = {};
+  for (const { param, column } of path) {
+    const field = fields[column];
+    if (field === undefined) {
+      return `column "${column}" is not one OKModel accepts in a path (a key, a unique column or a foreign key)`;
+    }
+    pathProps[param] = { ...field, "x-okmodel": { in: "path", param, column } };
+  }
+  const params = path.map((field) => field.param);
+  const mapped = path.map((field) => field.column);
+  const body =
+    form === "updateBy" ? validators.update : form === "insertIn" ? validators.insert : undefined;
+  if (body === undefined) {
+    const schemaUri = validators.row["$schema"] ?? validators.update["$schema"];
+    return {
+      ...(schemaUri !== undefined ? { $schema: schemaUri } : {}),
+      type: "object",
+      properties: pathProps,
+      required: params,
+      additionalProperties: false,
+    };
+  }
+  const own = isRecord(body["properties"]) ? body["properties"] : {};
+  const drop = mapped.filter((column) => Object.hasOwn(own, column));
+  const rest =
+    drop.length === 0
+      ? (body as Doc)
+      : applyValidatorStep(body as Doc, { op: "omit", fields: drop });
+  if (rest === undefined) return "the schema facts hold a body schema this does not read";
+  const restProps = isRecord(rest["properties"]) ? rest["properties"] : {};
+  const restRequired = Array.isArray(rest["required"]) ? (rest["required"] as string[]) : [];
+  return {
+    ...rest,
+    properties: { ...pathProps, ...restProps },
+    required: [...params, ...restRequired],
   };
 }

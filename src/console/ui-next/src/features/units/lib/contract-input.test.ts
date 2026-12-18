@@ -250,3 +250,35 @@ describe("pickSeedFields", () => {
     expect(pickSeedFields({ id: "x", title: "n" }, title)).toEqual({ title: "n" });
   });
 });
+
+describe('fields OKModel marks `x-okmodel: { in: "path" }`', () => {
+  const ROUTE_IN = fieldsFromSchema({
+    type: "object",
+    properties: {
+      taskId: {
+        type: "string",
+        pattern: "^-?\\d+$",
+        "x-okmodel": { in: "path", param: "taskId", column: "id" },
+      },
+      title: { type: "string" },
+    },
+    required: ["taskId"],
+  });
+
+  test("the field carries the mark", () => {
+    expect(ROUTE_IN.find((f) => f.name === "taskId")?.in).toBe("path");
+    expect(ROUTE_IN.find((f) => f.name === "title")?.in).toBeUndefined();
+  });
+
+  test("is a parameter in the contract pane even when the route lists no path params", () => {
+    const split = splitContractInput(ROUTE_IN);
+    expect(split.parameters.map((f) => f.name)).toEqual(["taskId"]);
+    expect(split.fields.map((f) => f.name)).toEqual(["title"]);
+  });
+
+  test("is sent in the path, not the body, by the Call API", () => {
+    const split = splitCallApiInput(ROUTE_IN, { http: true, method: "PATCH" });
+    expect(split.path).toEqual(["taskId"]);
+    expect(split.body.map((f) => f.name)).toEqual(["title"]);
+  });
+});

@@ -107,6 +107,7 @@ describe("facts carry OKModel's own validator JSON Schemas", () => {
       insert: shapes.tasks.insert.jsonSchema("draft-2020-12"),
       update: shapes.tasks.update.jsonSchema("draft-2020-12"),
       row: shapes.tasks.row.jsonSchema("draft-2020-12"),
+      pathFields: expect.any(Object),
     });
   });
 
@@ -129,7 +130,7 @@ describe("Manifest in/out from validators(app) — parity with OKModel", () => {
     const facts = await factsOf(app);
     const m = await manifestOf(
       `${create("shapes.tasks.insert", "shapes.tasks.row")}
-export const patch = on(http.patch("/tasks/:id", { in: shapes.tasks.update, out: shapes.tasks.row }), flow("tasks.patch", { do: () => ({}) }));`,
+export const patch = on(http.patch("/tasks", { in: shapes.tasks.update, out: shapes.tasks.row }), flow("tasks.patch", { do: () => ({}) }));`,
       facts,
     );
     expect(flowIn(m)).toEqual(shapes.tasks.insert.jsonSchema());
@@ -398,7 +399,7 @@ describe("visibility is OKModel's, asserted in the Manifest", () => {
   test("hidden and sensitive columns are never in `out`; guarded and tenant-key columns never in `in`", async () => {
     const m = await manifestOf(
       `${create("shapes.tasks.insert", "shapes.tasks.row")}
-export const patch = on(http.patch("/tasks/:id", { in: shapes.tasks.update, out: shapes.tasks.row.omit("id") }), flow("tasks.patch", { do: () => ({}) }));`,
+export const patch = on(http.patch("/tasks", { in: shapes.tasks.update, out: shapes.tasks.row.omit("id") }), flow("tasks.patch", { do: () => ({}) }));`,
       await factsOf(app),
     );
     for (const out of [flowOut(m), flowOut(m, "tasks.patch")] as Record<string, unknown>[]) {
