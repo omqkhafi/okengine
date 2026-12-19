@@ -6,9 +6,10 @@
  */
 import { table, t } from "okmodel/pg";
 
-import { ENGINE_TABLE, ms } from "./engine.ts";
+import { engineTable, ms } from "./engine.ts";
 
 /** Operators. */
+// app grant: operators are upserted; never deleted.
 const operators = table(
   "oke_operators",
   {
@@ -20,10 +21,11 @@ const operators = table(
     invitedBy: t.text().nullable().sqlName("invited_by"),
     lastSeenAt: ms().nullable().sqlName("last_seen_at"),
   },
-  ENGINE_TABLE,
+  engineTable(["select", "insert", "update"]),
 );
 
 /** Operator password credentials. */
+// app grant: credentials are upserted; never deleted.
 const operatorCredentials = table(
   "oke_operator_credentials",
   {
@@ -31,10 +33,11 @@ const operatorCredentials = table(
     passwordHash: t.text().hidden().sqlName("password_hash"),
     loginEnabled: t.boolean().default(true).sqlName("login_enabled"),
   },
-  ENGINE_TABLE,
+  engineTable(["select", "insert", "update"]),
 );
 
 /** Operator SSO links. */
+// app grant: links are replaced per operator (delete, then insert).
 const operatorSsoLinks = table(
   "oke_operator_sso_links",
   {
@@ -43,22 +46,24 @@ const operatorSsoLinks = table(
     subject: t.text().sensitive(),
   },
   {
-    ...ENGINE_TABLE,
+    ...engineTable(["select", "insert", "delete"]),
     primaryKey: ["operatorId", "provider", "subject"],
   },
 );
 
 /** Operator roles. */
+// app grant: roles are replaced per operator (delete, then insert).
 const operatorRoles = table(
   "oke_operator_roles",
   { operatorId: t.text().references("oke_operators").sqlName("operator_id"), role: t.text() },
   {
-    ...ENGINE_TABLE,
+    ...engineTable(["select", "insert", "delete"]),
     primaryKey: ["operatorId", "role"],
   },
 );
 
 /** Hybrid sessions. */
+// app grant: the store is rewritten whole (delete, then insert).
 const sessions = table(
   "oke_sessions",
   {
@@ -73,10 +78,11 @@ const sessions = table(
     scopes: t.text().default("[]"),
     audience: t.text().nullable(),
   },
-  ENGINE_TABLE,
+  engineTable(["select", "insert", "delete"]),
 );
 
 /** Refresh tokens, hashed at rest. */
+// app grant: the store is rewritten whole (delete, then insert).
 const refreshTokens = table(
   "oke_refresh_tokens",
   {
@@ -88,7 +94,7 @@ const refreshTokens = table(
     usedAt: ms().nullable().sqlName("used_at"),
     revokedAt: ms().nullable().sqlName("revoked_at"),
   },
-  ENGINE_TABLE,
+  engineTable(["select", "insert", "delete"]),
 );
 
 /** Console operator-plane tables. */

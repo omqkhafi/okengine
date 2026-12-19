@@ -24,6 +24,13 @@ const unknown = (code: "OKM1401" | "OKM1402" | "OKM1403" = "OKM1401") =>
   new OkmError(code, "The result never arrived.", { kind: "outcome_unknown" });
 const unavailable = () => new OkmError("OKM1102", "connection lost", { kind: "unavailable" });
 
+/** What OKModel 0.12.2 raises for an RLS `WITH CHECK` refusal or a missing grant. */
+const refused = () =>
+  new OkmError("OKM1500", 'new row violates row-level security policy for table "notes"', {
+    kind: "driver",
+    sqlstate: "42501",
+  });
+
 afterEach(() => {
   resetBindings();
   resetFlowSeq();
@@ -131,6 +138,33 @@ describe("HTTP", () => {
     const second = await app.fetch(post("/charge", KEY));
     expect(second.headers.get("idempotent-replayed")).toBeNull();
     expect(calls.n).toBe(6);
+  });
+
+  test("an RLS refusal (42501): 403 Forbidden with OKE1116, no SQL detail, one call, the claim is released", async () => {
+    const calls = { n: 0 };
+    const app = await boot(calls, refused);
+    const first = await app.fetch(post("/charge", KEY));
+    expect(first.status).toBe(403);
+    const text = await first.text();
+    const body = JSON.parse(text) as {
+      error: { code: string; data: { oke: number } };
+    };
+    expect(body.error.code).toBe("Forbidden");
+    expect(body.error.data).toEqual({ oke: 1116 });
+    expect(text).not.toMatch(/row-level|notes|42501|policy/i);
+    expect(calls.n).toBe(1); // flow.retry does not run a refusal again
+    const second = await app.fetch(post("/charge", KEY));
+    expect(second.status).toBe(403);
+    expect(second.headers.get("idempotent-replayed")).toBeNull(); // never stored
+    expect(calls.n).toBe(2);
+  });
+
+  test("a refusal that OKModel wraps as a cause is still 403", async () => {
+    const calls = { n: 0 };
+    const app = await boot(calls, () => new Error("write failed", { cause: refused() }));
+    const res = await app.fetch(post("/charge"));
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe("Forbidden");
   });
 
   test("a plain failure under a key is still stored and replayed", async () => {

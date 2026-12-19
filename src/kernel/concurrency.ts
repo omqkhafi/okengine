@@ -15,7 +15,7 @@ import {
   withAbortSignal,
 } from "./abort-scope.ts";
 import { isJournalSuspend } from "./journal-suspend.ts";
-import { isOutcomeUnknown } from "./outcome-unknown.ts";
+import { isOkmForbidden, isOutcomeUnknown } from "./outcome-unknown.ts";
 
 /** A unit of work started under an abort scope. */
 export type FxThunk<T> = () => T | Promise<T>;
@@ -41,8 +41,9 @@ export interface FxRetryOptions {
 }
 
 /**
- * Default retry filter — skip abort, durable-sleep park, and an unknown outcome
- * (the write may have happened, so running it again may do it twice).
+ * Default retry filter — skip abort, durable-sleep park, an unknown outcome
+ * (the write may have happened, so running it again may do it twice), and a
+ * database refusal (SQLSTATE 42501: the same grant or policy refuses it again).
  *
  * @param err - Thrown value
  */
@@ -50,6 +51,7 @@ export function defaultRetryWhen(err: unknown): boolean {
   if (isAbortError(err)) return false;
   if (isJournalSuspend(err)) return false;
   if (isOutcomeUnknown(err)) return false;
+  if (isOkmForbidden(err)) return false;
   return true;
 }
 

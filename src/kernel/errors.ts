@@ -335,6 +335,12 @@ const OKE_ERROR_ROWS = {
    * DDL, so the migration role must have made it (`oke migrate`). Refused at boot.
    */
   STORE_ENGINE_TABLES_MISSING: { code: 1115, domain: "store" },
+  /**
+   * The database refused a statement for lack of a privilege or a row policy (SQLSTATE 42501):
+   * a grant the login does not hold, or a row-level-security `WITH CHECK` / `USING` refusal.
+   * Answered 403 `Forbidden`, with no SQL detail.
+   */
+  STORE_FORBIDDEN: { code: 1116, domain: "store" },
 } as const satisfies Record<string, { readonly code: number; readonly domain: OkeErrorDomain }>;
 
 type OkeErrorRowTable = typeof OKE_ERROR_ROWS;

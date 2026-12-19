@@ -21,6 +21,7 @@ import { runOkm } from "../cli/okmodel/okm.ts";
 import { createPostgresJournalStore } from "../drivers/journal-postgres.ts";
 import { assertAppLogin } from "../elements/store/app-role.ts";
 import { devRoleUrls, OKE_DB_URL_ENV, probeLoginRole } from "../drivers/pg-roles.ts";
+import { okeAuthTables, okeConsoleTables, okeTables, okeVaultTables } from "../tables/index.ts";
 import { isolatedPostgres, OKE_TEST_POSTGRES_URL } from "../tables/test-helpers.ts";
 
 const available = OKE_TEST_POSTGRES_URL !== undefined;
@@ -53,11 +54,17 @@ export const appSchema = schema({ tables: [notes], tenancy: rlsTenancy({ key: "t
 `;
 
 /** The engine tables, the way a starter's schema spreads them in next to its own. */
-const ENGINE_SCHEMA = `import { schema } from "okmodel/pg";
-import { rlsTenancy } from "okmodel/tenancy";
+const ENGINE_SCHEMA = `import { schema, table, t } from "okmodel/pg";
+import { global, rlsTenancy } from "okmodel/tenancy";
 import { okeTables, okeAuthTables, okeVaultTables } from "${TABLES_ENTRY}";
+// A table the runtime never touches: \`app: []\` grants it nothing.
+const sealedLog = table(
+  "sealed_log",
+  { id: t.text().primaryKey(), line: t.text() },
+  { tenancy: global("grant test"), grants: { app: [] } },
+);
 export const engineSchema = schema({
-  tables: [...okeTables, ...okeAuthTables, ...okeVaultTables],
+  tables: [...okeTables, ...okeAuthTables, ...okeVaultTables, sealedLog],
   tenancy: rlsTenancy({ key: "tenantId", type: "text" }),
 });
 `;
@@ -84,6 +91,8 @@ export default defineConfig({
 `;
 
 const ENGINE_APP = () => engineUrls[OKE_DB_URL_ENV.app]!;
+const ENGINE_MIGRATE = () => engineUrls[OKE_DB_URL_ENV.migrate]!;
+const CONSOLE_ENGINE = () => engineUrls[OKE_DB_URL_ENV.console]!;
 
 async function as<T>(url: string, fn: (sql: Bun.SQL) => Promise<T>): Promise<T> {
   const sql = new Bun.SQL(url, { max: 1 });
@@ -345,6 +354,8 @@ describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
         envSecret: "test-secret",
       });
       try {
+        // The store is rewritten as `oke_app` with the narrowed grants on the session tables.
+        await persistence.persistSessions();
         const owner = await as(engineDb!.url, (sql) =>
           sql.unsafe(
             `SELECT tableowner FROM pg_tables WHERE schemaname = 'oke_console' AND tablename = 'oke_operators'`,
@@ -363,6 +374,55 @@ describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
     } finally {
       await rm(cwd, { recursive: true, force: true });
     }
+  });
+
+  test("oke_app gets permission denied on a table declared `app: []`", async () => {
+    for (const statement of [
+      `SELECT count(*) FROM sealed_log`,
+      `INSERT INTO sealed_log (id, line) VALUES ('1', 'x')`,
+      `UPDATE sealed_log SET line = 'y'`,
+      `DELETE FROM sealed_log`,
+    ]) {
+      expect(await failure(ENGINE_APP(), statement)).toMatch(/permission denied for table/);
+    }
+    // The Console login inherits from the app role, so it holds nothing here either.
+    expect(await failure(CONSOLE_ENGINE(), `SELECT count(*) FROM sealed_log`)).toMatch(
+      /permission denied for table/,
+    );
+    // The migration role owns it and can use it.
+    expect(
+      await failure(ENGINE_MIGRATE(), `INSERT INTO sealed_log (id, line) VALUES ('1', 'x')`),
+    ).toBeUndefined();
+  });
+
+  test("every engine table gives oke_app exactly the privileges it declares, and no more", async () => {
+    const preset = {
+      read: ["select"],
+      write: ["select", "insert", "update", "delete"],
+    } as const;
+    const declared = (grant: unknown): readonly string[] =>
+      typeof grant === "string" ? preset[grant as keyof typeof preset] : (grant as string[]);
+    const all = [...okeTables, ...okeAuthTables, ...okeVaultTables, ...okeConsoleTables];
+    expect(all).toHaveLength(36);
+    const consoleNames = new Set<string>(okeConsoleTables.map((tbl) => tbl.name));
+    await as(ENGINE_APP(), async (sql) => {
+      for (const tbl of all) {
+        const qualified = consoleNames.has(tbl.name)
+          ? `oke_console."${tbl.name}"`
+          : `"${tbl.name}"`;
+        const want = declared((tbl.options as { grants: { app: unknown } }).grants.app);
+        for (const privilege of ["select", "insert", "update", "delete"]) {
+          const rows = (await sql.unsafe(
+            `SELECT has_table_privilege(current_user, '${qualified}', '${privilege}') AS yes`,
+          )) as { yes: boolean }[];
+          expect([tbl.name, privilege, rows[0]?.yes]).toEqual([
+            tbl.name,
+            privilege,
+            want.includes(privilege),
+          ]);
+        }
+      }
+    });
   });
 
   test("a database nobody migrated gives OKE1115, which says to run migrations", async () => {

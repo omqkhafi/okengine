@@ -138,4 +138,9 @@ export const OKE_ERROR_TEXT: Readonly<Record<string, OkeErrorText>> = {
       "{what} needs the engine table(s) {tables}, and the database has no such table. The runtime runs no DDL.",
     fix: "Run the migrations (`oke migrate`, as the migration role) so the engine tables of okengine/tables exist, then start again. Add `okeTables` (and the vault, auth, or Console groups you enable) to your OKModel schema.",
   },
+  STORE_FORBIDDEN: {
+    cause:
+      "The database refused the statement: the login lacks a privilege, or a row-level-security policy refused the row.",
+    fix: "Check the table's `grants` and its policies. The request is answered 403 with no SQL detail; the database log names the table.",
+  },
 };

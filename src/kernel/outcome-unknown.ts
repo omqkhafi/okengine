@@ -114,10 +114,35 @@ export function outcomeUnknownFailure(error: unknown, keyed: boolean): FlowFailu
 }
 
 /**
+ * True when the database refused the statement for lack of a privilege or a row
+ * policy: an OKModel error carrying SQLSTATE 42501 (a missing grant, or a
+ * row-level-security `WITH CHECK` / `USING` refusal).
+ *
+ * This reads the SQLSTATE because OKModel 0.12.2 gives such an error no typed kind
+ * of its own. It switches to OKModel's typed `forbidden` kind when OKM 0.12.3
+ * ships: replace the SQLSTATE test with `findKind(error, "forbidden")`, and
+ * nothing else changes.
+ *
+ * @param error - Caught value
+ */
+export function isOkmForbidden(error: unknown): boolean {
+  let current: unknown = error;
+  for (let depth = 0; depth < CAUSE_DEPTH; depth += 1) {
+    if (isOkm(current) && (current as { readonly sqlstate?: unknown }).sqlstate === "42501") {
+      return true;
+    }
+    if (typeof current !== "object" || current === null) return false;
+    current = (current as { readonly cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/**
  * What a request-facing trigger (HTTP, MCP) answers for a thrown OKModel error
  * the engine knows how to place: an unknown outcome is 503 `OutcomeUnknown` /
- * `OutcomeUnknownUnkeyed`, and `unavailable` is an ordinary 503
- * `ServiceUnavailable`. Anything else is left to the caller.
+ * `OutcomeUnknownUnkeyed`, `unavailable` is an ordinary 503 `ServiceUnavailable`,
+ * and a privilege or row-policy refusal (SQLSTATE 42501) is 403 `Forbidden`
+ * (OKE1116) with no SQL detail. Anything else is left to the caller.
  *
  * @param error - Thrown value
  * @param keyed - Whether the request holds an idempotency claim
@@ -125,5 +150,6 @@ export function outcomeUnknownFailure(error: unknown, keyed: boolean): FlowFailu
 export function requestFailureOf(error: unknown, keyed: boolean): FlowFailure | undefined {
   if (isOutcomeUnknown(error)) return outcomeUnknownFailure(error, keyed);
   if (isOkmUnavailable(error)) return fail("ServiceUnavailable", {});
+  if (isOkmForbidden(error)) return fail("Forbidden", { oke: OKE_ERRORS.STORE_FORBIDDEN.code });
   return undefined;
 }

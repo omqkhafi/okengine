@@ -5,7 +5,7 @@ icon: "Table"
 source: "docs/spec/unified-theory.md"
 ---
 
-The engine runs no DDL. Its tables (journal, signals, cache bus, search stats, vault, auth, Console) are declared in `okengine/tables` as OKModel tables, so your OKModel schema and migrations own them: the migration role (`oke_migrate`) creates them, and the runtime (`oke_app`) only reads and writes rows. A table that is missing stops the start with [OKE1115](/docs/reference/errors).
+The engine runs no DDL. Its tables (journal, signals, cache bus, search stats, vault, auth, Console) are declared in `okengine/tables` as OKModel tables, so your OKModel schema and migrations own them: the migration role (`oke_migrate`) creates them, and the runtime (`oke_app`) only reads and writes rows, and only the rows each table needs ([Grants](#grants)). A table that is missing stops the start with [OKE1115](/docs/reference/errors).
 
 <Callout title="The one rule">
   The engine tables are global engine state, not tenant data. Spread the groups you run into your
@@ -127,7 +127,54 @@ The check reads table names only. A table of an older shape (a column added late
 
 ## Grants
 
-Every engine table declares `grants: { app: "write" }`: the app role reads, inserts, updates, and deletes, and nothing else. The migration role owns the tables. The Console data role (`oke_console`) is a member of the app role and inherits those rights, with no DDL. The vault's tenant row-level-security policy on `oke_vault_secrets` is not declared yet (see below).
+Each engine table declares what the runtime login (`oke_app`) really does to it, read off the code that touches the table. Nothing is granted by accident: a table the engine never deletes from does not give `oke_app` `DELETE`, and an append-only log does not give it `UPDATE`. The migration role owns every table.
+
+The Console data login (`oke_console`) is a member of `oke_app` (`memberOf: ["oke_app"]`, so `SET LOCAL ROLE oke_app` works). It takes the app role's rights as they are, and no table grants it more, so it can do nothing to an engine table that the runtime cannot. A grant for `console` on a table would also make a schema fail with OKM1910 when `okmodel.config.ts` has no `console` role, so none declares one.
+
+| Table                      | `oke_app` may                  | Why                                                              |
+| -------------------------- | ------------------------------ | ---------------------------------------------------------------- |
+| `oke_journal_runs`         | select, insert, update         | Runs are claimed, renewed, fenced, finished; never deleted       |
+| `oke_journal_entries`      | select, insert, update         | Entries are appended; a wake-up rewrites one; never deleted      |
+| `oke_idempotency`          | select, insert, update, delete | Claimed, completed, expired, purged                              |
+| `oke_signal_messages`      | select, insert, update, delete | Enqueued, claimed, acked, dead-lettered, purged                  |
+| `oke_signal_writes`        | select, insert                 | Write markers are inserted and read, never changed               |
+| `oke_crons`                | select, insert, update         | Schedules are upserted and leased; never deleted                 |
+| `oke_instances`            | select, insert, update, delete | Heartbeat upsert; the row goes on shutdown                       |
+| `oke_kv`                   | select, insert, update, delete | `get`, `set`, `delete`, expiry purge                             |
+| `oke_runs`                 | select, insert                 | Run events are appended and queried, never changed               |
+| `oke_channel_consent`      | select, insert, update, delete | Opt-ins are upserted and withdrawn                               |
+| `oke_channel_bounce`       | select, insert, update, delete | Bounces are upserted and cleared                                 |
+| `oke_channel_receipt`      | select, insert, update         | Receipts are inserted and updated; never deleted                 |
+| `oke_decision_labels`      | select, insert                 | Labels are appended and read, never changed                      |
+| `oke_decision_candidates`  | select, insert, update         | Candidates are upserted; never deleted                           |
+| `oke_decision_drift`       | select, insert, update, delete | Drift state is upserted and cleared                              |
+| `oke_agent_run`            | select, insert, update, delete | Headers are inserted, claimed by the sweep, removed              |
+| `oke_agent_event`          | select, insert, delete         | Events are appended and removed with their run                   |
+| `oke_cache_invalidations`  | select, insert, delete         | Appended, polled, purged; never updated                          |
+| `oke_cdc_outbox`           | select, insert, update, delete | Inserted, claimed, marked delivered, purged                      |
+| `oke_search_stats`         | select                         | Read by search; `oke db search-backfill` writes it               |
+| `oke_search_df`            | select                         | Read by search; `oke db search-backfill` writes it               |
+| `oke_search_planes`        | select                         | Read by search; `oke db search-backfill` writes it               |
+| `oke_api_keys`             | select, insert, update         | Upserted (create, revoke, last use); never deleted               |
+| `oke_identities`           | select, insert, update         | Upserted; never deleted                                          |
+| `oke_credentials`          | select, insert, update         | Upserted; never deleted                                          |
+| `oke_vault_secrets`        | select, insert, update, delete | Versions are written, soft-deleted, purged                       |
+| `oke_vault_keys`           | select, insert, update         | Inserted and re-wrapped; they leave with their secret by cascade |
+| `oke_vault_audit`          | select, insert, delete         | The chain is appended and read; only retention deletes           |
+| `oke_vault_master`         | select, insert, update         | Created and re-keyed; never deleted                              |
+| `oke_vault_status`         | select, insert, update         | The singleton row is created and updated                         |
+| `oke_operators`            | select, insert, update         | Upserted; never deleted                                          |
+| `oke_operator_credentials` | select, insert, update         | Upserted; never deleted                                          |
+| `oke_operator_sso_links`   | select, insert, delete         | Replaced per operator (delete, then insert)                      |
+| `oke_operator_roles`       | select, insert, delete         | Replaced per operator (delete, then insert)                      |
+| `oke_sessions`             | select, insert, delete         | The store is rewritten whole (delete, then insert)               |
+| `oke_refresh_tokens`       | select, insert, delete         | The store is rewritten whole (delete, then insert)               |
+
+No engine table has `app: []` today: the runtime touches every one of them. The Console operator store is in the list because it opens `DATABASE_URL`, the app login. A table of your own that the runtime never touches takes `grants: { app: [] }`, and `oke_app` gets `permission denied` on it.
+
+`oke db search-backfill` creates and rebuilds the search tables and alters your own tables, so it needs the migration role's login. It reads `DATABASE_URL`: point that at the migration URL for that one command. The runtime only reads the three tables.
+
+A refusal from the database (a grant the login does not hold, or a row-level-security `WITH CHECK` or `USING` refusal, SQLSTATE `42501`) is answered `403 Forbidden` with [OKE1116](/docs/reference/errors). The body carries the code and nothing from the SQL. A retry would be refused again, so `flow.retry` does not run it a second time, and a keyed request releases its claim instead of caching the refusal.
 
 ## Console tables live in their own schema
 
