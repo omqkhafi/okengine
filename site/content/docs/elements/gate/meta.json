@@ -1,5 +1,5 @@
 {
   "title": "Gate",
   "icon": "ShieldCheck",
-  "pages": ["index", "auth", "authorization", "rls", "rate-limits", "tenancy"]
+  "pages": ["index", "auth", "authorization", "scopes", "rls", "rate-limits", "tenancy"]
 }

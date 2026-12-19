@@ -31,7 +31,6 @@ import {
 import { deriveModuleActions } from "../../elements/gate.ts";
 import type { Manifest } from "../../manifest/types.ts";
 import type { WideEvent } from "../../runs/types.ts";
-import { isApplicationScope } from "./gates.ts";
 
 /** 90 days — hygiene threshold for unused keys. */
 export const KEY_UNUSED_MS = 90 * 24 * 60 * 60 * 1000;
@@ -192,20 +191,15 @@ export function projectAccessPanel(options: ProjectAccessOptions): AccessPanelPr
     ? deriveModuleActions(options.manifest)
     : collectCatalogFromStores(options.roles, options.apiKeys);
 
-  const planeOf = (scope: string): "user" | "operator" =>
-    isApplicationScope(scope) ? "user" : "operator";
-
   const held = expandAccessCeiling(options.actorScopes, catalog);
   const grantableOperator = grantableScopes({
     held,
     catalog,
-    planeOf,
     plane: "operator",
   });
   const grantableUser = grantableScopes({
     held,
     catalog,
-    planeOf,
     plane: "user",
   });
 
@@ -395,14 +389,11 @@ export async function accessCreateKey(
   store: ApiKeyStore,
   input: AccessCreateKeyInput,
 ): Promise<{ readonly row: AccessKeyRow; readonly secret: string }> {
-  const planeOf = (scope: string): "user" | "operator" =>
-    isApplicationScope(scope) ? "user" : "operator";
   const held = expandAccessCeiling(input.creatorScopes, input.catalog);
   const allowed = new Set(
     grantableScopes({
       held,
       catalog: input.catalog,
-      planeOf,
       plane: input.plane,
     }),
   );
@@ -443,14 +434,11 @@ export function accessSetRoleGrants(options: {
 }): void {
   const role = options.roles.roles.get(options.roleId);
   if (!role) throw new AccessGrantError(`unknown role: ${options.roleId}`);
-  const planeOf = (scope: string): "user" | "operator" =>
-    isApplicationScope(scope) ? "user" : "operator";
   const held = expandAccessCeiling(options.actorScopes, options.catalog);
   const allowed = new Set(
     grantableScopes({
       held,
       catalog: options.catalog,
-      planeOf,
       plane: role.plane,
     }),
   );
