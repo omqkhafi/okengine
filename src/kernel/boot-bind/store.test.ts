@@ -3,6 +3,7 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
+import { engineTablesDir } from "../../tables/test-helpers.ts";
 import { startupRedisUrl } from "../../test/reset-element-registries.ts";
 import { files, store } from "../../elements/store.ts";
 import {
@@ -132,6 +133,7 @@ describe("bindStore durable KV routing", () => {
     kv: process.env.OKE_STORE_KV_URL,
     database: process.env.DATABASE_URL,
     sql: process.env.OKE_STORE_SQL_URL,
+    pglite: process.env.OKE_PGLITE_URL,
   };
 
   afterEach(() => {
@@ -145,6 +147,8 @@ describe("bindStore durable KV routing", () => {
     else process.env.DATABASE_URL = prev.database;
     if (prev.sql === undefined) delete process.env.OKE_STORE_SQL_URL;
     else process.env.OKE_STORE_SQL_URL = prev.sql;
+    if (prev.pglite === undefined) delete process.env.OKE_PGLITE_URL;
+    else process.env.OKE_PGLITE_URL = prev.pglite;
   });
 
   test("pglite + durable in test does not throw or warn", () => {
@@ -219,6 +223,9 @@ describe("bindStore durable KV routing", () => {
 
   test("non-durable KV keeps REDIS_URL; durable does not", async () => {
     process.env.REDIS_URL = "redis://cache";
+    // The durable path finds `oke_kv` where a migration made it; the runtime runs no DDL.
+    const copy = await engineTablesDir();
+    process.env.OKE_PGLITE_URL = copy.dir;
     const sessions = store.kv("sessions");
     const ledger = store.kv("ledger", { durable: true });
     const runtime = bindStore(
@@ -243,6 +250,7 @@ describe("bindStore durable KV routing", () => {
     expect(cache.driverId).toBe("memory");
     expect(durable.driverId).toBe("pglite");
     await runtime.close();
+    copy.remove();
   });
 
   test("memory SQL + durable in dev warns that memory cannot honor durability", () => {

@@ -169,6 +169,8 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 🐛 Fixed
 
+- The in-process `memory` SQL driver now has the engine tables (`okeTables`, auth, vault), as a migration leaves them, and answers `to_regclass` checks (its literal rewrite hid the table name), so a boot on it no longer stops with `OKE1115`. Test fixtures that open PGlite by URL start from an engine-tables copy (`engineTablesDir`).
+
 #### Runtime
 
 - The statement-count test for one signal emit (`src/engine-state/single-statement.test.ts`) counted the bus's own wake-up read when the emit's `pg_notify` reached its listener before the assertion, so it failed intermittently on real PostgreSQL. The test opens the bus without a listener; the emit is still asserted as one statement with no transaction.

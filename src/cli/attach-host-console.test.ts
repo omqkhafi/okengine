@@ -6,6 +6,7 @@ import { userPrincipal } from "../auth/planes.ts";
 import { projectAiPanel } from "../console/server/ai.ts";
 import type { ConsoleState } from "../console/server/state.ts";
 import { resetAiDecls } from "../elements/ai.ts";
+import { engineTablesDir } from "../tables/test-helpers.ts";
 import { resetFlowSeq } from "../kernel/flow.ts";
 import { resetBindings } from "../kernel/on.ts";
 import { attachHostToConsole } from "./attach-host-console.ts";
@@ -125,6 +126,10 @@ export const app = oke({
 
   test("Console Access uses the host apiKeyStore instance (not Console SQL)", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oke-attach-keys-"));
+    // The host API key store finds `oke_api_keys` where a migration made it (the runtime runs no DDL).
+    const copy = await engineTablesDir({ auth: true });
+    const prevPglite = process.env.OKE_PGLITE_URL;
+    process.env.OKE_PGLITE_URL = copy.dir;
     const entry = join(dir, "app.ts");
     await writeFile(
       entry,
@@ -158,6 +163,9 @@ export const app = oke({
     expect(state.apiKeys).not.toBe(consoleKeys);
     expect(state.apiKeys.persist).not.toBe(consoleKeys.persist);
     await attached!.stop();
+    if (prevPglite === undefined) delete process.env.OKE_PGLITE_URL;
+    else process.env.OKE_PGLITE_URL = prevPglite;
+    copy.remove();
   });
 
   test("returns null when the entry is not a bootable app", async () => {
