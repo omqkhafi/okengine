@@ -347,6 +347,21 @@ const OKE_ERROR_ROWS = {
    * operators and sessions are written there, and `oke_app` holds no grant on those tables.
    */
   STORE_CONSOLE_URL_MISSING: { code: 1117, domain: "store" },
+  /**
+   * A scope string is not in the scope grammar (`res:act`, `res:act:own`, `res.field:act`,
+   * `console:name[:action]`). Refused at boot, and when a role or key is built from it.
+   */
+  SCOPE_INVALID: { code: 1400, domain: "gate" },
+  /**
+   * A declared scope names a resource, field, action, condition, or operator scope the app
+   * does not have. Refused at boot, with where it was declared.
+   */
+  SCOPE_UNKNOWN: { code: 1401, domain: "gate" },
+  /**
+   * Plane rule: an operator scope on the user plane, or a user scope or role on the operator
+   * plane.
+   */
+  SCOPE_PLANE: { code: 1402, domain: "gate" },
 } as const satisfies Record<string, { readonly code: number; readonly domain: OkeErrorDomain }>;
 
 type OkeErrorRowTable = typeof OKE_ERROR_ROWS;

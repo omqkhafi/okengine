@@ -194,6 +194,36 @@ export {
 } from "./attenuation.ts";
 
 export {
+  assertDeclaredScopes,
+  assertRolePlane,
+  assertScopePlane,
+  canGrant,
+  checkScopes,
+  covers,
+  formatScope,
+  OPERATOR_SCOPES,
+  parseScope,
+  SCOPE_CONDITIONS,
+  scopeCatalogOf,
+  scopePlane,
+  STANDARD_ACTIONS,
+  tryParseScope,
+  ungrantable,
+  type AppScope,
+  type DeclaredScope,
+  type OperatorScope,
+  type Scope,
+  type ScopeCatalog,
+  type ScopeCondition,
+  type ScopeInvalidReason,
+  type ScopeParse,
+  type ScopePlane,
+  type ScopeProblem,
+  type ScopeResource,
+  type ScopeString,
+} from "./scopes.ts";
+
+export {
   AUTH_API_KEYS_RESOURCE,
   allowlistAllowsIp,
   authenticateApiKey,
@@ -285,6 +315,7 @@ export {
 export {
   createRoleStore,
   upsertRole,
+  assertRolesOnPlane,
   setRoleGrants,
   scopesForRoles,
   listRoleGrants,

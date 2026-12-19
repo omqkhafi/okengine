@@ -109,6 +109,11 @@ export interface BootOptions {
    *   Migrate real apps with per-trigger `.public()`.
    */
   readonly unguardedHttp?: "deny" | "allow";
+  /**
+   * What declared scopes may name: resources, fields, actions, operator scopes.
+   * Default: derived from {@link manifest}; with neither, boot checks grammar and plane only.
+   */
+  readonly scopes?: import("../auth/scopes.ts").ScopeCatalog;
   /** Signal declarations. */
   readonly signals?: readonly SignalDecl[];
   /** Named clock declarations. */
@@ -397,6 +402,13 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
   const pre = options.elements ?? {};
   const now = options.now ?? (() => Date.now());
   const needs = resolveElementNeeds(options);
+
+  // 0. Scopes — a declared scope that is not valid fails before anything opens.
+  const scopeSite = options.gates?.length || options.signals?.length || options.clocks?.length;
+  if (scopeSite || options.manifest) {
+    const href = new URL("../auth/scopes-boot.ts", import.meta.url).href;
+    ((await import(href)) as typeof import("../auth/scopes-boot.ts")).assertBootScopes(options);
+  }
 
   // 1. Vault — module loads only when secrets (or a pre-built vault) exist.
   let vault = pre.vault;

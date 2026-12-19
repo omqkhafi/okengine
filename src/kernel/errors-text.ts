@@ -148,4 +148,16 @@ export const OKE_ERROR_TEXT: Readonly<Record<string, OkeErrorText>> = {
       "The Console operator store needs {url}, the {console} login, and it is not set. The app login ({app}) has no grant on the Console tables.",
     fix: "Set {url} to the {console} login. `oke dev` creates it and writes it to .env.local; elsewhere `okm roles apply` creates it from okmodel.config.ts. `oke doctor` shows the three role URLs.",
   },
+  SCOPE_INVALID: {
+    cause: 'The scope "{scope}" at {where} is not valid: {reason}.',
+    fix: "Write it as resource:action, resource:action:own, resource.field:action, or console:name[:action]. See /docs/elements/gate/scopes.",
+  },
+  SCOPE_UNKNOWN: {
+    cause: 'The scope "{scope}" at {where} names an unknown {what} "{name}".',
+    fix: "Use a resource, field, action, and condition the app has: a store table and its columns, a flow's unit and name, or an operator scope. Fix the spelling or declare the missing one.",
+  },
+  SCOPE_PLANE: {
+    cause: 'The scope "{scope}" at {where} breaks the plane rule: {detail}.',
+    fix: "Operator scopes (console:…) belong to the operator plane and user scopes to the user plane. Use a scope or role of the plane the work runs on.",
+  },
 };

@@ -97,8 +97,9 @@ describe("isApplicationScope", () => {
 describe("projectGatesPanel", () => {
   test("two inquiry surfaces + continuous audit + plane violations", () => {
     const auth = createDefaultGateAuthStores();
-    // Poison an operator role with an application scope.
-    setRoleGrants(auth.roles, "role_ops", ["console:store.sql:read", "booking:create"]);
+    // Poison an operator role with an application scope. `setRoleGrants` refuses this
+    // (OKE1402), so write the row the way a database that predates the rule holds it.
+    auth.roles.grants.set("role_ops", new Set(["console:store.sql:read", "booking:create"]));
     auth.apiKeys.keys.set("key_fixture", {
       id: "key_fixture",
       plane: "user",

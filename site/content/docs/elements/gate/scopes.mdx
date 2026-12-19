@@ -1,0 +1,167 @@
+---
+title: "Scopes"
+description: "The scope grammar: resource:action, own, fields, named actions, operator scopes, and who may grant what."
+icon: "KeyRound"
+source: "docs/spec/unified-theory.md"
+---
+
+A scope is one string that says what a caller may do: `invoices:read`, `invoices:publish`,
+`console:sql`. Code, the Manifest, and role editors read it through one grammar, so a typo is caught
+at boot and not by the first `403`.
+
+<Callout title="The one rule">
+  Write scopes as `resource:action`. Operator scopes start with `console:` and live on the operator
+  plane only. Nobody grants a scope they do not hold.
+</Callout>
+
+## Quick start
+
+<Steps>
+
+<Step>
+### Declare scopes that exist
+
+```typescript title="src/flows/invoices/publish.ts"
+import { on, flow, http, gate, signal } from "okengine";
+
+export const canPublish = gate.scope("invoices:publish");
+
+export const invoicePaid = signal.once("invoice.paid", {
+  grants: ["invoices:read:own"],
+});
+
+export const publish = on(
+  http.post("/invoices/:id/publish").gate(canPublish),
+  flow({ do: async (_, fx) => fx.json.create({ id: fx.id() }) }),
+);
+```
+
+`invoices:publish` is the named action `publish` of the unit `invoices` (the flow `invoices.publish`).
+
+</Step>
+
+<Step>
+### Boot refuses a scope that names nothing
+
+Misspell the unit and boot stops before anything opens:
+
+```text
+OKE1401  The scope "invoces:publish" at gate "invoces:publish" names an unknown resource "invoces".
+```
+
+</Step>
+
+</Steps>
+
+## Grammar
+
+| Form                    | Meaning                                               |
+| ----------------------- | ----------------------------------------------------- |
+| `invoices:read`         | An action on a resource (a store table)               |
+| `invoices:read:own`     | The same, limited to rows the principal owns          |
+| `invoices.total:read`   | The action on one field (a column)                    |
+| `invoices:publish`      | A named action: any action that is not a standard one |
+| `console:sql`           | An operator scope                                     |
+| `console:view-as:write` | An operator scope with an action                      |
+| `console:*`             | Every operator scope                                  |
+
+Names are lowercase letters, digits, `_` and `-`, starting with a letter. An action may be dotted
+(`create.confirm`). `own` is the only condition. The standard actions of a table are `read`,
+`write`, `create`, `update`, and `delete`.
+
+The operator scopes the Console defines are `console:sql`, `console:view-as`,
+`console:view-as:write`, `console:vault`, and `console:team`.
+
+## Parse, format, check
+
+```typescript
+import { parseScope, formatScope, canGrant, scopePlane } from "okengine/auth";
+
+const s = parseScope("invoices.total:read:own");
+// { plane: "user", resource: "invoices", field: "total", action: "read", condition: "own" }
+formatScope(s); // "invoices.total:read:own"
+
+scopePlane("console:sql"); // "operator"
+canGrant(["invoices:read"], ["invoices:read:own"]); // true
+canGrant(["invoices:read"], ["invoices:write"]); // false
+```
+
+`tryParseScope` returns `{ ok, scope }` or `{ ok: false, reason, message }` instead of throwing.
+
+## What a boot checks
+
+Boot reads the scopes your gates, Signal and Clock `grants`, and CDC `changed({ grants })` declare.
+It fails on the first scope that:
+
+- is not in the grammar (OKE1400),
+- names a resource, field, action, condition, or operator scope the app does not have (OKE1401),
+- is on the wrong plane (OKE1402): an operator scope in a Signal or Clock grant, or on a flow of the
+  user plane.
+
+Each error names where the scope was declared. What the app "has" comes from the Manifest: every
+SQL table is a resource with its columns as fields, every flow `unit.name` is the named action
+`name` of resource `unit`, and the engine's own (`pii:reveal`, `store.sql:read`, …). Pass
+`scopes` to `bootApplication` to give a catalog by hand. With neither a Manifest nor a catalog, boot
+checks grammar and plane only.
+
+**Consequence:** a gate scope cannot create its own resource. `gate.scope("invoces:publish")` is
+refused when no `invoces` table or unit exists.
+
+## Plane rule
+
+| You do                                              | You get |
+| --------------------------------------------------- | ------- |
+| Put `console:…` in a Signal, Clock, or CDC grant    | OKE1402 |
+| Gate a user-plane flow with `console:…`             | OKE1402 |
+| `setRoleGrants` a user role with `console:…`        | OKE1402 |
+| `setRoleGrants` an operator role with a user scope  | OKE1402 |
+| `assertRolesOnPlane` with a role of the other plane | OKE1402 |
+
+## Delegation
+
+`canGrant(holder, wanted)` is true when every wanted scope is covered by a held one. The same rule
+backs API keys and `invoke-as`.
+
+| Held                  | Covers                                                                |
+| --------------------- | --------------------------------------------------------------------- |
+| `invoices:read`       | `invoices:read:own`, `invoices.total:read`, `invoices.total:read:own` |
+| `invoices.total:read` | `invoices.total:read:own`                                             |
+| `console:*`           | every operator scope                                                  |
+
+Nothing else is implied: `invoices:read:own` does not cover `invoices:read`, and
+`console:view-as:write` does not cover `console:view-as`.
+
+## Troubleshooting
+
+<Accordions>
+<Accordion title="OKE1400 on a gate scope like admin">
+  A bare word is not a scope. Name the resource and the action: `users:admin`.
+</Accordion>
+
+<Accordion title="OKE1401 on a scope that used to boot">
+  The scope names a table, column, or flow the Manifest does not have. Fix the spelling, or add the
+  table or flow. For an app with no Manifest at boot, nothing is looked up.
+</Accordion>
+
+<Accordion title="OKE1402 on a Clock grant">
+  A job is `system:<handler>` on the user plane. Grant it application scopes; operator work goes
+  through the Console.
+</Accordion>
+</Accordions>
+
+## Learn more
+
+- [Authorization](/docs/elements/gate/authorization) — `gate.policy` and `gate.scope`
+- [Tenancy](/docs/elements/gate/tenancy) — tenant roles may only grant application scopes
+- [Errors](/docs/reference/errors) — OKE1400, OKE1401, OKE1402
+
+## Next
+
+<Cards>
+  <Card
+    title="Authorization"
+    description="Policies, scopes, and composition."
+    href="/docs/elements/gate/authorization"
+  />
+  <Card title="Errors" description="Every OKE code." href="/docs/reference/errors" />
+</Cards>
