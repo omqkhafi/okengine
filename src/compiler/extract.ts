@@ -68,7 +68,8 @@ import {
   type InferBinding,
   type Literal,
 } from "./effects-infer.ts";
-import type { ModelScanWarning } from "./effects-infer-model.ts";
+import type { ModelScanWarning, UnscopedUse } from "./effects-infer-model.ts";
+import { unscopedCompileMessage, userFacingSurface } from "../kernel/unscoped.ts";
 import { readSchemaFacts } from "../schema-facts/read.ts";
 import type { SchemaFactsInput } from "../schema-facts/types.ts";
 import { buildFxIndex, type FxIndex, type UnresolvedImport } from "./fx-index.ts";
@@ -166,6 +167,8 @@ interface ProjectScope {
   flows: Record<string, Flow>;
   /** Project functions that can receive `fx`, built once per extract. */
   fxIndex: FxIndex;
+  /** Source text by path, for a `file:line` in a diagnostic about another file. */
+  sources: Map<string, string>;
   /** Export name → flow id (for agent tools). */
   flowExports: Map<string, string>;
   /** Local binding name → medium, for `const x = channel.email(…)` binders. */
@@ -204,6 +207,7 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
     journeys: {},
     drivers: {},
     flows: {},
+    sources: new Map(files.map((file) => [file.path, file.source])),
     flowExports: new Map(),
     channelMediumBindings: new Map(),
   };
@@ -2406,6 +2410,37 @@ function unwrapFlowCall(node: AstNode): CallExpression | undefined {
   return undefined;
 }
 
+/**
+ * `unscoped(reason)` in a flow: refused in a user-facing flow (OKE1850) and without a
+ * literal reason (OKE1851); otherwise listed on the flow for the Manifest.
+ *
+ * @param name - Flow id
+ * @param flow - The flow as extracted (trigger and plane are read)
+ * @param uses - Calls inference found
+ * @param scope - Project scope (file sources, for the line numbers)
+ * @returns The reason and call site of each call
+ * @throws OKE1850 or OKE1851, naming the flow and the call site
+ */
+function checkUnscopedUses(
+  name: string,
+  flow: Flow,
+  uses: readonly UnscopedUse[],
+  scope: ProjectScope,
+): { reason: string; source: string }[] {
+  const surface = uses.length > 0 ? userFacingSurface(flow) : null;
+  const out: { reason: string; source: string }[] = [];
+  for (const use of uses) {
+    const text = scope.sources.get(use.file);
+    const line = use.start !== undefined && text !== undefined ? `:${lineAt(text, use.start)}` : "";
+    const source = `${use.file}${line}`;
+    const where = `Flow "${name}" (${source})`;
+    if (surface !== null) throw new Error(unscopedCompileMessage(1850, where, surface));
+    if (use.reason === null) throw new Error(unscopedCompileMessage(1851, where, ""));
+    out.push({ reason: use.reason, source });
+  }
+  return out.sort((a, b) => a.source.localeCompare(b.source));
+}
+
 function registerFlow(args: {
   flowCall: CallExpression;
   triggerNode: AstNode | undefined;
@@ -2468,6 +2503,7 @@ function registerFlow(args: {
         readsUserId: false,
         bareIrreversible: [] as ("fetch" | "send")[],
         modelWarnings: [] as ModelScanWarning[],
+        unscoped: [] as UnscopedUse[],
       };
   for (const warning of inferredRaw.modelWarnings) {
     console.warn(
@@ -2606,6 +2642,8 @@ function registerFlow(args: {
 
   const plane = stringProp(opts, "plane");
   if (plane === "user" || plane === "operator") flow.plane = plane;
+  const unscopedUses = checkUnscopedUses(name, flow, inferred.unscoped, args.scope);
+  if (unscopedUses.length > 0) flow.unscoped = unscopedUses;
   if (boolProp(opts, "tenantScoped") === false) flow.tenantScoped = false;
   else if (boolProp(opts, "tenantScoped") === true) flow.tenantScoped = true;
 

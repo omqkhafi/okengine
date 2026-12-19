@@ -120,6 +120,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 - A declared scope must be in the scope grammar, and, with a Manifest, name something the app has. A bare word (`gate.scope("admin")`) or a misspelt resource stops the boot with OKE1400 or OKE1401. `setRoleGrants` refuses a scope of the other plane (OKE1402). Migration: write `resource:action` (`users:admin`). See Gate · Scopes.
 
+#### Tenancy
+
+- `unscoped(reason)` on the flow client is the one way across tenants, and it is refused where a user could reach it. `fx.store(db).unscoped("rebuild search index")` reads every tenant. A Signal worker, a Clock job, a CDC flow, and a `plane: "operator"` flow may call it. An HTTP route, an MCP tool, and a call-only flow may not: `oke build` stops with **OKE1850**, naming the flow and the call site, and a call that gets past the compiler (dynamic code) throws the same code under a `user` or `service` Principal. A missing, empty, or non-literal reason is **OKE1851**. Before this the flow client had no `unscoped()` at all, so a worker that needed cross-tenant data had no supported way to ask. The reason goes on the run record (`effects[].unscoped`) and the Manifest lists each use as `flows.<name>.unscoped: [{ reason, source }]`. Migration: none for apps that never called it; move any cross-tenant read into a worker, a Clock job, or an operator flow and give it a reason.
+
 ### ♻️ Changed
 
 #### Bun 1.5

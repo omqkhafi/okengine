@@ -80,6 +80,8 @@ describe("OKE error-code registry", () => {
     expect(codes).toContain(1820);
     expect(codes).toContain(1830);
     expect(codes).toContain(1840);
+    expect(codes).toContain(1850);
+    expect(codes).toContain(1851);
   });
 
   test("adversarial: out-of-range synthetic def fails range check", () => {

@@ -71,6 +71,11 @@ export interface EffectEntry {
    * Absent on prompt asks and on calls that are not agents.
    */
   readonly agentRunId?: string;
+  /**
+   * Set on a store call made through `unscoped(reason)`: the reason it gave. The run
+   * record carries it. TODO(6k): the audit log reads this field when it lands.
+   */
+  readonly unscoped?: string;
 }
 
 /** Append-only ledger of effect entries for one flow invocation. */
@@ -196,9 +201,10 @@ export function recordObservedEffect(
   timestamp: number,
   duration: number,
   external?: EffectExternal,
-  stamp?: { readonly agentRunId?: string },
+  stamp?: { readonly agentRunId?: string; readonly unscoped?: string },
 ): void {
   const agentRunId = stamp?.agentRunId;
+  const unscoped = stamp?.unscoped;
   ledger.record({
     kind,
     resource,
@@ -207,6 +213,7 @@ export function recordObservedEffect(
     reversibility: reversibilityOf(kind),
     ...(external !== undefined ? { external } : {}),
     ...(agentRunId !== undefined && agentRunId.length > 0 ? { agentRunId } : {}),
+    ...(unscoped !== undefined ? { unscoped } : {}),
   });
 }
 

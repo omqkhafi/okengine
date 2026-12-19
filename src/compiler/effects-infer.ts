@@ -21,7 +21,7 @@ import type {
   FlowRef,
 } from "../manifest/types.ts";
 import { sqlTableRef } from "../manifest/sql-resource.ts";
-import { scanModelStores, type ModelScanWarning } from "./effects-infer-model.ts";
+import { scanModelStores, type ModelScanWarning, type UnscopedUse } from "./effects-infer-model.ts";
 import {
   VALUE_WRAPPERS,
   functionParams,
@@ -144,6 +144,8 @@ export interface InferredEffects {
    * effect on its store (read and write on `sql:<store>`), never `{}`.
    */
   readonly modelWarnings: readonly ModelScanWarning[];
+  /** Every `unscoped(reason)` call on an OKModel client in the flow body, helpers included. */
+  readonly unscoped: readonly UnscopedUse[];
 }
 
 const READ_METHODS = new Set([
@@ -462,6 +464,7 @@ export function inferEffects(options: InferEffectsOptions): InferredEffects {
     readsUserId: userIdRoots.some((node) => containsAuthUserId(node)),
     bareIrreversible: [...bareIrreversible],
     modelWarnings: model.warnings,
+    unscoped: model.unscoped,
   };
 }
 

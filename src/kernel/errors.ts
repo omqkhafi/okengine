@@ -429,17 +429,21 @@ export type TenantOkeErrorKey =
   | "TENANT_REQUIRED"
   | "TENANT_NOT_MEMBER"
   | "TENANT_UNKNOWN_SCOPE"
-  | "TENANT_JOB_REQUIRED";
+  | "TENANT_JOB_REQUIRED"
+  | "TENANT_UNSCOPED_REFUSED"
+  | "TENANT_UNSCOPED_REASON";
 
 type TenantErrorChunk = {
   readonly TENANT_REQUIRED: OkeErrorDefinition;
   readonly TENANT_NOT_MEMBER: OkeErrorDefinition;
   readonly TENANT_UNKNOWN_SCOPE: OkeErrorDefinition;
   readonly TENANT_JOB_REQUIRED: OkeErrorDefinition;
+  readonly TENANT_UNSCOPED_REFUSED: OkeErrorDefinition;
+  readonly TENANT_UNSCOPED_REASON: OkeErrorDefinition;
 };
 
 /**
- * Load OKE1810–1840. Computed stem so Bun.build cannot inline the chunk.
+ * Load OKE1810–1851. Computed stem so Bun.build cannot inline the chunk.
  */
 function loadTenantErrors(): TenantErrorChunk {
   return lazyRequire(import.meta.dir, ["errors", "tenant"].join("-"));
@@ -490,6 +494,8 @@ export function lookupOkeError(code: OkeErrorCode): OkeErrorDefinition | undefin
   if (code === 1820) return loadTenantErrors().TENANT_NOT_MEMBER;
   if (code === 1830) return loadTenantErrors().TENANT_UNKNOWN_SCOPE;
   if (code === 1840) return loadTenantErrors().TENANT_JOB_REQUIRED;
+  if (code === 1850) return loadTenantErrors().TENANT_UNSCOPED_REFUSED;
+  if (code === 1851) return loadTenantErrors().TENANT_UNSCOPED_REASON;
   for (const def of Object.values(OKE_ERRORS)) {
     if (def.code === code) return def;
   }

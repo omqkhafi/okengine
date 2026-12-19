@@ -1,5 +1,5 @@
 /**
- * OKE1810–1830 — kept off the Store-only `oke()` graph.
+ * OKE1810–1851 — kept off the Store-only `oke()` graph.
  *
  * Tenant KV/vault and membership failures. Loaded via computed
  * `import.meta.require` from {@link throwOke} / {@link lookupOkeError}.
@@ -37,4 +37,23 @@ export const TENANT_UNKNOWN_SCOPE: OkeErrorDefinition = {
   domain: "mcp_tenancy",
   cause: 'Tenant role scope "{scope}" is not a declared application scope.',
   fix: "Use a name from this app's Manifest catalog (never console:*).",
+};
+
+/**
+ * `unscoped(reason)` in a flow that runs as a user: a compile error, and the same
+ * code from the run-time guard when the compiler was bypassed.
+ */
+export const TENANT_UNSCOPED_REFUSED: OkeErrorDefinition = {
+  code: 1850,
+  domain: "mcp_tenancy",
+  cause: "{where} calls unscoped() in code that runs as a user ({surface}).",
+  fix: 'Query fx.store(db), which is already inside the caller\'s tenant. Cross-tenant work goes in a Signal worker, a Clock job, a CDC flow, or a flow({ plane: "operator" }), with unscoped("reason").',
+};
+
+/** `unscoped()` with no reason, or an empty one. */
+export const TENANT_UNSCOPED_REASON: OkeErrorDefinition = {
+  code: 1851,
+  domain: "mcp_tenancy",
+  cause: "{where} calls unscoped() without a reason.",
+  fix: 'Pass a literal reason: unscoped("rebuild search index"). It goes to the run record and the Manifest.',
 };

@@ -24,6 +24,8 @@ import type { CapabilityToken } from "./capability.ts";
 import { DryRunWriteIsolationError, isDryRun } from "./dry-run.ts";
 import { recordObservedEffect, type EffectLedger } from "./effects.ts";
 import { throwOke } from "./errors.ts";
+import type { Principal } from "./principal.ts";
+import { principalMayUnscope } from "./unscoped.ts";
 import type { JournalSession } from "./journal.ts";
 import { isOkmCode } from "./outcome-unknown.ts";
 import { currentSignalTransaction, runInSignalTransaction } from "./signal-tx.ts";
@@ -47,12 +49,46 @@ export interface ModelGuardOptions {
    * tenant table while the job has no tenant.
    */
   readonly refuseTenantTable?: (table: string | undefined) => void;
+  /**
+   * The Principal now. Read at each call: a call that arrives through an unscoped
+   * client under a user or service Principal is refused (OKE1850).
+   */
+  readonly principal?: () => Pick<Principal, "kind" | "surface">;
   /** Ledger the guard records each allowed call in. Omit to record nothing. */
   readonly ledger?: EffectLedger;
   /** Epoch-ms clock for ledger entries. */
   readonly now?: () => number;
   /** Journal of a durable flow. Calls outside `fx.step` cannot be replayed from it. */
   readonly journal?: JournalSession | undefined;
+}
+
+/**
+ * The one place `unscoped(reason)` is allowed or refused at run time: the call of
+ * `unscoped()` itself and, as the second line, every call on a client it returned.
+ * Compile time uses the same rule (`kernel/unscoped.ts`) and the same two codes.
+ *
+ * @param flow - Flow id, for the message
+ * @param principal - Who the work runs as
+ * @param reason - What `unscoped()` was given
+ * @returns The reason
+ * @throws OKE1851 for a missing or empty reason, OKE1850 under a user or service Principal
+ */
+export function assertUnscopedAllowed(
+  flow: string,
+  principal: Pick<Principal, "kind" | "surface">,
+  reason: unknown,
+): string {
+  const where = `Flow "${flow}"`;
+  if (typeof reason !== "string" || reason.trim().length === 0) {
+    throwOke("TENANT_UNSCOPED_REASON", { where });
+  }
+  if (!principalMayUnscope(principal.kind)) {
+    throwOke("TENANT_UNSCOPED_REFUSED", {
+      where,
+      surface: `${principal.kind}, ${principal.surface}`,
+    });
+  }
+  return reason;
 }
 
 /**
@@ -93,15 +129,14 @@ export function createModelGuard(options: ModelGuardOptions): ModelCallGuard {
         "Use the engine's own surfaces (fx.auth, fx.vault, fx.runs, the Console); no effect declaration lifts this",
       );
     }
-    options.refuseTenantTable?.(table);
     const scope = call.scope;
-    if (scope?.unscoped !== undefined) {
-      refuse(
-        call,
-        table === undefined ? storeRef : sqlTableRef(table),
-        "the client is unscoped",
-        "Query the client fx.store(db) returns, which is already inside your tenant",
-      );
+    const unscoped = scope?.unscoped;
+    if (unscoped !== undefined) {
+      // Second line: the compiler refuses these flows; dynamic code gets here.
+      if (options.principal !== undefined)
+        assertUnscopedAllowed(flow, options.principal(), unscoped);
+    } else {
+      options.refuseTenantTable?.(table);
     }
     if (scope?.tenant !== undefined) {
       const mine = options.tenant();
@@ -132,7 +167,15 @@ export function createModelGuard(options: ModelGuardOptions): ModelCallGuard {
     if (call.kind === "raw") capability.assert("write", rawRef);
     else resource = resourceFor(call.kind, table);
     if (ledger !== undefined) {
-      recordObservedEffect(ledger, call.kind === "read" ? "read" : "write", resource, now(), 0);
+      recordObservedEffect(
+        ledger,
+        call.kind === "read" ? "read" : "write",
+        resource,
+        now(),
+        0,
+        undefined,
+        unscoped !== undefined ? { unscoped } : undefined,
+      );
     }
   };
 }

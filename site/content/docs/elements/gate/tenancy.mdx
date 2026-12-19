@@ -328,6 +328,34 @@ tenant table of an OKModel schema with column or RLS tenancy. A durable job that
 crash keeps the same origin, tenant, and request id, and reads its `grants` again.
 `fx.store(db)` takes its database identity from the Principal; the stamping is unchanged.
 
+## Cross-tenant work: `unscoped`
+
+`fx.store(db)` is already inside the caller's tenant. The one way out is an explicit call with a
+reason:
+
+```typescript
+// A Signal worker, Clock job, CDC flow, or operator flow
+const all = await fx.store(db).unscoped("rebuild search index").tasks.find({ limit: 500 });
+```
+
+| Where the flow runs                                         | `unscoped(reason)` |
+| ----------------------------------------------------------- | ------------------ |
+| Signal worker, Clock (`cron`, `every`), CDC flow            | allowed            |
+| `flow({ plane: "operator" })` (Console)                     | allowed            |
+| HTTP route, MCP tool, call-only flow (a user can reach it)  | **OKE1850**        |
+| Any call with no reason, an empty one, or a non-literal one | **OKE1851**        |
+
+- **Compile time.** `oke build` follows the client into helpers and refuses a flow that cannot run
+  as a worker or operator, naming the flow and the call site. `const { unscoped } = fx.store(db)`
+  hides the reason from the compiler and is OKE1851.
+- **Run time.** The same rule is the second line: calling `unscoped()` under a `user` or `service`
+  Principal throws OKE1850, and so does a call on a client obtained earlier. An operator acting as
+  a user is that user.
+- **Record.** The reason is stamped on each effect the unscoped client makes (`effects[].unscoped`
+  on the run) and the Manifest lists every use as `flows.<name>.unscoped: [{ reason, source }]`. The
+  audit log reads the same field once it lands.
+- Under row-level security an unscoped client is read-only; a write is OKModel's OKM1701.
+
 ## Denial Mapping
 
 | Situation                                  | Code           | `error.data.reason` |
