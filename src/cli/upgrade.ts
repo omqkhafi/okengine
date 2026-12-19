@@ -2,6 +2,7 @@
  * `oke upgrade` — run codemods for a breaking change, print the diff.
  */
 
+import { diff } from "bun";
 import { runCodemods, type CodemodChange } from "../upgrade/codemods.ts";
 
 /** One file rewrite produced by a codemod. */
@@ -22,7 +23,7 @@ export interface UpgradeOptions {
 }
 
 /**
- * Run upgrade codemods and print a unified-style diff.
+ * Run upgrade codemods and print a unified diff.
  *
  * @param options - Cwd / dry-run
  */
@@ -39,8 +40,7 @@ export async function runUpgrade(options: UpgradeOptions = {}): Promise<number> 
       return 0;
     }
     for (const c of changes) {
-      write(`--- a/${c.path}\n+++ b/${c.path}\n`);
-      write(unifiedDiff(c.before, c.after));
+      write(unifiedDiff(c.path, c.before, c.after));
       if (!dryRun) await Bun.write(`${cwd}/${c.path}`, c.after);
     }
     write(
@@ -78,25 +78,15 @@ Codemods ship with every breaking change (unified-theory §22).
 }
 
 /**
- * Minimal unified diff for short files.
+ * Unified diff of one rewritten file (`Bun.diff`); empty when nothing changed.
  *
+ * @param path - Project-relative path, shown as `a/<path>` and `b/<path>`
  * @param before - Original
  * @param after - Rewritten
  */
-export function unifiedDiff(before: string, after: string): string {
-  const a = before.split("\n");
-  const b = after.split("\n");
-  const lines: string[] = [];
-  const max = Math.max(a.length, b.length);
-  for (let i = 0; i < max; i++) {
-    const left = a[i];
-    const right = b[i];
-    if (left === right) {
-      if (left !== undefined) lines.push(` ${left}`);
-    } else {
-      if (left !== undefined) lines.push(`-${left}`);
-      if (right !== undefined) lines.push(`+${right}`);
-    }
-  }
-  return `${lines.join("\n")}\n`;
+export function unifiedDiff(path: string, before: string, after: string): string {
+  return diff.createPatch(before, after, {
+    oldFileName: `a/${path}`,
+    newFileName: `b/${path}`,
+  });
 }

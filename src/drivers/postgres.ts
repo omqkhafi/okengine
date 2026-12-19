@@ -7,6 +7,7 @@
 import { affectedRows } from "./affected-rows.ts";
 import type { SqlConnectOptions, SqlConnection, SqlDriver, SqlRole, SqlRow } from "./types.ts";
 import { hostFromUrl } from "./external.ts";
+import { abortError, currentAbortSignal } from "../kernel/abort-scope.ts";
 
 /** Bun.SQL client checked out via {@link PostgresClientLike.reserve}. */
 export interface PostgresReservedClient extends PostgresClientLike {
@@ -24,9 +25,15 @@ export type PostgresQueryResult = SqlRow[] & {
   readonly changes?: number;
 };
 
+/**
+ * What `unsafe()` returns: awaitable, and cancellable on Bun.SQL (Bun 1.5).
+ * Test fakes return a plain promise, so `cancel` is optional.
+ */
+export type PostgresQuery = PromiseLike<PostgresQueryResult> & { cancel?(): void };
+
 /** Minimal surface we use from Bun.SQL (and test fakes). */
 export interface PostgresClientLike {
-  unsafe(sql: string, values?: unknown[]): PromiseLike<PostgresQueryResult>;
+  unsafe(sql: string, values?: unknown[]): PostgresQuery;
   /**
    * Pin one pooled TCP connection. Required in front of PgDog — `begin()`
    * then `unsafe()` on the parent client can checkout a second slot and
@@ -166,6 +173,44 @@ async function settlePostgres<T>(query: PromiseLike<T>): Promise<T> {
   } catch (err) {
     if (err instanceof Error) throw err;
     throw new PostgresDriverError(err);
+  }
+}
+
+/** Bun.SQL's two shapes of "this query was cancelled": before it was sent, and while it ran. */
+function isCancelledQuery(err: unknown): boolean {
+  const e = err as { code?: unknown; errno?: unknown } | null;
+  return e?.code === "ERR_POSTGRES_QUERY_CANCELLED" || e?.errno === "57014";
+}
+
+/**
+ * Settle a data query under the ambient abort signal (request disconnect,
+ * `fx.race` loser, `fx.all` sibling failure): when it aborts, cancel the query
+ * so the server stops the statement instead of finishing it for nobody.
+ *
+ * Only data statements go through here. `BEGIN` / `COMMIT` / `ROLLBACK` use
+ * {@link settlePostgres}: a cancelled `ROLLBACK` would hand a pooled connection
+ * back with its transaction still open.
+ *
+ * @param query - Driver query
+ * @throws `AbortError` when the abort cancelled the query
+ */
+async function settleOnAbort(query: PostgresQuery): Promise<PostgresQueryResult> {
+  if (typeof query.cancel !== "function") return settlePostgres(query);
+  const signal = currentAbortSignal();
+  let cancelled = false;
+  const cancel = (): void => {
+    cancelled = true;
+    query.cancel?.();
+  };
+  signal.addEventListener("abort", cancel, { once: true });
+  if (signal.aborted) cancel();
+  try {
+    return await settlePostgres(query);
+  } catch (err) {
+    if (cancelled && isCancelledQuery(err)) throw abortError(signal.reason);
+    throw err;
+  } finally {
+    signal.removeEventListener("abort", cancel);
   }
 }
 
@@ -447,14 +492,14 @@ function wrapPostgresClient(
       // Shared wrappers outlive pause — fail soft before Bun.SQL reconnects.
       if (opts.shared) assertSharedPostgresReady();
       const pg = toPostgresParams(sql, params);
-      const result = await settlePostgres(client.unsafe(pg, [...params]));
+      const result = await settleOnAbort(client.unsafe(pg, [...params]));
       if (Array.isArray(result)) return result as SqlRow[];
       return Array.from(result as ArrayLike<SqlRow>);
     },
     async exec(sql, params = []) {
       if (opts.shared) assertSharedPostgresReady();
       const pg = toPostgresParams(sql, params);
-      const result = await settlePostgres(client.unsafe(pg, [...params]));
+      const result = await settleOnAbort(client.unsafe(pg, [...params]));
       return { changes: affectedRows(result) };
     },
     async transaction(fn) {

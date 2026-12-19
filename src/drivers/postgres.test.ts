@@ -3,6 +3,7 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
+import { withAbortSignal } from "../kernel/abort-scope.ts";
 import {
   closeSharedPostgresClients,
   connectPostgres,
@@ -10,6 +11,8 @@ import {
   isSharedPostgresPaused,
   pauseSharedPostgresClients,
   PostgresDriverError,
+  type PostgresClientLike,
+  type PostgresQuery,
   resumeSharedPostgresClients,
   SharedPostgresPausedError,
   sharedPostgresClient,
@@ -159,5 +162,116 @@ describe("PostgresDriverError", () => {
       await conn.close();
     }
     expect(caught).toBe(original);
+  });
+});
+
+/** A query that stays pending until `cancel()`, like Bun.SQL's `pg_sleep` case. */
+function pendingQuery(log: string[], sql: string, how: "sent" | "unsent"): PostgresQuery {
+  let reject!: (err: unknown) => void;
+  const promise = new Promise<never>((_, rej) => {
+    reject = rej;
+  });
+  return Object.assign(promise, {
+    cancel() {
+      log.push(`cancel ${sql}`);
+      reject(
+        how === "sent"
+          ? Object.assign(new Error("canceling statement due to user request"), {
+              code: "ERR_POSTGRES_SERVER_ERROR",
+              errno: "57014",
+            })
+          : Object.assign(new Error("Query cancelled"), { code: "ERR_POSTGRES_QUERY_CANCELLED" }),
+      );
+    },
+  }) as unknown as PostgresQuery;
+}
+
+function cancellableClient(log: string[], how: "sent" | "unsent" = "sent"): PostgresClientLike {
+  const client: PostgresClientLike = {
+    unsafe(sql) {
+      log.push(`unsafe ${sql}`);
+      if (/pg_sleep/.test(sql)) return pendingQuery(log, sql, how);
+      return Promise.resolve(Object.assign([{ ok: 1 }], { count: 1 })) as unknown as PostgresQuery;
+    },
+    async reserve() {
+      return Object.assign(client, { release: () => log.push("release") });
+    },
+  };
+  return client;
+}
+
+describe("a request abort cancels the running statement", () => {
+  test("abort while the statement runs: cancel() once, AbortError to the caller", async () => {
+    const log: string[] = [];
+    const conn = await connectPostgres({ client: cancellableClient(log) });
+    const ac = new AbortController();
+    const running = withAbortSignal(ac.signal, () => conn.query("SELECT pg_sleep(30)"));
+    ac.abort(new Error("client went away"));
+    const err = await running.catch((e: unknown) => e);
+    expect((err as Error).name).toBe("AbortError");
+    expect(log.filter((l) => l.startsWith("cancel"))).toEqual(["cancel SELECT pg_sleep(30)"]);
+  });
+
+  test("a signal that is already aborted cancels before the statement is sent", async () => {
+    const log: string[] = [];
+    const conn = await connectPostgres({ client: cancellableClient(log, "unsent") });
+    const err = await withAbortSignal(AbortSignal.abort(), () =>
+      conn.exec("SELECT pg_sleep(30)"),
+    ).catch((e: unknown) => e);
+    expect((err as Error).name).toBe("AbortError");
+  });
+
+  test("no abort: the rows come back and nothing is cancelled", async () => {
+    const log: string[] = [];
+    const conn = await connectPostgres({ client: cancellableClient(log) });
+    const ac = new AbortController();
+    const rows = await withAbortSignal(ac.signal, () => conn.query("SELECT 1"));
+    expect(rows).toEqual([{ ok: 1 }]);
+    ac.abort();
+    expect(log.some((l) => l.startsWith("cancel"))).toBe(false);
+  });
+
+  test("outside any scope a statement is never cancelled", async () => {
+    const log: string[] = [];
+    const conn = await connectPostgres({ client: cancellableClient(log) });
+    expect(await conn.query("SELECT 1")).toEqual([{ ok: 1 }]);
+    expect(log).toEqual(["unsafe SELECT 1"]);
+  });
+
+  test("ROLLBACK still runs after an abort cancelled the statement inside a transaction", async () => {
+    const log: string[] = [];
+    const conn = await connectPostgres({ client: cancellableClient(log) });
+    const ac = new AbortController();
+    const err = await withAbortSignal(ac.signal, () =>
+      conn.transaction!(async (tx) => {
+        const running = tx.query("SELECT pg_sleep(30)");
+        ac.abort();
+        return running;
+      }),
+    ).catch((e: unknown) => e);
+    expect((err as Error).name).toBe("AbortError");
+    expect(log).toContain("unsafe ROLLBACK");
+    expect(log).not.toContain("cancel ROLLBACK");
+    expect(log.at(-1)).toBe("release");
+  });
+});
+
+const LIVE_URL = process.env.OKE_TEST_POSTGRES_URL;
+
+describe.skipIf(LIVE_URL === undefined)("query cancel on a live Postgres", () => {
+  test("an abort stops the server-side statement and the pool stays usable", async () => {
+    const conn = await connectPostgres({ url: LIVE_URL!, pool: { max: 2 } });
+    const ac = new AbortController();
+    const started = performance.now();
+    const running = withAbortSignal(ac.signal, () => conn.query("SELECT pg_sleep(30)"));
+    setTimeout(() => ac.abort(), 100);
+    const err = await running.catch((e: unknown) => e);
+    expect((err as Error).name).toBe("AbortError");
+    expect(performance.now() - started).toBeLessThan(5_000);
+    const [active] = await conn.query(
+      "SELECT count(*)::int AS n FROM pg_stat_activity WHERE query LIKE 'SELECT pg_sleep(30)%' AND state = 'active'",
+    );
+    expect(active?.n).toBe(0);
+    expect(await conn.query("SELECT 1 AS ok")).toEqual([{ ok: 1 }]);
   });
 });

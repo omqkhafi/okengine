@@ -92,10 +92,12 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### Bun 1.5
 
+- A Postgres statement stops when its request does. `Bun.SQL` 1.5 can cancel a running query (`query.cancel()`), and the `postgres` driver now does when the ambient `fx.signal` aborts: the client disconnected, an `fx.race` branch lost, or an `fx.all` sibling failed. The server stops the statement (SQLSTATE `57014`), the call throws `AbortError`, and the pooled connection is reusable. A statement not yet sent is never sent. `BEGIN`, `COMMIT`, `ROLLBACK`, engine state, and detached work (a claimed idempotent `do`) are not cancelled. The served request's own signal now enters the ambient scope in `secureFetch`, so the app server, the Console server, and the web-standard adapter all start under it; a flow already ran under it. Before, the statement ran to its end on the server for nobody.
 - `ServeOptions` takes `development?: boolean`, passed to `Bun.serve`. `oke dev` runs its app child with `development: true` (still under `bun --hot`), and the Console server runs in development mode when its `env` is `"dev"`; before, both relied on Bun reading `NODE_ENV`. `oke dev` still sets `NODE_ENV=development` for OKE's own dev/prod target.
 - No OKE code starts several processes on one port, so none sets `reusePort`; a second listener on a taken port fails with `EADDRINUSE`.
-- `bun.lock` is unchanged: Bun 1.5 reads it as is (`bun install --frozen-lockfile` passes). `@types/bun` stays `^1.4.5`, the latest published.
+- `bun.lock` is unchanged: Bun 1.5 reads it as is (`bun install --frozen-lockfile` passes). `@types/bun` is `^1.5.0` (root; the keel example and create-oke resolve to the same copy), the first release that types `Promise.allKeyed`, `Bun.diff` and `SQL` query `cancel()`.
 - Two `parseManifest(...).rejects` assertions in `src/manifest/validate.test.ts` are awaited; Bun 1.5 no longer blocks on them.
+- Three places that built an object from parallel promises by hand use `Promise.allKeyed`: `measureAllBudgets` (five measurements, named instead of positional), `defaultDockerRunner`, and `spawnOkm`. The results are the same.
 
 #### Packaging
 
@@ -172,6 +174,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - The `blank` starter's test failed with `VaultBootError` (its vault contracts had no value under test) and hard-coded the app name `app`, which scaffolding renames. The test gives the contracts values and checks the name as a string.
 - `oke build` bundles Keel and both create-oke starters again, and says why when it cannot. The server targets (`bun`, `node`) leave packages external and bundle only your code: okengine's `import()` of every OKModel adapter no longer pulls `pg` and `@neondatabase/serverless` into a build that never installed them, and the app runs from its own `node_modules`, as `oke start` and the production image already do. The `edge` target still bundles everything for the size budget. A failed bundle prints every message with `file:line:column`, from the `AggregateError` `Bun.build` throws and from `success: false` logs; a bare "Bundle failed" is gone.
 - `oke build` fails with the new OKE1904 when `oke.config.ts` selects a `db.driver` (`postgresjs`, `pg`, `pglite`, `neon`), or PGlite as the prod SQL driver, whose package is not installed, naming the package and the `bun add` command. `--entry` and `--outdir` are now relative to the project root. `bun run check:starters` also builds each starter.
+
+#### CLI
+
+- `oke upgrade` printed a diff that compared line N with line N, so one line inserted near the top of a file showed every line after it as removed and added, and it had no `@@` hunk headers. It now prints a real unified diff from `Bun.diff.createPatch`, and nothing for a file a codemod left unchanged.
 
 ## v0.24.1 — 2026-10-10
 

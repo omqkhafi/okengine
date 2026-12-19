@@ -662,19 +662,19 @@ export async function measureAllBudgets(): Promise<BudgetsSnapshot> {
     "ms",
   );
   const coldStartMedianMs = await measureColdStartMedianMs(coldCeiling ?? COLD_START_BUDGET_MS);
-  const [
+  const {
     kernelEdgeGzipBytes,
     clientGzipBytes,
     consoleInitialGzipBytes,
     httpPing,
     decisionChunkGzipBytes,
-  ] = await Promise.all([
-    measureKernelEdgeGzipBytes(),
-    measureClientGzipBytes(),
-    measureConsoleInitialGzipBytes(),
-    measureHttpPingAppBytes(),
-    measureDecisionChunkGzipBytes(),
-  ]);
+  } = await Promise.allKeyed({
+    kernelEdgeGzipBytes: measureKernelEdgeGzipBytes(),
+    clientGzipBytes: measureClientGzipBytes(),
+    consoleInitialGzipBytes: measureConsoleInitialGzipBytes(),
+    httpPing: measureHttpPingAppBytes(),
+    decisionChunkGzipBytes: measureDecisionChunkGzipBytes(),
+  });
   const routingP99Ms = measureRoutingP99Ms();
 
   const budgets: BudgetSample[] = [

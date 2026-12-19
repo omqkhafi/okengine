@@ -189,13 +189,22 @@ const charge = await fx.step("charge", () =>
 | `when`            | thrown  | Predicate; skips `AbortError` and sleep park |
 
 <Callout title="Cooperative cancel">
-  Losing branches see `fx.signal` abort. `fx.fetch`, Meilisearch, remote Vault HTTP, and AI streams
-  cancel in flight. An effect that has not started throws `AbortError`.
+  Losing branches see `fx.signal` abort. `fx.fetch`, Meilisearch, remote Vault HTTP, AI streams, and
+  a statement on the `postgres` driver cancel in flight. An effect that has not started throws
+  `AbortError`.
 </Callout>
 
-SQL (`Bun.sql`), Redis, and a Channel send already on the wire through sently still finish. Those
-clients expose no abort hook, and the shared connection stays open. Prefer `fx.all` over bare
-`Promise.all`.
+On the `postgres` driver a store or SQL statement that is running when `fx.signal` aborts is
+cancelled on the server (`query.cancel()`), and the call throws `AbortError`. That covers a client
+that disconnects, an `fx.race` loser, and an `fx.all` sibling that failed. The statement is atomic,
+so it either committed or it did not. A flow that runs several statements outside one transaction
+can stop between them, as it can on a crash. `BEGIN`, `COMMIT`, and `ROLLBACK` are never cancelled,
+and work run detached (a claimed idempotent `do`) keeps running. Engine state (journal, Clock,
+instances) is not cancelled either.
+
+Redis and a Channel send already on the wire through sently still finish: those clients expose no
+abort hook, and the shared connection stays open. PGlite finishes its statement too. Prefer `fx.all`
+over bare `Promise.all`.
 
 `fx.using(acquire, release, use)` scopes a process-local resource to one attempt: `release` runs
 exactly once when `use` settles **or** when the ambient signal aborts (a sibling `fx.race` winner,

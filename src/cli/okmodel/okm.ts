@@ -136,11 +136,11 @@ export const spawnOkm: OkmSpawn = (script, args, options) => {
     stdin: "ignore",
   });
   return {
-    exited: Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]).then(([stdout, stderr, exit]) => ({ exit, stdout, stderr })),
+    exited: Promise.allKeyed({
+      exit: proc.exited,
+      stdout: new Response(proc.stdout).text(),
+      stderr: new Response(proc.stderr).text(),
+    }),
     kill: (signal = "SIGTERM") => proc.kill(signal),
   };
 };
