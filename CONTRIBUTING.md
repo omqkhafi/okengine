@@ -109,8 +109,8 @@ bun run ci
 
 | Check     | What it runs                   | Enforces                                                                                             |
 | --------- | ------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| Format    | `bun run fmt:check`            | oxfmt                                                                                                |
-| Lint      | `bun run lint`                 | oxlint                                                                                               |
+| Format    | `bun run fmt:check`            | `bun fmt --check` (Bun built-in, reads `.oxfmtrc.json`)                                              |
+| Lint      | `bun run lint`                 | `bun lint --type-aware` (Bun built-in, reads `.oxlintrc.json`; the gate is errors only)              |
 | Typecheck | `bun run typecheck`            | root + create-oke `tsc --noEmit`                                                                     |
 | Tests     | `bun test`                     | Behaviour + create-oke unit tests                                                                    |
 | Postgres  | `bun run test:postgres`        | Suites that need a server, on `OKE_TEST_POSTGRES_URL` (CI only; not part of `bun run ci`)            |

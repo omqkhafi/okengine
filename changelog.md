@@ -142,6 +142,11 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - CI actions are pinned to `actions/checkout` v7.0.1, `actions/setup-node` v7.2.0, `actions/labeler` v7.0.0, and `actions/add-to-project` v2.0.1. Dependabot now opens its pull requests against `dev`, skips `drizzle-orm` and `drizzle-kit`, and puts major updates in their own group.
 - `okmodel` is `^0.12.2` (okengine and Keel), for the route shapes `key`, `updateBy`, `insertIn` and `scope` of `validators(app)`.
 
+#### Tooling (Bun built-ins)
+
+- Formatting runs on Bun's built-in `bun fmt` instead of the `oxfmt` package. `bun run fmt`, `bun run format`, and `bun run fmt:check` call it with `--no-script` (the `fmt` script would otherwise be run by `bun fmt` itself). `.oxfmtrc.json` stays: Bun reads it. On the repo, `bun fmt --check` and `oxfmt --check` accept the same 2,311 files, so there is no reformat commit. `oxfmt` leaves the root `devDependencies`.
+- Linting runs on Bun's built-in `bun lint --type-aware` instead of the `oxlint` and `oxlint-tsgolint` packages (`lint:repo`, `lint:fix`). `.oxlintrc.json` stays: Bun reads it, and `bun lint --doctor` reports 204 rules native, none in JavaScript. The effective root config is the same 111 rules at the same levels. The gate (`--quiet`, errors only) gives the same result as before, including on an injected `react/jsx-key` error. Warning counts differ on two rules, because Bun's engine is newer than `oxlint` 1.98: `typescript/no-meaningless-void-operator` 40 → 1 and `jsx-a11y/prefer-tag-over-role` 2 → 10 (827 → 796 warnings in all). The type-aware rules run without the `tsgolint` binary. `oxlint` and `oxlint-tsgolint` leave the root `devDependencies`.
+
 ### 🐛 Fixed
 
 #### Runtime
