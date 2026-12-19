@@ -101,6 +101,14 @@ A new item starts in Triage. An open pull request moves its issue to In review. 
 
 ## What a PR needs to pass
 
+Before opening a pull request, run the quick check. It takes minutes and needs the Bun in `.bun-version` (a cloud session installs it with `.claude/hooks/session-start.sh`):
+
+```bash
+bun run ci:quick
+```
+
+It runs lint, format, `bun run deps:check` (every imported package, adapter drivers included, is in `package.json`), typecheck, and the unit tests next to the files you changed. Timing measurements do not belong in test files CI gates on; put them in a `*.bench.ts` file, which `bun run bench` and the non-gating `bench` job run.
+
 One local pre-push gate from the repo root (Bun `>=1.5.0`):
 
 ```bash

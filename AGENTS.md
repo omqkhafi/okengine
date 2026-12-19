@@ -116,6 +116,8 @@ Branch from `dev` with `type/short-name`. Never commit on `dev` or `main`, and n
 
 Before claiming work done: run [`.agents/skills/oke-ship`](.agents/skills/oke-ship/SKILL.md) — append notes to `changelog.md` under `## Unreleased` (never under a shipped `## v…` section), and update site docs via [`.agents/skills/oke-docs`](.agents/skills/oke-docs/SKILL.md) for any user-facing surface. Version bump is separate: `bun run bump` promotes Unreleased into the next `## vX.Y.Z`. Before that bump, run [`.agents/skills/oke-perf`](.agents/skills/oke-perf/SKILL.md).
 
+Before opening a pull request run `bun run ci:quick` (lint, format, dependency check, typecheck, and the unit tests next to what you changed). It needs the Bun in `.bun-version`; a cloud session installs it from `.claude/hooks/session-start.sh`. Do not put wall-clock ratios or latency limits in a test file that CI gates on: assert a deterministic count, or put the measurement in a `*.bench.ts` file that `bun run bench` runs. A package you import must be in `package.json`; `bun run deps:check` fails when it is not.
+
 Do **NOT** run `bun run ci` automatically after finishing an implementation. Only run `bun run ci` when the user explicitly requests it.
 
 Dependency bumps (one package, one `package.json`, or all): [`.agents/skills/oke-deps`](.agents/skills/oke-deps/SKILL.md).

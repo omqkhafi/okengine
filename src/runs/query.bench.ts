@@ -1,7 +1,7 @@
 /**
  * 1M-row query benchmark — Parquet + DuckDB (files driver path).
  *
- * Gate: bun test src/runs (includes this file).
+ * Non-gating: run by `bun run bench` (CI bench job), not by `bun test src/runs`.
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
