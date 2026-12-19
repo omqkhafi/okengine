@@ -167,7 +167,9 @@ for (const variant of variants) {
       expect(seen[0]?.closed).toBe(true);
       expect(lifecycle.client("app")).toBeUndefined();
       if (LIVE_URL && variant.name === "postgres") {
-        await until(async () => (await openConnections(LIVE_URL)) === before);
+        // `before` can still hold connections the previous tests closed a moment ago,
+        // so the count only ever falls to or below it; `===` never held then.
+        await until(async () => (await openConnections(LIVE_URL)) <= before);
       }
     });
 

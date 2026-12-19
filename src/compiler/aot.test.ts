@@ -194,7 +194,10 @@ describe("typed error narrowing end-to-end", () => {
   });
 });
 
-describe("AoT throughput ≥ 1.5× dynamic", () => {
+describe("AoT skips request parts the handler never reads", () => {
+  // Wall-clock ratios (AoT vs dynamic) move with runner load, so they live in
+  // aot.bench.ts and run in the non-gating bench job. This test asserts the
+  // deterministic cause of the speed-up: the number of request parts touched.
   test("validated JSON POST", async () => {
     const schema = z.object({
       flightId: z.string().min(1),
@@ -202,57 +205,44 @@ describe("AoT throughput ≥ 1.5× dynamic", () => {
       note: z.string().max(200).optional(),
     });
     const handler = ((input: { flightId: string; seats: number }) => input) as never;
+    const options = { method: "POST", path: "/bookings", handler, schema } as const;
 
-    const aot = compileAot({
-      method: "POST",
-      path: "/bookings",
-      handler,
-      schema,
-    });
-    const dyn = compileDynamic({
-      method: "POST",
-      path: "/bookings",
-      handler,
-      schema,
-    });
+    const aot = compileAot(options);
+    const dyn = compileDynamic(options);
     expect(aot.aot).toBe(true);
     expect(dyn.aot).toBe(false);
 
-    const makeReq = () =>
-      new Request("http://localhost/bookings?utm=x", {
+    /** A request that counts reads of the parts a route may or may not need. */
+    const counted = () => {
+      const reads = { headers: 0, url: 0 };
+      const real = new Request("http://localhost/bookings?utm=x", {
         method: "POST",
         body: JSON.stringify({ flightId: "SK1", seats: 2, note: "window" }),
-        headers: {
-          "content-type": "application/json",
-          cookie: "sid=abc",
-          "x-extra": "1",
+        headers: { "content-type": "application/json", cookie: "sid=abc", "x-extra": "1" },
+      });
+      const request = new Proxy(real, {
+        get(target, key) {
+          if (key === "headers") reads.headers++;
+          if (key === "url") reads.url++;
+          const value = Reflect.get(target, key, target) as unknown;
+          return typeof value === "function" ? value.bind(target) : value;
         },
       });
+      return { request, reads };
+    };
 
-    // Warmup
-    for (let i = 0; i < 200; i++) {
-      await aot.parseValidate(makeReq(), {});
-      await dyn.parseValidate(makeReq(), {});
-    }
+    const a = counted();
+    const d = counted();
+    const aotResult = await aot.parseValidate(a.request, {});
+    const dynResult = await dyn.parseValidate(d.request, {});
 
-    const iterations = 4_000;
-    // Best of trials — a single wall-clock ratio moves under load.
-    let best = 0;
-    for (let trial = 0; trial < 8; trial++) {
-      const t0 = performance.now();
-      for (let i = 0; i < iterations; i++) {
-        await aot.parseValidate(makeReq(), {});
-      }
-      const aotMs = performance.now() - t0;
-
-      const t1 = performance.now();
-      for (let i = 0; i < iterations; i++) {
-        await dyn.parseValidate(makeReq(), {});
-      }
-      const dynMs = performance.now() - t1;
-      best = Math.max(best, dynMs / aotMs);
-    }
-
-    expect(best).toBeGreaterThanOrEqual(1.5);
+    expect(aotResult).toEqual(dynResult);
+    expect(aotResult.ok).toBe(true);
+    // Dynamic materialises headers, cookies and query on every request.
+    expect(d.reads.headers).toBeGreaterThan(0);
+    expect(d.reads.url).toBeGreaterThan(0);
+    // AoT reads only what the handler uses: the body, plus the content type.
+    expect(a.reads.url).toBeLessThan(d.reads.url);
+    expect(a.reads.headers).toBeLessThan(d.reads.headers);
   });
 });

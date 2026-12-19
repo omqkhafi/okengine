@@ -6,7 +6,15 @@ it, so a release is only announced once it is written here.
 
 Upcoming work lives under `## Unreleased`. `bun run bump` promotes that
 section into `## v<version> — <YYYY-MM-DD>`. Every bullet belongs to an
-`### ✨ Added` / `### 💥 Breaking Changes` / `### ♻️ Changed` / `### 🐛 Fixed`
+`### ✨ Added` / `#### CI & tooling
+
+- `bun run ci:quick`: lint, format, dependency check, typecheck, and the unit tests next to what you changed, in minutes. Run it before opening a pull request. The full suite, the Postgres jobs, the gate, and the site build stay in CI (`bun run ci` runs them locally).
+- `bun run deps:check` (`scripts/check-deps.ts`) fails when code imports a package `package.json` does not declare, when shipped code relies on a devDependency, or when an OKModel adapter (`okmodel/pg/*`, `okmodel/migrate`) needs an optional peer driver that nothing declares. It runs in the `lint · fmt` job.
+- `.bun-version` pins Bun (1.5.0). CI reads it, `ci:quick` refuses another version, and the cloud-session hook `.claude/hooks/session-start.sh` installs it and the workspace, so a session no longer starts on an older Bun. A test keeps `.bun-version`, `packageManager`, and `engines.bun` equal.
+- A non-gating `bench (non-gating)` CI job runs `bun run bench`.
+
+### 💥 Breaking Changes`/`### ♻️ Changed`/`### 🐛 Fixed`
+
 group (also `### ⚠️ Deprecated` · `### 🔥 Removed` · `### 🔒 Security` when
 needed). Large groups add `####` area headings so the list stays scannable.
 
@@ -22,6 +30,13 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - `oke doctor` prints `DATABASE_URL`, `MIGRATE_DATABASE_URL`, and `CONSOLE_DATABASE_URL` with the login each connects as (`databaseRoles` in `--json`), as the new finding `db_role`: an error for a superuser, `BYPASSRLS`, or owner `DATABASE_URL`; a warning for a missing migrate URL; and, without `CONSOLE_DATABASE_URL`, the note that cross-tenant editing in the Console is off and how to turn it on.
 - The cache bus (`oke_cache_invalidations`) and the CDC outbox (`oke_cdc_outbox`) no longer run `CREATE TABLE IF NOT EXISTS` when the table is already there. Both are in `okeTables`, so the migration role makes them; the `oke_app` login has no `CREATE` and would fail the statement even for an existing table. A missing table is still created when the login can.
 - The Console's data connection (`src/console/server/console-db.ts`): `openConsoleData(CONSOLE_DATABASE_URL)` gives the `oke_console` connection and `asApp(fn)`, one transaction after `SET LOCAL ROLE oke_app`. The role is back after `COMMIT` and after an error. OKModel's refusal of its client on a `BYPASSRLS` login (OKM1707) is unchanged; the Console does not use the OKModel client.
+
+#### CI
+
+- Wall-clock assertions no longer gate a merge. `src/compiler/aot.test.ts` asserted AoT ≥ 1.5× dynamic and failed at 1.46× on a busy runner; it now asserts that AoT reads fewer request parts than the dynamic path, and the ratio is in `src/compiler/aot.bench.ts`. The `schemaToTsString` cache test counts `toJSONSchema` calls instead of timing them. The routing p99 (`routing-budget.bench.ts`) and the 1M-row query (`runs/query.bench.ts`) moved to `bun run bench`.
+- Checkout and `bun install` retry in CI, because runners have failed to reach github.com or the registry before the first test ran. Test, lint, and typecheck steps never retry.
+- `okmodel lifecycle — postgres > stop during a slow start leaves no open connection` waited for the connection count to equal the count taken before the test, which never held when an earlier test's connections closed in between. It now waits for the count to reach or fall below it.
+- `pg`, `@neondatabase/serverless`, and `postgres` are declared as optional peer dependencies. `db.driver: "pg" | "neon" | "postgresjs"` loads them through OKModel, and nothing named them.
 
 #### Runtime
 
