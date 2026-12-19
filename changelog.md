@@ -94,7 +94,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 - `ServeOptions` takes `development?: boolean`, passed to `Bun.serve`. `oke dev` runs its app child with `development: true` (still under `bun --hot`), and the Console server runs in development mode when its `env` is `"dev"`; before, both relied on Bun reading `NODE_ENV`. `oke dev` still sets `NODE_ENV=development` for OKE's own dev/prod target.
 - No OKE code starts several processes on one port, so none sets `reusePort`; a second listener on a taken port fails with `EADDRINUSE`.
-- `bun.lock` is unchanged: Bun 1.5 reads it as is (`bun install --frozen-lockfile` passes). `@types/bun` stays `^1.4.5`, the latest published.
+- `bun.lock` is unchanged: Bun 1.5 reads it as is (`bun install --frozen-lockfile` passes). `@types/bun` is `^1.5.0` (root; the keel example and create-oke resolve to the same copy), the first release that types `Promise.allKeyed`, `Bun.diff` and `SQL` query `cancel()`.
 - Two `parseManifest(...).rejects` assertions in `src/manifest/validate.test.ts` are awaited; Bun 1.5 no longer blocks on them.
 
 #### Packaging
