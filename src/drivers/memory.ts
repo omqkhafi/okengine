@@ -235,7 +235,9 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
   // runs no DDL and stops with OKE1115 on a database without these tables.
   for (const def of [...okeTables, ...okeAuthTables, ...okeVaultTables]) {
     tables.set(def.name, {
-      columns: Object.keys(def.columns).map((c) => c.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`)),
+      columns: Object.keys(def.columns).map((c) =>
+        c.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`),
+      ),
       rows: [],
     });
   }
