@@ -60,7 +60,7 @@ describe("rolesReport", () => {
     ]);
   });
 
-  test("without CONSOLE_DATABASE_URL: Console cross-tenant editing is off, and how to turn it on", async () => {
+  test("without CONSOLE_DATABASE_URL: the Console does not start, and how to set it", async () => {
     const report = await rolesReport({
       env: reader({ DATABASE_URL: "postgres://app/db", MIGRATE_DATABASE_URL: "postgres://mig/db" }),
       probe,
@@ -68,7 +68,7 @@ describe("rolesReport", () => {
     expect(report?.lines.at(-1)).toBe("CONSOLE_DATABASE_URL  not set");
     const finding = report?.findings.find((f) => f.message.startsWith("CONSOLE_DATABASE_URL"));
     expect(finding?.severity).toBe("warn");
-    expect(finding?.message).toContain("cross-tenant editing in the Console is off");
+    expect(finding?.message).toContain("the Console will not start (OKE1117)");
     expect(finding?.message).toContain("oke_console");
     expect(finding?.message).toContain("okm roles apply");
   });

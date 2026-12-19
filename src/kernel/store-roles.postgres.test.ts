@@ -18,6 +18,8 @@ import { openConsoleData, type ConsoleData } from "../console/server/console-db.
 import { openConsolePersistence } from "../console/server/operator-db.ts";
 import { provisionDevRoles, provisionDevRolesIntoStack } from "../cli/okmodel/roles.ts";
 import { runOkm } from "../cli/okmodel/okm.ts";
+import { createOperator } from "../auth/operator.ts";
+import { issueSession } from "../auth/sessions.ts";
 import { createPostgresJournalStore } from "../drivers/journal-postgres.ts";
 import { assertAppLogin } from "../elements/store/app-role.ts";
 import { devRoleUrls, OKE_DB_URL_ENV, probeLoginRole } from "../drivers/pg-roles.ts";
@@ -79,7 +81,7 @@ export const consoleSchema = schema({ tables: [...okeConsoleTables], tenancy: rl
 /** The config the starter ships, with this suite's role names. */
 const config = (namespace?: string) => `import { defineConfig } from "okmodel/migrate";
 export default defineConfig({
-  schema: "./db/schema.ts",${namespace ? `\n  namespace: "${namespace}",\n  grants: { app: "read" },` : ""}
+  schema: "./db/schema.ts",${namespace ? `\n  namespace: "${namespace}",\n  grants: { console: "read" },` : ""}
   migrations: "./db/migrations",
   database: process.env.MIGRATE_DATABASE_URL ?? process.env.DATABASE_URL!,
   roles: {
@@ -349,12 +351,13 @@ describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
     await journal.close();
     const cwd = await mkdtemp(join(tmpdir(), "oke-console-"));
     try {
+      // The Console store opens as `oke_console`, never as the app login.
       const persistence = await openConsolePersistence(cwd, {
-        env: { DATABASE_URL: ENGINE_APP() },
+        env: { DATABASE_URL: ENGINE_APP(), CONSOLE_DATABASE_URL: CONSOLE_ENGINE() },
         envSecret: "test-secret",
       });
       try {
-        // The store is rewritten as `oke_app` with the narrowed grants on the session tables.
+        // The store is rewritten as `oke_console` with the narrowed grants on the session tables.
         await persistence.persistSessions();
         const owner = await as(engineDb!.url, (sql) =>
           sql.unsafe(
@@ -365,9 +368,10 @@ describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
         expect(await failure(ENGINE_APP(), `CREATE TABLE oke_console.intruder (id int)`)).toMatch(
           /permission denied/,
         );
+        // The app login holds nothing on the Console tables (nor `USAGE` on their schema).
         expect(
           await failure(ENGINE_APP(), `SELECT count(*) FROM oke_console.oke_operators`),
-        ).toBeUndefined();
+        ).toMatch(/permission denied for (table|schema)/);
       } finally {
         await persistence.close();
       }
@@ -395,6 +399,92 @@ describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
     ).toBeUndefined();
   });
 
+  test("oke_app is denied on each Console table, for every statement", async () => {
+    expect(okeConsoleTables).toHaveLength(6);
+    for (const tbl of okeConsoleTables) {
+      const [column] = (await as(ENGINE_MIGRATE(), (sql) =>
+        sql.unsafe(
+          `SELECT column_name AS name FROM information_schema.columns WHERE table_schema = 'oke_console' AND table_name = '${tbl.name}' ORDER BY ordinal_position LIMIT 1`,
+        ),
+      )) as { name: string }[];
+      for (const statement of [
+        `SELECT count(*) FROM oke_console."${tbl.name}"`,
+        `INSERT INTO oke_console."${tbl.name}" DEFAULT VALUES`,
+        `UPDATE oke_console."${tbl.name}" SET "${column!.name}" = "${column!.name}"`,
+        `DELETE FROM oke_console."${tbl.name}"`,
+      ]) {
+        expect([tbl.name, await failure(ENGINE_APP(), statement)]).toEqual([
+          tbl.name,
+          expect.stringMatching(/permission denied for (table|schema)/),
+        ]);
+      }
+    }
+  });
+
+  test("the Console store reads and writes its tables as oke_console", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "oke-console-store-"));
+    const env = { DATABASE_URL: ENGINE_APP(), CONSOLE_DATABASE_URL: CONSOLE_ENGINE() };
+    try {
+      const first = await openConsolePersistence(cwd, { env, envSecret: "test-secret" });
+      try {
+        const op = await createOperator(first.operators, {
+          email: "ops@example.com",
+          name: "Ops",
+          password: "Password1234!",
+        });
+        await first.persistOperator(op.id);
+        await issueSession(
+          first.sessions,
+          { secret: first.secret },
+          { id: op.id, plane: "operator", scopes: ["console:*"] },
+        );
+        await first.persistSessions();
+      } finally {
+        await first.close();
+      }
+      // A second open hydrates what the first wrote: the rows are really in `oke_console`.
+      const second = await openConsolePersistence(cwd, { env, envSecret: "test-secret" });
+      try {
+        expect([...second.operators.operators.values()].map((o) => o.email)).toEqual([
+          "ops@example.com",
+        ]);
+        expect(second.sessions.sessions.size).toBe(1);
+      } finally {
+        await second.close();
+      }
+      const users = (await as(CONSOLE_ENGINE(), (sql) =>
+        sql.unsafe(`SELECT current_user AS u`),
+      )) as { u: string }[];
+      expect(users[0]?.u).toBe(names.console);
+    } finally {
+      await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test("the Console login holds exactly the privileges its tables declare for it", async () => {
+    const preset = {
+      read: ["select"],
+      write: ["select", "insert", "update", "delete"],
+    } as const;
+    const declared = (grant: unknown): readonly string[] =>
+      typeof grant === "string" ? preset[grant as keyof typeof preset] : (grant as string[]);
+    await as(CONSOLE_ENGINE(), async (sql) => {
+      for (const tbl of okeConsoleTables) {
+        const want = declared((tbl.options as { grants: { console: unknown } }).grants.console);
+        for (const privilege of ["select", "insert", "update", "delete"]) {
+          const rows = (await sql.unsafe(
+            `SELECT has_table_privilege(current_user, 'oke_console."${tbl.name}"', '${privilege}') AS yes`,
+          )) as { yes: boolean }[];
+          expect([tbl.name, privilege, rows[0]?.yes]).toEqual([
+            tbl.name,
+            privilege,
+            want.includes(privilege),
+          ]);
+        }
+      }
+    });
+  });
+
   test("every engine table gives oke_app exactly the privileges it declares, and no more", async () => {
     const preset = {
       read: ["select"],
@@ -405,7 +495,8 @@ describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
     const all = [...okeTables, ...okeAuthTables, ...okeVaultTables, ...okeConsoleTables];
     expect(all).toHaveLength(36);
     const consoleNames = new Set<string>(okeConsoleTables.map((tbl) => tbl.name));
-    await as(ENGINE_APP(), async (sql) => {
+    // Read through the migration login: the app login cannot even name a Console table.
+    await as(ENGINE_MIGRATE(), async (sql) => {
       for (const tbl of all) {
         const qualified = consoleNames.has(tbl.name)
           ? `oke_console."${tbl.name}"`
@@ -413,7 +504,7 @@ describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
         const want = declared((tbl.options as { grants: { app: unknown } }).grants.app);
         for (const privilege of ["select", "insert", "update", "delete"]) {
           const rows = (await sql.unsafe(
-            `SELECT has_table_privilege(current_user, '${qualified}', '${privilege}') AS yes`,
+            `SELECT has_table_privilege('${names.app}', '${qualified}', '${privilege}') AS yes`,
           )) as { yes: boolean }[];
           expect([tbl.name, privilege, rows[0]?.yes]).toEqual([
             tbl.name,
@@ -436,7 +527,7 @@ describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
       try {
         await expect(
           openConsolePersistence(cwd, {
-            env: { DATABASE_URL: empty.url },
+            env: { DATABASE_URL: empty.url, CONSOLE_DATABASE_URL: empty.url },
             envSecret: "test-secret",
           }),
         ).rejects.toMatchObject({ code: 1115 });
