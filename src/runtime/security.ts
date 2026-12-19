@@ -7,6 +7,7 @@
  * browser's same-origin policy.
  */
 
+import { withAbortSignal } from "../kernel/abort-scope.ts";
 import type { ServeOptions } from "./types.ts";
 
 /** Loopback names always accepted alongside the listen hostname. */
@@ -140,6 +141,11 @@ export function forbiddenResponse(reason: "host" | "origin"): Response {
 /**
  * Wrap a fetch handler with mandatory Host / Origin validation.
  *
+ * The handler also runs under the request's own abort signal, so a client that
+ * disconnects stops the work it started: outbound HTTP and, on the postgres
+ * driver, the statement that is running. App, Console and web-standard servers
+ * all take this one path.
+ *
  * @param inner - Downstream handler (usually `app.fetch`)
  * @param options - Serve options (for `allowedHosts` + hostname)
  * @param hostname - Resolved listen hostname
@@ -153,6 +159,6 @@ export function secureFetch(
   return async (request) => {
     const check = checkRequestSecurity(request, allowed);
     if (!check.ok) return forbiddenResponse(check.reason);
-    return inner(request);
+    return withAbortSignal(request.signal, () => inner(request));
   };
 }
