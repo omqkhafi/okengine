@@ -96,6 +96,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - No OKE code starts several processes on one port, so none sets `reusePort`; a second listener on a taken port fails with `EADDRINUSE`.
 - `bun.lock` is unchanged: Bun 1.5 reads it as is (`bun install --frozen-lockfile` passes). `@types/bun` is `^1.5.0` (root; the keel example and create-oke resolve to the same copy), the first release that types `Promise.allKeyed`, `Bun.diff` and `SQL` query `cancel()`.
 - Two `parseManifest(...).rejects` assertions in `src/manifest/validate.test.ts` are awaited; Bun 1.5 no longer blocks on them.
+- Three places that built an object from parallel promises by hand use `Promise.allKeyed`: `measureAllBudgets` (five measurements, named instead of positional), `defaultDockerRunner`, and `spawnOkm`. The results are the same.
 
 #### Packaging
 

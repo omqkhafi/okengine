@@ -87,12 +87,11 @@ export async function defaultDockerRunner(args: readonly string[]): Promise<Dock
     stdout: "pipe",
     stderr: "pipe",
   });
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  return { stdout, stderr, exitCode };
+  return Promise.allKeyed({
+    stdout: new Response(proc.stdout).text(),
+    stderr: new Response(proc.stderr).text(),
+    exitCode: proc.exited,
+  });
 }
 
 /**
