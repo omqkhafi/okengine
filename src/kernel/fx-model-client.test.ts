@@ -619,6 +619,13 @@ describe("trusted(client, reason) at run time", () => {
     }
   });
 
+  test("a real client: typed raw() through trusted() under a user Principal is OKE1852", async () => {
+    const client = fxFor({ reads: ["sql:db"], writes: ["sql:db", "sql:db:raw"] }).store(db);
+    const typedRaw = raw as unknown as (client: object, sql: string, params: unknown[]) => unknown;
+    const refused = await refusal(async () => typedRaw(trusted(client, "sneaky"), "select 1", []));
+    expect(refused?.code).toBe(1852);
+  });
+
   test("raw SQL through a client that never went through trusted() is not this guard's refusal", () => {
     const call = { kind: "raw", method: "raw" } as unknown as Parameters<
       ReturnType<typeof createModelGuard>
