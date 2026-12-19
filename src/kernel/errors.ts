@@ -362,6 +362,11 @@ const OKE_ERROR_ROWS = {
    * plane.
    */
   SCOPE_PLANE: { code: 1402, domain: "gate" },
+  /**
+   * Delegation rule: a role, API key, or invoke-as asked for scopes its grantor does not
+   * hold. Nobody grants what they do not have.
+   */
+  SCOPE_NOT_HELD: { code: 1403, domain: "gate" },
 } as const satisfies Record<string, { readonly code: number; readonly domain: OkeErrorDomain }>;
 
 type OkeErrorRowTable = typeof OKE_ERROR_ROWS;
@@ -431,7 +436,9 @@ export type TenantOkeErrorKey =
   | "TENANT_UNKNOWN_SCOPE"
   | "TENANT_JOB_REQUIRED"
   | "TENANT_UNSCOPED_REFUSED"
-  | "TENANT_UNSCOPED_REASON";
+  | "TENANT_UNSCOPED_REASON"
+  | "TENANT_TRUSTED_REFUSED"
+  | "TENANT_TRUSTED_REASON";
 
 type TenantErrorChunk = {
   readonly TENANT_REQUIRED: OkeErrorDefinition;
@@ -440,10 +447,12 @@ type TenantErrorChunk = {
   readonly TENANT_JOB_REQUIRED: OkeErrorDefinition;
   readonly TENANT_UNSCOPED_REFUSED: OkeErrorDefinition;
   readonly TENANT_UNSCOPED_REASON: OkeErrorDefinition;
+  readonly TENANT_TRUSTED_REFUSED: OkeErrorDefinition;
+  readonly TENANT_TRUSTED_REASON: OkeErrorDefinition;
 };
 
 /**
- * Load OKE1810–1851. Computed stem so Bun.build cannot inline the chunk.
+ * Load OKE1810–1853. Computed stem so Bun.build cannot inline the chunk.
  */
 function loadTenantErrors(): TenantErrorChunk {
   return lazyRequire(import.meta.dir, ["errors", "tenant"].join("-"));
@@ -496,6 +505,8 @@ export function lookupOkeError(code: OkeErrorCode): OkeErrorDefinition | undefin
   if (code === 1840) return loadTenantErrors().TENANT_JOB_REQUIRED;
   if (code === 1850) return loadTenantErrors().TENANT_UNSCOPED_REFUSED;
   if (code === 1851) return loadTenantErrors().TENANT_UNSCOPED_REASON;
+  if (code === 1852) return loadTenantErrors().TENANT_TRUSTED_REFUSED;
+  if (code === 1853) return loadTenantErrors().TENANT_TRUSTED_REASON;
   for (const def of Object.values(OKE_ERRORS)) {
     if (def.code === code) return def;
   }

@@ -1,6 +1,11 @@
 /**
  * The `unscoped(reason)` rule — one place for the compiler and the run-time guard.
  *
+ * `trusted(client, reason)` (okmodel/pg) is the same escape for raw SQL: it lifts the
+ * tenant check OKModel puts on `raw()`. It follows the same rule with its own codes,
+ * OKE1852 (refused) and OKE1853 (no reason), because the message has to name the
+ * function the author wrote.
+ *
  * `unscoped(reason)` reads across tenants. It belongs to code that does not run as a
  * user: Signal workers, Clock jobs, CDC flows (Principal kind `system`) and operator
  * (Console) flows (kind `operator`). It is refused in a flow or route that runs as a
@@ -11,7 +16,12 @@
  * and formats.
  */
 
-import { TENANT_UNSCOPED_REASON, TENANT_UNSCOPED_REFUSED } from "./errors-tenant.ts";
+import {
+  TENANT_TRUSTED_REASON,
+  TENANT_TRUSTED_REFUSED,
+  TENANT_UNSCOPED_REASON,
+  TENANT_UNSCOPED_REFUSED,
+} from "./errors-tenant.ts";
 
 /** Principal kinds that may call `unscoped(reason)`. */
 export function principalMayUnscope(kind: "user" | "service" | "system" | "operator"): boolean {
@@ -65,6 +75,20 @@ function fill(template: string, params: Readonly<Record<string, string>>): strin
  */
 export function unscopedCompileMessage(code: 1850 | 1851, where: string, surface: string): string {
   const def = code === 1850 ? TENANT_UNSCOPED_REFUSED : TENANT_UNSCOPED_REASON;
+  const params = { where, surface };
+  return `OKE${String(code)}: ${fill(def.cause, params)} ${fill(def.fix, params)}`;
+}
+
+/**
+ * The compile-time message for a refused `trusted()` call (`OKE1852` user-facing flow,
+ * `OKE1853` no reason). Same shape as {@link unscopedCompileMessage}.
+ *
+ * @param code - 1852 or 1853
+ * @param where - `Flow "<name>" (<file>:<line>)`
+ * @param surface - Refused surface (`http`, `mcp`, `call`); ignored for 1853
+ */
+export function trustedCompileMessage(code: 1852 | 1853, where: string, surface: string): string {
+  const def = code === 1852 ? TENANT_TRUSTED_REFUSED : TENANT_TRUSTED_REASON;
   const params = { where, surface };
   return `OKE${String(code)}: ${fill(def.cause, params)} ${fill(def.fix, params)}`;
 }

@@ -66,6 +66,16 @@ export interface UnscopedUse {
   readonly start?: number;
 }
 
+/** One `trusted(client, reason)` call the pass saw: it lifts the tenant check on raw SQL. */
+export interface TrustedUse {
+  /** The literal reason, or `null` when it is missing, empty, or not a string literal. */
+  readonly reason: string | null;
+  /** File the call is in. */
+  readonly file: string;
+  /** Source offset of the call in `file`, for the line number. */
+  readonly start?: number;
+}
+
 /** What the pass found. */
 export interface ModelScan {
   /** `sql:<table>`, or `sql:<store>` for a broad read. */
@@ -78,6 +88,8 @@ export interface ModelScan {
   readonly warnings: readonly ModelScanWarning[];
   /** Every `unscoped(reason)` call on a client, once per call site. */
   readonly unscoped: readonly UnscopedUse[];
+  /** Every `trusted(client, reason)` call on a client, once per call site. */
+  readonly trusted: readonly TrustedUse[];
 }
 
 /** Members of the client that are not tables. */
@@ -145,7 +157,11 @@ const MAX_DEPTH = 24;
 type StoreValue =
   | { readonly kind: "client"; readonly store: string }
   /** `table` is `null` when the key is not a literal. */
-  | { readonly kind: "table"; readonly store: string; readonly table: string | null };
+  | {
+      readonly kind: "table";
+      readonly store: string;
+      readonly table: string | null;
+    };
 
 type Decl =
   | { readonly type: "init"; readonly init: AstNode; readonly scope: Scope }
@@ -175,6 +191,7 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
   const writes = new Set<string>();
   const warnings: ModelScanWarning[] = [];
   const unscopedUses = new Map<string, UnscopedUse>();
+  const trustedUses = new Map<string, TrustedUse>();
   let usesRaw = false;
   const entered = new Set<string>();
   /** File of the function being scanned: a warning names where it was seen. */
@@ -240,7 +257,11 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
     }
 
     if (n.type === "MemberExpression") {
-      const member = n as AstNode & { object: AstNode; property: AstNode; computed?: boolean };
+      const member = n as AstNode & {
+        object: AstNode;
+        property: AstNode;
+        computed?: boolean;
+      };
       const base = evalValue(member.object, scope, depth + 1);
       if (base?.kind !== "client") return undefined;
       return tableOf(base, member, scope);
@@ -514,7 +535,11 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
     if (decl !== undefined || options.resolveCallee === undefined) return undefined;
     const resolved = options.resolveCallee(callee, scope.file);
     if (resolved.kind !== "function") return undefined;
-    return { fn: resolved.fn, scope: undefined, file: resolved.file ?? scope.file };
+    return {
+      fn: resolved.fn,
+      scope: undefined,
+      file: resolved.file ?? scope.file,
+    };
   };
 
   /** Walk `fn`'s body in `scope`, recording what its store values do. */
@@ -563,7 +588,11 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
     if (!callee) return;
 
     if (callee.type === "MemberExpression") {
-      const member = callee as AstNode & { object: AstNode; property: AstNode; computed?: boolean };
+      const member = callee as AstNode & {
+        object: AstNode;
+        property: AstNode;
+        computed?: boolean;
+      };
       const method = memberName(member);
       const base = evalValue(member.object, scope);
       if (base && method !== undefined) {
@@ -574,14 +603,16 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
         broad(base.store, "calls a method chosen by a computed key", call);
         return;
       }
-      // `ns.raw(client, …)` from a namespace import of okmodel.
+      // `ns.raw(client, …)` / `ns.trusted(client, …)` from a namespace import of okmodel.
       if (method === "raw") rawCall(call, scope);
+      else if (method === "trusted") noteTrusted(call, scope);
     } else if (callee.type === "Identifier") {
       const name = identifierName(callee)!;
       if (name === "raw" && lookup(scope, "raw") === undefined) {
         rawCall(call, scope);
         return;
       }
+      if (name === "trusted" && lookup(scope, "trusted") === undefined) noteTrusted(call, scope);
     }
 
     // A call that takes a store value (or fx) as an argument.
@@ -650,6 +681,20 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
     const reason = stringArg(unwrapValue(call.arguments[0]));
     const key = `${currentFile}:${String(call.start ?? 0)}`;
     unscopedUses.set(key, {
+      reason: reason !== undefined && reason.trim().length > 0 ? reason.trim() : null,
+      file: currentFile,
+      ...(call.start !== undefined ? { start: call.start } : {}),
+    });
+  };
+
+  /**
+   * `trusted(client, reason)` on a store client: it lifts the tenant check on raw SQL, so the
+   * call and its reason are recorded. The reason must be a non-empty string literal.
+   */
+  const noteTrusted = (call: CallExpression, scope: Scope): void => {
+    if (!evalValue(call.arguments[0], scope)) return;
+    const reason = stringArg(unwrapValue(call.arguments[1]));
+    trustedUses.set(`${currentFile}:${String(call.start ?? 0)}`, {
       reason: reason !== undefined && reason.trim().length > 0 ? reason.trim() : null,
       file: currentFile,
       ...(call.start !== undefined ? { start: call.start } : {}),
@@ -768,5 +813,6 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
     usesRaw,
     warnings,
     unscoped: [...unscopedUses.values()],
+    trusted: [...trustedUses.values()],
   };
 }

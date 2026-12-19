@@ -253,6 +253,11 @@ export interface Flow {
    * and the call site. Absent when the flow has none.
    */
   unscoped?: FlowUnscopedUse[];
+  /**
+   * Every `trusted(client, reason)` call in the flow body (helpers included): the
+   * reason and the call site. Absent when the flow has none.
+   */
+  trusted?: FlowUnscopedUse[];
 }
 
 /** One `unscoped(reason)` call site of a flow. */

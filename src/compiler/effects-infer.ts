@@ -21,7 +21,12 @@ import type {
   FlowRef,
 } from "../manifest/types.ts";
 import { sqlTableRef } from "../manifest/sql-resource.ts";
-import { scanModelStores, type ModelScanWarning, type UnscopedUse } from "./effects-infer-model.ts";
+import {
+  scanModelStores,
+  type ModelScanWarning,
+  type UnscopedUse,
+  type TrustedUse,
+} from "./effects-infer-model.ts";
 import {
   VALUE_WRAPPERS,
   functionParams,
@@ -146,6 +151,8 @@ export interface InferredEffects {
   readonly modelWarnings: readonly ModelScanWarning[];
   /** Every `unscoped(reason)` call on an OKModel client in the flow body, helpers included. */
   readonly unscoped: readonly UnscopedUse[];
+  /** Every `trusted(client, reason)` call on an OKModel client in the flow body, helpers included. */
+  readonly trusted: readonly TrustedUse[];
 }
 
 const READ_METHODS = new Set([
@@ -465,6 +472,7 @@ export function inferEffects(options: InferEffectsOptions): InferredEffects {
     bareIrreversible: [...bareIrreversible],
     modelWarnings: model.warnings,
     unscoped: model.unscoped,
+    trusted: model.trusted,
   };
 }
 
@@ -632,7 +640,10 @@ export function storeResourceFromCall(
   }
 
   if (storeBinding?.kind === "store") {
-    return { resource: storeBinding.ref as ResourceRef, methods: chain.methods };
+    return {
+      resource: storeBinding.ref as ResourceRef,
+      methods: chain.methods,
+    };
   }
 
   const literal = stringArg(storeArg);
@@ -645,7 +656,10 @@ export function storeResourceFromCall(
 
   const id = identifierName(storeArg);
   if (id) {
-    return { resource: `${facet}:${id}` as ResourceRef, methods: chain.methods };
+    return {
+      resource: `${facet}:${id}` as ResourceRef,
+      methods: chain.methods,
+    };
   }
 
   return undefined;
@@ -1058,7 +1072,10 @@ function collectFxChains(
     locals: ReadonlyMap<string, AstNode>,
     file: string,
     reasons: string[],
-    foundIntrinsics: Array<{ name: "applySearchEmbedCdc"; call: CallExpression }>,
+    foundIntrinsics: Array<{
+      name: "applySearchEmbedCdc";
+      call: CallExpression;
+    }>,
     enter: (
       fn: AstNode,
       file: string,
@@ -1343,7 +1360,11 @@ function checkEscapes(
 function isAllowedFxUse(node: AstNode, parent: AstNode | undefined): boolean {
   if (!parent) return false;
   if (parent.type === "MemberExpression") {
-    const member = parent as AstNode & { object?: AstNode; property?: AstNode; computed?: boolean };
+    const member = parent as AstNode & {
+      object?: AstNode;
+      property?: AstNode;
+      computed?: boolean;
+    };
     if (member.property === node && member.computed !== true) return true;
     if (member.object === node) return true;
   }

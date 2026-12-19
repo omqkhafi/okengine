@@ -187,6 +187,7 @@ export {
 export {
   attenuateScopes,
   assertAttenuated,
+  assertCanGrant,
   expandHeldScopes,
   grantableScopes,
   AttenuationError,
@@ -304,6 +305,7 @@ export {
 export {
   createOperatorStore,
   createOperator,
+  assignOperatorRoles,
   removeOperatorCredential,
   linkOperatorSso,
   authenticateOperator,
