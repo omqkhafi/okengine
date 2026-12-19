@@ -9,7 +9,7 @@
 import type { CronRow, CronStore } from "../elements/clock/reconcile.ts";
 import { affectedRows } from "./affected-rows.ts";
 import { cronFromStored, cronToStored, storedCronFromSql } from "./clock-rows.ts";
-import { lockRelation, PG_DDL_LOCK } from "./pg-ddl.ts";
+import { requireEngineTables } from "./pg-ddl.ts";
 import {
   resolvePostgresUrl,
   sharedPostgresClient,
@@ -124,29 +124,6 @@ function cronToParams(row: CronRow): unknown[] {
   ];
 }
 
-async function ensureSchema(sql: PostgresCronSql): Promise<void> {
-  await sql.begin(async (tx) => {
-    await lockRelation(tx, PG_DDL_LOCK.crons);
-    await tx.exec(`CREATE TABLE IF NOT EXISTS oke_crons (
-    name TEXT PRIMARY KEY,
-    declared_cron TEXT,
-    declared_every TEXT,
-    override_cron TEXT,
-    override_every TEXT,
-    effective_cron TEXT,
-    effective_every TEXT,
-    timezone TEXT NOT NULL,
-    overridable BOOLEAN NOT NULL DEFAULT FALSE,
-    status TEXT NOT NULL,
-    locked_by TEXT,
-    lease_expires_at BIGINT,
-    last_run_at BIGINT,
-    next_run_at BIGINT,
-    dst_ambiguity TEXT
-  )`);
-  });
-}
-
 /**
  * In-memory Postgres-protocol fake with transactions + SKIP LOCKED for tests.
  */
@@ -181,6 +158,8 @@ export function createPostgresCronFake(): PostgresCronSql & {
     async query(sql, params = []) {
       const text = sql.trim();
       const state = view();
+
+      if (/to_regclass/i.test(text)) return [{ found: "present" }];
 
       const isClaim = /FOR\s+UPDATE\s+SKIP\s+LOCKED/i.test(text) && /oke_crons/i.test(text);
       if (isClaim) {
@@ -231,7 +210,6 @@ export function createPostgresCronFake(): PostgresCronSql & {
       const state = view();
 
       if (/pg_advisory_xact_lock/i.test(text)) return { changes: 0 };
-      if (/^CREATE\s+TABLE/i.test(text)) return { changes: 0 };
 
       const upsert =
         /^INSERT\s+INTO\s+oke_crons\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)\s*ON\s+CONFLICT\s*\(\s*name\s*\)\s*DO\s+UPDATE\s+SET\s+.+$/i.exec(
@@ -349,7 +327,7 @@ export async function createPostgresCronStore(
         sharedPostgresClient(resolvePostgresUrl(options.url))) as PostgresClientLike,
     );
 
-  await ensureSchema(sql);
+  await requireEngineTables(sql, "the postgres clock driver", ["oke_crons"]);
 
   const store: CronStore & { readonly sql: PostgresCronSql; close(): Promise<void> } = {
     kind: "postgres",

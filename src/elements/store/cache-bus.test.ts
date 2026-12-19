@@ -9,7 +9,7 @@ import { gate } from "../gate.ts";
 import { computedCacheKey, createStoreCache, type StoreCache } from "./cache.ts";
 import { sql } from "./declare.ts";
 import { createStoreRuntime, type StoreRuntime } from "./runtime.ts";
-import { isolatedPostgres } from "../../tables/test-helpers.ts";
+import { applyEngineTables, isolatedPostgres } from "../../tables/test-helpers.ts";
 
 /** This file's own database; the suites below skip without a server. */
 const LIVE_PG = (await isolatedPostgres())?.url;
@@ -102,7 +102,7 @@ test("postgres invalidation is polled once and skips the sender", async () => {
       if (statement.includes("cache_clock")) {
         return [{ db_now: now }, ...rows.map((row) => ({ ...row, db_now: now }))];
       }
-      if (statement.includes("to_regclass")) return [{ found: null }];
+      if (statement.includes("to_regclass")) return [{ found: "oke_cache_invalidations" }];
       if (statement.includes("db_now")) return [{ db_now: now }];
       if (statement.includes("oke_instances")) return [{ n: 1 }];
       if (statement.includes("FROM oke_cache_invalidations"))
@@ -161,7 +161,7 @@ test("a row that already exists at open is not applied, and the first later poll
       if (statement.includes("cache_clock")) {
         return [{ db_now: now }, ...rows.map((row) => ({ ...row, db_now: now }))];
       }
-      if (statement.includes("to_regclass")) return [{ found: null }];
+      if (statement.includes("to_regclass")) return [{ found: "oke_cache_invalidations" }];
       if (statement.includes("db_now")) return [{ db_now: now }];
       if (statement.includes("oke_instances")) return [{ n: 1 }];
       if (statement.includes("FROM oke_cache_invalidations"))
@@ -194,6 +194,7 @@ test("a single instance and an uncached resource write no rows, and a second ins
         return { changes: 0 };
       },
       async query(statement) {
+        if (statement.includes("to_regclass")) return [{ found: "oke_cache_invalidations" }];
         if (statement.includes("cache_clock")) return [{ db_now: 1 }];
         if (statement.includes("db_now")) return [{ db_now: 1 }];
         if (statement.includes("oke_instances")) return [{ n: alive }];
@@ -259,6 +260,7 @@ test("a missing or stale registry still publishes", async () => {
       return { changes: 0 };
     },
     async query(statement) {
+      if (statement.includes("to_regclass")) return [{ found: "oke_cache_invalidations" }];
       if (statement.includes("cache_clock") || statement.includes("db_now")) return [{ db_now: 1 }];
       if (statement.includes("oke_instances")) {
         if (missing) throw Object.assign(new Error("undefined_table"), { code: "42P01" });
@@ -308,6 +310,7 @@ test("a peer that appears inside the poll window is published, and an expired pe
       return { changes: 0 };
     },
     async query(statement) {
+      if (statement.includes("to_regclass")) return [{ found: "oke_cache_invalidations" }];
       if (statement.includes("cache_clock") || statement.includes("db_now")) return [{ db_now: 1 }];
       if (statement.includes("oke_instances")) return [{ n: peers }];
       if (statement.includes("oke_cache_invalidations")) return [];
@@ -355,14 +358,8 @@ test.skipIf(!LIVE_PG)(
   async () => {
     const url = LIVE_PG!;
     const admin = sharedPostgresClient(url);
-    await admin.unsafe(`CREATE TABLE IF NOT EXISTS oke_instances (
-      id TEXT PRIMARY KEY,
-      started_at BIGINT NOT NULL,
-      heartbeat_at BIGINT NOT NULL,
-      lease_expires_at BIGINT NOT NULL,
-      env TEXT NOT NULL,
-      pid INTEGER
-    )`);
+    // The engine tables are what a migration leaves; the runtime creates none.
+    const engine = await applyEngineTables(url);
     await admin.unsafe(`DELETE FROM oke_instances WHERE id = 'peer'`);
     const db = sql("db");
     let reads = 0;
@@ -439,6 +436,7 @@ test.skipIf(!LIVE_PG)(
     } finally {
       await appA.stop();
       await appB?.stop();
+      await engine.close();
     }
   },
   10_000,
@@ -449,14 +447,8 @@ test.skipIf(!LIVE_PG)(
   async () => {
     const url = LIVE_PG!;
     const admin = sharedPostgresClient(url);
-    await admin.unsafe(`CREATE TABLE IF NOT EXISTS oke_instances (
-      id TEXT PRIMARY KEY,
-      started_at BIGINT NOT NULL,
-      heartbeat_at BIGINT NOT NULL,
-      lease_expires_at BIGINT NOT NULL,
-      env TEXT NOT NULL,
-      pid INTEGER
-    )`);
+    // The engine tables are what a migration leaves; the runtime creates none.
+    const engine = await applyEngineTables(url);
     await admin.unsafe(`DELETE FROM oke_instances WHERE id = 'peer-window'`);
     await admin.unsafe(
       `INSERT INTO oke_instances (id, started_at, heartbeat_at, lease_expires_at, env, pid) VALUES ('peer-window', 1, 1, 1, 'test', 1)`,
@@ -543,6 +535,7 @@ test.skipIf(!LIVE_PG)(
       await appB.stop();
       await admin.unsafe(`DELETE FROM oke_instances WHERE id = 'peer-window'`);
       await admin.unsafe(`DELETE FROM oke_cache_invalidations WHERE origin = 'window-writer'`);
+      await engine.close();
     }
   },
   10_000,

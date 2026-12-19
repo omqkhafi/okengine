@@ -5,13 +5,17 @@
  * run against the real schema instead of a hand-written SQL fake.
  */
 import { afterAll } from "bun:test";
+import { cpSync, rmSync } from "node:fs";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { schema } from "okmodel/pg";
 import { connect as connectBun, open as openBun } from "okmodel/pg/bun";
-import { open } from "okmodel/pg/pglite";
+import { open, open as openPglite } from "okmodel/pg/pglite";
 import { columnTenancy } from "okmodel/tenancy";
 import { testing } from "okmodel/testing";
 
-import { okeAuthTables, okeTables, okeVaultTables } from "./index.ts";
+import { okeAuthTables, okeConsoleTables, okeTables, okeVaultTables } from "./index.ts";
 
 /** Engine tables beyond core that a suite wants. */
 export interface OkeTestModelOptions {
@@ -19,6 +23,8 @@ export interface OkeTestModelOptions {
   readonly auth?: boolean;
   /** Add `okeVaultTables`. */
   readonly vault?: boolean;
+  /** Add `okeConsoleTables` (schema `oke_console`). */
+  readonly console?: boolean;
 }
 
 /**
@@ -32,6 +38,7 @@ export function okeTestSchema(options: OkeTestModelOptions = {}) {
       ...okeTables,
       ...(options.auth === true ? okeAuthTables : []),
       ...(options.vault === true ? okeVaultTables : []),
+      ...(options.console === true ? okeConsoleTables : []),
     ],
     tenancy: columnTenancy({ key: "tenantId", type: "text" }),
   });
@@ -181,4 +188,115 @@ export function okeModelVariants(): readonly OkeModelVariant[] {
     });
   }
   return variants;
+}
+
+/** What {@link pgliteWithEngineTables} opens. */
+export interface EngineTablesPglite {
+  /** An OKE SQL connection on a database that already has the engine tables, as a migration would leave it. */
+  readonly conn: import("../drivers/types.ts").SqlConnection;
+  /** Close the connection and delete its data directory. */
+  close(): Promise<void>;
+}
+
+const pgliteTemplates = new Map<string, Promise<string>>();
+
+/**
+ * A PGlite data directory with the engine tables applied by OKModel, made once per process
+ * for each option set. Each caller copies it, so a test starts from tables a migration made
+ * and runs no DDL of its own.
+ *
+ * @param options - Extra groups
+ */
+function pgliteTemplate(options: OkeTestModelOptions): Promise<string> {
+  const key = JSON.stringify([
+    options.auth === true,
+    options.vault === true,
+    options.console === true,
+  ]);
+  let made = pgliteTemplates.get(key);
+  if (made === undefined) {
+    made = (async () => {
+      const dir = await mkdtemp(join(tmpdir(), "oke-engine-template-"));
+      const pool = await openPglite({ dataDir: dir });
+      const applied = await testing(pool, { schema: okeTestSchema(options) });
+      if (options.console === true) {
+        // `okm` places these in their own namespace (`oke_console`); the harness applies one
+        // schema to `public`, so move them where a migration of that catalog puts them.
+        await pool.execute("CREATE SCHEMA IF NOT EXISTS oke_console");
+        for (const table of okeConsoleTables) {
+          await pool.execute(`ALTER TABLE ${table.name} SET SCHEMA oke_console`);
+        }
+      }
+      // Closing the client closes the pool; the harness's own `close` would drop the tables.
+      await applied.db.close();
+      process.on("exit", () => rmSync(dir, { recursive: true, force: true }));
+      return dir;
+    })();
+    pgliteTemplates.set(key, made);
+  }
+  return made;
+}
+
+/**
+ * A PGlite data directory that already has the engine tables, as a migration leaves it. Pass
+ * `dir` as the SQL URL of a runtime under test; `remove` deletes the copy.
+ *
+ * @param options - Extra groups
+ */
+export async function engineTablesDir(
+  options: OkeTestModelOptions = {},
+): Promise<{ readonly dir: string; remove(): void }> {
+  const template = await pgliteTemplate(options);
+  const dir = await mkdtemp(join(tmpdir(), "oke-engine-db-"));
+  cpSync(template, dir, { recursive: true });
+  return { dir, remove: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+/**
+ * Put a copy of the engine-table database at `path` (a PGlite data directory that does not exist
+ * yet), for a test that hands the path to another process.
+ *
+ * @param path - Where the data directory goes
+ * @param options - Extra groups
+ */
+export async function copyEngineTablesTo(
+  path: string,
+  options: OkeTestModelOptions = {},
+): Promise<void> {
+  cpSync(await pgliteTemplate(options), path, { recursive: true });
+}
+
+/**
+ * Open OKE's PGlite connection on a copy of a database that has the engine tables, so a driver
+ * under test finds them where the migration role would have put them.
+ *
+ * @param options - Extra groups
+ */
+export async function pgliteWithEngineTables(
+  options: OkeTestModelOptions = {},
+): Promise<EngineTablesPglite> {
+  const copy = await engineTablesDir(options);
+  const { connectPglite } = await import("../drivers/pglite.ts");
+  const conn = await connectPglite({ url: copy.dir });
+  return {
+    conn,
+    async close() {
+      await conn.close();
+      copy.remove();
+    },
+  };
+}
+
+/**
+ * Apply the engine tables to a real database the way a migration would, and give back a
+ * `close` that drops them. For suites that open a driver by URL on a server.
+ *
+ * @param url - Admin URL of the database
+ * @param options - Extra groups
+ */
+export async function applyEngineTables(
+  url: string,
+  options: OkeTestModelOptions = {},
+): Promise<{ close(): Promise<void> }> {
+  return testing(openBun({ url }), { schema: okeTestSchema(options) });
 }

@@ -3,6 +3,7 @@
  * Never runs as a side effect of `oke db push`.
  */
 
+import { requireEngineTables } from "../../drivers/pg-ddl.ts";
 import type { SqlConnection } from "../../drivers/types.ts";
 import type { DeclaredColumn, Manifest } from "../../manifest/types.ts";
 import { SEARCH_LOW_CORPUS_WARN_N } from "./search-errors.ts";
@@ -59,6 +60,11 @@ export async function runSearchBackfill(
   const batchSize = options.batchSize ?? 32;
   const pauseMs = options.embedPauseMs ?? 100;
 
+  await requireEngineTables(conn, "hybrid search", [
+    OKE_SEARCH_STATS,
+    OKE_SEARCH_DF,
+    OKE_SEARCH_PLANES,
+  ]);
   for (const stmt of searchDdlForTable(options.table, columns)) {
     await conn.exec(stmt);
   }

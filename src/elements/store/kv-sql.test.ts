@@ -8,7 +8,11 @@ import { pgliteDriver } from "../../drivers/pglite.ts";
 import { createRedisFakeClient, redisDriver } from "../../drivers/redis.ts";
 import { memoryDrivers } from "../../drivers/memory.ts";
 import { createEngineState } from "../../engine-state/index.ts";
-import { okeModelVariants } from "../../tables/test-helpers.ts";
+import {
+  engineTablesDir,
+  okeModelVariants,
+  pgliteWithEngineTables,
+} from "../../tables/test-helpers.ts";
 import { store } from "./declare.ts";
 import { openSqlKvNamespace, type SqlKvNamespace } from "./kv-sql.ts";
 import { sqlErrorToFailure } from "./sql-errors.ts";
@@ -35,7 +39,7 @@ const kvImpls: KvImpl[] = [
     name: "legacy (SQL on PGlite)",
     driverId: "pglite",
     async open() {
-      const conn = await pgliteDriver.connect({ url: "memory://" });
+      const { conn, close } = await pgliteWithEngineTables();
       return {
         ns: (namespace, now) => openSqlKvNamespace({ conn, namespace, now }),
         async stored(namespace, key) {
@@ -45,7 +49,7 @@ const kvImpls: KvImpl[] = [
           ]);
           return rows.length > 0;
         },
-        close: () => conn.close(),
+        close,
       };
     },
   },
@@ -303,6 +307,7 @@ describe("oke_kv — OKModel error mapping", () => {
 describe("oke_kv durable namespace — runtime", () => {
   test("non-durable namespace stays on redis; durable uses pglite", async () => {
     const fake = createRedisFakeClient();
+    const copy = await engineTablesDir();
     const sessions = store.kv("sessions");
     const ledger = store.kv("ledger", { durable: true });
     const runtime = createStoreRuntime({
@@ -312,7 +317,7 @@ describe("oke_kv durable namespace — runtime", () => {
         files: memoryDrivers.files,
         index: memoryDrivers.index,
       },
-      sqlUrl: "memory://",
+      sqlUrl: copy.dir,
       kv: { sessions: { url: "redis://cache", client: fake } },
       now: () => 1_000_000,
     });
@@ -328,5 +333,6 @@ describe("oke_kv durable namespace — runtime", () => {
     expect(await durable.get("idemp")).toEqual({ orderId: "o1" });
     expect([...fake.data.keys()].some((k) => k.includes("idemp"))).toBe(false);
     await runtime.close();
+    copy.remove();
   });
 });

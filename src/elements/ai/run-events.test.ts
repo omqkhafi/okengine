@@ -14,11 +14,10 @@ import {
   createPostgresAgentEventStore,
   type AgentEventStore,
 } from "../../kernel/agent-event-store.ts";
-import { connectPglite } from "../../drivers/pglite.ts";
 import { OkmError } from "okmodel";
 import { createModelAgentEventStore } from "../../engine-state/agent-events.ts";
 import { engineDb } from "../../engine-state/db.ts";
-import { okeModelVariants } from "../../tables/test-helpers.ts";
+import { okeModelVariants, pgliteWithEngineTables } from "../../tables/test-helpers.ts";
 import {
   AGENT_EVENT_CAP,
   AGENT_EVENT_TTL_MS,
@@ -51,8 +50,8 @@ const sqlImpls: readonly SqlStoreImpl[] = [
   {
     name: "legacy sql (pglite)",
     async open() {
-      const sql = await connectPglite({ url: "memory://" });
-      return { store: await createPostgresAgentEventStore(sql), close: () => sql.close() };
+      const { conn: sql, close } = await pgliteWithEngineTables();
+      return { store: await createPostgresAgentEventStore(sql), close };
     },
   },
   ...okeModelVariants().map((variant): SqlStoreImpl => ({

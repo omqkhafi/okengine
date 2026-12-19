@@ -9,7 +9,7 @@
  */
 
 import type { SignalDelivery } from "../manifest/types.ts";
-import { lockRelation, PG_DDL_LOCK } from "./pg-ddl.ts";
+import { requireEngineTables } from "./pg-ddl.ts";
 import {
   createTableSignalBus,
   POSTGRES_SIGNAL_DEFAULT_LAG_MS,
@@ -89,8 +89,6 @@ export const POSTGRES_SIGNAL_FANOUT_SQL = {
   poll: `SELECT m.id, m.signal, m.payload, m.ordering_key, m.delivery, m.attempts, m.failures, m.created_at, m.available_at, m.status, m.locked_by, m.lease_expires_at, m.delivered_to, m.parent_run_id, m.origin, m.db_at, ${DB_CLOCK_MS_SQL} AS db_now FROM (SELECT ${DB_CLOCK_MS_SQL} AS db_now) AS clock LEFT JOIN oke_signal_messages m ON m.delivery IN ('broadcast', 'live') AND m.db_at >= ?`,
   /** Backfill `db_at` from `created_at` (not 0). */
   backfill: `UPDATE oke_signal_messages SET db_at = created_at WHERE db_at IS NULL`,
-  /** Supports the fan-out poll. */
-  index: `CREATE INDEX IF NOT EXISTS oke_signal_messages_delivery_db_at ON oke_signal_messages (signal, delivery, db_at)`,
 } as const;
 
 /** Drop broadcast rows only after the overlap window has closed. */
@@ -136,18 +134,6 @@ function isSelectLive(text: string): boolean {
   return /^SELECT\s+\*\s+FROM\s+oke_signal_messages\s+WHERE\s+signal\s*=\s*\?\s+AND\s+delivery\s*=\s*'live'\s+ORDER\s+BY\s+created_at\s+ASC\s*$/i.test(
     text,
   );
-}
-
-function isCreateTable(text: string): boolean {
-  return /^CREATE\s+TABLE/i.test(text);
-}
-
-function isDeliveryDbAtIndex(text: string): boolean {
-  return /^CREATE\s+INDEX\b/i.test(text) && /oke_signal_messages_delivery_db_at/i.test(text);
-}
-
-function isCreateIndex(text: string): boolean {
-  return /^CREATE\s+INDEX/i.test(text) && !isDeliveryDbAtIndex(text);
 }
 
 function isBroadcastTtlDelete(text: string): boolean {
@@ -198,10 +184,6 @@ function isUpdateById(text: string): boolean {
   );
 }
 
-function isAlterAddColumn(text: string): boolean {
-  return /^ALTER\s+TABLE\s+oke_signal_messages\s+ADD\s+COLUMN/i.test(text);
-}
-
 const POSTGRES_SIGNAL_FAKE_BRANCHES: ReadonlyArray<{
   readonly name: string;
   readonly test: (text: string) => boolean;
@@ -214,9 +196,6 @@ const POSTGRES_SIGNAL_FAKE_BRANCHES: ReadonlyArray<{
   { name: "select-write", test: isSelectWrite },
   { name: "select-id", test: isSelectId },
   { name: "select-live", test: isSelectLive },
-  { name: "create-table", test: isCreateTable },
-  { name: "index-delivery-db-at", test: isDeliveryDbAtIndex },
-  { name: "create-index", test: isCreateIndex },
   { name: "delete-broadcast-ttl", test: isBroadcastTtlDelete },
   { name: "delete-live", test: isDeleteLive },
   { name: "delete-dead", test: isDeleteDead },
@@ -225,7 +204,6 @@ const POSTGRES_SIGNAL_FAKE_BRANCHES: ReadonlyArray<{
   { name: "insert-write", test: isInsertWrite },
   { name: "backfill-db-at", test: isBackfillDbAt },
   { name: "update-by-id", test: isUpdateById },
-  { name: "alter-add-column", test: isAlterAddColumn },
 ];
 
 /**
@@ -368,6 +346,8 @@ export function createPostgresSignalFake(options?: {
       const text = sql.trim();
       const state = view();
 
+      if (/to_regclass/i.test(text)) return [{ found: "present" }];
+
       // Claim: SELECT … FOR UPDATE SKIP LOCKED (pending or lease-expired inflight),
       // with per-key serialization when ordering_key is set.
       if (isOnceClaim(text)) {
@@ -458,10 +438,6 @@ export function createPostgresSignalFake(options?: {
       const state = view();
 
       if (/pg_advisory_xact_lock/i.test(text)) return { changes: 0 };
-      if (isCreateTable(text)) return { changes: 0 };
-      // Dedicated index branch before the broader CREATE INDEX match.
-      if (isDeliveryDbAtIndex(text)) return { changes: 0 };
-      if (isCreateIndex(text)) return { changes: 0 };
 
       if (isBroadcastTtlDelete(text)) {
         const cutoff = Number(params[0]);
@@ -577,10 +553,6 @@ export function createPostgresSignalFake(options?: {
         return { changes: 1 };
       }
 
-      if (isAlterAddColumn(text)) {
-        return { changes: 0 };
-      }
-
       throw new Error(`postgres signal fake: unsupported exec: ${sql}`);
     },
     async begin(fn) {
@@ -629,80 +601,18 @@ export function createPostgresSignalFake(options?: {
   return api;
 }
 
+/** Tables of `okeTables` the signal queue uses. */
+const SIGNAL_TABLES = ["oke_signal_messages", "oke_signal_writes"] as const;
+
+/**
+ * Check the signal tables exist (the migration role made them) and fill `db_at` on rows
+ * written before the column was stamped. The backfill is an `UPDATE`, not DDL.
+ *
+ * @param sql - Signal SQL
+ */
 async function ensureSchema(sql: PostgresSignalSql): Promise<void> {
-  await sql.begin(async (tx) => {
-    await lockRelation(tx, PG_DDL_LOCK.signalMessages);
-    await tx.exec(`CREATE TABLE IF NOT EXISTS oke_signal_messages (
-    id TEXT PRIMARY KEY,
-    signal TEXT,
-    payload TEXT,
-    ordering_key TEXT,
-    delivery TEXT,
-    attempts INTEGER,
-    failures TEXT,
-    created_at BIGINT,
-    available_at BIGINT,
-    status TEXT,
-    locked_by TEXT,
-    lease_expires_at BIGINT,
-    delivered_to TEXT,
-    parent_run_id TEXT,
-    origin TEXT,
-    db_at BIGINT
-  )`);
-    // Existing tables created before leases / keys: add columns in place.
-    try {
-      await tx.exec(
-        `ALTER TABLE oke_signal_messages ADD COLUMN IF NOT EXISTS lease_expires_at BIGINT`,
-      );
-    } catch {
-      /* fake / older engines without IF NOT EXISTS — ignore */
-    }
-    try {
-      await tx.exec(`ALTER TABLE oke_signal_messages ADD COLUMN IF NOT EXISTS ordering_key TEXT`);
-    } catch {
-      /* fake / older engines without IF NOT EXISTS — ignore */
-    }
-    try {
-      await tx.exec(`ALTER TABLE oke_signal_messages ADD COLUMN IF NOT EXISTS parent_run_id TEXT`);
-    } catch {
-      /* fake / older engines without IF NOT EXISTS — ignore */
-    }
-    try {
-      await tx.exec(`ALTER TABLE oke_signal_messages ADD COLUMN IF NOT EXISTS origin TEXT`);
-    } catch {
-      /* fake / older engines without IF NOT EXISTS — ignore */
-    }
-    await lockRelation(tx, PG_DDL_LOCK.signalWrites);
-    await tx.exec(`CREATE TABLE IF NOT EXISTS oke_signal_writes (
-    key TEXT PRIMARY KEY,
-    value TEXT
-  )`);
-    try {
-      await lockRelation(tx, PG_DDL_LOCK.signalLiveCreated);
-      await tx.exec(
-        `CREATE INDEX IF NOT EXISTS oke_signal_messages_live_created ON oke_signal_messages (signal, delivery, created_at)`,
-      );
-    } catch {
-      /* fake / older engines without IF NOT EXISTS — ignore */
-    }
-    try {
-      await tx.exec(`ALTER TABLE oke_signal_messages ADD COLUMN IF NOT EXISTS db_at BIGINT`);
-    } catch {
-      /* fake / older engines without IF NOT EXISTS — ignore */
-    }
-    try {
-      await tx.exec(POSTGRES_SIGNAL_FANOUT_SQL.backfill);
-    } catch {
-      /* fake / older engines — ignore */
-    }
-    try {
-      await lockRelation(tx, PG_DDL_LOCK.signalDeliveryDbAt);
-      await tx.exec(POSTGRES_SIGNAL_FANOUT_SQL.index);
-    } catch {
-      /* fake / older engines without IF NOT EXISTS — ignore */
-    }
-  });
+  await requireEngineTables(sql, "the postgres signal driver", SIGNAL_TABLES);
+  await sql.exec(POSTGRES_SIGNAL_FANOUT_SQL.backfill);
 }
 
 /**

@@ -380,7 +380,9 @@ describe("postgres journal fake", () => {
 
   test("a Bun UPDATE array with count and no changes is one affected row", async () => {
     const client: BunJournalClient = {
-      async unsafe() {
+      async unsafe(statement) {
+        // The table check reads the catalog; the tables are there.
+        if (/to_regclass/i.test(statement)) return [{ found: "oke" }] as PostgresQueryResult;
         return Object.assign([] as PostgresQueryResult, { count: 1 });
       },
       async begin(fn) {

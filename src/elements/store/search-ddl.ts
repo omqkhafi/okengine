@@ -1,5 +1,9 @@
 /**
  * Plain-SQL DDL for built-in hybrid search (PostgreSQL 15+, zero extensions).
+ *
+ * The three engine tables (`oke_search_stats`, `oke_search_df`, `oke_search_planes`) are
+ * declared in `okeTables`. What remains here is the shadow column and index on the
+ * app's own searchable table, which OKModel cannot declare yet (see the PR, "Needs OKModel").
  */
 
 import type { DeclaredColumn } from "../../manifest/types.ts";
@@ -27,7 +31,7 @@ export function lshColumn(sqlName: string): string {
 }
 
 /**
- * Emit CREATE TABLE / ALTER / INDEX statements for searchable columns.
+ * Emit the ALTER / INDEX statements for the app table's searchable columns.
  *
  * @param table - SQL table name
  * @param columns - Manifest columns map
@@ -53,29 +57,7 @@ export function searchDdlForTable(
   }
   if (searchable.length === 0) return [];
 
-  const stmts: string[] = [
-    `CREATE TABLE IF NOT EXISTS ${OKE_SEARCH_STATS} (
-      table_name text PRIMARY KEY,
-      n bigint NOT NULL DEFAULT 0,
-      avgdl double precision NOT NULL DEFAULT 0,
-      updated_at timestamptz NOT NULL DEFAULT now()
-    )`,
-    `CREATE TABLE IF NOT EXISTS ${OKE_SEARCH_DF} (
-      table_name text NOT NULL,
-      term text NOT NULL,
-      df bigint NOT NULL DEFAULT 0,
-      PRIMARY KEY (table_name, term)
-    )`,
-    `CREATE TABLE IF NOT EXISTS ${OKE_SEARCH_PLANES} (
-      table_name text NOT NULL,
-      column_name text NOT NULL,
-      dims integer NOT NULL,
-      k integer NOT NULL,
-      seed text NOT NULL,
-      planes bytea NOT NULL,
-      PRIMARY KEY (table_name, column_name)
-    )`,
-  ];
+  const stmts: string[] = [];
 
   // Weighted tsvector expression for GIN candidate retrieval.
   const tsvParts = searchable.map(

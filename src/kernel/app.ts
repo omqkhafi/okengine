@@ -1699,7 +1699,7 @@ export function oke(options: OkeOptions): OkeApp {
       const { bindRealtimeBridge } = await import("./realtime-bind.ts");
       const primaryConn = await result.store.primarySql();
       if (primaryConn) {
-        bindRealtimeBridge(primaryConn, (tableName, payload) =>
+        await bindRealtimeBridge(primaryConn, (tableName, payload) =>
           app.dispatchCdc(tableName, {
             before: (payload.before ?? null) as Record<string, unknown> | null,
             after: (payload.after ?? null) as Record<string, unknown> | null,

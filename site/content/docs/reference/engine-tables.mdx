@@ -5,7 +5,7 @@ icon: "Table"
 source: "docs/spec/unified-theory.md"
 ---
 
-The engine creates its own tables (journal, signals, cache bus, search stats, vault, auth, Console) when it first needs them. `okengine/tables` declares the same tables as OKModel tables, column for column, so your OKModel schema and migrations can own them instead of the run-time DDL.
+The engine runs no DDL. Its tables (journal, signals, cache bus, search stats, vault, auth, Console) are declared in `okengine/tables` as OKModel tables, so your OKModel schema and migrations own them: the migration role (`oke_migrate`) creates them, and the runtime (`oke_app`) only reads and writes rows. A table that is missing stops the start with [OKE1115](/docs/reference/errors).
 
 <Callout title="The one rule">
   The engine tables are global engine state, not tenant data. Spread the groups you run into your
@@ -75,11 +75,11 @@ The engine stores read and write their tables through the OKModel client of your
 
 The engine picks the one `store.sql` whose OKModel schema declares every table of `okeTables` (all 22), and uses that store's client. Spreading `okeTables` into the schema is enough. That client opens with named prepared statements (`prepared: named()` from `okmodel/pg/named`) by default only with `db.driver: "bun"` (the default), so the engine's repeated typed statements are planned once per connection. [`db.prepared`](/docs/reference/configuration#dbprepared) switches it: `"unnamed"` turns them off, and `"named"` turns them on for every OKModel store, on `bun` only. Bun.sql names only proven key lookups and one-row writes, keeps calls inside `tx()` unnamed, caps at 512 shapes, and falls back with one warning behind a transaction-mode pooler; the named statements run on a second client of up to four connections. `postgresjs`, `pg` and `neon` name every parameterised statement with no cap and no pooler fallback, so they stay unnamed (`db.prepared: "named"` is refused at config load there), and so does PGlite. Other `store.sql` clients keep OKModel's default.
 
-| Declared stores carrying the engine tables | Result                                                                                                          |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------- |
-| None                                       | Every store keeps its 0.24 implementation and creates its own tables at run time. Nothing changes.              |
-| One                                        | Every store above uses that store's client. No DDL runs. The `postgres` journal, clock, and signal need no URL. |
-| Two or more                                | The start fails before any client opens with `EngineStateSelectionError`, naming the stores. Keep them in one.  |
+| Declared stores carrying the engine tables | Result                                                                                                                                                            |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| None                                       | Every store keeps its 0.24 SQL implementation over `DATABASE_URL`, and finds the same tables there. It runs no DDL: a missing table stops the start with OKE1115. |
+| One                                        | Every store above uses that store's client. No DDL runs. The `postgres` journal, clock, and signal need no URL.                                                   |
+| Two or more                                | The start fails before any client opens with `EngineStateSelectionError`, naming the stores. Keep them in one.                                                    |
 
 Rows written by 0.24.1 are read and written as they are, so a database that already holds engine state needs no data migration, and a 0.24.1 instance and a new one can share it. Behaviour is the same: results, error classes, expiry, leases, and claim semantics. A database failure surfaces with its SQLSTATE in `code`, and the `OkmError` stays on `cause`.
 
@@ -119,9 +119,19 @@ writes to `runs` is discarded before the next one.
 
 The `test` environment still skips the fleet census and the channel ledger, as before.
 
+## Missing tables: OKE1115
+
+At start, each engine store that needs a table checks the catalog and does nothing else. If a table is not there, the start stops with `OKE1115` (`STORE_ENGINE_TABLES_MISSING`), which names the store and the missing tables and says to run the migrations (`oke migrate`, as the migration role). The runtime never runs `CREATE`, `ALTER`, or `DROP`, so it works as `oke_app`, which has no right to.
+
+The check reads table names only. A table of an older shape (a column added later) is a migration too: `oke migrate` brings it up to date, and a column that is missing shows as the database's own error.
+
+## Grants
+
+Every engine table declares `grants: { app: "write" }`: the app role reads, inserts, updates, and deletes, and nothing else. The migration role owns the tables. The Console data role (`oke_console`) is a member of the app role and inherits those rights, with no DDL. The vault's tenant row-level-security policy on `oke_vault_secrets` is not declared yet (see below).
+
 ## Console tables live in their own schema
 
-The Console tables live in the `oke_console` Postgres schema. OKModel sets a schema per catalog, not per table, so put `okeConsoleTables` in a second `schema()` and set `namespace: "oke_console"` for it in the `okm` config. Spread into your app schema, they would be created in `public`.
+The Console tables live in the `oke_console` Postgres schema. OKModel sets a schema per catalog, not per table, so put `okeConsoleTables` in a second `schema()` and set `namespace: "oke_console"` and `grants: { app: "read" }` (schema `USAGE` for the app login) for it in the `okm` config. Spread into your app schema, they would be created in `public`.
 
 ## What does not match 0.24.1
 

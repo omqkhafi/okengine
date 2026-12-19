@@ -248,6 +248,13 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
       const text = prepared.text;
       params = [...prepared.params];
 
+      // `SELECT to_regclass('name') AS found`: the table check every engine driver starts with.
+      const regclass = /^SELECT\s+to_regclass\('([^']*)'\)\s+AS\s+found\s*$/i.exec(text);
+      if (regclass) {
+        const name = parseIdent(regclass[1]!.split(".").pop()!);
+        return [{ found: tables.has(name) ? name : null }];
+      }
+
       const countStar =
         /^SELECT\s+COUNT\(\*\)\s+AS\s+"?[a-zA-Z_][a-zA-Z0-9_]*"?\s+FROM\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*(?:WHERE\s+(.+?))?\s*$/i.exec(
           text,

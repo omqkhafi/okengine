@@ -11,7 +11,11 @@ import { global } from "okmodel/tenancy";
  * Table option every engine table carries. Engine state is global: rows that
  * belong to a tenant keep a plain `tenant` text column, never the schema's key.
  */
-export const ENGINE_TABLE = { tenancy: global("engine state") } as const;
+export const ENGINE_TABLE = {
+  tenancy: global("engine state"),
+  // The runtime (`oke_app`) reads and writes engine state and nothing else; it never owns a table.
+  grants: { app: "write" },
+} as const;
 
 /** Epoch-millisecond column. The engine stores times as `BIGINT` numbers. */
 export const ms = () => t.bigint({ as: "number" });

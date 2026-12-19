@@ -8,7 +8,7 @@
 import type { ConfigEnv } from "../config/index.ts";
 import type { InstanceRow, InstanceStore } from "../kernel/instances.ts";
 import { affectedRows } from "./affected-rows.ts";
-import { execIfNotExists } from "./pg-ddl.ts";
+import { requireEngineTables } from "./pg-ddl.ts";
 import {
   resolvePostgresUrl,
   sharedPostgresClient,
@@ -78,24 +78,6 @@ function rowFromDb(row: Record<string, unknown>): InstanceRow {
   };
 }
 
-async function ensureSchema(sql: PostgresInstanceSql): Promise<void> {
-  await execIfNotExists(
-    sql,
-    `CREATE TABLE IF NOT EXISTS oke_instances (
-    id TEXT PRIMARY KEY,
-    started_at BIGINT NOT NULL,
-    heartbeat_at BIGINT NOT NULL,
-    lease_expires_at BIGINT NOT NULL,
-    env TEXT NOT NULL,
-    pid INTEGER
-  )`,
-  );
-  await execIfNotExists(
-    sql,
-    `CREATE INDEX IF NOT EXISTS oke_instances_lease ON oke_instances (lease_expires_at)`,
-  );
-}
-
 /**
  * Open a postgres-backed instance store (shared fleet census).
  *
@@ -111,7 +93,7 @@ export async function createPostgresInstanceStore(
         (sharedPostgresClient(resolvePostgresUrl(options.url)) as unknown as BunInstanceClient),
     );
 
-  await ensureSchema(sql);
+  await requireEngineTables(sql, "the postgres instance registry", ["oke_instances"]);
 
   const store: InstanceStore & { readonly sql: PostgresInstanceSql } = {
     kind: "postgres",

@@ -1,46 +1,30 @@
 /**
- * Race-safe `CREATE … IF NOT EXISTS`.
+ * The runtime runs no DDL.
  *
- * Two sessions can both pass the existence check and then one loses with
- * `23505` (pg_type / index name), `42P07` (duplicate table), or `XX000`
- * `tuple concurrently updated`. A transaction lock serializes the create.
- * Surfaces with no `begin` treat those outcomes as success.
+ * Every engine table is declared in `okeTables` (`okengine/tables`) and made by the
+ * migration role (`oke_migrate`). The runtime logs in as `oke_app`, which has no
+ * `CREATE`, so a driver that needs a table checks that it is there and, when it is
+ * not, stops with `OKE1115` (`STORE_ENGINE_TABLES_MISSING`) naming the migration.
  */
+import { throwOke } from "../kernel/errors.ts";
 
-/** Fixed int4 keys, one per relation. Held only until the create transaction commits. */
+/** Minimal query surface the checks need. */
+interface RegclassQuery {
+  query(statement: string): PromiseLike<ReadonlyArray<Record<string, unknown>>>;
+}
+
+/** Fixed int4 advisory-lock keys: the horizontal test child's scratch table and the RLS helper install. */
 export const PG_DDL_LOCK = {
-  journalRuns: 724001,
-  journalEntries: 724002,
-  journalRunsWake: 724003,
-  journalRunsLease: 724004,
-  idempotency: 724005,
-  idempotencyExpires: 724006,
-  signalMessages: 724011,
-  signalWrites: 724012,
-  signalLiveCreated: 724013,
-  signalDeliveryDbAt: 724014,
-  crons: 724021,
   horizontalWrites: 724061,
   rlsHelpers: 724080,
 } as const;
 
-const DUPLICATE_RELATION = new Set(["23505", "42P07"]);
-
-/**
- * True when Postgres reports a relation that already exists.
- *
- * @param err - Thrown driver error
- */
-export function isDuplicateRelation(err: unknown): boolean {
-  if (codesOf(err).some((code) => DUPLICATE_RELATION.has(code))) return true;
-  return messagesOf(err).some((message) => message.includes("tuple concurrently updated"));
-}
-
 /**
  * Take the relation lock. Must run on the same transaction as the `CREATE`.
+ * Used only for the opt-in domain `ensure` policy on an app's own tables, never for engine tables.
  *
  * @param sql - Transaction SQL
- * @param key - {@link PG_DDL_LOCK} value
+ * @param key - Advisory lock key
  */
 export async function lockRelation(
   sql: { exec(statement: string): Promise<unknown> },
@@ -50,7 +34,8 @@ export async function lockRelation(
 }
 
 /**
- * Run one `CREATE`. `23505`, `42P07`, and a concurrent catalog update mean the other session won.
+ * Run one `CREATE` on an app domain table. `23505`, `42P07`, and a concurrent catalog
+ * update mean another session won. Never used for engine tables.
  *
  * @param sql - SQL surface with no transaction helper
  * @param statement - `CREATE TABLE` or `CREATE INDEX`
@@ -66,21 +51,49 @@ export async function execIfNotExists(
   }
 }
 
+const DUPLICATE_RELATION = new Set(["23505", "42P07"]);
+
 /**
- * True when a table named `name` is already in the search path. `CREATE TABLE IF NOT
- * EXISTS` on an existing table still needs `CREATE` on the schema, which the runtime's
- * `oke_app` login does not have; a table the migration role made is found here instead,
- * and the runtime runs no DDL.
+ * True when Postgres reports a relation that already exists.
+ *
+ * @param err - Thrown driver error
+ */
+export function isDuplicateRelation(err: unknown): boolean {
+  if (codesOf(err).some((code) => DUPLICATE_RELATION.has(code))) return true;
+  return messagesOf(err).some((message) => message.includes("tuple concurrently updated"));
+}
+
+/**
+ * True when a table named `name` is in the search path (or `schema.name` exists).
  *
  * @param sql - Query runner
- * @param name - Unqualified table name
+ * @param name - Table name, optionally schema-qualified
  */
-export async function tableExists(
-  sql: { query(statement: string): PromiseLike<ReadonlyArray<Record<string, unknown>>> },
-  name: string,
-): Promise<boolean> {
+export async function tableExists(sql: RegclassQuery, name: string): Promise<boolean> {
   const rows = await sql.query(`SELECT to_regclass('${name.replaceAll("'", "''")}') AS found`);
   return rows[0]?.found !== null && rows[0]?.found !== undefined;
+}
+
+/**
+ * Stop with `OKE1115` unless every named engine table exists. This is the whole of the
+ * runtime's schema work: it reads the catalog and never writes.
+ *
+ * @param sql - Query runner
+ * @param what - What needs the tables, for the message ("the postgres journal")
+ * @param tables - Table names, optionally schema-qualified
+ * @throws OkeError `STORE_ENGINE_TABLES_MISSING` (OKE1115) listing the missing tables
+ */
+export async function requireEngineTables(
+  sql: RegclassQuery,
+  what: string,
+  tables: readonly string[],
+): Promise<void> {
+  const missing: string[] = [];
+  for (const table of tables) {
+    if (!(await tableExists(sql, table))) missing.push(table);
+  }
+  if (missing.length === 0) return;
+  throwOke("STORE_ENGINE_TABLES_MISSING", { what, tables: missing.join(", ") });
 }
 
 function codesOf(err: unknown, depth = 0): string[] {

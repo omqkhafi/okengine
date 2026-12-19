@@ -16,7 +16,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { connectPglite } from "../../drivers/pglite.ts";
+import { pgliteWithEngineTables, type EngineTablesPglite } from "../../tables/test-helpers.ts";
 import {
   installOkeRlsHelpers,
   ROW_PASSES_POLICIES_STATEMENTS as ROW_PASSES,
@@ -50,10 +50,13 @@ const TASK_EVENT_IDS = new Set(["t1", "t2", "t3", "t4"]);
 const ACTIVITY_EVENT_IDS = ["a1", "a2", "a3", "a4", "a5", "a6"];
 
 describe("cross-table live isolation (pglite, global CDC)", () => {
+  let database: EngineTablesPglite;
   let conn: SqlConnection;
 
   beforeAll(async () => {
-    conn = await connectPglite({ url: "memory://oke-live-isolation", role: "primary" });
+    // The engine tables (the CDC outbox) are what a migration leaves; the test adds its own app tables.
+    database = await pgliteWithEngineTables();
+    conn = database.conn;
     await installOkeRlsHelpers((sql) => conn.exec(sql));
     for (const stmt of ROW_PASSES) await conn.exec(stmt);
     for (const table of [TASKS, ACTIVITY]) {
@@ -68,7 +71,7 @@ describe("cross-table live isolation (pglite, global CDC)", () => {
   }, 30_000);
 
   afterAll(async () => {
-    await conn.close();
+    await database.close();
   });
 
   async function seed(table: string, id: string, owner: string, status: string): Promise<void> {

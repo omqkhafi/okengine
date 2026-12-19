@@ -4,6 +4,7 @@
  * Protocol-named. Uses an injected client in tests; production binds Bun.sql.
  */
 
+import { requireEngineTables } from "../../drivers/pg-ddl.ts";
 import type { RunsDriver, RunsOpenOptions, RunsRow, RunsStore, WideEvent } from "../types.ts";
 
 /** Minimal SQL surface used by the postgres runs driver. */
@@ -35,6 +36,7 @@ export function createRunsPostgresFake(): RunsPostgresClient & {
     events,
     async query(sql: string): Promise<RunsRow[]> {
       const lower = sql.toLowerCase();
+      if (lower.includes("to_regclass")) return [{ found: "oke_runs" }];
       if (lower.includes("count(*)")) {
         return [{ count: events.length }];
       }
@@ -67,7 +69,7 @@ export const postgresRunsDriver: RunsDriver = {
   async open(options: RunsOpenOptions = {}): Promise<RunsStore> {
     const client = (options.client as RunsPostgresClient | undefined) ?? createRunsPostgresFake();
     const table = options.name ?? "oke_runs";
-    await client.exec(`CREATE TABLE IF NOT EXISTS ${table} (id TEXT PRIMARY KEY, payload JSONB)`);
+    await requireEngineTables(client, "the postgres runs driver", [table]);
 
     return {
       driverId: "postgres",

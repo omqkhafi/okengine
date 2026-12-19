@@ -330,6 +330,11 @@ const OKE_ERROR_ROWS = {
    * owner of the tables: row-level security would not hold. Refused at boot.
    */
   STORE_ROLE_REFUSED: { code: 1114, domain: "store" },
+  /**
+   * An engine table is not in the database. The runtime logs in as `oke_app` and runs no
+   * DDL, so the migration role must have made it (`oke migrate`). Refused at boot.
+   */
+  STORE_ENGINE_TABLES_MISSING: { code: 1115, domain: "store" },
 } as const satisfies Record<string, { readonly code: number; readonly domain: OkeErrorDomain }>;
 
 type OkeErrorRowTable = typeof OKE_ERROR_ROWS;

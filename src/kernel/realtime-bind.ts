@@ -21,6 +21,7 @@ import { liveQueryRuntimeFromConn } from "../elements/store/live-query-server.ts
 import { setSqlCdcSink, type SqlCdcSink } from "../elements/store/sql-session.ts";
 import type { LiveQueryEvent, LiveSubscription } from "../elements/store/live-query-runtime.ts";
 import { currentAbortSignal, linkAbort } from "./abort-scope.ts";
+import { OKE_ERRORS } from "./errors.ts";
 
 export { MUTATION_ID_HEADER } from "./mutation-id.ts";
 
@@ -73,15 +74,16 @@ export interface LiveSubscriptionHandle {
  * @param primary - Shared primary SQL connection (postgres/pglite only)
  * @param dispatchCdc - App-level dispatcher for user-declared CDC flows
  * @returns The process runtime, or `null` when the SQL driver cannot host it
+ * @throws OkeError `STORE_ENGINE_TABLES_MISSING` (OKE1115) when `oke_cdc_outbox` is not in the database
  */
-export function bindRealtimeBridge(
+export async function bindRealtimeBridge(
   primary: SqlConnection,
   dispatchCdc: (
     tableName: string,
     payload: { readonly before: unknown; readonly after: unknown },
     column?: string,
   ) => Promise<unknown[]> | unknown[],
-): ReturnType<typeof liveQueryRuntimeFromConn> | null {
+): Promise<ReturnType<typeof liveQueryRuntimeFromConn> | null> {
   if (!RLS_CONTEXT_DRIVERS.has(primary.driverId)) return null;
   if (active) {
     if (active.primary === primary) return active.runtime;
@@ -90,15 +92,23 @@ export function bindRealtimeBridge(
 
   const runtime = liveQueryRuntimeFromConn(primary);
   const outbox = new CdcOutbox(primary);
-  // First tick creates the table + indexes without blocking boot.
-  void outbox.ensure().catch(() => undefined);
+  // The outbox table is made by the migration role (`okeTables`). Without it the durable
+  // multi-host leg stays off and live queries run in-process only; any other failure is real.
+  let durable = true;
+  try {
+    await outbox.ensure();
+  } catch (error) {
+    if ((error as { code?: unknown }).code !== OKE_ERRORS.STORE_ENGINE_TABLES_MISSING.code)
+      throw error;
+    durable = false;
+  }
   const sink: SqlCdcSink = (event) => {
     // In-process leg first — classification needs no outbox round-trip.
     runtime.onCdc(event);
     // Durable multi-host leg: other hosts drain via the poller. Local events
     // are also appended so a restarted process replays un-delivered rows;
     // the poller redelivery is idempotent at the client by PK+seq.
-    void outbox.append(event).catch(() => undefined);
+    if (durable) void outbox.append(event).catch(() => undefined);
     void dispatchCdc(event.tableName, { before: event.before, after: event.after });
   };
   setSqlCdcSink(sink);
@@ -119,7 +129,7 @@ export function bindRealtimeBridge(
     },
     {},
   );
-  runner.start();
+  if (durable) runner.start();
 
   active = { primary, runtime, outbox, runner };
   return runtime;

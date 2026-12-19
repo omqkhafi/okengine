@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { createFileJournalStore, createMemoryJournalStore } from "../../../kernel/journal.ts";
 import type { EngineDb } from "../../../engine-state/db.ts";
 import { createModelDecisionLabelStore } from "../../../engine-state/decision-labels.ts";
-import { okeModelVariants } from "../../../tables/test-helpers.ts";
+import { okeModelVariants, pgliteWithEngineTables } from "../../../tables/test-helpers.ts";
 import type { DecisionLabelStore } from "../../../kernel/decision-label-store.ts";
 import {
   DecisionLabelStoreError,
@@ -226,16 +226,9 @@ describe("decision labels", () => {
     );
   });
 
-  test("postgres null tenant matches, and an older drift table gains certified_at", async () => {
-    const { connectPglite } = await import("../../../drivers/pglite.ts");
-    const db = await connectPglite({ url: "memory://decision-labels" });
+  test("postgres null tenant matches", async () => {
+    const { conn: db, close } = await pgliteWithEngineTables();
     try {
-      await db.exec(`CREATE TABLE oke_decision_drift (
-        id INTEGER PRIMARY KEY,
-        suspended INTEGER NOT NULL
-      )`);
-      await db.exec(`INSERT INTO oke_decision_drift (id, suspended) VALUES (1, 1)`);
-      setDeclaredDriftDecisions(["ship", "triage"]);
       const store = await createPostgresDecisionLabelStore(db);
       await store.insert(
         {
@@ -262,12 +255,9 @@ describe("decision labels", () => {
       const acme = await store.list("triage", "acme");
       expect(unlabeled.map((row) => row.value)).toEqual(["billing"]);
       expect(acme.map((row) => row.value)).toEqual(["technical"]);
-      expect(await store.drift()).toEqual({
-        ship: { suspended: true, certifiedAt: 0 },
-        triage: { suspended: true, certifiedAt: 0 },
-      });
+      expect(await store.drift()).toEqual({});
     } finally {
-      await db.close();
+      await close();
     }
   });
 
@@ -304,13 +294,10 @@ interface LabelStoreImpl {
   make(): Promise<LabelStoreFixture>;
 }
 
-let legacySeq = 0;
-
 const legacyStore: LabelStoreImpl = {
   name: "sql (legacy)",
   async make() {
-    const { connectPglite } = await import("../../../drivers/pglite.ts");
-    const db = await connectPglite({ url: `memory://decision-labels-contract-${legacySeq++}` });
+    const { conn: db, close } = await pgliteWithEngineTables();
     setDeclaredDriftDecisions([]);
     return {
       store: await createPostgresDecisionLabelStore(db),
@@ -324,7 +311,7 @@ const legacyStore: LabelStoreImpl = {
         });
         return lazyStore(failing);
       },
-      close: () => db.close(),
+      close,
     };
   },
 };
