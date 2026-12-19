@@ -1407,15 +1407,30 @@ export function createFxContext(options: CreateFxOptions): FxContext {
       storeRef: decl.ref,
       capability,
       tenant: () => (options.tenantEnabled === true ? tenant.id : null),
+      principal: identity,
       ledger,
       now,
       journal,
     });
-    const client = runtime.modelClient(decl, tenantNow, guard);
-    if (client === undefined) throw new Error(`fx.store("${decl.ref}"): not an OKModel store`);
-    chunk.wrapModelTx(client, {
+    const txOptions = {
       beginSignal: async () => options.signalRuntime?.bus?.begin(),
       lostCommit: runtime.lostCommit(),
+    };
+    const client = runtime.modelClient(decl, tenantNow, guard);
+    if (client === undefined) throw new Error(`fx.store("${decl.ref}"): not an OKModel store`);
+    chunk.wrapModelTx(client, txOptions);
+    // `unscoped(reason)`: the explicit way across tenants. One call, a reason, the Principal
+    // checked here and again on every call the returned client makes (the guard).
+    Object.defineProperty(client, "unscoped", {
+      configurable: true,
+      enumerable: false,
+      value: (reason: unknown): object => {
+        const why = chunk.assertUnscopedAllowed(options.flow, identity(), reason);
+        const across = runtime.modelClient(decl, tenantNow, guard, why);
+        if (across === undefined) throw new Error(`fx.store("${decl.ref}"): not an OKModel store`);
+        chunk.wrapModelTx(across, txOptions);
+        return across;
+      },
     });
     // A tenant-less job has the global tables only; a tenant table is OKE1840.
     const served =
@@ -1480,7 +1495,7 @@ export function createFxContext(options: CreateFxOptions): FxContext {
   function storeHandle(ref: NamedRef | { readonly ref: ResourceRef } | StoreDecl): FxStoreHandle;
   function storeHandle(
     ref: NamedRef | { readonly ref: ResourceRef } | StoreDecl,
-  ): FxStoreHandle | ModelFxClient<OkModelSchemaLike> {
+  ): FxStoreHandle | object {
     const runtime = options.storeRuntime;
     if (typeof ref === "object" && ref !== null && "facet" in ref) {
       const decl = ref;

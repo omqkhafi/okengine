@@ -353,6 +353,23 @@
           "type": "string",
           "enum": ["masked", "allow", "denied"]
         },
+        "unscoped": {
+          "description": "Every unscoped(reason) call in the flow: the reason and where it is. Only workers, Clock, CDC and operator flows may have any.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reason", "source"],
+            "properties": {
+              "reason": { "type": "string", "minLength": 1 },
+              "source": {
+                "description": "file:line of the call.",
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
         "grants": {
           "description": "Scopes the handler holds when a Signal, Clock, or CDC trigger runs it.",
           "type": "array",

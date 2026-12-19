@@ -361,6 +361,7 @@ export interface StoreRuntime {
     decl: SqlStoreDecl,
     tenant: string | null,
     guard: ModelCallGuard,
+    unscoped?: string,
   ): StoreModelClient | undefined;
   /**
    * How a flow's `tx` asks OKModel to settle a lost COMMIT on this runtime's
@@ -819,7 +820,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     model(name) {
       return models?.client(name);
     },
-    modelClient(decl, tenant, guard) {
+    modelClient(decl, tenant, guard, unscoped) {
       if (!isOkModelSchema(decl.schema)) return undefined;
       const root = models?.client(decl.name);
       if (root === undefined || deriveFlowClient === undefined || guardedFeature === undefined) {
@@ -827,7 +828,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
           `fx.store("${decl.ref}"): the OKModel client has not started — boot the app (startModels) before opening it`,
         );
       }
-      return deriveFlowClient(root, decl.schema, tenant, guardedFeature, guard);
+      return deriveFlowClient(root, decl.schema, tenant, guardedFeature, guard, unscoped);
     },
     lostCommit() {
       return lostCommitPolicy;

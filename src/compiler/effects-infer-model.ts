@@ -56,6 +56,16 @@ export interface ModelScanWarning {
   readonly store: string;
 }
 
+/** One `unscoped(reason)` call the pass saw on a client. */
+export interface UnscopedUse {
+  /** The literal reason, or `null` when it is missing, empty, or not a string literal. */
+  readonly reason: string | null;
+  /** File the call is in. */
+  readonly file: string;
+  /** Source offset of the call in `file`, for the line number. */
+  readonly start?: number;
+}
+
 /** What the pass found. */
 export interface ModelScan {
   /** `sql:<table>`, or `sql:<store>` for a broad read. */
@@ -66,6 +76,8 @@ export interface ModelScan {
   readonly usesRaw: boolean;
   /** Broad effects, one per call site that could not be placed. */
   readonly warnings: readonly ModelScanWarning[];
+  /** Every `unscoped(reason)` call on a client, once per call site. */
+  readonly unscoped: readonly UnscopedUse[];
 }
 
 /** Members of the client that are not tables. */
@@ -162,6 +174,7 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
   const reads = new Set<string>();
   const writes = new Set<string>();
   const warnings: ModelScanWarning[] = [];
+  const unscopedUses = new Map<string, UnscopedUse>();
   let usesRaw = false;
   const entered = new Set<string>();
   /** File of the function being scanned: a warning names where it was seen. */
@@ -626,9 +639,21 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
       record(classify(method, call.arguments[0]) === "read" ? "read" : "write", base.store);
       return;
     }
+    if (method === "unscoped") noteUnscoped(call);
     if (DERIVE.has(method) || method === "table" || INERT.has(method)) return;
     if (HANDLE_METHODS.has(method)) return; // the chain walk reads the old handle
     broad(base.store, `calls "${method}" on the store client`, call);
+  };
+
+  /** `client.unscoped(reason)`: the reason must be a non-empty string literal. */
+  const noteUnscoped = (call: CallExpression): void => {
+    const reason = stringArg(unwrapValue(call.arguments[0]));
+    const key = `${currentFile}:${String(call.start ?? 0)}`;
+    unscopedUses.set(key, {
+      reason: reason !== undefined && reason.trim().length > 0 ? reason.trim() : null,
+      file: currentFile,
+      ...(call.start !== undefined ? { start: call.start } : {}),
+    });
   };
 
   const rawCall = (call: CallExpression, scope: Scope): void => {
@@ -685,6 +710,14 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
     const taken: string[] = [];
     bindPattern(id, scope, (_name, path) => {
       const first = path[0];
+      // `const { unscoped } = client` hides the reason from the compiler: refused as no reason.
+      if (value.kind === "client" && first === "unscoped") {
+        unscopedUses.set(`${currentFile}:${String(node.start ?? 0)}`, {
+          reason: null,
+          file: currentFile,
+          ...(node.start !== undefined ? { start: node.start } : {}),
+        });
+      }
       if (value.kind === "table") taken.push(first ?? "…");
       else if (first === null || (first !== undefined && CLIENT_MEMBERS.has(first))) {
         if (first === null || !INERT.has(first)) taken.push(first ?? "…");
@@ -729,5 +762,11 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
     scan({ type: "ArrowFunctionExpression", params: [], body: root } as AstNode, scope, 0);
   }
 
-  return { reads, writes, usesRaw, warnings };
+  return {
+    reads,
+    writes,
+    usesRaw,
+    warnings,
+    unscoped: [...unscopedUses.values()],
+  };
 }

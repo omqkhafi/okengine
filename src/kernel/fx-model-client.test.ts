@@ -19,6 +19,7 @@ import type { ModelConnect } from "../elements/store/okmodel.ts";
 import { createStoreRuntime, type StoreRuntime } from "../elements/store/runtime.ts";
 import { okeTables } from "../tables/index.ts";
 import { OKE_ERRORS, OkeError } from "./errors.ts";
+import { createCapabilityToken } from "./capability.ts";
 import { createFx, createFxContext, type Fx } from "./fx.ts";
 import { runInSignalTransaction } from "./signal-tx.ts";
 import { withDryRun } from "./dry-run.ts";
@@ -144,10 +145,11 @@ describe("fx.store(db) on an OKModel schema", () => {
     await a.tasks.insert({ title: "only a" });
     expect((await b.tasks.find({ limit: 10 })).map((r) => r.title)).not.toContain("only a");
     expect((await a.tasks.find({ limit: 10 })).map((r) => r.title)).toContain("only a");
-    // The client carries no way out of the scope.
+    // The only way out of the scope is `unscoped(reason)`, and a user Principal is refused it.
     const bare = a as unknown as Record<string, unknown>;
     expect(bare["for"]).toBeUndefined();
-    expect(bare["unscoped"]).toBeUndefined();
+    expect(typeof bare["unscoped"]).toBe("function");
+    expect(Object.keys(bare)).not.toContain("unscoped");
   });
 
   test("a tenant-less run stays on the root: global tables work, tenant tables are OKModel's own refusal", async () => {
@@ -468,5 +470,90 @@ describe("old-form stores keep SqlStoreHandle", () => {
     const handle = fxFor(ALL).store(legacy);
     expect(typeof handle.select).toBe("function");
     expect(typeof handle.transaction).toBe("function");
+  });
+});
+
+describe("unscoped(reason) at run time", () => {
+  /** A worker or Clock job: Principal kind `system`, no tenant of its own. */
+  function jobContext(surface: "worker" | "clock", tenant: string | null = null) {
+    return createFxContext({
+      flow: "flows.reindex",
+      effects: ALL,
+      storeRuntime: runtime,
+      tenantEnabled: true,
+      tenant: { id: tenant },
+      surface,
+      job: { handler: "flows.reindex", grants: [] },
+    });
+  }
+
+  test("a worker reads across tenants with a reason, and the run record carries it", async () => {
+    await fxFor(ALL, { tenant: { id: "u-a" } })
+      .store(db)
+      .tasks.insert({ title: "from a" });
+    await fxFor(ALL, { tenant: { id: "u-b" } })
+      .store(db)
+      .tasks.insert({ title: "from b" });
+    const context = jobContext("worker");
+    const rows = await context.fx.store(db).unscoped("rebuild search index").tasks.find({
+      limit: 100,
+    });
+    const titles = rows.map((r) => r.title);
+    expect(titles).toContain("from a");
+    expect(titles).toContain("from b");
+    const read = context.ledger.entries.find((e) => e.resource === "sql:tasks");
+    expect(read?.unscoped).toBe("rebuild search index");
+  });
+
+  test("a Clock job may, and a call made without it carries no reason", async () => {
+    const context = jobContext("clock", "u-a");
+    await context.fx.store(db).unscoped("nightly report").tasks.count({});
+    await context.fx.store(db).tasks.count({});
+    expect(context.ledger.entries.map((e) => e.unscoped)).toEqual(["nightly report", undefined]);
+  });
+
+  test("a user Principal is refused at the call with OKE1850", async () => {
+    const client = fxFor(ALL, { tenant: { id: "u-a" } }).store(db);
+    const refused = await refusal(async () => client.unscoped("because"));
+    expect(refused?.code).toBe(1850);
+    expect(refused?.message).toContain('Flow "flows.tasks"');
+  });
+
+  test("a service key is refused too", async () => {
+    const fx = createFx({
+      flow: "flows.tasks",
+      effects: ALL,
+      storeRuntime: runtime,
+      tenantEnabled: true,
+      tenant: { id: "u-a" },
+      auth: { userId: "svc", apiKeyId: "key-1", scopes: [] },
+    } as never);
+    const refused = await refusal(async () => fx.store(db).unscoped("because"));
+    expect(refused?.code).toBe(1850);
+  });
+
+  test("a missing or empty reason is OKE1851, even for a worker", async () => {
+    const client = jobContext("worker").fx.store(db) as unknown as {
+      unscoped(reason?: unknown): unknown;
+    };
+    for (const bad of [undefined, "", "   ", 7]) {
+      const refused = await refusal(async () => client.unscoped(bad));
+      expect(refused?.code).toBe(1851);
+    }
+  });
+
+  test("the guard is the second line: a client obtained as a worker is refused once the Principal is a user", async () => {
+    // Dynamic code that got an unscoped client and ran it under a user Principal.
+    const refused = await refusal(async () => {
+      const guard = (await import("./fx-model-client.ts")).createModelGuard({
+        flow: "flows.dynamic",
+        storeRef: "sql:db",
+        capability: createCapabilityToken("flows.dynamic", ALL),
+        tenant: () => "u-a",
+        principal: () => ({ kind: "user", surface: "http" }),
+      });
+      guard({ kind: "read", method: "find", table: "tasks", scope: { unscoped: "sneaky" } });
+    });
+    expect(refused?.code).toBe(1850);
   });
 });

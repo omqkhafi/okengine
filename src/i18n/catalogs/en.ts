@@ -68,6 +68,14 @@ export const builtinEn = {
       cause: 'The {surface} job "{handler}" has no tenant and touched the tenant table "{table}".',
       fix: "Emit from a tenant request, use a per-tenant clock, or touch only global tables. Set flow({ tenantScoped: false }) for work that is global on purpose.",
     },
+    "1850": {
+      cause: "{where} calls unscoped() in code that runs as a user ({surface}).",
+      fix: 'Query fx.store(db), which is already inside the caller\'s tenant. Cross-tenant work goes in a Signal worker, a Clock job, a CDC flow, or a flow({ plane: "operator" }), with unscoped("reason").',
+    },
+    "1851": {
+      cause: "{where} calls unscoped() without a reason.",
+      fix: 'Pass a literal reason: unscoped("rebuild search index"). It goes to the run record and the Manifest.',
+    },
     "1110": {
       cause: "domain table not found — migrations have not been applied.",
       fix: "run `oke db migrate` against this environment.",

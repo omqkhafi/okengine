@@ -248,6 +248,19 @@ export interface Flow {
    * registration it is bound to. Absent for HTTP, MCP, and call-only flows.
    */
   grants?: string[];
+  /**
+   * Every `unscoped(reason)` call in the flow body (helpers included): the reason
+   * and the call site. Absent when the flow has none.
+   */
+  unscoped?: FlowUnscopedUse[];
+}
+
+/** One `unscoped(reason)` call site of a flow. */
+export interface FlowUnscopedUse {
+  /** The literal reason the call gave. */
+  reason: string;
+  /** `file:line` of the call. */
+  source: string;
 }
 
 /** Live-tape cap. Omit both fields (or omit `retention`) for an unbounded tape. */

@@ -30,6 +30,8 @@ export interface StoreModelClient {
   close(): Promise<void>;
   /** Inside one tenant. Present when the schema sets tenancy. */
   for?(input: Record<string, unknown>): StoreModelClient;
+  /** Across tenants, for a reason. Present when the schema sets tenancy. */
+  unscoped?(reason: string): StoreModelClient;
   /** A client that asks `feature` (from `guarded()`) before each call. */
   use?(feature: unknown): StoreModelClient;
 }
@@ -262,6 +264,7 @@ function tenantValue(type: string | undefined, tenant: string): string | number 
  * @param tenant - The caller's tenant id, or `null`
  * @param guarded - `guarded` of `okmodel/calls`
  * @param guard - Asked before each call
+ * @param unscoped - The reason of `unscoped(reason)`: derive across tenants instead of inside the caller's
  * @throws for composite tenancy, which one tenant id cannot scope
  */
 export function deriveFlowClient(
@@ -270,10 +273,21 @@ export function deriveFlowClient(
   tenant: string | null,
   guarded: (guard: ModelCallGuard) => unknown,
   guard: ModelCallGuard,
+  unscoped?: string,
 ): StoreModelClient {
   const tenancy = schema.tenancy;
   let client = root;
-  if (tenant !== null && tenancy !== undefined) {
+  if (unscoped !== undefined) {
+    // No tenancy: there is nothing to cross, and the root client is already it.
+    if (tenancy !== undefined) {
+      if (root.unscoped === undefined) {
+        throw new Error(
+          "oke store: the OKModel client has no unscoped(); okmodel >= 0.12 is required",
+        );
+      }
+      client = root.unscoped(unscoped);
+    }
+  } else if (tenant !== null && tenancy !== undefined) {
     if (typeof tenancy.key !== "string" || root.for === undefined) {
       throw new Error(
         "oke store: this store.sql uses composite tenancy, which fx.store(db) cannot scope from one tenant id. " +
