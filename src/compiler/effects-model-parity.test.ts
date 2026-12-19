@@ -124,7 +124,7 @@ describe("inference and the guard agree", () => {
   for (const pattern of PATTERNS.filter((p) => p.staticOnly !== true)) {
     describe(pattern.name, () => {
       test("the inferred set runs without a refusal, and is what the guard saw", async () => {
-        const { effects } = await infer(pattern.body, pattern.extra);
+        const { effects } = await infer(pattern.body, pattern.extra, pattern.plane);
         const { seen, error } = await runWith(pattern, effects);
         expect(refused(error)).toBe(false);
         const inferred = new Set([
@@ -135,7 +135,7 @@ describe("inference and the guard agree", () => {
       });
 
       test("without any one inferred effect the run is refused", async () => {
-        const { effects } = await infer(pattern.body, pattern.extra);
+        const { effects } = await infer(pattern.body, pattern.extra, pattern.plane);
         const refs = [
           ...(effects.reads ?? []).map((ref) => ({ kind: "reads" as const, ref })),
           ...(effects.writes ?? []).map((ref) => ({ kind: "writes" as const, ref })),
@@ -171,7 +171,7 @@ describe("a call inference cannot place still runs under its broad effect", () =
   ];
   for (const pattern of broad) {
     test(pattern.name, async () => {
-      const { effects, warnings } = await infer(pattern.body, pattern.extra);
+      const { effects, warnings } = await infer(pattern.body, pattern.extra, pattern.plane);
       expect(effects).toEqual({ reads: ["sql:db"], writes: ["sql:db"] });
       expect(warnings).toHaveLength(1);
       const { error, seen } = await runWith(pattern, effects);

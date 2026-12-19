@@ -25,6 +25,7 @@ export interface InferredSet {
 export async function infer(
   body: string,
   extra = "",
+  plane?: "operator",
 ): Promise<{ effects: InferredSet; warnings: string[] }> {
   const warn = spyOn(console, "warn").mockImplementation(() => {});
   try {
@@ -33,7 +34,7 @@ export async function infer(
       "src/flows/m.ts": `
         ${PRELUDE}
         ${extra}
-        export const f = on(http.get("/m"), flow("m.run", { do: async (_input, fx) => { ${body} } }));
+        export const f = on(http.get("/m"), flow("m.run", { ${plane ? `plane: "${plane}", ` : ""}do: async (_input, fx) => { ${body} } }));
       `,
     });
     const found = manifest.flows?.["m.run"]?.effects ?? {};
@@ -61,6 +62,8 @@ export interface Pattern {
    * at run time (`with`). Inference is still checked.
    */
   readonly staticOnly?: true;
+  /** `trusted()` is refused in a user-facing flow (OKE1852), so a raw pattern runs on the operator plane. */
+  readonly plane?: "operator";
 }
 
 /** The audit's call patterns, each with the effects the guard will see at run time. */
@@ -207,6 +210,7 @@ export const PATTERNS: readonly Pattern[] = [
     name: "raw is the raw effect",
     body: `const client = fx.store(db); await raw(trusted(client.projects, "shared table"), Row, "read", fragment\`select 1 as n\`);`,
     extra: `class Row { n = 0 }`,
+    plane: "operator",
     writes: ["sql:db:raw"],
   },
   {

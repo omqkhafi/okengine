@@ -25,7 +25,7 @@ describe("OKModel client call patterns", () => {
 
   for (const pattern of PATTERNS) {
     test(pattern.name, async () => {
-      const { effects, warnings } = await infer(pattern.body, pattern.extra);
+      const { effects, warnings } = await infer(pattern.body, pattern.extra, pattern.plane);
       expect(effects.reads ?? []).toEqual([...(pattern.reads ?? [])]);
       expect(effects.writes ?? []).toEqual([...(pattern.writes ?? [])]);
       expect(warnings).toEqual([]);
