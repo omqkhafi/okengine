@@ -4,7 +4,7 @@
  * `DATABASE_URL` (the runtime) must be the app login — the runtime refuses a superuser,
  * a `BYPASSRLS` role or the table owner (OKE1114), and doctor says so before boot does.
  * `MIGRATE_DATABASE_URL` and `CONSOLE_DATABASE_URL` are reported as they are. Without the
- * console URL, cross-tenant editing in the Console is off.
+ * console URL, the Console does not start (OKE1117).
  */
 import {
   appRoleRefusal,
@@ -106,7 +106,7 @@ export async function rolesReport(options: RolesReportOptions): Promise<
       findings.push({
         code: "db_role",
         severity: "warn",
-        message: `CONSOLE_DATABASE_URL is not set — cross-tenant editing in the Console is off. To turn it on, set it to the ${entry.expected} login (\`oke dev\` creates it; elsewhere \`okm roles apply\` creates it from okmodel.config.ts)`,
+        message: `CONSOLE_DATABASE_URL is not set — the Console will not start (OKE1117): its operator tables are closed to ${OKE_DB_ROLES.app}. Set it to the ${entry.expected} login (\`oke dev\` creates it and writes it to .env.local; elsewhere \`okm roles apply\` creates it from okmodel.config.ts)`,
       });
     }
   }

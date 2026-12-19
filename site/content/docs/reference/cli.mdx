@@ -233,7 +233,7 @@ MIGRATE_DATABASE_URL  connects as oke_migrate (owns tables · can run DDL)
 CONSOLE_DATABASE_URL  not set
 ```
 
-A `DATABASE_URL` that is a superuser, a `BYPASSRLS` role, or the table owner is an error (`db_role`, the runtime's OKE1114). A missing `MIGRATE_DATABASE_URL` is a warning. Without `CONSOLE_DATABASE_URL` doctor says cross-tenant editing in the Console is off and how to turn it on. See [Database roles](/docs/elements/store/sql#database-roles).
+A `DATABASE_URL` that is a superuser, a `BYPASSRLS` role, or the table owner is an error (`db_role`, the runtime's OKE1114). A missing `MIGRATE_DATABASE_URL` is a warning. Without `CONSOLE_DATABASE_URL` doctor warns that the Console will not start (OKE1117) and how to set it. See [Database roles](/docs/elements/store/sql#database-roles).
 
 ### `oke doctor` on OKModel
 

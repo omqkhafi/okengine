@@ -1013,6 +1013,7 @@ describe("oke dev Docker-first", () => {
     delete env["OKE_DOCKER"];
     delete env["OKE_KV_DRIVER"];
     const seen: { cwd: string; adminUrl: string | undefined }[] = [];
+    let consoleSawUrl: string | undefined;
     try {
       const result = await runDev({
         cwd: dir,
@@ -1036,12 +1037,17 @@ describe("oke dev Docker-first", () => {
           return { ok: true, env: urls, text: "created" };
         },
         startApp: async () => ({ stop() {} }),
-        serveConsole: async () => ({ stop() {} }),
+        serveConsole: async () => {
+          // The Console store reads `CONSOLE_DATABASE_URL` from the process env at start.
+          consoleSawUrl = env["CONSOLE_DATABASE_URL"];
+          return { stop() {} };
+        },
         regenClient: async () => {},
         write: () => {},
         keepAlive: false,
       });
       expect(result.code).toBe(0);
+      expect(new URL(consoleSawUrl!).username).toBe("oke_console");
       expect(seen).toHaveLength(1);
       // The admin URL is the one compose derived; the runtime does not get it.
       expect(new URL(seen[0]!.adminUrl!).username).toBe("oke");

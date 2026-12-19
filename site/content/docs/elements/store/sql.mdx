@@ -460,11 +460,11 @@ The Manifest lists each call on its table. Inference follows the client through 
 
 Each kind of database work runs as its own login, with only the powers it needs. The three roles are declared once, in `okmodel.config.ts` (`roles`), and `okm roles apply` creates them.
 
-| Role          | URL variable           | What it does                                                                                    |
-| ------------- | ---------------------- | ----------------------------------------------------------------------------------------------- |
-| `oke_migrate` | `MIGRATE_DATABASE_URL` | Owns the schema and runs DDL. `oke migrate` and `okm push` connect as it.                       |
-| `oke_app`     | `DATABASE_URL`         | The runtime. Reads and writes rows, always under row-level security. No DDL.                    |
-| `oke_console` | `CONSOLE_DATABASE_URL` | The developer team's data tool: `BYPASSRLS`, member of `oke_app`, no DDL. Not an end-user role. |
+| Role          | URL variable           | What it does                                                                                                                                                    |
+| ------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `oke_migrate` | `MIGRATE_DATABASE_URL` | Owns the schema and runs DDL. `oke migrate` and `okm push` connect as it.                                                                                       |
+| `oke_app`     | `DATABASE_URL`         | The runtime. Reads and writes rows, always under row-level security. No DDL.                                                                                    |
+| `oke_console` | `CONSOLE_DATABASE_URL` | The developer team's data tool: `BYPASSRLS`, member of `oke_app`, no DDL. Not an end-user role. Owns no table; holds the grants on the Console operator tables. |
 
 The runtime runs no DDL. The engine's own tables are made by the migration role from `okeTables` (see [Engine tables](/docs/reference/engine-tables)), and a store whose table is missing stops with `OKE1115`.
 
@@ -489,7 +489,7 @@ export default defineConfig({
 
 The runtime refuses a `DATABASE_URL` that logs in as a superuser, as a role with `BYPASSRLS`, or as the owner of the tables ([OKE1114](/docs/reference/errors)): row-level security would not hold. The message names the URL to set. `oke doctor` reports each URL and the role it connects as, before boot does.
 
-Without `CONSOLE_DATABASE_URL`, cross-tenant editing in the Console is off. The Console's data connection (`oke_console`) sees every tenant. To see what the app sees it runs one transaction as the app role (`SET LOCAL ROLE oke_app`); the role is back after `COMMIT` and after an error. OKModel's own client refuses a `BYPASSRLS` login (OKM1707), and that refusal stays: the Console uses its own raw connection, never the OKModel client.
+The Console needs `CONSOLE_DATABASE_URL`. Its operator and session tables (`okeConsoleTables`, schema `oke_console`) give `oke_app` nothing and `oke_console` what the Console does to them, so with a Postgres `DATABASE_URL` and no console URL the Console stops at start with [OKE1117](/docs/reference/errors) and says to set it. The Console's data connection (`oke_console`) sees every tenant. To see what the app sees it runs one transaction as the app role (`SET LOCAL ROLE oke_app`); the role is back after `COMMIT` and after an error. OKModel's own client refuses a `BYPASSRLS` login (OKM1707), and that refusal stays: the Console uses its own raw connection, never the OKModel client.
 
 ## Tenancy and policies
 

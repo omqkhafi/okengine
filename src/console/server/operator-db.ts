@@ -1,14 +1,18 @@
 /**
  * Durable operator plane for Console — Postgres schema `oke_console` + secret file.
  *
- * Same database as the app (`DATABASE_URL` / `OKE_STORE_SQL_URL`):
- * - `public` — application + shared runtime tables
- * - `oke_console` — Console operators / sessions (never mixed into `public`)
+ * Same database as the app, a different login:
+ * - `public` — application + shared runtime tables (`oke_app`, `DATABASE_URL`)
+ * - `oke_console` — Console operators / sessions (never mixed into `public`), read and
+ *   written as `oke_console` (`CONSOLE_DATABASE_URL`). `oke_app` holds no grant on them.
  *
- * When no Postgres URL is set (unit tests), falls back to PGlite under
- * `.oke/console-pg` so reopen durability still works without Docker. Either way the
- * tables are made beforehand (`okeConsoleTables`, by the migration role); opening the
- * store runs no DDL and stops with OKE1115 when one is missing.
+ * With a Postgres `DATABASE_URL` but no `CONSOLE_DATABASE_URL` the Console refuses to start
+ * (OKE1117): operators and sessions are written, so a read-only Console could log nobody in,
+ * and falling back to the app login would only fail on the first write. When no Postgres URL
+ * is set at all (unit tests, a project without a server), falls back to PGlite under
+ * `.oke/console-pg` so reopen durability still works without Docker — there are no roles
+ * there. Either way the tables are made beforehand (`okeConsoleTables`, by the migration
+ * role); opening the store runs no DDL and stops with OKE1115 when one is missing.
  *
  * Spec: wizard closes permanently once the first operator exists (console §2.5).
  * Claim codes stay out of Postgres (optional local DX mirror: `.oke/claim-code`);
@@ -30,7 +34,10 @@ import type {
 } from "../../auth/tables.ts";
 import { AUTH_TABLES } from "../../auth/tables.ts";
 import { requireEngineTables } from "../../drivers/pg-ddl.ts";
+import { isPostgresUrl, OKE_DB_ROLES, OKE_DB_URL_ENV } from "../../drivers/pg-roles.ts";
 import type { SqlConnection } from "../../drivers/types.ts";
+import { throwOke } from "../../kernel/errors.ts";
+import { consoleDatabaseUrl } from "./console-db.ts";
 
 /** Relative paths under project cwd. */
 export const CONSOLE_OKE_DIR = ".oke";
@@ -68,7 +75,7 @@ export interface ConsolePersistence {
 export interface OpenConsolePersistenceOptions {
   /** Optional `OKE_CONSOLE_SECRET` override. */
   readonly envSecret?: string;
-  /** SQL URL override (`DATABASE_URL` / `OKE_STORE_SQL_URL` otherwise). */
+  /** SQL URL override (`CONSOLE_DATABASE_URL` otherwise). */
   readonly url?: string;
   /** Injected connection (tests). */
   readonly connection?: SqlConnection;
@@ -137,7 +144,7 @@ export async function openConsolePersistence(
 ): Promise<ConsolePersistence> {
   const secret = await resolveConsoleSecret(cwd, options.envSecret);
   const env = options.env ?? process.env;
-  const url = options.url ?? env.DATABASE_URL ?? env.OKE_STORE_SQL_URL;
+  const url = options.url ?? resolveConsoleSqlUrl(env);
   const owned = options.connection === undefined;
   const sql = options.connection ?? (await connectConsoleSql(cwd, url));
 
@@ -169,7 +176,30 @@ export async function openConsolePersistence(
 }
 
 /**
- * Open Postgres (shared app URL) or PGlite under `.oke/console-pg`.
+ * The URL the operator store connects to: `CONSOLE_DATABASE_URL`, or — only when the project
+ * has no Postgres URL — the non-Postgres URL it configured (PGlite), or nothing.
+ *
+ * @param env - Environment to read
+ * @throws OkeError `STORE_CONSOLE_URL_MISSING` (OKE1117) when `DATABASE_URL` is Postgres and the console URL is not set
+ */
+export function resolveConsoleSqlUrl(
+  env: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+  const consoleUrl = consoleDatabaseUrl(env);
+  if (consoleUrl !== undefined) return consoleUrl;
+  const appUrl = (env.DATABASE_URL ?? env.OKE_STORE_SQL_URL)?.trim();
+  if (appUrl !== undefined && isPostgresUrl(appUrl)) {
+    throwOke("STORE_CONSOLE_URL_MISSING", {
+      url: OKE_DB_URL_ENV.console,
+      console: OKE_DB_ROLES.console,
+      app: OKE_DB_ROLES.app,
+    });
+  }
+  return appUrl === "" ? undefined : appUrl;
+}
+
+/**
+ * Open Postgres (the `oke_console` login) or PGlite under `.oke/console-pg`.
  *
  * @param cwd - Project root
  * @param url - Resolved SQL URL, when configured

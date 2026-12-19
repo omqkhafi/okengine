@@ -26,8 +26,9 @@ export default defineConfig({
     migration: { name: "oke_migrate", env: "MIGRATE_DATABASE_URL" },
     app: { name: "oke_app", env: "DATABASE_URL" },
     // Not an end-user role: the developer team's data tool. It sees every tenant and
-    // can `SET LOCAL ROLE oke_app` to see what the app sees. Leave
-    // CONSOLE_DATABASE_URL unset and cross-tenant editing in the Console stays off.
+    // can `SET LOCAL ROLE oke_app` to see what the app sees. It is also the login of
+    // the Console's operator store: the Console tables give oke_app nothing, so the
+    // Console needs CONSOLE_DATABASE_URL (OKE1117 without it).
     console: {
       name: "oke_console",
       env: "CONSOLE_DATABASE_URL",

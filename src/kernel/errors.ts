@@ -341,6 +341,12 @@ const OKE_ERROR_ROWS = {
    * Answered 403 `Forbidden`, with no SQL detail.
    */
   STORE_FORBIDDEN: { code: 1116, domain: "store" },
+  /**
+   * The Console operator store needs `CONSOLE_DATABASE_URL` (the `oke_console` login), and the
+   * project has a postgres `DATABASE_URL` but no console URL. The Console refuses to start:
+   * operators and sessions are written there, and `oke_app` holds no grant on those tables.
+   */
+  STORE_CONSOLE_URL_MISSING: { code: 1117, domain: "store" },
 } as const satisfies Record<string, { readonly code: number; readonly domain: OkeErrorDomain }>;
 
 type OkeErrorRowTable = typeof OKE_ERROR_ROWS;
