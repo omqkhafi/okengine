@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { createOperator } from "../../auth/operator.ts";
 import { issueSession, verifyAccess } from "../../auth/sessions.ts";
 import { AUTH_TABLES } from "../../auth/tables.ts";
-import { connectPglite } from "../../drivers/pglite.ts";
+import { pgliteWithEngineTables, type EngineTablesPglite } from "../../tables/test-helpers.ts";
 import type { SqlConnection } from "../../drivers/types.ts";
 import { bootConsoleApp, createConsoleApp } from "./app.ts";
 import {
@@ -37,23 +37,25 @@ const CONSOLE_TABLES = [
 
 describe("console operator persistence", () => {
   const dirs: string[] = [];
+  let sharedDb: EngineTablesPglite;
   let sharedSql: SqlConnection;
 
   // Bun reports beforeAll timeouts as "beforeEach/afterEach hook timed out".
   // Cold WASM under suite contention can exceed the default 5s hook budget.
   beforeAll(async () => {
-    sharedSql = await connectPglite({ url: "memory://console-operator-shared" });
+    sharedDb = await pgliteWithEngineTables({ console: true });
+    sharedSql = sharedDb.conn;
   }, 15_000);
 
   afterAll(async () => {
-    await sharedSql.close();
+    await sharedDb.close();
   });
 
   beforeEach(async () => {
     try {
       await sharedSql.exec(`TRUNCATE ${CONSOLE_TABLES.join(", ")} RESTART IDENTITY CASCADE`);
     } catch {
-      // Schema not migrated yet — first openConsolePersistence creates it.
+      // Nothing to wipe on the first test.
     }
   });
 

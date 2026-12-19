@@ -10,6 +10,8 @@
 import { appendFile, mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 
+import { requireEngineTables } from "../drivers/pg-ddl.ts";
+
 /** Header stored beside the rows. */
 export interface AgentEventHeaderRecord {
   readonly runId: string;
@@ -311,29 +313,15 @@ export interface AgentEventSql {
 }
 
 /**
- * Postgres event store on the journal connection.
+ * Postgres event store on the journal connection. The tables (`okeTables`) are made by the
+ * migration role; a missing one stops with OKE1115.
  *
  * Followers read `seq > last`. A duplicate primary key is an error.
  *
  * @param sql - Journal SQL client
  */
 export async function createPostgresAgentEventStore(sql: AgentEventSql): Promise<AgentEventStore> {
-  await sql.exec(`CREATE TABLE IF NOT EXISTS oke_agent_run (
-    run_id TEXT PRIMARY KEY,
-    header TEXT NOT NULL,
-    sweep_claim_at BIGINT
-  )`);
-  await sql.exec(`CREATE TABLE IF NOT EXISTS oke_agent_event (
-    run_id TEXT NOT NULL,
-    seq INTEGER NOT NULL,
-    event TEXT NOT NULL,
-    event_type TEXT,
-    event_name TEXT,
-    PRIMARY KEY (run_id, seq)
-  )`);
-  await sql.exec(`ALTER TABLE oke_agent_run ADD COLUMN IF NOT EXISTS sweep_claim_at BIGINT`);
-  await sql.exec(`ALTER TABLE oke_agent_event ADD COLUMN IF NOT EXISTS event_type TEXT`);
-  await sql.exec(`ALTER TABLE oke_agent_event ADD COLUMN IF NOT EXISTS event_name TEXT`);
+  await requireEngineTables(sql, "the agent event store", ["oke_agent_run", "oke_agent_event"]);
 
   const isDuplicate = (err: unknown): boolean => {
     const message = err instanceof Error ? err.message : String(err);

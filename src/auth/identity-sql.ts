@@ -7,6 +7,7 @@
  * boot and write-through-persists every user/account row thereafter.
  */
 
+import { requireEngineTables } from "../drivers/pg-ddl.ts";
 import type { SqlConnection } from "../drivers/types.ts";
 import { AUTH_TABLES } from "./tables.ts";
 import type { IdentityStore, UserAccountRow, UserIdentityRow } from "./identity.ts";
@@ -140,46 +141,20 @@ export async function hydrateIdentityStore(
 }
 
 /**
- * Create public `oke_identities` / `oke_credentials` when missing.
+ * Check public `oke_identities` / `oke_credentials` exist (`okeAuthTables`, made by the
+ * migration role).
  *
  * @param conn - Shared SQL connection
  * @param userTable - Physical table
  * @param accountTable - Physical table
+ * @throws OkeError `STORE_ENGINE_TABLES_MISSING` (OKE1115) when a table is missing
  */
-export async function ensureIdentityTables(
+export async function requireIdentityTables(
   conn: SqlConnection,
   userTable: string = AUTH_TABLES.identities,
   accountTable: string = AUTH_TABLES.credentials,
 ): Promise<void> {
-  await conn.exec(
-    `CREATE TABLE IF NOT EXISTS ${userTable} (
-      id TEXT PRIMARY KEY NOT NULL,
-      email TEXT NOT NULL,
-      name TEXT NOT NULL,
-      email_verified INTEGER NOT NULL DEFAULT 0,
-      status TEXT NOT NULL DEFAULT 'active',
-      created_at BIGINT NOT NULL,
-      updated_at BIGINT NOT NULL,
-      extra_json TEXT NOT NULL DEFAULT '{}'
-    )`,
-  );
-  await conn.exec(
-    `CREATE TABLE IF NOT EXISTS ${accountTable} (
-      id TEXT PRIMARY KEY NOT NULL,
-      user_id TEXT NOT NULL,
-      provider TEXT NOT NULL,
-      provider_account_id TEXT NOT NULL,
-      password_hash TEXT,
-      created_at BIGINT NOT NULL,
-      updated_at BIGINT NOT NULL
-    )`,
-  );
-  await conn.exec(
-    `CREATE INDEX IF NOT EXISTS ${accountTable}_provider_idx ON ${accountTable} (provider, provider_account_id)`,
-  );
-  await conn.exec(
-    `CREATE INDEX IF NOT EXISTS ${accountTable}_user_idx ON ${accountTable} (user_id)`,
-  );
+  await requireEngineTables(conn, "built-in auth", [userTable, accountTable]);
 }
 
 /** Runtime that can open the app's shared primary SQL connection. */
@@ -213,7 +188,7 @@ export async function bindHostIdentitySql(
   conn: SqlConnection,
   store: IdentityStore,
 ): Promise<void> {
-  await ensureIdentityTables(conn);
+  await requireIdentityTables(conn);
   const exec = identitySqlExec(conn);
   await hydrateIdentityStore(exec, store);
   if (!store.persistUser || !store.persistAccount) {

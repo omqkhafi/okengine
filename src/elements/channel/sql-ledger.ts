@@ -7,7 +7,7 @@
  * (`engine-state/channel-ledger.ts`).
  */
 
-import { execIfNotExists } from "../../drivers/pg-ddl.ts";
+import { requireEngineTables } from "../../drivers/pg-ddl.ts";
 import type { OptOut } from "./consent.ts";
 import {
   createChannelLedger,
@@ -131,36 +131,13 @@ function sqlBackend(sql: ChannelLedgerSql): ChannelLedgerBackend {
 }
 
 /**
- * Open the ledger tables and load the current rows.
+ * Check the ledger tables exist (the migration role made them) and load the current rows.
  *
  * @param sql - App SQL client
  */
 export async function openPostgresChannelLedger(
   sql: ChannelLedgerSql,
 ): Promise<PostgresChannelLedger> {
-  await execIfNotExists(
-    sql,
-    `CREATE TABLE IF NOT EXISTS ${CONSENT} (subject TEXT NOT NULL, medium TEXT NOT NULL, at BIGINT NOT NULL, PRIMARY KEY (subject, medium))`,
-  );
-  await execIfNotExists(
-    sql,
-    `CREATE TABLE IF NOT EXISTS ${BOUNCE} (subject TEXT NOT NULL, medium TEXT NOT NULL, at BIGINT NOT NULL, PRIMARY KEY (subject, medium))`,
-  );
-  await execIfNotExists(
-    sql,
-    `CREATE TABLE IF NOT EXISTS ${RECEIPT} (id TEXT PRIMARY KEY, body TEXT NOT NULL)`,
-  );
-  await sql.exec(
-    `ALTER TABLE ${RECEIPT} ADD COLUMN IF NOT EXISTS updated_at BIGINT NOT NULL DEFAULT 0`,
-  );
-  await sql.exec(`ALTER TABLE ${RECEIPT} ADD COLUMN IF NOT EXISTS message_id TEXT`);
-  await execIfNotExists(
-    sql,
-    `CREATE INDEX IF NOT EXISTS oke_channel_receipt_message_id_idx ON ${RECEIPT} (message_id)`,
-  );
-  await execIfNotExists(
-    sql,
-    `CREATE INDEX IF NOT EXISTS oke_channel_receipt_updated_at_idx ON ${RECEIPT} (updated_at)`,
-  );
+  await requireEngineTables(sql, "the channel ledger", [CONSENT, BOUNCE, RECEIPT]);
   return createChannelLedger(sqlBackend(sql));
 }

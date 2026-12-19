@@ -9,7 +9,7 @@
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { connectPglite } from "../../drivers/pglite.ts";
+import { pgliteWithEngineTables, type EngineTablesPglite } from "../../tables/test-helpers.ts";
 import type { SqlConnection } from "../../drivers/types.ts";
 import {
   createBuiltinVaultAdapter,
@@ -25,14 +25,16 @@ const PATH = "prod/api/stripe";
 const VALUE = "sk_live_do_not_log_me";
 
 /** File-scoped warmed PGlite — opened in {@link beforeAll}. */
+let sharedDb: EngineTablesPglite;
 let sharedConn: SqlConnection;
 
 beforeAll(async () => {
-  sharedConn = await connectPglite({ url: "memory://vault-adapter-shared" });
+  sharedDb = await pgliteWithEngineTables({ vault: true });
+  sharedConn = sharedDb.conn;
 }, 15_000);
 
 afterAll(async () => {
-  await sharedConn.close();
+  await sharedDb.close();
 });
 
 /**

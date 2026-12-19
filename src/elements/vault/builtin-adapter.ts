@@ -47,7 +47,7 @@ import {
   acquireRotateLease,
   createSqlAuditWriter,
   DEFAULT_ROTATE_LEASE_MS,
-  ensureVaultTables,
+  requireVaultTables,
   purgeAuditBefore as purgeAuditRows,
   purgeExpiredSecrets,
   readAuditPage,
@@ -338,9 +338,9 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
   let pending: PendingRotation | null = null;
   let ready: Promise<void> | undefined;
 
-  /** Create the `oke_vault_*` tables once per adapter. */
+  /** Check the `oke_vault_*` tables once per adapter. */
   function ensureReady(): Promise<void> {
-    ready ??= ensureVaultTables(db);
+    ready ??= requireVaultTables(db);
     return ready;
   }
 

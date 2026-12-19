@@ -6,9 +6,8 @@
 
 import { describe, expect, test } from "bun:test";
 import { createPostgresInstanceStore } from "../drivers/instances-postgres.ts";
-import { connectPglite } from "../drivers/pglite.ts";
 import type { InstanceStore } from "../kernel/instances.ts";
-import { okeModelVariants } from "../tables/test-helpers.ts";
+import { okeModelVariants, pgliteWithEngineTables } from "../tables/test-helpers.ts";
 import { createEngineState } from "./index.ts";
 
 interface Impl {
@@ -20,9 +19,9 @@ const impls: Impl[] = [
   {
     name: "legacy (postgres driver on PGlite)",
     async open() {
-      const conn = await connectPglite({ url: "memory://" });
+      const { conn, close } = await pgliteWithEngineTables();
       const store = await createPostgresInstanceStore({ sql: conn });
-      return { store, close: () => conn.close() };
+      return { store, close };
     },
   },
   ...okeModelVariants().map((variant): Impl => ({

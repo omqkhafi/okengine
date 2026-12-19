@@ -28,12 +28,15 @@ import type { JournalRuntime } from "./boot-bind/journal.ts";
 import { flow, resetFlowSeq, type AnyFlowDef } from "./flow.ts";
 import type { Binding } from "./on.ts";
 import { http } from "./triggers.ts";
-import { isolatedPostgres } from "../tables/test-helpers.ts";
+import { applyEngineTables, isolatedPostgres } from "../tables/test-helpers.ts";
 
 const childPath = join(import.meta.dir, "../elements/clock/chaos-child.ts");
 
 /** This file's own database; the suites below skip without a server. */
 const LIVE_URL = (await isolatedPostgres())?.url;
+// The migration role makes the engine tables once; the processes below only check them.
+// That removes the race two processes had creating the same table at boot.
+if (LIVE_URL) await applyEngineTables(LIVE_URL);
 
 function journalRuntime(
   store: PostgresJournalStore,

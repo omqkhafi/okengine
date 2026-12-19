@@ -133,4 +133,9 @@ export const OKE_ERROR_TEXT: Readonly<Record<string, OkeErrorText>> = {
     cause: "{url} connects as {login}, which is {reason}: row-level security would not hold.",
     fix: "Set {url} to the {app} login (not the owner, a superuser, or BYPASSRLS). Migrations use {migrate}; the Console data tool uses {console}. Create the roles with `okm roles apply`.",
   },
+  STORE_ENGINE_TABLES_MISSING: {
+    cause:
+      "{what} needs the engine table(s) {tables}, and the database has no such table. The runtime runs no DDL.",
+    fix: "Run the migrations (`oke migrate`, as the migration role) so the engine tables of okengine/tables exist, then start again. Add `okeTables` (and the vault, auth, or Console groups you enable) to your OKModel schema.",
+  },
 };

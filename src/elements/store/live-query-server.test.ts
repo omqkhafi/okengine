@@ -11,6 +11,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { connectPglite } from "../../drivers/pglite.ts";
+import { pgliteWithEngineTables, type EngineTablesPglite } from "../../tables/test-helpers.ts";
 import {
   installOkeRlsHelpers,
   buildRlsIdentityPreludeSql,
@@ -27,10 +28,13 @@ const ALICE: RlsIdentity = { gate: "member", userId: "alice", scopes: ["member"]
 const TABLE = "oke_live_e2e_notes";
 
 describe("realtime bridge e2e (pglite)", () => {
+  let database: EngineTablesPglite;
   let conn: SqlConnection;
 
   beforeAll(async () => {
-    conn = await connectPglite({ url: "memory://oke-live-e2e", role: "primary" });
+    // The engine tables (the CDC outbox) are what a migration leaves; the test adds its own app tables.
+    database = await pgliteWithEngineTables();
+    conn = database.conn;
     await installOkeRlsHelpers((sql) => conn.exec(sql));
     for (const stmt of ROW_PASSES) await conn.exec(stmt);
     await conn.exec(`DROP TABLE IF EXISTS ${TABLE}`);
@@ -43,7 +47,7 @@ describe("realtime bridge e2e (pglite)", () => {
   }, 30_000);
 
   afterAll(async () => {
-    await conn.close();
+    await database.close();
   });
 
   /** Stamp-free raw insert (seed helper). */

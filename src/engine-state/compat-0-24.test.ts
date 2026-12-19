@@ -1,10 +1,9 @@
 /**
- * A database created by 0.24.1: the tables come only from the old stores'
- * run-time DDL, and the rows from the old stores. The six OKModel stores then
- * connect with a plain client (no harness, no migration, no DDL), read those
- * rows, write more, and the old stores read what they wrote — the journal's
- * leases and fencing, idempotency claims, cron leases, and the signal queue
- * included. Skipped without
+ * One database, two implementations of the engine stores: the SQL stores of 0.24.1 and the
+ * OKModel stores. The tables come from a migration (`applyEngineTables`), never from a store:
+ * neither runs DDL. The SQL stores write rows, the OKModel stores read those rows, write more,
+ * and the SQL stores read what they wrote — the journal's leases and fencing, idempotency
+ * claims, cron leases, and the signal queue included. Skipped without
  * `OKE_TEST_POSTGRES_URL`.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
@@ -28,7 +27,7 @@ import { openSqlKvNamespace } from "../elements/store/kv-sql.ts";
 import { AgentEventDuplicateSeqError } from "../kernel/agent-event-store.ts";
 import { postgresRunsDriver } from "../runs/drivers/postgres.ts";
 import type { WideEvent } from "../runs/types.ts";
-import { isolatedPostgres, okeTestSchema } from "../tables/test-helpers.ts";
+import { applyEngineTables, isolatedPostgres, okeTestSchema } from "../tables/test-helpers.ts";
 import { createEngineState, type EngineState } from "./index.ts";
 import { openModelSignal } from "./signals.ts";
 
@@ -50,17 +49,24 @@ describe.skipIf(URL_ === undefined)(
       await admin.unsafe("CREATE SCHEMA public");
     }
 
-    /** Connect the OKModel client after the old stores created the tables. */
+    /** Connect the OKModel client to the migrated database. */
     function openModel(): EngineState {
       client = connect(URL_!, { schema: okeTestSchema() });
       return createEngineState(client);
     }
 
-    beforeEach(reset);
+    let migration: { close(): Promise<void> } | undefined;
+
+    beforeEach(async () => {
+      await reset();
+      migration = await applyEngineTables(URL_!);
+    });
     afterEach(async () => {
       for (const cleanup of cleanups.splice(0)) await cleanup();
       await client?.close();
       client = undefined;
+      await migration?.close().catch(() => undefined);
+      migration = undefined;
       await reset();
     });
     afterAll(async () => {

@@ -9,6 +9,7 @@ import { sharedPostgresClient } from "../../drivers/postgres.ts";
 import type { EngineDb } from "../../engine-state/db.ts";
 import { openModelChannelLedger } from "../../engine-state/channel-ledger.ts";
 import {
+  applyEngineTables,
   OKE_TEST_POSTGRES_URL,
   okeModelVariants,
   openOkeSecondClient,
@@ -195,6 +196,8 @@ function ledgerSqlFake(): LedgerSqlFake {
     readonly pattern: RegExp;
     readonly run: (params: readonly unknown[]) => Promise<Record<string, unknown>[]>;
   }> = [
+    // The table check reads the catalog; the fake holds the three ledger tables.
+    { pattern: /to_regclass/, run: () => Promise.resolve([{ found: "oke_channel" }]) },
     {
       pattern: /WHERE message_id IS NULL/,
       run: () =>
@@ -781,14 +784,8 @@ describe.skipIf(!OKE_TEST_POSTGRES_URL)("okmodel channel ledger — two postgres
 describe.skipIf(!OKE_TEST_POSTGRES_URL)("channel ledger — two postgres connections", () => {
   test("a ledger that has not reloaded still updates the stored receipt", async () => {
     const sql = asChannelSql(sharedPostgresClient(OKE_TEST_POSTGRES_URL!));
-    // The legacy ledger creates its tables on open. Drop the ones this test created, so
-    // a later suite that applies the engine tables (okmodel `testing`) finds none.
-    const ledgerTables = ["oke_channel_consent", "oke_channel_bounce", "oke_channel_receipt"];
-    const created: string[] = [];
-    for (const name of ledgerTables) {
-      const found = await sql.query(`SELECT to_regclass(?) AS found`, [name]);
-      if (found[0]?.found == null) created.push(name);
-    }
+    // The engine tables are what a migration leaves; the ledger creates none.
+    const engine = await applyEngineTables(OKE_TEST_POSTGRES_URL!);
     const writer = await openPostgresChannelLedger(sql);
     const reader = await openPostgresChannelLedger(sql);
     const id = `r-${crypto.randomUUID()}`;
@@ -835,7 +832,7 @@ describe.skipIf(!OKE_TEST_POSTGRES_URL)("channel ledger — two postgres connect
       expect(reader.receipts.byMessageId(directMessage)?.status).toBe("fallback");
     } finally {
       await sql.exec(`DELETE FROM oke_channel_receipt WHERE id = ? OR id = ?`, [id, directId]);
-      for (const name of created) await sql.exec(`DROP TABLE IF EXISTS ${name}`);
+      await engine.close();
     }
   });
 });

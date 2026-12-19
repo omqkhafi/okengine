@@ -93,14 +93,14 @@ export {
   CLAIM_ROTATE_LEASE_SQL,
   createSqlAuditWriter,
   DEFAULT_ROTATE_LEASE_MS,
-  ensureVaultTables,
+  requireVaultTables,
   purgeAuditBefore,
   purgeExpiredSecrets,
   readAuditPage,
   readAuditRow,
   releaseRotateLease,
   verifyAuditChain,
-  VAULT_DDL_STATEMENTS,
+  VAULT_TABLES,
 } from "./vault/storage.ts";
 export type {
   AuditChainBreakReason,

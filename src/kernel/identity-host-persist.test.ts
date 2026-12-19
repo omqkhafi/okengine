@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { AUTH_TABLES } from "../auth/tables.ts";
 import { gate } from "../elements/gate.ts";
 import { resetStores, store } from "../elements/store/declare.ts";
+import { copyEngineTablesTo } from "../tables/test-helpers.ts";
 import { oke } from "./app.ts";
 import { resetFlowSeq } from "./flow.ts";
 import { resetBindings } from "./on.ts";
@@ -35,6 +36,7 @@ describe("host identity persist via store.sql()", () => {
   test("standalone oke() persists users+credentials across restart; sign-in resolves on a fresh store", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oke-host-identity-"));
     const sqlUrl = join(dir, "pgdata");
+    await copyEngineTablesTo(sqlUrl, { auth: true });
     const prevDb = process.env.DATABASE_URL;
     const prevPglite = process.env.OKE_PGLITE_URL;
     process.env.DATABASE_URL = sqlUrl;

@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connectPglite } from "../drivers/pglite.ts";
+import { pgliteWithEngineTables, type EngineTablesPglite } from "../tables/test-helpers.ts";
 import type { SqlConnection } from "../drivers/types.ts";
 import {
   createBuiltinVaultAdapter,
@@ -23,14 +23,16 @@ import { createMemoryVaultSql, resetVaultTables } from "../elements/vault/test-h
 import { vaultCli } from "./vault-cmd.ts";
 
 /** File-scoped warmed PGlite for dialect-heavy CLI cases. */
+let sharedDb: EngineTablesPglite;
 let sharedPglite: SqlConnection;
 
 beforeAll(async () => {
-  sharedPglite = await connectPglite({ url: "memory://vault-cli-shared" });
+  sharedDb = await pgliteWithEngineTables({ vault: true });
+  sharedPglite = sharedDb.conn;
 }, 15_000);
 
 afterAll(async () => {
-  await sharedPglite.close();
+  await sharedDb.close();
 });
 
 /** A CLI bound to one in-memory vault, plus its captured stdout. */

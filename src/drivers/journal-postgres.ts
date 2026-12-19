@@ -43,7 +43,7 @@ import {
   runToRow,
   sameEntry,
 } from "./journal-rows.ts";
-import { lockRelation, PG_DDL_LOCK } from "./pg-ddl.ts";
+import { requireEngineTables } from "./pg-ddl.ts";
 import {
   resolvePostgresUrl,
   sharedPostgresClient,
@@ -276,71 +276,8 @@ function runToParams(run: JournalRun): unknown[] {
   ];
 }
 
-async function ensureSchema(sql: PostgresJournalSql): Promise<void> {
-  await sql.begin(async (tx) => {
-    await lockRelation(tx, PG_DDL_LOCK.journalRuns);
-    await tx.exec(`CREATE TABLE IF NOT EXISTS oke_journal_runs (
-    id TEXT PRIMARY KEY,
-    flow TEXT NOT NULL,
-    input TEXT,
-    status TEXT NOT NULL,
-    entries TEXT NOT NULL,
-    wake_at BIGINT,
-    error TEXT,
-    output TEXT,
-    locked_by TEXT,
-    lease_expires_at BIGINT,
-    created_at BIGINT NOT NULL,
-    updated_at BIGINT NOT NULL,
-    tenant TEXT
-  )`);
-    await tx.exec(`ALTER TABLE oke_journal_runs ADD COLUMN IF NOT EXISTS tenant TEXT`);
-    await tx.exec(`ALTER TABLE oke_journal_runs ADD COLUMN IF NOT EXISTS lease_token BIGINT`);
-    await tx.exec(`ALTER TABLE oke_journal_runs ADD COLUMN IF NOT EXISTS code_version TEXT`);
-    await tx.exec(`ALTER TABLE oke_journal_runs ADD COLUMN IF NOT EXISTS origin TEXT`);
-    await lockRelation(tx, PG_DDL_LOCK.journalEntries);
-    await tx.exec(`CREATE TABLE IF NOT EXISTS oke_journal_entries (
-    run_id TEXT NOT NULL,
-    seq BIGINT NOT NULL,
-    kind TEXT NOT NULL,
-    name TEXT,
-    resource TEXT,
-    value TEXT,
-    at BIGINT NOT NULL,
-    PRIMARY KEY (run_id, seq)
-  )`);
-    await lockRelation(tx, PG_DDL_LOCK.journalRunsWake);
-    await tx.exec(
-      `CREATE INDEX IF NOT EXISTS oke_journal_runs_wake ON oke_journal_runs (status, wake_at)`,
-    );
-    await lockRelation(tx, PG_DDL_LOCK.journalRunsLease);
-    await tx.exec(
-      `CREATE INDEX IF NOT EXISTS oke_journal_runs_lease ON oke_journal_runs (status, lease_expires_at)`,
-    );
-    await lockRelation(tx, PG_DDL_LOCK.idempotency);
-    await tx.exec(`CREATE TABLE IF NOT EXISTS oke_idempotency (
-    tenant TEXT NOT NULL DEFAULT '',
-    principal TEXT NOT NULL,
-    flow TEXT NOT NULL,
-    key TEXT NOT NULL,
-    fingerprint TEXT NOT NULL,
-    status TEXT NOT NULL,
-    claim_token TEXT NOT NULL,
-    lease_expires_at BIGINT NOT NULL,
-    run_id TEXT,
-    response_status INTEGER,
-    response_headers TEXT,
-    response_body TEXT,
-    created_at BIGINT NOT NULL,
-    expires_at BIGINT NOT NULL,
-    PRIMARY KEY (tenant, principal, flow, key)
-  )`);
-    await lockRelation(tx, PG_DDL_LOCK.idempotencyExpires);
-    await tx.exec(
-      `CREATE INDEX IF NOT EXISTS oke_idempotency_expires ON oke_idempotency (expires_at)`,
-    );
-  });
-}
+/** Tables of `okeTables` the journal, its idempotency records, and agent state use. */
+const JOURNAL_TABLES = ["oke_journal_runs", "oke_journal_entries", "oke_idempotency"] as const;
 
 /**
  * In-memory Postgres-protocol fake with transactions + SKIP LOCKED for tests.
@@ -514,6 +451,8 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
       const text = sql.trim();
       const state = view();
 
+      if (/to_regclass/i.test(text)) return [{ found: "present" }];
+
       const isClaim = /FOR\s+UPDATE\s+SKIP\s+LOCKED/i.test(text) && /oke_journal_runs/i.test(text);
       if (isClaim) {
         const isDue = /status\s*=\s*'sleeping'/i.test(text) && /wake_at\s*<=/i.test(text);
@@ -649,8 +588,6 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
       const state = view();
 
       if (/pg_advisory_xact_lock/i.test(text)) return { changes: 0 };
-      if (/^CREATE\s+(TABLE|INDEX)/i.test(text) || /^ALTER\s+TABLE/i.test(text))
-        return { changes: 0 };
 
       const upsert =
         /^INSERT\s+INTO\s+oke_journal_runs\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)\s*ON\s+CONFLICT\s*\(\s*id\s*\)\s*DO\s+UPDATE\s+SET\s+.+$/i.exec(
@@ -1141,7 +1078,7 @@ export async function createPostgresJournalStore(
         sharedPostgresClient(resolvePostgresUrl(options.url))) as PostgresClientLike,
     );
 
-  await ensureSchema(sql);
+  await requireEngineTables(sql, "the postgres journal", JOURNAL_TABLES);
 
   let writeBytes = 0;
 

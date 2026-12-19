@@ -18,6 +18,7 @@ import { openConsoleData, type ConsoleData } from "../console/server/console-db.
 import { openConsolePersistence } from "../console/server/operator-db.ts";
 import { provisionDevRoles, provisionDevRolesIntoStack } from "../cli/okmodel/roles.ts";
 import { runOkm } from "../cli/okmodel/okm.ts";
+import { createPostgresJournalStore } from "../drivers/journal-postgres.ts";
 import { assertAppLogin } from "../elements/store/app-role.ts";
 import { devRoleUrls, OKE_DB_URL_ENV, probeLoginRole } from "../drivers/pg-roles.ts";
 import { isolatedPostgres, OKE_TEST_POSTGRES_URL } from "../tables/test-helpers.ts";
@@ -39,17 +40,39 @@ const CONSOLE = urls?.[OKE_DB_URL_ENV.console] ?? "";
 
 const repoNodeModules = new URL("../../node_modules", import.meta.url).pathname;
 let root = "";
+const engineDb = await isolatedPostgres();
+const engineUrls: Record<string, string> = engineDb ? devRoleUrls(engineDb.url, names) : {};
+const extraRoots: string[] = [];
 
+const TABLES_ENTRY = new URL("../tables/index.ts", import.meta.url).pathname;
+/** An app schema that carries every engine table group, like the starters do. */
 const SCHEMA = `import { schema, table, t } from "okmodel/pg";
 import { rlsTenancy } from "okmodel/tenancy";
 const notes = table("notes", { id: t.identity(), title: t.text() });
 export const appSchema = schema({ tables: [notes], tenancy: rlsTenancy({ key: "tenantId", type: "text" }) });
 `;
 
+/** The engine tables, the way a starter's schema spreads them in next to its own. */
+const ENGINE_SCHEMA = `import { schema } from "okmodel/pg";
+import { rlsTenancy } from "okmodel/tenancy";
+import { okeTables, okeAuthTables, okeVaultTables } from "${TABLES_ENTRY}";
+export const engineSchema = schema({
+  tables: [...okeTables, ...okeAuthTables, ...okeVaultTables],
+  tenancy: rlsTenancy({ key: "tenantId", type: "text" }),
+});
+`;
+
+/** The Console operator tables: their own catalog, in the `oke_console` namespace. */
+const CONSOLE_SCHEMA = `import { schema } from "okmodel/pg";
+import { rlsTenancy } from "okmodel/tenancy";
+import { okeConsoleTables } from "${TABLES_ENTRY}";
+export const consoleSchema = schema({ tables: [...okeConsoleTables], tenancy: rlsTenancy({ key: "tenantId", type: "text" }) });
+`;
+
 /** The config the starter ships, with this suite's role names. */
-const CONFIG = `import { defineConfig } from "okmodel/migrate";
+const config = (namespace?: string) => `import { defineConfig } from "okmodel/migrate";
 export default defineConfig({
-  schema: "./db/schema.ts",
+  schema: "./db/schema.ts",${namespace ? `\n  namespace: "${namespace}",\n  grants: { app: "read" },` : ""}
   migrations: "./db/migrations",
   database: process.env.MIGRATE_DATABASE_URL ?? process.env.DATABASE_URL!,
   roles: {
@@ -59,6 +82,8 @@ export default defineConfig({
   },
 });
 `;
+
+const ENGINE_APP = () => engineUrls[OKE_DB_URL_ENV.app]!;
 
 async function as<T>(url: string, fn: (sql: Bun.SQL) => Promise<T>): Promise<T> {
   const sql = new Bun.SQL(url, { max: 1 });
@@ -89,11 +114,35 @@ describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
     root = await mkdtemp(join(tmpdir(), "oke-roles-"));
     await mkdir(join(root, "db"), { recursive: true });
     await symlink(repoNodeModules, join(root, "node_modules"));
-    await Bun.write(join(root, "okmodel.config.ts"), CONFIG);
+    await Bun.write(join(root, "okmodel.config.ts"), config());
     await Bun.write(join(root, "db/schema.ts"), SCHEMA);
     provisioned = await provisionDevRoles({ cwd: root, adminUrl, roles: names });
     const push = await runOkm(root, ["push"], { overlay: urls! });
     if (push.envelope?.ok !== true) throw new Error(`okm push failed: ${JSON.stringify(push)}`);
+    // The engine tables go to a database of their own with the same three roles: the
+    // migration role pushes them (and the Console operator tables, a second catalog in the
+    // `oke_console` namespace), the app login only ever reads and writes them.
+    const engineProvision = await provisionDevRoles({
+      cwd: root,
+      adminUrl: engineDb!.url,
+      roles: names,
+    });
+    if (!engineProvision.ok) throw new Error("engine database roles failed");
+    for (const [dir, file, content, namespace] of [
+      ["oke-roles-engine-", "engineSchema", ENGINE_SCHEMA, undefined],
+      ["oke-roles-console-", "consoleSchema", CONSOLE_SCHEMA, "oke_console"],
+    ] as const) {
+      const where = await mkdtemp(join(tmpdir(), dir));
+      extraRoots.push(where);
+      await mkdir(join(where, "db"), { recursive: true });
+      await symlink(repoNodeModules, join(where, "node_modules"));
+      await Bun.write(join(where, "okmodel.config.ts"), config(namespace));
+      await Bun.write(join(where, "db/schema.ts"), content);
+      const pushed = await runOkm(where, ["push"], { overlay: engineUrls });
+      if (pushed.envelope?.ok !== true) {
+        throw new Error(`okm push (${file}) failed: ${JSON.stringify(pushed)}`);
+      }
+    }
     // Two tenants' rows, written by the console login (it bypasses RLS).
     await as(CONSOLE, async (sql) => {
       await sql.unsafe(`INSERT INTO notes ("tenantId", title) VALUES ('t1', 'one'), ('t2', 'two')`);
@@ -109,6 +158,7 @@ describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
       }
     });
     if (root !== "") await rm(root, { recursive: true, force: true });
+    for (const dir of extraRoots) await rm(dir, { recursive: true, force: true });
   });
 
   test("oke dev provisioning creates the three roles with the declared attributes", async () => {
@@ -280,33 +330,61 @@ describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
     expect(await refusal(APP)).toBeUndefined();
   });
 
-  test("the Console operator plane: DDL as the migration role, rows as the app login", async () => {
+  test("the runtime boots as oke_app: every engine store opens, and no DDL runs", async () => {
+    // The tables came from `okm push` (the migration role). The app login owns nothing and
+    // holds no CREATE, so a single DDL statement from any store would raise "permission denied".
+    expect(await failure(ENGINE_APP(), "CREATE TABLE public.intruder (id int)")).toMatch(
+      /permission denied/,
+    );
+    const journal = await createPostgresJournalStore({ url: ENGINE_APP() });
+    await journal.close();
     const cwd = await mkdtemp(join(tmpdir(), "oke-console-"));
     try {
       const persistence = await openConsolePersistence(cwd, {
-        env: { DATABASE_URL: APP, MIGRATE_DATABASE_URL: MIGRATE },
+        env: { DATABASE_URL: ENGINE_APP() },
         envSecret: "test-secret",
       });
       try {
-        const owner = await as(adminUrl, (sql) =>
+        const owner = await as(engineDb!.url, (sql) =>
           sql.unsafe(
             `SELECT tableowner FROM pg_tables WHERE schemaname = 'oke_console' AND tablename = 'oke_operators'`,
           ),
         );
-        // `openConsolePersistence` reads its env from `options.env`, but the migrate URL only
-        // applies without an explicit `url`/`connection`: here the runtime connection is `DATABASE_URL`.
         expect((owner as { tableowner: string }[])[0]?.tableowner).toBe(names.migrate);
-        expect(await failure(APP, `CREATE TABLE oke_console.intruder (id int)`)).toMatch(
+        expect(await failure(ENGINE_APP(), `CREATE TABLE oke_console.intruder (id int)`)).toMatch(
           /permission denied/,
         );
         expect(
-          await failure(APP, `SELECT count(*) FROM oke_console.oke_operators`),
+          await failure(ENGINE_APP(), `SELECT count(*) FROM oke_console.oke_operators`),
         ).toBeUndefined();
       } finally {
         await persistence.close();
       }
     } finally {
       await rm(cwd, { recursive: true, force: true });
+    }
+  });
+
+  test("a database nobody migrated gives OKE1115, which says to run migrations", async () => {
+    const empty = await isolatedPostgres();
+    if (empty === undefined) return;
+    try {
+      await expect(createPostgresJournalStore({ url: empty.url })).rejects.toMatchObject({
+        code: 1115,
+      });
+      const cwd = await mkdtemp(join(tmpdir(), "oke-console-"));
+      try {
+        await expect(
+          openConsolePersistence(cwd, {
+            env: { DATABASE_URL: empty.url },
+            envSecret: "test-secret",
+          }),
+        ).rejects.toMatchObject({ code: 1115 });
+      } finally {
+        await rm(cwd, { recursive: true, force: true });
+      }
+    } finally {
+      await empty.drop();
     }
   });
 });

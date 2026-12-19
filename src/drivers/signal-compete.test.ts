@@ -167,6 +167,8 @@ function memoryLedgerSql(): ChannelLedgerSql {
 
   return {
     async query(sql) {
+      // The table check reads the catalog; the fake holds the three ledger tables.
+      if (sql.includes("to_regclass")) return [{ found: "oke_channel" }];
       if (sql.includes("oke_channel_consent")) {
         return [...consent.values()];
       }
@@ -179,7 +181,6 @@ function memoryLedgerSql(): ChannelLedgerSql {
       return [];
     },
     async exec(sql, params = []) {
-      if (sql.startsWith("CREATE")) return { changes: 0 };
       if (sql.includes("INSERT INTO oke_channel_consent")) {
         consent.set(pair(params), {
           subject: String(params[0]),

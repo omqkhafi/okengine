@@ -14,6 +14,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { connectPglite } from "../../drivers/pglite.ts";
+import {
+  copyEngineTablesTo,
+  pgliteWithEngineTables,
+  type EngineTablesPglite,
+} from "../../tables/test-helpers.ts";
 import { connectPostgres } from "../../drivers/postgres.ts";
 import type { SqlConnection } from "../../drivers/types.ts";
 import {
@@ -26,12 +31,14 @@ import {
 import { generateMasterKey } from "./crypto.ts";
 import { isVaultError } from "./errors.ts";
 import { resetVaultTables } from "./test-helpers.ts";
-import { isolatedPostgres } from "../../tables/test-helpers.ts";
+import { applyEngineTables, isolatedPostgres } from "../../tables/test-helpers.ts";
 
 const childPath = join(import.meta.dir, "chaos-child.ts");
 
 /** This file's own database; the suites below skip without a server. */
 const LIVE_URL = (await isolatedPostgres())?.url;
+// The migration role makes the vault tables once; the racing processes only check them.
+if (LIVE_URL) await applyEngineTables(LIVE_URL, { vault: true });
 
 /**
  * Wait until `path` exists on disk.
@@ -63,20 +70,23 @@ async function readJsonl(path: string): Promise<readonly Record<string, unknown>
 }
 
 /** Shared in-memory PGlite for dual-adapter (same-process) races. */
+let sharedDb: EngineTablesPglite;
 let sharedConn: SqlConnection;
 
 beforeAll(async () => {
-  sharedConn = await connectPglite({ url: "memory://vault-chaos-shared" });
+  sharedDb = await pgliteWithEngineTables({ vault: true });
+  sharedConn = sharedDb.conn;
 }, 15_000);
 
 afterAll(async () => {
-  await sharedConn.close();
+  await sharedDb.close();
 });
 
 describe("chaos — 1. crash mid-rotation (SIGKILL)", () => {
   test("SIGKILL mid-rewrap: survivor resumes; mixed KEK generations finish cleanly", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oke-vault-chaos-rotate-"));
     const sqlUrl = join(dir, "pgdata");
+    await copyEngineTablesTo(sqlUrl, { vault: true });
     const markerPath = join(dir, "mid.json");
     const statePath = join(dir, "state.json");
     const resultPath = join(dir, "result.json");
@@ -409,6 +419,7 @@ describe("chaos — 4. crash mid-backup", () => {
   test("SIGKILL after partial bundle write: incomplete marker rejected before decrypt", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oke-vault-chaos-backup-"));
     const sqlUrl = join(dir, "pgdata");
+    await copyEngineTablesTo(sqlUrl, { vault: true });
     const statePath = join(dir, "state.json");
     const bundlePath = join(dir, "vault.bundle");
     const markerPath = join(dir, "partial.json");
@@ -501,6 +512,7 @@ describe("chaos — 5. tampered audit via raw SQL (attacker process)", () => {
   test("separate process mutates oke_vault_audit; verifyAudit detects it", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oke-vault-chaos-audit-"));
     const sqlUrl = join(dir, "pgdata");
+    await copyEngineTablesTo(sqlUrl, { vault: true });
     const tamperResult = join(dir, "tamper.json");
 
     try {

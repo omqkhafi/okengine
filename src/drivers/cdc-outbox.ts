@@ -8,7 +8,7 @@
  * `maxAge` / `maxCount` discipline — this is not the one table without it.
  */
 
-import { tableExists } from "./pg-ddl.ts";
+import { requireEngineTables } from "./pg-ddl.ts";
 
 /** Wire shape of one row drained from the outbox. */
 export interface OutboxRow {
@@ -51,26 +51,6 @@ export function resolveOutboxRetention(retention: OutboxRetention = {}): Require
   };
 }
 
-/** Postgres DDL for the outbox. */
-export const OKE_CDC_OUTBOX_DDL = `
-CREATE TABLE IF NOT EXISTS oke_cdc_outbox (
-  id text PRIMARY KEY,
-  seq bigint GENERATED ALWAYS AS IDENTITY,
-  table_name text NOT NULL,
-  op text NOT NULL,
-  before_data jsonb,
-  after_data jsonb,
-  mutation_id text,
-  created_at bigint NOT NULL,
-  claimed_at bigint,
-  delivered_at bigint
-);
-CREATE INDEX IF NOT EXISTS oke_cdc_outbox_pending_idx
-  ON oke_cdc_outbox (seq) WHERE delivered_at IS NULL;
-CREATE INDEX IF NOT EXISTS oke_cdc_outbox_delivered_created_idx
-  ON oke_cdc_outbox (created_at) WHERE delivered_at IS NOT NULL;
-`;
-
 /**
  * Driver-agnostic outbox on a {@link SqlConnection}.
  *
@@ -101,15 +81,11 @@ export class CdcOutbox {
     this.now = now;
   }
 
-  /** Idempotent DDL ensure — first write or poll creates the table. */
+  /** Check the table exists (the migration role made it): the first write or poll reads the catalog, never writes. */
   async ensure(): Promise<void> {
     if (!this.ensuring) {
       this.ensuring = (async () => {
-        // Made by the migration role (`okeTables`): the runtime login runs no DDL.
-        if (await tableExists(this.conn, "oke_cdc_outbox")) return;
-        for (const stmt of OKE_CDC_OUTBOX_DDL.split(";").filter((s) => s.trim())) {
-          await this.conn.exec(stmt.trim());
-        }
+        await requireEngineTables(this.conn, "the CDC outbox", ["oke_cdc_outbox"]);
       })().catch((err) => {
         this.ensuring = undefined;
         throw err;

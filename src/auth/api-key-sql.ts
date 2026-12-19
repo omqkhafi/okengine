@@ -6,6 +6,7 @@
  * {@link ApiKeyStore} — it does not own a second key table.
  */
 
+import { requireEngineTables } from "../drivers/pg-ddl.ts";
 import type { SqlConnection } from "../drivers/types.ts";
 import type { ApiKeyRow } from "./tables.ts";
 import { AUTH_TABLES } from "./tables.ts";
@@ -120,34 +121,17 @@ export function apiKeySqlExec(conn: SqlConnection): ApiKeySqlExec {
 }
 
 /**
- * Create public `oke_api_keys` when missing (host schema, not `oke_console`).
+ * Check public `oke_api_keys` exists (`okeAuthTables`, made by the migration role).
  *
  * @param conn - Shared SQL connection
  * @param table - Physical table
+ * @throws OkeError `STORE_ENGINE_TABLES_MISSING` (OKE1115) when the table is missing
  */
-export async function ensureApiKeyTable(
+export async function requireApiKeyTable(
   conn: SqlConnection,
   table: string = AUTH_TABLES.apiKeys,
 ): Promise<void> {
-  await conn.exec(`
-    CREATE TABLE IF NOT EXISTS ${table} (
-      id TEXT PRIMARY KEY NOT NULL,
-      plane TEXT NOT NULL,
-      hash TEXT NOT NULL,
-      name TEXT NOT NULL,
-      scopes TEXT NOT NULL DEFAULT '[]',
-      expires_at BIGINT,
-      rate_limit TEXT,
-      ip_allowlist TEXT NOT NULL DEFAULT '[]',
-      creator_id TEXT NOT NULL,
-      creator_scopes TEXT NOT NULL DEFAULT '[]',
-      created_at BIGINT NOT NULL,
-      last_used_at BIGINT,
-      revoked_at BIGINT,
-      tenant_id TEXT
-    )
-  `);
-  await conn.exec(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS tenant_id TEXT`);
+  await requireEngineTables(conn, "the API key store", [table]);
 }
 
 /**
@@ -164,7 +148,7 @@ export async function bindHostApiKeySql(
   store: ApiKeyStore,
   table: string = AUTH_TABLES.apiKeys,
 ): Promise<void> {
-  await ensureApiKeyTable(conn, table);
+  await requireApiKeyTable(conn, table);
   const exec = apiKeySqlExec(conn);
   await hydrateApiKeyStore(exec, store, table);
   if (!store.persist) bindApiKeySqlPersist(store, exec, table);

@@ -12,18 +12,25 @@ import { join } from "node:path";
 import type { BuiltinVaultAdapter } from "../elements/vault/builtin-adapter.ts";
 import { resetVaultTables } from "../elements/vault/test-helpers.ts";
 import { connectPglite } from "./pglite.ts";
+import {
+  copyEngineTablesTo,
+  pgliteWithEngineTables,
+  type EngineTablesPglite,
+} from "../tables/test-helpers.ts";
 import type { SqlConnection } from "./types.ts";
 import { builtinVaultDriver, openBuiltinVaultAdapter, VAULT_BAG_ADAPTER } from "./vault-builtin.ts";
 
 /** File-scoped warmed PGlite for injected-connection cases. */
+let sharedDb: EngineTablesPglite;
 let sharedConn: SqlConnection;
 
 beforeAll(async () => {
-  sharedConn = await connectPglite({ url: "memory://vault-driver-shared" });
+  sharedDb = await pgliteWithEngineTables({ vault: true });
+  sharedConn = sharedDb.conn;
 }, 15_000);
 
 afterAll(async () => {
-  await sharedConn.close();
+  await sharedDb.close();
 });
 
 describe("builtin vault driver", () => {
@@ -85,6 +92,8 @@ describe("builtin vault driver", () => {
   test("open snapshots live secrets from an initialized vault", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oke-vault-driver-"));
     try {
+      await rm(dir, { recursive: true, force: true });
+      await copyEngineTablesTo(dir, { vault: true });
       const staging = await connectPglite({ url: dir });
       const opened = await openBuiltinVaultAdapter({ connection: staging, env: {} });
       const init = await opened.adapter.initialize();

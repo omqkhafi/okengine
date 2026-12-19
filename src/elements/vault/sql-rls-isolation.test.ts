@@ -3,17 +3,17 @@
  * domain tables: two tenants, one shared PGlite connection, row-level
  * isolation via `oke.tenant()`.
  *
- * Policy is installed by production DDL ({@link ensureVaultTables} /
- * {@link installOkeRlsHelpers}), not by this file.
+ * The tables come from a migration; the policy is attached by {@link installOkeRlsHelpers}
+ * (`oke db push`), never by the runtime's {@link requireVaultTables}.
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { connectPglite } from "../../drivers/pglite.ts";
+import { pgliteWithEngineTables, type EngineTablesPglite } from "../../tables/test-helpers.ts";
 import { installOkeRlsHelpers } from "../../drivers/pg-rls.ts";
 import type { SqlConnection } from "../../drivers/types.ts";
 import { createSqlStoreHandle, type SqlStoreHandle } from "../store/sql-session.ts";
 import { sqlConnectionAsExec } from "./builtin-adapter.ts";
-import { ensureVaultTables } from "./storage.ts";
+import { requireVaultTables } from "./storage.ts";
 
 const CIPHER = String.raw`'\x00'::bytea`;
 
@@ -25,7 +25,8 @@ VALUES
   ('GLOBAL_KEY', ${CIPHER}, ${CIPHER}, ${CIPHER}, 1, NULL)
 `;
 
-/** File-scoped warmed PGlite. */
+/** File-scoped PGlite with the vault tables, as a migration leaves it. */
+let database: EngineTablesPglite;
 let conn: SqlConnection;
 /** Stamped as tenant acme. */
 let asAcme: SqlStoreHandle;
@@ -35,9 +36,10 @@ let asGlobex: SqlStoreHandle;
 let asOwner: SqlStoreHandle;
 
 beforeAll(async () => {
-  conn = await connectPglite({ url: "memory://vault-sql-rls-isolation", role: "primary" });
+  database = await pgliteWithEngineTables({ vault: true });
+  conn = database.conn;
   await installOkeRlsHelpers((sql) => conn.exec(sql));
-  await ensureVaultTables(sqlConnectionAsExec(conn));
+  await requireVaultTables(sqlConnectionAsExec(conn));
   await conn.exec(SEED);
   asAcme = createSqlStoreHandle("sql:app", {
     connection: conn,
@@ -62,7 +64,7 @@ beforeAll(async () => {
 }, 15_000);
 
 afterAll(async () => {
-  await conn.close();
+  await database.close();
 });
 
 describe("oke_vault_secrets tenant RLS (pglite)", () => {
@@ -121,12 +123,10 @@ describe("oke_vault_secrets tenant RLS (pglite)", () => {
 
 describe("oke_vault_secrets tenant RLS — tables before helpers", () => {
   test("helper install attaches the policy after the table exists", async () => {
-    const late = await connectPglite({
-      url: "memory://vault-sql-rls-late-helpers",
-      role: "primary",
-    });
+    const lateDb = await pgliteWithEngineTables({ vault: true });
+    const late = lateDb.conn;
     try {
-      await ensureVaultTables(sqlConnectionAsExec(late));
+      await requireVaultTables(sqlConnectionAsExec(late));
       const before = await late.query(
         `SELECT COUNT(*)::text AS n FROM pg_policies
          WHERE tablename = 'oke_vault_secrets' AND policyname = 'oke_vault_secrets_tenant'`,
@@ -139,7 +139,7 @@ describe("oke_vault_secrets tenant RLS — tables before helpers", () => {
       );
       expect(after[0]?.n).toBe("1");
     } finally {
-      await late.close();
+      await lateDb.close();
     }
   });
 });

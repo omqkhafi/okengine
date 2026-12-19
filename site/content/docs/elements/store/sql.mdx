@@ -466,6 +466,8 @@ Each kind of database work runs as its own login, with only the powers it needs.
 | `oke_app`     | `DATABASE_URL`         | The runtime. Reads and writes rows, always under row-level security. No DDL.                    |
 | `oke_console` | `CONSOLE_DATABASE_URL` | The developer team's data tool: `BYPASSRLS`, member of `oke_app`, no DDL. Not an end-user role. |
 
+The runtime runs no DDL. The engine's own tables are made by the migration role from `okeTables` (see [Engine tables](/docs/reference/engine-tables)), and a store whose table is missing stops with `OKE1115`.
+
 ```typescript title="okmodel.config.ts"
 export default defineConfig({
   schema: "./src/db/schema.ts",

@@ -6,7 +6,9 @@
  * - `oke_console` — Console operators / sessions (never mixed into `public`)
  *
  * When no Postgres URL is set (unit tests), falls back to PGlite under
- * `.oke/console-pg` so reopen durability still works without Docker.
+ * `.oke/console-pg` so reopen durability still works without Docker. Either way the
+ * tables are made beforehand (`okeConsoleTables`, by the migration role); opening the
+ * store runs no DDL and stops with OKE1115 when one is missing.
  *
  * Spec: wizard closes permanently once the first operator exists (console §2.5).
  * Claim codes stay out of Postgres (optional local DX mirror: `.oke/claim-code`);
@@ -27,7 +29,7 @@ import type {
   SessionRow,
 } from "../../auth/tables.ts";
 import { AUTH_TABLES } from "../../auth/tables.ts";
-import { quotePgIdent } from "../../drivers/pg-rls.ts";
+import { requireEngineTables } from "../../drivers/pg-ddl.ts";
 import type { SqlConnection } from "../../drivers/types.ts";
 
 /** Relative paths under project cwd. */
@@ -139,25 +141,13 @@ export async function openConsolePersistence(
   const owned = options.connection === undefined;
   const sql = options.connection ?? (await connectConsoleSql(cwd, url));
 
-  // DDL belongs to the migration role. With `MIGRATE_DATABASE_URL` set, the schema is made
-  // on a short connection as that role and the runtime connection (`oke_app`) only reads and
-  // writes rows; without it (one URL, PGlite, tests) the one connection does both, as before.
-  const ddlUrl =
-    options.url === undefined && options.connection === undefined
-      ? env.MIGRATE_DATABASE_URL
-      : undefined;
-  if (ddlUrl !== undefined && ddlUrl !== "" && /^postgres(ql)?:\/\//.test(ddlUrl)) {
-    const ddl = await connectConsoleSql(cwd, ddlUrl);
-    try {
-      await migrateOperatorSchema(ddl);
-      // The runtime connection's own login is the app role, whatever it is called.
-      const [login] = await sql.query("SELECT current_user AS name");
-      await grantOperatorSchema(ddl, String(login?.name));
-    } finally {
-      await ddl.close();
-    }
-  } else {
-    await migrateOperatorSchema(sql);
+  // The tables (`okeConsoleTables`, schema `oke_console`) and the app role's grants on them are
+  // made by the migration role. The runtime connection runs no DDL.
+  try {
+    await requireOperatorTables(sql);
+  } catch (err) {
+    if (owned) await sql.close();
+    throw err;
   }
   const operators = await loadOperatorStore(sql);
   const sessions = await loadSessionStore(sql);
@@ -198,111 +188,26 @@ async function connectConsoleSql(cwd: string, url: string | undefined): Promise<
   return connectPglite({ url: paths.pglite });
 }
 
+/** Tables of `okeConsoleTables`, schema-qualified, in dependency order. */
+export function operatorTables(): readonly string[] {
+  return [
+    consoleTable(AUTH_TABLES.operators),
+    consoleTable(AUTH_TABLES.operatorCredentials),
+    consoleTable(AUTH_TABLES.operatorSsoLinks),
+    consoleTable(AUTH_TABLES.operatorRoles),
+    consoleTable(AUTH_TABLES.sessions),
+    consoleTable(AUTH_TABLES.refreshTokens),
+  ];
+}
+
 /**
- * Create `oke_console` schema + operator tables if missing.
+ * Check the Console operator tables exist. Reads the catalog, never writes.
  *
  * @param sql - SQL connection
+ * @throws OkeError `STORE_ENGINE_TABLES_MISSING` (OKE1115) when a table is missing
  */
-export async function migrateOperatorSchema(sql: SqlConnection): Promise<void> {
-  await sql.exec(`CREATE SCHEMA IF NOT EXISTS "${CONSOLE_PG_SCHEMA}"`);
-  const ops = consoleTable(AUTH_TABLES.operators);
-  const creds = consoleTable(AUTH_TABLES.operatorCredentials);
-  const sso = consoleTable(AUTH_TABLES.operatorSsoLinks);
-  const roles = consoleTable(AUTH_TABLES.operatorRoles);
-  const sessions = consoleTable(AUTH_TABLES.sessions);
-  const refresh = consoleTable(AUTH_TABLES.refreshTokens);
-
-  await sql.exec(`
-    CREATE TABLE IF NOT EXISTS ${ops} (
-      id TEXT PRIMARY KEY NOT NULL,
-      email TEXT NOT NULL UNIQUE,
-      name TEXT NOT NULL,
-      status TEXT NOT NULL,
-      mfa_enabled BOOLEAN NOT NULL DEFAULT FALSE,
-      invited_by TEXT,
-      last_seen_at BIGINT
-    );
-  `);
-  await sql.exec(`
-    CREATE TABLE IF NOT EXISTS ${creds} (
-      operator_id TEXT PRIMARY KEY NOT NULL,
-      password_hash TEXT NOT NULL,
-      login_enabled BOOLEAN NOT NULL DEFAULT TRUE,
-      FOREIGN KEY (operator_id) REFERENCES ${ops}(id)
-    );
-  `);
-  await sql.exec(`
-    CREATE TABLE IF NOT EXISTS ${sso} (
-      operator_id TEXT NOT NULL,
-      provider TEXT NOT NULL,
-      subject TEXT NOT NULL,
-      PRIMARY KEY (operator_id, provider, subject),
-      FOREIGN KEY (operator_id) REFERENCES ${ops}(id)
-    );
-  `);
-  await sql.exec(`
-    CREATE TABLE IF NOT EXISTS ${roles} (
-      operator_id TEXT NOT NULL,
-      role TEXT NOT NULL,
-      PRIMARY KEY (operator_id, role),
-      FOREIGN KEY (operator_id) REFERENCES ${ops}(id)
-    );
-  `);
-  await sql.exec(`
-    CREATE TABLE IF NOT EXISTS ${sessions} (
-      id TEXT PRIMARY KEY NOT NULL,
-      plane TEXT NOT NULL,
-      principal_id TEXT NOT NULL,
-      family_id TEXT NOT NULL,
-      revoked_at BIGINT,
-      created_at BIGINT NOT NULL,
-      expires_at BIGINT NOT NULL,
-      last_active_at BIGINT,
-      scopes TEXT NOT NULL DEFAULT '[]',
-      audience TEXT
-    );
-  `);
-  await sql.exec(`
-    CREATE TABLE IF NOT EXISTS ${refresh} (
-      id TEXT PRIMARY KEY NOT NULL,
-      session_id TEXT NOT NULL,
-      family_id TEXT NOT NULL,
-      hash TEXT NOT NULL,
-      expires_at BIGINT NOT NULL,
-      used_at BIGINT,
-      revoked_at BIGINT
-    );
-  `);
-  await ensureSessionColumns(sql);
-}
-
-/**
- * Let the app role read and write the operator tables, and nothing more. Run by the
- * migration role (the tables' owner) after {@link migrateOperatorSchema}.
- *
- * @param sql - Connection as the migration role
- * @param appRole - The login the runtime connects as (`oke_app`)
- */
-export async function grantOperatorSchema(sql: SqlConnection, appRole: string): Promise<void> {
-  const role = quotePgIdent(appRole);
-  await sql.exec(`GRANT USAGE ON SCHEMA "${CONSOLE_PG_SCHEMA}" TO ${role}`);
-  await sql.exec(
-    `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA "${CONSOLE_PG_SCHEMA}" TO ${role}`,
-  );
-}
-
-/**
- * Add session columns when opening an older Console schema.
- *
- * @param sql - Open connection
- */
-async function ensureSessionColumns(sql: SqlConnection): Promise<void> {
-  const sessions = consoleTable(AUTH_TABLES.sessions);
-  await sql.exec(`ALTER TABLE ${sessions} ADD COLUMN IF NOT EXISTS last_active_at BIGINT`);
-  await sql.exec(
-    `ALTER TABLE ${sessions} ADD COLUMN IF NOT EXISTS scopes TEXT NOT NULL DEFAULT '[]'`,
-  );
-  await sql.exec(`ALTER TABLE ${sessions} ADD COLUMN IF NOT EXISTS audience TEXT`);
+export async function requireOperatorTables(sql: SqlConnection): Promise<void> {
+  await requireEngineTables(sql, "the Console operator store", operatorTables());
 }
 
 /**

@@ -30,7 +30,7 @@ export async function resetVaultTables(conn: SqlConnection): Promise<void> {
   try {
     await conn.exec(`TRUNCATE ${VAULT_TABLES.join(", ")} RESTART IDENTITY CASCADE`);
   } catch {
-    // Tables not created yet — ensureVaultTables will seed on first use.
+    // Tables not created yet — requireVaultTables will seed on first use.
   }
 }
 
@@ -223,6 +223,9 @@ export function createMemoryVaultSql(): SqlConnection {
         return { encrypted_value: bytes };
       });
     }
+
+    // The table check every engine driver starts with: the fake holds the vault tables.
+    if (text.startsWith("select to_regclass(")) return [{ found: "oke_vault" }];
 
     throw new Error(`memory vault sql: unsupported query: ${sql.trim().slice(0, 120)}`);
   }

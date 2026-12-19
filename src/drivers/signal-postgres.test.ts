@@ -42,9 +42,6 @@ describe("postgres signal fake SQL branches", () => {
     expect(postgresSignalFakeBranches(POSTGRES_SIGNAL_FANOUT_SQL.backfill)).toEqual([
       "backfill-db-at",
     ]);
-    expect(postgresSignalFakeBranches(POSTGRES_SIGNAL_FANOUT_SQL.index)).toEqual([
-      "index-delivery-db-at",
-    ]);
     expect(postgresSignalFakeBranches(legacyInsert)).toEqual(["insert-message"]);
 
     await sql.exec(legacyInsert, [
@@ -64,7 +61,6 @@ describe("postgres signal fake SQL branches", () => {
       null,
     ]);
     await sql.exec(POSTGRES_SIGNAL_FANOUT_SQL.backfill);
-    await sql.exec(POSTGRES_SIGNAL_FANOUT_SQL.index);
     await sql.exec(POSTGRES_SIGNAL_FANOUT_SQL.insert, [
       "new",
       "s",

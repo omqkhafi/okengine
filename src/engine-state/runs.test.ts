@@ -291,7 +291,9 @@ describe("bindRuns — which store the postgres driver uses", () => {
     await withModel(async (source) => {
       const calls: string[] = [];
       const client = {
-        async query() {
+        async query(sql: string) {
+          calls.push(sql);
+          if (sql.includes("to_regclass")) return [{ found: "oke_runs" }];
           return [{ count: 7 }];
         },
         async exec(sql: string) {
@@ -302,7 +304,8 @@ describe("bindRuns — which store the postgres driver uses", () => {
       try {
         const rows = await runs.query("SELECT count(*) AS count FROM oke_runs");
         expect(Number(rows[0]!.count)).toBe(7);
-        expect(calls.some((sql) => sql.includes("CREATE TABLE IF NOT EXISTS oke_runs"))).toBe(true);
+        expect(calls.some((sql) => sql.includes("to_regclass('oke_runs')"))).toBe(true);
+        expect(calls.some((sql) => /\bCREATE\b/i.test(sql))).toBe(false);
       } finally {
         await runs.close();
       }
@@ -313,8 +316,9 @@ describe("bindRuns — which store the postgres driver uses", () => {
     await withModel(async (source) => {
       const calls: string[] = [];
       const client = {
-        async query() {
-          return [];
+        async query(sql: string) {
+          calls.push(sql);
+          return sql.includes("to_regclass") ? [{ found: "my_runs" }] : [];
         },
         async exec(sql: string) {
           calls.push(sql);

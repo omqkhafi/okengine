@@ -254,16 +254,10 @@ const chaosVariants = [
     name: "sql driver",
     tickMode: "tick-loop-pg",
     holdMode: "hold-lease-pg",
-    /** Create the table the way 0.24.1 did; returns the cleanup, which drops it again. */
+    /** The tables a migration leaves, for the SQL driver; returns the cleanup, which drops them. */
     async prepare(url: string) {
-      const store = await createPostgresCronStore({ url });
-      await store.sql.exec(`DELETE FROM oke_crons WHERE name = ?`, ["chaos-job"]);
-      await store.close();
-      return async () => {
-        const cleanup = await createPostgresCronStore({ url });
-        await cleanup.sql.exec(`DROP TABLE IF EXISTS oke_crons`);
-        await cleanup.close();
-      };
+      const harness = await testing(openBun({ url }), { schema: okeTestSchema() });
+      return () => harness.close();
     },
   },
   {
