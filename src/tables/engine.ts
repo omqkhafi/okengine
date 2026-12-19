@@ -7,15 +7,22 @@
 import { t } from "okmodel/pg";
 import { global } from "okmodel/tenancy";
 
+/** What the runtime login (`oke_app`) may do on a table: a preset, or the privileges by name. */
+export type AppGrant = "read" | "write" | readonly ("select" | "insert" | "update" | "delete")[];
+
 /**
- * Table option every engine table carries. Engine state is global: rows that
- * belong to a tenant keep a plain `tenant` text column, never the schema's key.
+ * Table options every engine table carries.
+ *
+ * Engine state is global: rows that belong to a tenant keep a plain `tenant` text column, never
+ * the schema's key. `app` is what `oke_app` really does to the table at runtime, read off the
+ * code that touches it; `[]` would mean the runtime never touches it. The Console data login
+ * (`oke_console`) is a member of `oke_app` and takes these rights as they are, so no table
+ * declares a grant for it (see "Grants" in the engine tables doc).
+ *
+ * @param app - The app role's grant
  */
-export const ENGINE_TABLE = {
-  tenancy: global("engine state"),
-  // The runtime (`oke_app`) reads and writes engine state and nothing else; it never owns a table.
-  grants: { app: "write" },
-} as const;
+export const engineTable = (app: AppGrant) =>
+  ({ tenancy: global("engine state"), grants: { app } }) as const;
 
 /** Epoch-millisecond column. The engine stores times as `BIGINT` numbers. */
 export const ms = () => t.bigint({ as: "number" });

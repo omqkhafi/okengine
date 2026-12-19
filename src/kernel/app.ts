@@ -52,7 +52,12 @@ import { withCdcMutationId } from "../elements/store/sql-session.ts";
 import type { SqlStoreDecl } from "../elements/store/declare.ts";
 import { MUTATION_ID_HEADER } from "./mutation-id.ts";
 import { fxRetry } from "./concurrency.ts";
-import { isOkmUnavailable, isOutcomeUnknown, requestFailureOf } from "./outcome-unknown.ts";
+import {
+  isOkmForbidden,
+  isOkmUnavailable,
+  isOutcomeUnknown,
+  requestFailureOf,
+} from "./outcome-unknown.ts";
 import { projectFlowOut } from "./project-out.ts";
 import type {
   CreateFxOptions,
@@ -2483,10 +2488,10 @@ export function oke(options: OkeOptions): OkeApp {
                 );
                 throw err;
               }
-              if (isOutcomeUnknown(err) || isOkmUnavailable(err)) {
+              if (isOutcomeUnknown(err) || isOkmUnavailable(err) || isOkmForbidden(err)) {
                 // Never stored: an unknown outcome is not an answer, and an
-                // `unavailable` call did not happen. Release the claim so the
-                // same key runs the flow again.
+                // `unavailable` or refused (403) call did not happen. Release the
+                // claim so the same key runs the flow again.
                 await settleClaim(() => idemStore.remove(scope, claimToken));
               } else if (policy.attemptedMutation(ledger.entries) || idemAttempt.usesRaw) {
                 await storeEncoded(encodeFailure(fail("InternalError", {})));

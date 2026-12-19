@@ -7,9 +7,10 @@
 import { index, sql, table, t } from "okmodel/pg";
 import { sequence } from "okmodel/seq";
 
-import { DB_CLOCK_MS, ENGINE_TABLE, ms } from "./engine.ts";
+import { DB_CLOCK_MS, engineTable, ms } from "./engine.ts";
 
 /** Durable flow runs. */
+// app grant: claimed, renewed, fenced and finished; a run is never deleted.
 const journalRuns = table(
   "oke_journal_runs",
   {
@@ -31,7 +32,7 @@ const journalRuns = table(
     origin: t.text().nullable(),
   },
   {
-    ...ENGINE_TABLE,
+    ...engineTable(["select", "insert", "update"]),
     indexes: (c) => [
       index(c.status, c.wakeAt).name("oke_journal_runs_wake"),
       index(c.status, c.leaseExpiresAt).name("oke_journal_runs_lease"),
@@ -40,6 +41,7 @@ const journalRuns = table(
 );
 
 /** Journal entries of a run, in sequence. */
+// app grant: appended; a wake-up rewrites one entry; never deleted.
 const journalEntries = table(
   "oke_journal_entries",
   {
@@ -51,10 +53,11 @@ const journalEntries = table(
     value: t.text().nullable(),
     at: ms(),
   },
-  { ...ENGINE_TABLE, primaryKey: ["runId", "seq"] },
+  { ...engineTable(["select", "insert", "update"]), primaryKey: ["runId", "seq"] },
 );
 
 /** Idempotency claims and the stored response. */
+// app grant: claimed, completed, expired, and purged.
 const idempotency = table(
   "oke_idempotency",
   {
@@ -74,13 +77,14 @@ const idempotency = table(
     expiresAt: ms().sqlName("expires_at"),
   },
   {
-    ...ENGINE_TABLE,
+    ...engineTable("write"),
     primaryKey: ["tenant", "principal", "flow", "key"],
     indexes: (c) => [index(c.expiresAt).name("oke_idempotency_expires")],
   },
 );
 
 /** Signal messages. Every column but the id is nullable, as in 0.24.1. */
+// app grant: enqueued, claimed, acked, dead-lettered, and purged.
 const signalMessages = table(
   "oke_signal_messages",
   {
@@ -102,7 +106,7 @@ const signalMessages = table(
     dbAt: ms().nullable().sqlName("db_at"),
   },
   {
-    ...ENGINE_TABLE,
+    ...engineTable("write"),
     indexes: (c) => [
       index(c.signal, c.delivery, c.createdAt).name("oke_signal_messages_live_created"),
       index(c.signal, c.delivery, c.dbAt).name("oke_signal_messages_delivery_db_at"),
@@ -111,13 +115,15 @@ const signalMessages = table(
 );
 
 /** Signal write markers. */
+// app grant: write markers are inserted and read, never changed.
 const signalWrites = table(
   "oke_signal_writes",
   { key: t.text().primaryKey(), value: t.text().nullable() },
-  ENGINE_TABLE,
+  engineTable(["select", "insert"]),
 );
 
 /** Clock schedules and their leader lease. */
+// app grant: schedules are upserted and leased; never deleted.
 const crons = table(
   "oke_crons",
   {
@@ -137,10 +143,11 @@ const crons = table(
     nextRunAt: ms().nullable().sqlName("next_run_at"),
     dstAmbiguity: t.text().nullable().sqlName("dst_ambiguity"),
   },
-  ENGINE_TABLE,
+  engineTable(["select", "insert", "update"]),
 );
 
 /** Running instances (the fleet census). */
+// app grant: heartbeat upsert; an instance row is removed on shutdown.
 const instances = table(
   "oke_instances",
   {
@@ -151,10 +158,14 @@ const instances = table(
     env: t.text(),
     pid: t.integer().nullable(),
   },
-  { ...ENGINE_TABLE, indexes: (c) => [index(c.leaseExpiresAt).name("oke_instances_lease")] },
+  {
+    ...engineTable("write"),
+    indexes: (c) => [index(c.leaseExpiresAt).name("oke_instances_lease")],
+  },
 );
 
 /** Durable key-value namespaces. */
+// app grant: get, set, delete, and expiry purge.
 const kv = table(
   "oke_kv",
   {
@@ -165,7 +176,7 @@ const kv = table(
     updatedAt: ms().sqlName("updated_at"),
   },
   {
-    ...ENGINE_TABLE,
+    ...engineTable("write"),
     primaryKey: ["namespace", "key"],
     indexes: (c) => [
       index(c.expiresAt)
@@ -176,27 +187,31 @@ const kv = table(
 );
 
 /** Wide run events of the Postgres runs driver (default table name). */
+// app grant: run events are appended and queried, never changed.
 const runs = table(
   "oke_runs",
   { id: t.text().primaryKey(), payload: t.jsonb().nullable() },
-  ENGINE_TABLE,
+  engineTable(["select", "insert"]),
 );
 
 /** Channel opt-ins. */
+// app grant: opt-ins are upserted and withdrawn.
 const channelConsent = table(
   "oke_channel_consent",
   { subject: t.text().sensitive(), medium: t.text(), at: ms() },
-  { ...ENGINE_TABLE, primaryKey: ["subject", "medium"] },
+  { ...engineTable("write"), primaryKey: ["subject", "medium"] },
 );
 
 /** Channel bounces. */
+// app grant: bounces are upserted and cleared.
 const channelBounce = table(
   "oke_channel_bounce",
   { subject: t.text().sensitive(), medium: t.text(), at: ms() },
-  { ...ENGINE_TABLE, primaryKey: ["subject", "medium"] },
+  { ...engineTable("write"), primaryKey: ["subject", "medium"] },
 );
 
 /** Channel delivery receipts. */
+// app grant: receipts are inserted and updated; never deleted.
 const channelReceipt = table(
   "oke_channel_receipt",
   {
@@ -206,7 +221,7 @@ const channelReceipt = table(
     messageId: t.text().nullable().sqlName("message_id"),
   },
   {
-    ...ENGINE_TABLE,
+    ...engineTable(["select", "insert", "update"]),
     indexes: (c) => [
       index(c.messageId).name("oke_channel_receipt_message_id_idx"),
       index(c.updatedAt).name("oke_channel_receipt_updated_at_idx"),
@@ -215,6 +230,7 @@ const channelReceipt = table(
 );
 
 /** Human labels recorded for decisions. */
+// app grant: labels are appended and read, never changed.
 const decisionLabels = table(
   "oke_decision_labels",
   {
@@ -233,17 +249,19 @@ const decisionLabels = table(
     input: t.text().nullable(),
     reviewId: t.text().nullable().sqlName("review_id"),
   },
-  ENGINE_TABLE,
+  engineTable(["select", "insert"]),
 );
 
 /** Candidate decider bodies awaiting certification. */
+// app grant: candidates are upserted; never deleted.
 const decisionCandidates = table(
   "oke_decision_candidates",
   { decisionId: t.text().primaryKey().sqlName("decision_id"), body: t.text() },
-  ENGINE_TABLE,
+  engineTable(["select", "insert", "update"]),
 );
 
 /** Drift state of a certified decision. */
+// app grant: drift state is upserted and cleared.
 const decisionDrift = table(
   "oke_decision_drift",
   {
@@ -251,10 +269,11 @@ const decisionDrift = table(
     suspended: t.integer(),
     certifiedAt: ms().sqlName("certified_at"),
   },
-  ENGINE_TABLE,
+  engineTable("write"),
 );
 
 /** Agent run headers. */
+// app grant: headers are inserted, claimed by the sweep, and removed.
 const agentRun = table(
   "oke_agent_run",
   {
@@ -262,10 +281,11 @@ const agentRun = table(
     header: t.text(),
     sweepClaimAt: ms().nullable().sqlName("sweep_claim_at"),
   },
-  ENGINE_TABLE,
+  engineTable("write"),
 );
 
 /** Agent run events, in sequence. */
+// app grant: events are appended and removed with their run, never updated.
 const agentEvent = table(
   "oke_agent_event",
   {
@@ -275,10 +295,11 @@ const agentEvent = table(
     eventType: t.text().nullable().sqlName("event_type"),
     eventName: t.text().nullable().sqlName("event_name"),
   },
-  { ...ENGINE_TABLE, primaryKey: ["runId", "seq"] },
+  { ...engineTable(["select", "insert", "delete"]), primaryKey: ["runId", "seq"] },
 );
 
 /** Cache invalidations shared between instances. */
+// app grant: invalidations are appended, polled, and purged, never updated.
 const cacheInvalidations = table(
   "oke_cache_invalidations",
   {
@@ -290,12 +311,13 @@ const cacheInvalidations = table(
       .sqlName("created_at"),
   },
   {
-    ...ENGINE_TABLE,
+    ...engineTable(["select", "insert", "delete"]),
     indexes: (c) => [index(c.createdAt).name("oke_cache_invalidations_created_at")],
   },
 );
 
 /** Change-data-capture outbox. */
+// app grant: rows are inserted, claimed, marked delivered, and purged.
 const cdcOutbox = table(
   "oke_cdc_outbox",
   {
@@ -312,7 +334,7 @@ const cdcOutbox = table(
     deliveredAt: ms().nullable().sqlName("delivered_at"),
   },
   {
-    ...ENGINE_TABLE,
+    ...engineTable("write"),
     indexes: (c) => [
       index(c.seq)
         .name("oke_cdc_outbox_pending_idx")
@@ -325,6 +347,7 @@ const cdcOutbox = table(
 );
 
 /** Hybrid-search corpus statistics. */
+// app grant: read by search; rebuilt by `oke db search-backfill`, which runs as the migration role.
 const searchStats = table(
   "oke_search_stats",
   {
@@ -333,17 +356,19 @@ const searchStats = table(
     avgdl: t.double().default(0),
     updatedAt: t.timestamptz().defaultNow().sqlName("updated_at"),
   },
-  ENGINE_TABLE,
+  engineTable(["select"]),
 );
 
 /** Hybrid-search document frequencies. */
+// app grant: read by search; rebuilt by `oke db search-backfill`, which runs as the migration role.
 const searchDf = table(
   "oke_search_df",
   { tableName: t.text().sqlName("table_name"), term: t.text(), df: ms().default(0) },
-  { ...ENGINE_TABLE, primaryKey: ["tableName", "term"] },
+  { ...engineTable(["select"]), primaryKey: ["tableName", "term"] },
 );
 
 /** Hybrid-search LSH planes. */
+// app grant: read by search; written by `oke db search-backfill`, which runs as the migration role.
 const searchPlanes = table(
   "oke_search_planes",
   {
@@ -354,7 +379,7 @@ const searchPlanes = table(
     seed: t.text(),
     planes: t.bytea(),
   },
-  { ...ENGINE_TABLE, primaryKey: ["tableName", "columnName"] },
+  { ...engineTable(["select"]), primaryKey: ["tableName", "columnName"] },
 );
 
 /**

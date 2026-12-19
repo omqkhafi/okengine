@@ -4,9 +4,10 @@
  */
 import { index, table, t } from "okmodel/pg";
 
-import { ENGINE_TABLE, ms } from "./engine.ts";
+import { engineTable, ms } from "./engine.ts";
 
 /** API keys, hashed at rest. */
+// app grant: keys are upserted (create, revoke, last use); never deleted.
 const apiKeys = table(
   "oke_api_keys",
   {
@@ -25,10 +26,11 @@ const apiKeys = table(
     revokedAt: ms().nullable().sqlName("revoked_at"),
     tenantId: t.text().nullable().sqlName("tenant_id"),
   },
-  ENGINE_TABLE,
+  engineTable(["select", "insert", "update"]),
 );
 
 /** User-plane identities. */
+// app grant: identities are upserted; never deleted.
 const identities = table(
   "oke_identities",
   {
@@ -41,10 +43,11 @@ const identities = table(
     updatedAt: ms().sqlName("updated_at"),
     extraJson: t.text().default("{}").sensitive().sqlName("extra_json"),
   },
-  ENGINE_TABLE,
+  engineTable(["select", "insert", "update"]),
 );
 
 /** Sign-in methods linked to an identity. */
+// app grant: credentials are upserted; never deleted.
 const credentials = table(
   "oke_credentials",
   {
@@ -57,7 +60,7 @@ const credentials = table(
     updatedAt: ms().sqlName("updated_at"),
   },
   {
-    ...ENGINE_TABLE,
+    ...engineTable(["select", "insert", "update"]),
     indexes: (c) => [
       index(c.provider, c.providerAccountId).name("oke_credentials_provider_idx"),
       index(c.userId).name("oke_credentials_user_idx"),
