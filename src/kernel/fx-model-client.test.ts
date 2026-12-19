@@ -20,6 +20,7 @@ import { createStoreRuntime, type StoreRuntime } from "../elements/store/runtime
 import { okeTables } from "../tables/index.ts";
 import { OKE_ERRORS, OkeError } from "./errors.ts";
 import { createCapabilityToken } from "./capability.ts";
+import { createModelGuard } from "./fx-model-client.ts";
 import { createFx, createFxContext, type Fx } from "./fx.ts";
 import { runInSignalTransaction } from "./signal-tx.ts";
 import { withDryRun } from "./dry-run.ts";
@@ -237,7 +238,10 @@ describe("the guard", () => {
   });
 
   test("engine tables are refused to an app flow, even when declared", async () => {
-    const fx = fxFor({ reads: ["sql:oke_kv", "sql:db"], writes: ["sql:oke_kv", "sql:db"] });
+    const fx = fxFor({
+      reads: ["sql:oke_kv", "sql:db"],
+      writes: ["sql:oke_kv", "sql:db"],
+    });
     const client = fx.store(db) as unknown as Record<
       string,
       { find(o: object): PromiseLike<unknown> }
@@ -270,7 +274,11 @@ describe("the guard", () => {
       expect(denied?.code).toBe(OKE_ERRORS.UNDECLARED_READ.code);
     });
     const viaTable = await refusal(() =>
-      (client as never as { table(n: string): { find(o: object): PromiseLike<unknown> } })
+      (
+        client as never as {
+          table(n: string): { find(o: object): PromiseLike<unknown> };
+        }
+      )
         .table("projects")
         .find({ limit: 1 }),
     );
@@ -280,7 +288,9 @@ describe("the guard", () => {
   test("use() keeps the guard, and close() does not end the shared pool", async () => {
     const fx = fxFor({ reads: [], writes: [] });
     const client = fx.store(db) as unknown as {
-      use(feature: object): { tasks: { find(o: object): PromiseLike<unknown> } };
+      use(feature: object): {
+        tasks: { find(o: object): PromiseLike<unknown> };
+      };
     };
     const again = client.use({ "~feature": "noop", use: () => ({}) });
     expect((await refusal(() => again.tasks.find({ limit: 1 })))?.code).toBe(
@@ -433,7 +443,10 @@ describe("transactions keep today's emit behaviour", () => {
 
   test("a throwing tx rolls the outbox back and rethrows", async () => {
     const { log, runtime: signalRuntime } = signals();
-    const client = fxFor(ALL, { signalRuntime, tenant: { id: "t-sig2" } }).store(db);
+    const client = fxFor(ALL, {
+      signalRuntime,
+      tenant: { id: "t-sig2" },
+    }).store(db);
     await expect(
       client.tx(async (tx) => {
         await tx.tasks.insert({ title: "gone" });
@@ -446,7 +459,10 @@ describe("transactions keep today's emit behaviour", () => {
 
   test("a tx started inside a signal transaction joins its outbox", async () => {
     const { log, runtime: signalRuntime } = signals();
-    const client = fxFor(ALL, { signalRuntime, tenant: { id: "t-sig3" } }).store(db);
+    const client = fxFor(ALL, {
+      signalRuntime,
+      tenant: { id: "t-sig3" },
+    }).store(db);
     const outer = await signalRuntime.bus.begin();
     await runInSignalTransaction(outer, () =>
       client.tx(async (tx) => {
@@ -552,8 +568,85 @@ describe("unscoped(reason) at run time", () => {
         tenant: () => "u-a",
         principal: () => ({ kind: "user", surface: "http" }),
       });
-      guard({ kind: "read", method: "find", table: "tasks", scope: { unscoped: "sneaky" } });
+      guard({
+        kind: "read",
+        method: "find",
+        table: "tasks",
+        scope: { unscoped: "sneaky" },
+      });
     });
     expect(refused?.code).toBe(1850);
+  });
+});
+
+describe("trusted(client, reason) at run time", () => {
+  const RAW: Effects = {
+    ...ALL,
+    writes: [...(ALL.writes ?? []), "sql:db:raw"],
+  };
+  const guardFor = (kind: "user" | "service" | "system" | "operator") =>
+    createModelGuard({
+      flow: "flows.dynamic",
+      storeRef: "sql:db",
+      capability: createCapabilityToken("flows.dynamic", RAW),
+      tenant: () => "u-a",
+      principal: () => ({ kind, surface: "http" }),
+    });
+  const rawCall = (trusted: unknown) =>
+    ({
+      kind: "raw",
+      method: "raw",
+      scope: { trusted },
+    }) as unknown as Parameters<ReturnType<typeof createModelGuard>>[0];
+
+  test.each(["user", "service"] as const)(
+    "a %s Principal is refused with OKE1852",
+    async (kind) => {
+      const refused = await refusal(async () => guardFor(kind)(rawCall("sneaky")));
+      expect(refused?.code).toBe(1852);
+      expect(refused?.message).toContain('Flow "flows.dynamic"');
+    },
+  );
+
+  test.each(["system", "operator"] as const)("a %s Principal passes", (kind) => {
+    expect(() => guardFor(kind)(rawCall("backfill"))).not.toThrow();
+  });
+
+  test("a missing or empty reason is OKE1853, even for a worker", async () => {
+    for (const bad of ["", "   ", 7]) {
+      const refused = await refusal(async () => guardFor("system")(rawCall(bad)));
+      expect(refused?.code).toBe(1853);
+    }
+  });
+
+  test("a real client: typed raw() through trusted() under a user Principal is OKE1852", async () => {
+    const client = fxFor({ reads: ["sql:db"], writes: ["sql:db", "sql:db:raw"] }).store(db);
+    const typedRaw = raw as unknown as (client: object, sql: string, params: unknown[]) => unknown;
+    const refused = await refusal(async () => typedRaw(trusted(client, "sneaky"), "select 1", []));
+    expect(refused?.code).toBe(1852);
+  });
+
+  test("raw SQL through a client that never went through trusted() is not this guard's refusal", () => {
+    const call = { kind: "raw", method: "raw" } as unknown as Parameters<
+      ReturnType<typeof createModelGuard>
+    >[0];
+    expect(() => guardFor("user")(call)).not.toThrow();
+  });
+
+  test("the run record carries the reason", () => {
+    const ledgerEntries: { trusted?: string }[] = [];
+    const guard = createModelGuard({
+      flow: "flows.job",
+      storeRef: "sql:db",
+      capability: createCapabilityToken("flows.job", RAW),
+      tenant: () => null,
+      principal: () => ({ kind: "system", surface: "worker" }),
+      ledger: {
+        record: (entry: never) => ledgerEntries.push(entry),
+        entries: [],
+      } as never,
+    });
+    guard(rawCall("backfill search column"));
+    expect(ledgerEntries[0]?.trusted).toBe("backfill search column");
   });
 });

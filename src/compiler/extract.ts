@@ -68,8 +68,12 @@ import {
   type InferBinding,
   type Literal,
 } from "./effects-infer.ts";
-import type { ModelScanWarning, UnscopedUse } from "./effects-infer-model.ts";
-import { unscopedCompileMessage, userFacingSurface } from "../kernel/unscoped.ts";
+import type { ModelScanWarning, TrustedUse, UnscopedUse } from "./effects-infer-model.ts";
+import {
+  trustedCompileMessage,
+  unscopedCompileMessage,
+  userFacingSurface,
+} from "../kernel/unscoped.ts";
 import { readSchemaFacts } from "../schema-facts/read.ts";
 import type { SchemaFactsInput } from "../schema-facts/types.ts";
 import { buildFxIndex, type FxIndex, type UnresolvedImport } from "./fx-index.ts";
@@ -374,7 +378,10 @@ async function readSources(rootDir: string, pattern: string): Promise<SourceFile
     for await (const path of glob.scan({ cwd: rootDir, onlyFiles: true })) {
       if (isSkippedExtractSource(path)) continue;
       const abs = join(rootDir, path);
-      files.push({ path: toPosixPath(path), source: await Bun.file(abs).text() });
+      files.push({
+        path: toPosixPath(path),
+        source: await Bun.file(abs).text(),
+      });
     }
   }
   files.sort((a, b) => a.path.localeCompare(b.path));
@@ -661,7 +668,10 @@ function parseInlineSchemaTable(call: CallExpression): DeclaredSchemaTable | und
   const member = callee as AstNode & { object: AstNode; property: AstNode };
   if (identifierName(member.property) !== "table") return undefined;
   if (member.object.type !== "MemberExpression") return undefined;
-  const inner = member.object as AstNode & { object: AstNode; property: AstNode };
+  const inner = member.object as AstNode & {
+    object: AstNode;
+    property: AstNode;
+  };
   if (identifierName(inner.object) !== "store" || identifierName(inner.property) !== "schema") {
     return undefined;
   }
@@ -758,7 +768,11 @@ function parseSchemaTableExtra(
   if (method === "policy" && isStoreSchemaCallee(member.object)) {
     const name = stringArg(call.arguments[0]);
     if (!name) return undefined;
-    return { kind: "policy", name, policy: parseTablePolicyOptions(objectArg(call.arguments[1])) };
+    return {
+      kind: "policy",
+      name,
+      policy: parseTablePolicyOptions(objectArg(call.arguments[1])),
+    };
   }
   if (
     (method === "gate" || method === "owner" || method === "scope" || method === "tenant") &&
@@ -973,7 +987,10 @@ function parseFieldChain(node: AstNode, key: string): DeclaredColumn | undefined
       const call = probe as CallExpression;
       const callee = call.callee;
       if (callee.type === "MemberExpression") {
-        const member = callee as AstNode & { object: AstNode; property: AstNode };
+        const member = callee as AstNode & {
+          object: AstNode;
+          property: AstNode;
+        };
         const head = identifierName(member.property);
         if (identifierName(member.object) === "field" && head && FIELD_SQL_TYPES.has(head)) {
           sqlType = manifestFieldType(head);
@@ -1014,7 +1031,10 @@ function parseFieldChain(node: AstNode, key: string): DeclaredColumn | undefined
       const call = probe as CallExpression;
       const callee = call.callee;
       if (callee.type === "MemberExpression") {
-        const member = callee as AstNode & { object: AstNode; property: AstNode };
+        const member = callee as AstNode & {
+          object: AstNode;
+          property: AstNode;
+        };
         if (identifierName(member.property) === "searchable") {
           const arg0 = call.arguments[0];
           if (arg0?.type === "ObjectExpression") {
@@ -1043,7 +1063,10 @@ function parseFieldChain(node: AstNode, key: string): DeclaredColumn | undefined
       const call = probe as CallExpression;
       const callee = call.callee;
       if (callee.type === "MemberExpression") {
-        const member = callee as AstNode & { object: AstNode; property: AstNode };
+        const member = callee as AstNode & {
+          object: AstNode;
+          property: AstNode;
+        };
         if (identifierName(member.property) === "embed") {
           const arg0 = call.arguments[0];
           if (arg0?.type === "ObjectExpression") {
@@ -1094,7 +1117,10 @@ function parseFieldChain(node: AstNode, key: string): DeclaredColumn | undefined
       const call = probe as CallExpression;
       const callee = call.callee;
       if (callee.type === "MemberExpression") {
-        const member = callee as AstNode & { object: AstNode; property: AstNode };
+        const member = callee as AstNode & {
+          object: AstNode;
+          property: AstNode;
+        };
         if (identifierName(member.property) === "retain") {
           const dur = stringArg(call.arguments[0]);
           if (dur) col.retain = dur;
@@ -1113,7 +1139,10 @@ function parseFieldChain(node: AstNode, key: string): DeclaredColumn | undefined
       const call = probe as CallExpression;
       const callee = call.callee;
       if (callee.type === "MemberExpression") {
-        const member = callee as AstNode & { object: AstNode; property: AstNode };
+        const member = callee as AstNode & {
+          object: AstNode;
+          property: AstNode;
+        };
         if (identifierName(member.property) === "references") {
           const ref = parseReferencesArg(call.arguments[0]);
           if (ref) col.references = ref;
@@ -1267,7 +1296,10 @@ function visitDeclarationCall(
 
     // store.schema.table("notes", { … })
     if (prop === "table" && member.object.type === "MemberExpression") {
-      const inner = member.object as AstNode & { object: AstNode; property: AstNode };
+      const inner = member.object as AstNode & {
+        object: AstNode;
+        property: AstNode;
+      };
       if (identifierName(inner.object) === "store" && identifierName(inner.property) === "schema") {
         collectSchemaTable(call, program, scope);
       }
@@ -1739,7 +1771,10 @@ function agentToolEntry(
     if (!raw) return undefined;
     const name = scope.flowExports.get(raw) ?? scope.bindings.get(raw)?.ref ?? raw;
     const approvalNode = objectProp(el, "approval");
-    return { name, approval: approvalNode !== undefined && boolProp(el, "approval") !== false };
+    return {
+      name,
+      approval: approvalNode !== undefined && boolProp(el, "approval") !== false,
+    };
   }
   const resolved = resolveCallTarget(el, scope.bindings);
   const raw = resolved ?? identifierName(el) ?? stringArg(el);
@@ -2441,6 +2476,38 @@ function checkUnscopedUses(
   return out.sort((a, b) => a.source.localeCompare(b.source));
 }
 
+/**
+ * `trusted(client, reason)` in a flow: it lifts the tenant check on raw SQL, so the rule is
+ * the one of `unscoped()`. Refused in a user-facing flow (OKE1852) and without a literal
+ * reason (OKE1853); otherwise listed on the flow for the Manifest.
+ *
+ * @param name - Flow id
+ * @param flow - The flow as extracted (trigger and plane are read)
+ * @param uses - Calls inference found
+ * @param scope - Project scope (file sources, for the line numbers)
+ * @returns The reason and call site of each call
+ * @throws OKE1852 or OKE1853, naming the flow and the call site
+ */
+function checkTrustedUses(
+  name: string,
+  flow: Flow,
+  uses: readonly TrustedUse[],
+  scope: ProjectScope,
+): { reason: string; source: string }[] {
+  const surface = uses.length > 0 ? userFacingSurface(flow) : null;
+  const out: { reason: string; source: string }[] = [];
+  for (const use of uses) {
+    const text = scope.sources.get(use.file);
+    const line = use.start !== undefined && text !== undefined ? `:${lineAt(text, use.start)}` : "";
+    const source = `${use.file}${line}`;
+    const where = `Flow "${name}" (${source})`;
+    if (surface !== null) throw new Error(trustedCompileMessage(1852, where, surface));
+    if (use.reason === null) throw new Error(trustedCompileMessage(1853, where, ""));
+    out.push({ reason: use.reason, source });
+  }
+  return out.sort((a, b) => a.source.localeCompare(b.source));
+}
+
 function registerFlow(args: {
   flowCall: CallExpression;
   triggerNode: AstNode | undefined;
@@ -2504,6 +2571,7 @@ function registerFlow(args: {
         bareIrreversible: [] as ("fetch" | "send")[],
         modelWarnings: [] as ModelScanWarning[],
         unscoped: [] as UnscopedUse[],
+        trusted: [] as TrustedUse[],
       };
   for (const warning of inferredRaw.modelWarnings) {
     console.warn(
@@ -2644,6 +2712,8 @@ function registerFlow(args: {
   if (plane === "user" || plane === "operator") flow.plane = plane;
   const unscopedUses = checkUnscopedUses(name, flow, inferred.unscoped, args.scope);
   if (unscopedUses.length > 0) flow.unscoped = unscopedUses;
+  const trustedUses = checkTrustedUses(name, flow, inferred.trusted, args.scope);
+  if (trustedUses.length > 0) flow.trusted = trustedUses;
   if (boolProp(opts, "tenantScoped") === false) flow.tenantScoped = false;
   else if (boolProp(opts, "tenantScoped") === true) flow.tenantScoped = true;
 
@@ -3566,7 +3636,10 @@ function gateNamesFromArg(arg: AstNode, scope: ProjectScope): string[] {
     return expandGateNames(arrayMemberNames(unwrapped), scope, new Set());
   }
   if (unwrapped.type === "MemberExpression") {
-    const member = unwrapped as AstNode & { object: AstNode; property: AstNode };
+    const member = unwrapped as AstNode & {
+      object: AstNode;
+      property: AstNode;
+    };
     if (identifierName(member.object) === "gate" && identifierName(member.property) === "public") {
       return ["public"];
     }

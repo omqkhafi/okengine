@@ -124,6 +124,13 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 - `unscoped(reason)` on the flow client is the one way across tenants, and it is refused where a user could reach it. `fx.store(db).unscoped("rebuild search index")` reads every tenant. A Signal worker, a Clock job, a CDC flow, and a `plane: "operator"` flow may call it. An HTTP route, an MCP tool, and a call-only flow may not: `oke build` stops with **OKE1850**, naming the flow and the call site, and a call that gets past the compiler (dynamic code) throws the same code under a `user` or `service` Principal. A missing, empty, or non-literal reason is **OKE1851**. Before this the flow client had no `unscoped()` at all, so a worker that needed cross-tenant data had no supported way to ask. The reason goes on the run record (`effects[].unscoped`) and the Manifest lists each use as `flows.<name>.unscoped: [{ reason, source }]`. Migration: none for apps that never called it; move any cross-tenant read into a worker, a Clock job, or an operator flow and give it a reason.
 
+- `trusted(client, reason)` from `okmodel/pg`, which lifts OKModel's tenant check on typed `raw()`, follows the rule of `unscoped()`. An HTTP route, an MCP tool, and a call-only flow that calls it stop `oke build` with **OKE1852**; a Signal worker, a Clock job, a CDC flow, and a `plane: "operator"` flow may, with a string-literal reason (**OKE1853** otherwise). The run-time guard is the second line: a typed `raw()` through a trusted client under a `user` or `service` Principal throws OKE1852 whatever path the client took. The reason goes on the raw effect (`effects[].trusted`) and the Manifest lists each use as `flows.<name>.trusted: [{ reason, source }]`. New codes, not 1850/1851, because the message names the function the author wrote. Before, any flow could import `trusted()` and the only gate was the declared `raw` effect. Migration: move raw SQL that needs `trusted()` into a worker, a Clock job, or an operator flow and give it a reason; raw SQL with no `trusted()` is unchanged.
+
+#### Scopes
+
+- Every place that grants scopes checks `canGrant` and refuses with one typed error, **OKE1403** (`AttenuationError` is now an `OkeError` with that code, and its message is the registry text): API keys (create and update), `invokeAs()`, and the Console's key creation, operator-key edit, and role editor. The Console role editor and key creation used to throw an untyped `AccessGrantError` for a scope the actor lacked; the plane is now checked first and is OKE1402. The role editor checks only the scopes a save adds. Migration: match on `code === 1403` or `AttenuationError`, not on the old message text (`cannot exceed creator scopes; missing: …`).
+- The plane rule is checked when roles are assigned, not only when they are used. `createOperator` takes `roleStore` and refuses a user-plane role with OKE1402 before it writes anything; passing `roles` without `roleStore` throws, because the plane cannot be checked. New `assignOperatorRoles(operators, roles, operatorId, roleIds)` does the same for later changes and refuses an unknown role. Migration: pass `roleStore` wherever `roles` is passed to `createOperator`.
+
 ### ♻️ Changed
 
 #### Bun 1.5
@@ -6318,8 +6325,8 @@ external-call tracing, and the AI provider registry. Scan by area below.
 ### 🐛 Fixed
 
 - `docker/.env.docker` is recipe-accurate: Postgres keeps USER/PASSWORD/DB;
-  Redis emits PASSWORD (+ `REDIS_URL`) only; S3 uses ACCESS_KEY/SECRET_KEY/
-  BUCKET (+ `S3_*` / `AWS_*` aliases and console `UI_URL`); Mailpit emits
+  Redis emits PASSWORD (+ `REDIS_URL`) only; S3 uses ACCESS*KEY/SECRET_KEY/
+  BUCKET (+ `S3*_`/`AWS\__`aliases and console`UI_URL`); Mailpit emits
   SMTP URL (+ `SMTP_URL`) and UI URL — no fake USER/PASSWORD/DB.
 
 ### 💥 Breaking Changes

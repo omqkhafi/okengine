@@ -92,6 +92,36 @@ export function assertUnscopedAllowed(
 }
 
 /**
+ * The one place `trusted(client, reason)` is allowed or refused at run time. OKModel hands
+ * the reason to the call guard as `scope.trusted` on every typed `raw()` through a trusted
+ * client, so a client obtained any way (dynamic code, a helper the compiler cannot follow)
+ * is checked here. Compile time uses the same rule (`kernel/unscoped.ts`).
+ *
+ * @param flow - Flow id, for the message
+ * @param principal - Who the work runs as
+ * @param reason - What `trusted()` stored
+ * @returns The reason
+ * @throws OKE1853 for a missing or empty reason, OKE1852 under a user or service Principal
+ */
+export function assertTrustedAllowed(
+  flow: string,
+  principal: Pick<Principal, "kind" | "surface">,
+  reason: unknown,
+): string {
+  const where = `Flow "${flow}"`;
+  if (typeof reason !== "string" || reason.trim().length === 0) {
+    throwOke("TENANT_TRUSTED_REASON", { where });
+  }
+  if (!principalMayUnscope(principal.kind)) {
+    throwOke("TENANT_TRUSTED_REFUSED", {
+      where,
+      surface: `${principal.kind}, ${principal.surface}`,
+    });
+  }
+  return reason;
+}
+
+/**
  * The call guard for one flow run on one store.
  *
  * @param options - Flow, store, token, tenant, ledger
@@ -138,6 +168,12 @@ export function createModelGuard(options: ModelGuardOptions): ModelCallGuard {
     } else {
       options.refuseTenantTable?.(table);
     }
+    const trusted = scope?.trusted;
+    if (trusted !== undefined) {
+      // Same second line as `unscoped`: the client came through `trusted()` under a Principal
+      // that is a user, or dynamic code that the compiler could not follow.
+      if (options.principal !== undefined) assertTrustedAllowed(flow, options.principal(), trusted);
+    }
     if (scope?.tenant !== undefined) {
       const mine = options.tenant();
       const theirs = Object.values(scope.tenant as Record<string, unknown>);
@@ -174,7 +210,12 @@ export function createModelGuard(options: ModelGuardOptions): ModelCallGuard {
         now(),
         0,
         undefined,
-        unscoped !== undefined ? { unscoped } : undefined,
+        unscoped !== undefined || trusted !== undefined
+          ? {
+              ...(unscoped !== undefined ? { unscoped } : {}),
+              ...(typeof trusted === "string" ? { trusted } : {}),
+            }
+          : undefined,
       );
     }
   };
@@ -256,7 +297,9 @@ async function txResolving(
  * @param options - Signal outbox opener, lost-COMMIT policy
  */
 export function wrapModelTx(client: StoreModelClient, options: ModelTxOptions): void {
-  const target = client as unknown as { tx?: (...args: unknown[]) => Promise<unknown> };
+  const target = client as unknown as {
+    tx?: (...args: unknown[]) => Promise<unknown>;
+  };
   const base = target.tx;
   if (typeof base !== "function") return;
   Object.defineProperty(target, "tx", {

@@ -109,18 +109,31 @@ refused when no `invoces` table or unit exists.
 
 ## Plane rule
 
-| You do                                              | You get |
-| --------------------------------------------------- | ------- |
-| Put `console:…` in a Signal, Clock, or CDC grant    | OKE1402 |
-| Gate a user-plane flow with `console:…`             | OKE1402 |
-| `setRoleGrants` a user role with `console:…`        | OKE1402 |
-| `setRoleGrants` an operator role with a user scope  | OKE1402 |
-| `assertRolesOnPlane` with a role of the other plane | OKE1402 |
+| You do                                                    | You get |
+| --------------------------------------------------------- | ------- |
+| Put `console:…` in a Signal, Clock, or CDC grant          | OKE1402 |
+| Gate a user-plane flow with `console:…`                   | OKE1402 |
+| `setRoleGrants` a user role with `console:…`              | OKE1402 |
+| `setRoleGrants` an operator role with a user scope        | OKE1402 |
+| `assertRolesOnPlane` with a role of the other plane       | OKE1402 |
+| `createOperator` / `assignOperatorRoles` with a user role | OKE1402 |
 
 ## Delegation
 
 `canGrant(holder, wanted)` is true when every wanted scope is covered by a held one. The same rule
-backs API keys and `invoke-as`.
+backs API keys and `invoke-as`. Where it fails, every site throws one typed error, **OKE1403**,
+naming what was being granted and the scopes the grantor lacks.
+
+| Where scopes are granted                              | Checked against               |
+| ----------------------------------------------------- | ----------------------------- |
+| `createApiKey` / `updateApiKey` (also `fx.auth` keys) | the creator's scopes          |
+| `invokeAs()`                                          | the operator's scopes         |
+| Console key creation (`accessCreateKey`)              | the issuer's ceiling          |
+| Console key edit (`accessUpdateKey`, operator-plane)  | the editing operator's scopes |
+| Console role editor (`accessSetRoleGrants`)           | the editing operator's scopes |
+
+The role editor checks what a save _adds_: scopes the role already has stay, so an operator with
+fewer scopes can still edit the rest of a role.
 
 | Held                  | Covers                                                                |
 | --------------------- | --------------------------------------------------------------------- |

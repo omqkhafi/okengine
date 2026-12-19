@@ -6,6 +6,7 @@
  * @see docs/spec/console.md §3.3 · §10.4
  */
 
+import { OKE_ERRORS, OkeError } from "../kernel/errors.ts";
 import { covers, scopePlane, ungrantable } from "./scopes.ts";
 
 /** Result of an attenuation check. */
@@ -70,36 +71,50 @@ export function grantableScopes(options: {
 }
 
 /**
+ * The delegation rule at a grant site: throws OKE1403 naming the scopes the grantor lacks.
+ * Every place that hands out scopes calls this with the grantor's held scopes
+ * ({@link canGrant}), so the refusal is one typed error with one message.
+ *
+ * @param holder - Scopes the grantor holds
+ * @param wanted - Scopes it would grant (a role, a key, an invoke-as)
+ * @param where - What is being granted, for the message (`api key`, `role "x"`, `invoke-as`)
+ * @throws AttenuationError (an OkeError, OKE1403) when {@link canGrant} is false
+ */
+export function assertCanGrant(
+  holder: ReadonlySet<string> | Iterable<string>,
+  wanted: Iterable<string>,
+  where = "principal",
+): void {
+  const excess = ungrantable(holder, wanted);
+  if (excess.length > 0) throw new AttenuationError(where, excess);
+}
+
+/**
  * Assert attenuation; throw when the key/invoke-as would escalate.
+ * Same check as {@link assertCanGrant}.
  *
  * @param creatorScopes - Creator scopes
  * @param requestedScopes - Requested scopes
- * @param label - Error label (`api key` / `invoke-as`)
+ * @param label - What is being granted (`api key` / `invoke-as`)
  */
 export function assertAttenuated(
   creatorScopes: ReadonlySet<string> | Iterable<string>,
   requestedScopes: Iterable<string>,
   label = "principal",
 ): void {
-  const result = attenuateScopes(creatorScopes, requestedScopes);
-  if (!result.ok) {
-    throw new AttenuationError(
-      `${label} cannot exceed creator scopes; missing: ${result.excess.join(", ")}`,
-      result.excess,
-    );
-  }
+  assertCanGrant(creatorScopes, requestedScopes, label);
 }
 
-/** Privilege-escalation attempt via key or invoke-as. */
-export class AttenuationError extends Error {
+/** Privilege-escalation attempt via role, key, or invoke-as: OKE1403. */
+export class AttenuationError extends OkeError {
   readonly excess: readonly string[];
 
   /**
-   * @param message - Diagnostic
-   * @param excess - Scopes the creator lacks
+   * @param where - What was being granted
+   * @param excess - Scopes the grantor lacks
    */
-  constructor(message: string, excess: readonly string[]) {
-    super(message);
+  constructor(where: string, excess: readonly string[]) {
+    super(OKE_ERRORS.SCOPE_NOT_HELD, { where, scopes: excess.join(", ") });
     this.name = "AttenuationError";
     this.excess = excess;
   }

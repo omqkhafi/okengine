@@ -356,6 +356,34 @@ const all = await fx.store(db).unscoped("rebuild search index").tasks.find({ lim
   audit log reads the same field once it lands.
 - Under row-level security an unscoped client is read-only; a write is OKModel's OKM1701.
 
+## Raw SQL: `trusted`
+
+OKModel refuses typed `raw()` on a tenant client (OKM1702), because a raw statement has no tenant
+predicate. `trusted(client, reason)` from `okmodel/pg` lifts that refusal, so it is the same escape
+as `unscoped()` and follows the same rule:
+
+```typescript
+// A Signal worker, Clock job, CDC flow, or operator flow
+import { raw, trusted } from "okmodel/pg";
+await raw(trusted(fx.store(db), "backfill search column"), "update tasks set …", []);
+```
+
+| Where the flow runs                                         | `trusted(client, reason)` |
+| ----------------------------------------------------------- | ------------------------- |
+| Signal worker, Clock (`cron`, `every`), CDC flow            | allowed                   |
+| `flow({ plane: "operator" })` (Console)                     | allowed                   |
+| HTTP route, MCP tool, call-only flow (a user can reach it)  | **OKE1852**               |
+| Any call with no reason, an empty one, or a non-literal one | **OKE1853**               |
+
+- **Compile time.** Same pass and same surfaces as `unscoped()`, including helpers the client is
+  handed to. `raw()` with no `trusted()` is not refused here: on a tenant client OKModel refuses it.
+- **Run time.** The call guard sees OKModel's `scope.trusted` on every typed `raw()` through a
+  trusted client and throws OKE1852 under a `user` or `service` Principal, whatever path the client
+  took. This is the one place the runtime decides.
+- **Record.** The reason is stamped on the raw effect (`effects[].trusted`) and the Manifest lists
+  each use as `flows.<name>.trusted: [{ reason, source }]`.
+- The raw statement still has no tenant predicate; `trusted` is a reason on the record, not a filter.
+
 ## Denial Mapping
 
 | Situation                                  | Code           | `error.data.reason` |

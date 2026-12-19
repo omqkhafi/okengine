@@ -76,6 +76,14 @@ export const builtinEn = {
       cause: "{where} calls unscoped() without a reason.",
       fix: 'Pass a literal reason: unscoped("rebuild search index"). It goes to the run record and the Manifest.',
     },
+    "1852": {
+      cause: "{where} calls trusted() in code that runs as a user ({surface}).",
+      fix: 'trusted() lifts the tenant check on raw SQL. Use the typed client fx.store(db), which is already inside the caller\'s tenant. Raw SQL without a tenant predicate goes in a Signal worker, a Clock job, a CDC flow, or a flow({ plane: "operator" }), with trusted(client, "reason").',
+    },
+    "1853": {
+      cause: "{where} calls trusted() without a literal reason.",
+      fix: 'Pass a literal reason: trusted(client, "backfill search column"). It goes to the run record and the Manifest.',
+    },
     "1110": {
       cause: "domain table not found — migrations have not been applied.",
       fix: "run `oke db migrate` against this environment.",

@@ -10,7 +10,8 @@
 
 import {
   ACCESS_TTL_MS,
-  assertAttenuated,
+  assertCanGrant,
+  assertScopePlane,
   createApiKey,
   createOperatorInvite,
   expandHeldScopes,
@@ -397,9 +398,11 @@ export async function accessCreateKey(
       plane: input.plane,
     }),
   );
+  // Plane (OKE1402), then delegation (OKE1403), both typed; what is left is the catalog.
+  assertScopePlane(input.plane, input.scopes, "api key");
+  assertCanGrant(held, input.scopes, "api key");
   for (const scope of input.scopes) {
     if (!allowed.has(scope)) {
-      assertAttenuated(held, [scope], "api key");
       throw new AccessGrantError(`scope ${scope} is not grantable on the ${input.plane} plane`);
     }
   }
@@ -442,8 +445,14 @@ export function accessSetRoleGrants(options: {
       plane: role.plane,
     }),
   );
+  // Plane rule (OKE1402) first, then the delegation rule (OKE1403): granting is adding. Keeping a scope the role already has is
+  // not a grant, so an actor with fewer scopes can still edit the rest of a role.
+  const current = options.roles.grants.get(role.id) ?? new Set<string>();
+  const added = options.scopes.filter((scope) => !current.has(scope));
+  assertScopePlane(role.plane, added, `role "${role.id}"`);
+  assertCanGrant(held, added, `role "${role.id}"`);
   for (const scope of options.scopes) {
-    if (!allowed.has(scope)) {
+    if (!allowed.has(scope) && !current.has(scope)) {
       throw new AccessGrantError(`scope ${scope} is not grantable on the ${role.plane} plane`);
     }
   }
@@ -505,10 +514,29 @@ export function accessUpdateKey(
     readonly expiresAt?: number | null;
     readonly rateLimit?: { max: number; per: string } | null;
     readonly ipAllowlist?: readonly string[];
+    /**
+     * The editing operator's scopes and the catalog they expand against. An operator-plane
+     * key may only gain scopes the editor holds (OKE1403); a user-plane key stays under the
+     * user who issued it.
+     */
+    readonly actorScopes?: Iterable<string>;
+    readonly catalog?: readonly string[];
   },
 ): AccessKeyRow | null {
   const existing = store.keys.get(input.keyId);
   if (!existing) return null;
+  if (
+    input.scopes !== undefined &&
+    input.actorScopes !== undefined &&
+    existing.plane === "operator"
+  ) {
+    const held = expandAccessCeiling(input.actorScopes, input.catalog ?? []);
+    assertCanGrant(
+      held,
+      input.scopes.filter((scope) => !existing.scopes.includes(scope)),
+      `api key "${existing.id}"`,
+    );
+  }
   const row = updateApiKey(store, input.keyId, {
     ceiling: existing.creatorScopes,
     name: input.name,

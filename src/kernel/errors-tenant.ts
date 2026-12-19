@@ -1,5 +1,5 @@
 /**
- * OKE1810–1851 — kept off the Store-only `oke()` graph.
+ * OKE1810–1853 — kept off the Store-only `oke()` graph.
  *
  * Tenant KV/vault and membership failures. Loaded via computed
  * `import.meta.require` from {@link throwOke} / {@link lookupOkeError}.
@@ -56,4 +56,24 @@ export const TENANT_UNSCOPED_REASON: OkeErrorDefinition = {
   domain: "mcp_tenancy",
   cause: "{where} calls unscoped() without a reason.",
   fix: 'Pass a literal reason: unscoped("rebuild search index"). It goes to the run record and the Manifest.',
+};
+
+/**
+ * `trusted(client, reason)` in a flow that runs as a user. A separate code from
+ * OKE1850: the author wrote `trusted`, and the fix is different (there is no
+ * user-facing way to run raw SQL without a tenant predicate).
+ */
+export const TENANT_TRUSTED_REFUSED: OkeErrorDefinition = {
+  code: 1852,
+  domain: "mcp_tenancy",
+  cause: "{where} calls trusted() in code that runs as a user ({surface}).",
+  fix: 'trusted() lifts the tenant check on raw SQL. Use the typed client fx.store(db), which is already inside the caller\'s tenant. Raw SQL without a tenant predicate goes in a Signal worker, a Clock job, a CDC flow, or a flow({ plane: "operator" }), with trusted(client, "reason").',
+};
+
+/** `trusted()` with no reason, or an empty or non-literal one. */
+export const TENANT_TRUSTED_REASON: OkeErrorDefinition = {
+  code: 1853,
+  domain: "mcp_tenancy",
+  cause: "{where} calls trusted() without a literal reason.",
+  fix: 'Pass a literal reason: trusted(client, "backfill search column"). It goes to the run record and the Manifest.',
 };

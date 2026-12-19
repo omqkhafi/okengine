@@ -19,6 +19,7 @@ import {
   accessCreateKey,
   accessRevokeKey,
   accessSetRoleGrants,
+  accessUpdateKey,
   effectivePermissions,
   expandAccessCeiling,
   isKeyUnused90d,
@@ -27,6 +28,7 @@ import {
   projectAccessPanel,
   residualAccessNote,
 } from "./access.ts";
+import { OkeError } from "../../kernel/errors.ts";
 import { createDefaultGateAuthStores } from "./gates.ts";
 
 const MANIFEST: Manifest = {
@@ -348,6 +350,7 @@ describe("accessCreateKey / revoke", () => {
       plane: "operator",
       description: "",
     });
+    // A user scope on an operator role is the plane rule, whoever asks.
     expect(() =>
       accessSetRoleGrants({
         roles,
@@ -356,7 +359,7 @@ describe("accessCreateKey / revoke", () => {
         actorScopes: ["console:store.sql:read"],
         catalog: ["booking:create", "console:store.sql:read"],
       }),
-    ).toThrow(/not grantable/);
+    ).toThrow(/OKE1402/);
   });
 });
 
@@ -415,7 +418,10 @@ describe("resolveAccessKeyIssuer", () => {
       "op1",
       { plane: "user", creatorUserId: "user_u" },
     );
-    expect(issued).toEqual({ creatorId: "user_u", creatorScopes: ["member", "task:write"] });
+    expect(issued).toEqual({
+      creatorId: "user_u",
+      creatorScopes: ["member", "task:write"],
+    });
   });
 });
 
@@ -446,5 +452,111 @@ describe("helpers", () => {
   test("residualAccessNote uses config TTL, not a hardcoded 14", () => {
     expect(residualAccessNote(60_000)).toBe("Existing access may continue up to 1 minute");
     expect(residualAccessNote(90_000)).toBe("Existing access may continue up to 2 minutes");
+  });
+});
+
+describe("delegation rule: nobody grants what they do not hold (OKE1403)", () => {
+  const CATALOG = ["member", "booking:create", "console:store.sql:read", "console:vault:read"];
+
+  /** The typed refusal of a call, sync or async. */
+  async function refused(run: () => unknown): Promise<OkeError> {
+    try {
+      await run();
+    } catch (err) {
+      if (err instanceof OkeError) return err;
+      throw err;
+    }
+    throw new Error("expected a refusal");
+  }
+
+  test("Console role editor: a role cannot gain a scope the editor lacks", async () => {
+    const roles = createRoleStore();
+    upsertRole(roles, {
+      id: "role_ops",
+      name: "ops",
+      plane: "operator",
+      description: "",
+    });
+    const err = await refused(() =>
+      accessSetRoleGrants({
+        roles,
+        roleId: "role_ops",
+        scopes: ["console:store.sql:read", "console:vault:read"],
+        actorScopes: ["console:store.sql:read"],
+        catalog: CATALOG,
+      }),
+    );
+    expect(err.code).toBe(1403);
+    expect(err.message).toContain("console:vault:read");
+    expect(err.message).toContain('role "role_ops"');
+    expect(roles.grants.get("role_ops")?.size).toBe(0);
+  });
+
+  test("Console role editor: scopes the role already has are not a new grant", () => {
+    const roles = createRoleStore();
+    upsertRole(roles, {
+      id: "role_ops",
+      name: "ops",
+      plane: "operator",
+      description: "",
+    });
+    setRoleGrants(roles, "role_ops", ["console:vault:read"]);
+    accessSetRoleGrants({
+      roles,
+      roleId: "role_ops",
+      scopes: ["console:vault:read", "console:store.sql:read"],
+      actorScopes: ["console:store.sql:read"],
+      catalog: CATALOG,
+    });
+    expect([...(roles.grants.get("role_ops") ?? [])].sort()).toEqual([
+      "console:store.sql:read",
+      "console:vault:read",
+    ]);
+  });
+
+  test("Console API key creation", async () => {
+    const err = await refused(() =>
+      accessCreateKey(createApiKeyStore(), {
+        plane: "user",
+        name: "wide",
+        scopes: ["member", "booking:create"],
+        creatorId: "user_demo",
+        creatorScopes: ["member"],
+        catalog: CATALOG,
+      }),
+    );
+    expect(err.code).toBe(1403);
+    expect(err.message).toContain("booking:create");
+    expect(err.message).not.toMatch(/member,/);
+  });
+
+  test("Console API key edit: an operator key gains only what the editor holds", async () => {
+    const store = createApiKeyStore();
+    const created = await accessCreateKey(store, {
+      plane: "operator",
+      name: "ops",
+      scopes: ["console:store.sql:read"],
+      creatorId: "op1",
+      creatorScopes: ["console:*"],
+      catalog: CATALOG,
+    });
+    const err = await refused(() =>
+      accessUpdateKey(store, {
+        keyId: created.row.id,
+        scopes: ["console:store.sql:read", "console:vault:read"],
+        actorScopes: ["console:store.sql:read"],
+        catalog: CATALOG,
+      }),
+    );
+    expect(err.code).toBe(1403);
+    expect(store.keys.get(created.row.id)?.scopes).toEqual(["console:store.sql:read"]);
+
+    const ok = accessUpdateKey(store, {
+      keyId: created.row.id,
+      scopes: ["console:store.sql:read", "console:vault:read"],
+      actorScopes: ["console:*"],
+      catalog: CATALOG,
+    });
+    expect(ok?.scopes).toContain("console:vault:read");
   });
 });

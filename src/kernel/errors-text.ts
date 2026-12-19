@@ -156,6 +156,10 @@ export const OKE_ERROR_TEXT: Readonly<Record<string, OkeErrorText>> = {
     cause: 'The scope "{scope}" at {where} names an unknown {what} "{name}".',
     fix: "Use a resource, field, action, and condition the app has: a store table and its columns, a flow's unit and name, or an operator scope. Fix the spelling or declare the missing one.",
   },
+  SCOPE_NOT_HELD: {
+    cause: "{where} would grant scopes its grantor does not hold: {scopes}.",
+    fix: "Grant only scopes you hold yourself. Ask someone who holds them, or drop them from the request.",
+  },
   SCOPE_PLANE: {
     cause: 'The scope "{scope}" at {where} breaks the plane rule: {detail}.',
     fix: "Operator scopes (console:…) belong to the operator plane and user scopes to the user plane. Use a scope or role of the plane the work runs on.",
