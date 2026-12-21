@@ -6,15 +6,7 @@ it, so a release is only announced once it is written here.
 
 Upcoming work lives under `## Unreleased`. `bun run bump` promotes that
 section into `## v<version> — <YYYY-MM-DD>`. Every bullet belongs to an
-`### ✨ Added` / `#### CI & tooling
-
-- `bun run ci:quick`: lint, format, dependency check, typecheck, and the unit tests next to what you changed, in minutes. Run it before opening a pull request. The full suite, the Postgres jobs, the gate, and the site build stay in CI (`bun run ci` runs them locally).
-- `bun run deps:check` (`scripts/check-deps.ts`) fails when code imports a package `package.json` does not declare, when shipped code relies on a devDependency, or when an OKModel adapter (`okmodel/pg/*`, `okmodel/migrate`) needs an optional peer driver that nothing declares. It runs in the `lint · fmt` job.
-- `.bun-version` pins Bun (1.5.0). CI reads it, `ci:quick` refuses another version, and the cloud-session hook `.claude/hooks/session-start.sh` installs it and the workspace, so a session no longer starts on an older Bun. A test keeps `.bun-version`, `packageManager`, and `engines.bun` equal.
-- A non-gating `bench (non-gating)` CI job runs `bun run bench`.
-
-### 💥 Breaking Changes`/`### ♻️ Changed`/`### 🐛 Fixed`
-
+`### ✨ Added` / `### 💥 Breaking Changes` / `### ♻️ Changed` / `### 🐛 Fixed`
 group (also `### ⚠️ Deprecated` · `### 🔥 Removed` · `### 🔒 Security` when
 needed). Large groups add `####` area headings so the list stays scannable.
 
@@ -52,6 +44,9 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### CI
 
+- `bun run ci:quick`: lint, format, dependency check, typecheck, and the unit tests next to what you changed, in minutes. Run it before opening a pull request. The full suite, the Postgres jobs, the gate, and the site build stay in CI (`bun run ci` runs them locally).
+- `bun run deps:check` (`scripts/check-deps.ts`) fails when code imports a package `package.json` does not declare, when shipped code relies on a devDependency, or when an OKModel adapter (`okmodel/pg/*`, `okmodel/migrate`) needs an optional peer driver that nothing declares. It runs in the `lint · fmt` job.
+- `.bun-version` pins Bun (1.5.0). CI reads it, `ci:quick` refuses another version, and the cloud-session hook `.claude/hooks/session-start.sh` installs it and the workspace, so a session no longer starts on an older Bun. A test keeps `.bun-version`, `packageManager`, and `engines.bun` equal.
 - A `perf-report` job runs on every pull request and writes to the job summary only. It is `continue-on-error`, is not a required check, and never blocks a merge. Level 1: gzip bytes and build-graph module count per export, runtime dependencies, package shape, and moves against `budgets.json`, with the job's own wall time printed. Level 2: when a pull request touches a hot path listed in the new `PERF.md`, the bench for that row runs on the base and the pull request in the same job, in interleaved paired rounds, with the median and the spread; the step says so when it skips. Level 3 is the manual `perf-profile` workflow (CPU profile of one bench, or the noise of the okid suite). `bun run perf:l1` and `bun run perf:l2` run the first two locally.
 - Moves against a stored baseline no longer fail. `bun run budgets` fails on an absolute cap only (kernel edge, client, Console, cold start, routing p99); a growth past max +256 B or +2% on an export, plugin, or driver row, and the 2× ceiling on an absolute row under its cap, print as `[flag]` and set `flagged` in the snapshot. On `main` this printed 32 `FAIL` rows against the 0.24.1 `budgets.json` while every cap was green.
 - Export rows in `budgets.json` carry a `modules` count (the build-graph module count of the bundled export, not what loads at runtime), recorded at the next `bun run budgets`.

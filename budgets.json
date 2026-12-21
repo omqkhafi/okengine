@@ -1,11 +1,11 @@
 {
-  "measuredAt": "2026-10-09T23:52:57.756Z",
+  "measuredAt": "2026-12-21T16:17:45.149Z",
   "version": "0.24.1",
   "budgets": [
     {
       "id": "kernelEdgeGzipBytes",
       "label": "Kernel (edge profile)",
-      "value": 14835,
+      "value": 16593,
       "limit": 17408,
       "unit": "bytes",
       "gate": "absolute",
@@ -15,8 +15,8 @@
     {
       "id": "decisionChunkGzipBytes",
       "label": "Decision module",
-      "value": 6119,
-      "limit": 6119,
+      "value": 6084,
+      "limit": 6084,
       "unit": "bytes",
       "gate": "report",
       "group": "core",
@@ -25,7 +25,7 @@
     {
       "id": "clientGzipBytes",
       "label": "Client runtime",
-      "value": 5218,
+      "value": 5214,
       "limit": 6144,
       "unit": "bytes",
       "gate": "absolute",
@@ -35,7 +35,7 @@
     {
       "id": "consoleInitialGzipBytes",
       "label": "Console initial load",
-      "value": 353823,
+      "value": 372943,
       "limit": 716800,
       "regressionLimit": 707646,
       "unit": "bytes",
@@ -46,9 +46,9 @@
     {
       "id": "coldStartMedianMs",
       "label": "Cold start on Bun",
-      "value": 9.868,
+      "value": 17.948,
       "limit": 75,
-      "regressionLimit": 19.754,
+      "regressionLimit": 19.736,
       "unit": "ms",
       "gate": "absolute",
       "group": "core",
@@ -57,7 +57,7 @@
     {
       "id": "routingP99Ms",
       "label": "p99 routing overhead",
-      "value": 0,
+      "value": 0.001,
       "limit": 1,
       "unit": "ms",
       "gate": "absolute",
@@ -67,1142 +67,1340 @@
     {
       "id": "httpPingGzipBytes",
       "label": "HTTP ping app (gzip, externals)",
-      "value": 46684,
+      "value": 48582,
       "limit": 47618,
       "unit": "bytes",
       "gate": "regression",
       "group": "core",
-      "ok": true
+      "ok": true,
+      "flagged": true
     },
     {
       "id": "httpPingRawBytes",
       "label": "HTTP ping app (raw, externals)",
-      "value": 136821,
+      "value": 147274,
       "limit": 139558,
       "unit": "bytes",
       "gate": "regression",
       "group": "core",
-      "ok": true
+      "ok": true,
+      "flagged": true
     },
     {
       "id": "export:.",
       "label": "okengine",
-      "value": 114551,
+      "value": 134397,
       "limit": 116843,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 216
     },
     {
       "id": "export:./ai",
       "label": "ai",
-      "value": 20063,
+      "value": 19960,
       "limit": 20465,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "modules": 32
     },
     {
       "id": "export:./auth",
       "label": "auth",
-      "value": 18918,
+      "value": 22642,
       "limit": 19297,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 57
     },
     {
       "id": "export:./channel",
       "label": "channel",
-      "value": 8052,
+      "value": 7999,
       "limit": 8308,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "modules": 23
     },
     {
       "id": "export:./client",
       "label": "client",
-      "value": 9193,
+      "value": 9135,
       "limit": 9449,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "modules": 16
     },
     {
       "id": "export:./client-react",
       "label": "client-react",
-      "value": 14025,
+      "value": 6676,
       "limit": 14306,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "modules": 10
     },
     {
       "id": "export:./client/agent",
       "label": "client/agent",
-      "value": 1659,
+      "value": 1615,
       "limit": 1915,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./client/auth",
       "label": "client/auth",
-      "value": 8899,
+      "value": 8847,
       "limit": 9155,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "modules": 14
     },
     {
       "id": "export:./client/explain",
       "label": "client/explain",
-      "value": 1122,
+      "value": 1080,
       "limit": 1378,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./clock",
       "label": "clock",
-      "value": 18238,
+      "value": 19644,
       "limit": 18603,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 43
     },
     {
       "id": "export:./compiler",
       "label": "compiler",
-      "value": 32683,
+      "value": 42572,
       "limit": 33337,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 37
     },
     {
       "id": "export:./config",
       "label": "config",
-      "value": 1258,
+      "value": 1490,
       "limit": 1514,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./console",
       "label": "console",
-      "value": 180629,
+      "value": 181382,
       "limit": 184242,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "modules": 293
     },
     {
       "id": "export:./full",
       "label": "full",
-      "value": 130493,
+      "value": 149637,
       "limit": 133103,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 249
     },
     {
       "id": "export:./gate",
       "label": "gate",
-      "value": 4632,
+      "value": 4627,
       "limit": 4888,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "modules": 15
     },
     {
       "id": "export:./http",
       "label": "http",
-      "value": 48224,
+      "value": 50056,
       "limit": 49189,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 108
     },
     {
       "id": "export:./i18n",
       "label": "i18n",
-      "value": 5646,
+      "value": 7706,
       "limit": 5902,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 11
     },
     {
       "id": "export:./journal",
       "label": "journal",
-      "value": 5625,
+      "value": 5951,
       "limit": 5881,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 11
     },
     {
       "id": "export:./kernel",
       "label": "kernel",
-      "value": 54459,
+      "value": 57100,
       "limit": 55549,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 116
     },
     {
       "id": "export:./mcp",
       "label": "mcp",
-      "value": 12049,
+      "value": 12488,
       "limit": 12305,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 22
     },
     {
       "id": "export:./okid",
       "label": "okid",
-      "value": 742,
+      "value": 883,
       "limit": 998,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "modules": 5
     },
     {
       "id": "export:./plugins",
       "label": "plugins",
-      "value": 36993,
+      "value": 37157,
       "limit": 37733,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "modules": 84
     },
     {
       "id": "export:./runs",
       "label": "runs",
-      "value": 9592,
+      "value": 11798,
       "limit": 9848,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 33
     },
     {
       "id": "export:./signal",
       "label": "signal",
-      "value": 1317,
+      "value": 1306,
       "limit": 1573,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "modules": 7
     },
     {
       "id": "export:./store",
       "label": "store",
-      "value": 38130,
+      "value": 53339,
       "limit": 38893,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 87
+    },
+    {
+      "id": "export:./tables",
+      "label": "tables",
+      "value": 3622,
+      "limit": 3878,
+      "unit": "bytes",
+      "gate": "regression",
+      "group": "exports",
+      "ok": true,
+      "modules": 7
     },
     {
       "id": "export:./test",
       "label": "test",
-      "value": 55010,
+      "value": 127451,
       "limit": 56111,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 163
     },
     {
       "id": "export:./testing",
       "label": "testing",
-      "value": 55010,
+      "value": 127451,
       "limit": 56111,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 163
     },
     {
       "id": "export:./vault",
       "label": "vault",
-      "value": 13467,
+      "value": 13696,
       "limit": 13737,
       "unit": "bytes",
       "gate": "regression",
       "group": "exports",
-      "ok": true
+      "ok": true,
+      "modules": 22
     },
     {
       "id": "export:./plugins/username",
       "label": "username",
-      "value": 7460,
+      "value": 7753,
       "limit": 7716,
       "unit": "bytes",
       "gate": "regression",
       "group": "plugins",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 28
     },
     {
       "id": "export:./plugins/anonymous",
       "label": "anonymous",
-      "value": 5253,
+      "value": 5552,
       "limit": 5509,
       "unit": "bytes",
       "gate": "regression",
       "group": "plugins",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 25
     },
     {
       "id": "export:./plugins/magicLink",
       "label": "magicLink",
-      "value": 6477,
+      "value": 6858,
       "limit": 6733,
       "unit": "bytes",
       "gate": "regression",
       "group": "plugins",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 28
     },
     {
       "id": "export:./plugins/otp",
       "label": "otp",
-      "value": 8717,
+      "value": 9066,
       "limit": 8973,
       "unit": "bytes",
       "gate": "regression",
       "group": "plugins",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 30
     },
     {
       "id": "export:./plugins/twoFactor",
       "label": "twoFactor",
-      "value": 8626,
+      "value": 8930,
       "limit": 8882,
       "unit": "bytes",
       "gate": "regression",
       "group": "plugins",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 31
     },
     {
       "id": "export:./plugins/passkey",
       "label": "passkey",
-      "value": 6963,
+      "value": 7271,
       "limit": 7219,
       "unit": "bytes",
       "gate": "regression",
       "group": "plugins",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 28
     },
     {
       "id": "export:./plugins/oauth",
       "label": "oauth",
-      "value": 13497,
+      "value": 13773,
       "limit": 13767,
       "unit": "bytes",
       "gate": "regression",
       "group": "plugins",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 45
     },
     {
       "id": "export:./plugins/mcpOauth",
       "label": "mcpOauth",
-      "value": 8595,
+      "value": 8681,
       "limit": 8851,
       "unit": "bytes",
       "gate": "regression",
       "group": "plugins",
-      "ok": true
+      "ok": true,
+      "modules": 14
     },
     {
       "id": "export:./plugins/headers",
       "label": "headers",
-      "value": 4099,
+      "value": 4210,
       "limit": 4355,
       "unit": "bytes",
       "gate": "regression",
       "group": "plugins",
-      "ok": true
+      "ok": true,
+      "modules": 11
     },
     {
       "id": "export:./plugins/cors",
       "label": "cors",
-      "value": 3926,
+      "value": 4032,
       "limit": 4182,
       "unit": "bytes",
       "gate": "regression",
       "group": "plugins",
-      "ok": true
+      "ok": true,
+      "modules": 11
     },
     {
       "id": "export:./plugins/csrf",
       "label": "csrf",
-      "value": 3534,
+      "value": 3647,
       "limit": 3790,
       "unit": "bytes",
       "gate": "regression",
       "group": "plugins",
-      "ok": true
+      "ok": true,
+      "modules": 11
     },
     {
       "id": "export:./plugins/ipAllowlist",
       "label": "ipAllowlist",
-      "value": 3612,
+      "value": 3727,
       "limit": 3868,
       "unit": "bytes",
       "gate": "regression",
       "group": "plugins",
-      "ok": true
+      "ok": true,
+      "modules": 11
     },
     {
       "id": "export:./plugins/maintenanceMode",
       "label": "maintenanceMode",
-      "value": 3434,
+      "value": 3542,
       "limit": 3690,
       "unit": "bytes",
       "gate": "regression",
       "group": "plugins",
-      "ok": true
+      "ok": true,
+      "modules": 10
     },
     {
       "id": "export:./plugins/compression",
       "label": "compression",
-      "value": 3748,
+      "value": 3854,
       "limit": 4004,
       "unit": "bytes",
       "gate": "regression",
       "group": "plugins",
-      "ok": true
+      "ok": true,
+      "modules": 11
     },
     {
       "id": "export:./drivers",
       "label": "drivers",
-      "value": 86023,
+      "value": 66604,
       "limit": 87744,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 85
     },
     {
       "id": "export:./drivers/affected-rows",
       "label": "affected-rows",
-      "value": 316,
+      "value": 282,
       "limit": 572,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/ai-anthropic",
       "label": "ai-anthropic",
-      "value": 1965,
+      "value": 1927,
       "limit": 2221,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 4
     },
     {
       "id": "export:./drivers/ai-mock",
       "label": "ai-mock",
-      "value": 1243,
+      "value": 1200,
       "limit": 1499,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/ai-openai-compatible",
       "label": "ai-openai-compatible",
-      "value": 2156,
+      "value": 2118,
       "limit": 2412,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 4
     },
     {
       "id": "export:./drivers/ai-preconnect",
       "label": "ai-preconnect",
-      "value": 265,
+      "value": 229,
       "limit": 521,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/cdc-outbox",
       "label": "cdc-outbox",
-      "value": 2419,
+      "value": 3730,
       "limit": 2675,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 10
     },
     {
       "id": "export:./drivers/channel-console",
       "label": "channel-console",
-      "value": 701,
+      "value": 669,
       "limit": 957,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 3
     },
     {
       "id": "export:./drivers/channel-fcm",
       "label": "channel-fcm",
-      "value": 974,
+      "value": 937,
       "limit": 1230,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 3
     },
     {
       "id": "export:./drivers/channel-msegat",
       "label": "channel-msegat",
-      "value": 746,
+      "value": 708,
       "limit": 1002,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 3
     },
     {
       "id": "export:./drivers/channel-resend",
       "label": "channel-resend",
-      "value": 387,
+      "value": 353,
       "limit": 643,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/channel-sently-map",
       "label": "channel-sently-map",
-      "value": 434,
+      "value": 395,
       "limit": 690,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/channel-smtp",
       "label": "channel-smtp",
-      "value": 468,
+      "value": 433,
       "limit": 724,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/channel-sndr",
       "label": "channel-sndr",
-      "value": 453,
+      "value": 418,
       "limit": 709,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 3
     },
     {
       "id": "export:./drivers/channel-taqnyat",
       "label": "channel-taqnyat",
-      "value": 741,
+      "value": 703,
       "limit": 997,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 3
     },
     {
       "id": "export:./drivers/channel-taqnyat-mail",
       "label": "channel-taqnyat-mail",
-      "value": 452,
+      "value": 417,
       "limit": 708,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/channel-taqnyat-whatsapp",
       "label": "channel-taqnyat-whatsapp",
-      "value": 833,
+      "value": 796,
       "limit": 1089,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 3
     },
     {
       "id": "export:./drivers/channel-unifonic",
       "label": "channel-unifonic",
-      "value": 763,
+      "value": 726,
       "limit": 1019,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 3
     },
     {
       "id": "export:./drivers/channel-wa-cloud",
       "label": "channel-wa-cloud",
-      "value": 809,
+      "value": 773,
       "limit": 1065,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 3
     },
     {
       "id": "export:./drivers/channel-webpush",
       "label": "channel-webpush",
-      "value": 937,
+      "value": 899,
       "limit": 1193,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 3
     },
     {
       "id": "export:./drivers/clock-postgres",
       "label": "clock-postgres",
-      "value": 3584,
+      "value": 4903,
       "limit": 3840,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 10
+    },
+    {
+      "id": "export:./drivers/clock-rows",
+      "label": "clock-rows",
+      "value": 724,
+      "limit": 980,
+      "unit": "bytes",
+      "gate": "regression",
+      "group": "drivers",
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/drizzle-dialect",
       "label": "drizzle-dialect",
-      "value": 303,
+      "value": 264,
       "limit": 559,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/external",
       "label": "external",
-      "value": 262,
+      "value": 225,
       "limit": 518,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/fs",
       "label": "fs",
-      "value": 674,
+      "value": 641,
       "limit": 930,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/instances-postgres",
       "label": "instances-postgres",
-      "value": 1830,
+      "value": 2848,
       "limit": 2086,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 9
     },
     {
       "id": "export:./drivers/journal-postgres",
       "label": "journal-postgres",
-      "value": 10729,
+      "value": 10753,
       "limit": 10985,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 12
+    },
+    {
+      "id": "export:./drivers/journal-rows",
+      "label": "journal-rows",
+      "value": 1006,
+      "limit": 1262,
+      "unit": "bytes",
+      "gate": "regression",
+      "group": "drivers",
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/kv-lua",
       "label": "kv-lua",
-      "value": 995,
+      "value": 956,
       "limit": 1251,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/meilisearch",
       "label": "meilisearch",
-      "value": 1920,
+      "value": 1881,
       "limit": 2176,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 4
     },
     {
       "id": "export:./drivers/memory",
       "label": "memory",
-      "value": 10176,
+      "value": 13223,
       "limit": 10432,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 9
     },
     {
       "id": "export:./drivers/oauth-apple",
       "label": "oauth-apple",
-      "value": 3366,
+      "value": 3331,
       "limit": 3622,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 5
     },
     {
       "id": "export:./drivers/oauth-discord",
       "label": "oauth-discord",
-      "value": 1556,
+      "value": 1522,
       "limit": 1812,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 6
     },
     {
       "id": "export:./drivers/oauth-facebook",
       "label": "oauth-facebook",
-      "value": 1567,
+      "value": 1531,
       "limit": 1823,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 6
     },
     {
       "id": "export:./drivers/oauth-figma",
       "label": "oauth-figma",
-      "value": 1551,
+      "value": 1521,
       "limit": 1807,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 5
     },
     {
       "id": "export:./drivers/oauth-github",
       "label": "oauth-github",
-      "value": 1621,
+      "value": 1587,
       "limit": 1877,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 6
     },
     {
       "id": "export:./drivers/oauth-google",
       "label": "oauth-google",
-      "value": 2951,
+      "value": 2909,
       "limit": 3207,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 5
     },
     {
       "id": "export:./drivers/oauth-microsoft",
       "label": "oauth-microsoft",
-      "value": 3058,
+      "value": 3019,
       "limit": 3314,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 5
     },
     {
       "id": "export:./drivers/oauth-oidc",
       "label": "oauth-oidc",
-      "value": 2749,
+      "value": 2715,
       "limit": 3005,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 4
     },
     {
       "id": "export:./drivers/oauth-shared",
       "label": "oauth-shared",
-      "value": 1992,
+      "value": 1955,
       "limit": 2248,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 3
     },
     {
       "id": "export:./drivers/oauth-x",
       "label": "oauth-x",
-      "value": 1558,
+      "value": 1520,
       "limit": 1814,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 6
     },
     {
       "id": "export:./drivers/oauth2-common",
       "label": "oauth2-common",
-      "value": 643,
+      "value": 606,
       "limit": 899,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 3
     },
     {
       "id": "export:./drivers/oauth2-token",
       "label": "oauth2-token",
-      "value": 796,
+      "value": 763,
       "limit": 1052,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 3
     },
     {
       "id": "export:./drivers/pg-ddl",
       "label": "pg-ddl",
-      "value": 752,
+      "value": 2098,
       "limit": 1008,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 6
     },
     {
       "id": "export:./drivers/pg-extensions",
       "label": "pg-extensions",
-      "value": 6883,
+      "value": 6772,
       "limit": 7139,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/pg-rls",
       "label": "pg-rls",
-      "value": 5230,
+      "value": 5241,
       "limit": 5486,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 5
     },
     {
       "id": "export:./drivers/pg-rls-row-passes",
       "label": "pg-rls-row-passes",
-      "value": 2376,
+      "value": 2486,
       "limit": 2632,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
+    },
+    {
+      "id": "export:./drivers/pg-roles",
+      "label": "pg-roles",
+      "value": 1065,
+      "limit": 1321,
+      "unit": "bytes",
+      "gate": "regression",
+      "group": "drivers",
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/pg-vault-rls",
       "label": "pg-vault-rls",
-      "value": 731,
+      "value": 692,
       "limit": 987,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/pglite",
       "label": "pglite",
-      "value": 808,
+      "value": 863,
       "limit": 1064,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 3
     },
     {
       "id": "export:./drivers/pgvector",
       "label": "pgvector",
-      "value": 22489,
+      "value": 1285,
       "limit": 22939,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/postgres",
       "label": "postgres",
-      "value": 3187,
+      "value": 3469,
       "limit": 3443,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 5
     },
     {
       "id": "export:./drivers/redis",
       "label": "redis",
-      "value": 2050,
+      "value": 2016,
       "limit": 2306,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 3
     },
     {
       "id": "export:./drivers/s3",
       "label": "s3",
-      "value": 1865,
+      "value": 1830,
       "limit": 2121,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 3
     },
     {
       "id": "export:./drivers/s3-ensure-bucket",
       "label": "s3-ensure-bucket",
-      "value": 1144,
+      "value": 1108,
       "limit": 1400,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/signal-engine",
       "label": "signal-engine",
-      "value": 5863,
+      "value": 6002,
       "limit": 6119,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 13
     },
     {
       "id": "export:./drivers/signal-live-iter",
       "label": "signal-live-iter",
-      "value": 443,
+      "value": 408,
       "limit": 699,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/signal-memory",
       "label": "signal-memory",
-      "value": 5907,
+      "value": 6043,
       "limit": 6163,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 14
     },
     {
       "id": "export:./drivers/signal-nats",
       "label": "signal-nats",
-      "value": 6391,
+      "value": 6540,
       "limit": 6647,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 14
     },
     {
       "id": "export:./drivers/signal-postgres",
       "label": "signal-postgres",
-      "value": 9807,
+      "value": 10416,
       "limit": 10063,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 18
     },
     {
       "id": "export:./drivers/signal-redis",
       "label": "signal-redis",
-      "value": 9732,
+      "value": 9867,
       "limit": 9988,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 14
     },
     {
       "id": "export:./drivers/signal-retention",
       "label": "signal-retention",
-      "value": 611,
+      "value": 578,
       "limit": 867,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 3
+    },
+    {
+      "id": "export:./drivers/signal-table-bus",
+      "label": "signal-table-bus",
+      "value": 6325,
+      "limit": 6581,
+      "unit": "bytes",
+      "gate": "regression",
+      "group": "drivers",
+      "ok": true,
+      "modules": 16
     },
     {
       "id": "export:./drivers/vault-1password",
       "label": "vault-1password",
-      "value": 2098,
+      "value": 2061,
       "limit": 2354,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 5
     },
     {
       "id": "export:./drivers/vault-aws-secrets-manager",
       "label": "vault-aws-secrets-manager",
-      "value": 1588,
+      "value": 1553,
       "limit": 1844,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 4
     },
     {
       "id": "export:./drivers/vault-azure-key-vault",
       "label": "vault-azure-key-vault",
-      "value": 1591,
+      "value": 1556,
       "limit": 1847,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 4
     },
     {
       "id": "export:./drivers/vault-builtin",
       "label": "vault-builtin",
-      "value": 12012,
+      "value": 12636,
       "limit": 12268,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "flagged": true,
+      "modules": 20
     },
     {
       "id": "export:./drivers/vault-doppler",
       "label": "vault-doppler",
-      "value": 1745,
+      "value": 1708,
       "limit": 2001,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 5
     },
     {
       "id": "export:./drivers/vault-dotenv-parse",
       "label": "vault-dotenv-parse",
-      "value": 715,
+      "value": 678,
       "limit": 971,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/vault-env",
       "label": "vault-env",
-      "value": 856,
+      "value": 818,
       "limit": 1112,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 3
     },
     {
       "id": "export:./drivers/vault-gcp-secret-manager",
       "label": "vault-gcp-secret-manager",
-      "value": 1852,
+      "value": 1817,
       "limit": 2108,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 4
     },
     {
       "id": "export:./drivers/vault-managed",
       "label": "vault-managed",
-      "value": 5096,
+      "value": 5038,
       "limit": 5352,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 10
     },
     {
       "id": "export:./drivers/vault-memory",
       "label": "vault-memory",
-      "value": 361,
+      "value": 324,
       "limit": 617,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 2
     },
     {
       "id": "export:./drivers/vault-remote-bag",
       "label": "vault-remote-bag",
-      "value": 1147,
+      "value": 1118,
       "limit": 1403,
       "unit": "bytes",
       "gate": "regression",
       "group": "drivers",
-      "ok": true
+      "ok": true,
+      "modules": 4
     }
   ]
 }
