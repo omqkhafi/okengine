@@ -1,7 +1,7 @@
-# One pull-request workflow: code checks and pr-meta.
-# Runs on title, body, label, and milestone edits too, so a metadata fix
-# is a new event. Jobs are not skipped on those edits: a skipped required
-# check would clear a green result on the same commit.
+# Code checks. Runs on code events only: a new head on a pull request, and a
+# push to main. Title, body, label, and milestone edits start pr-meta.yml
+# instead: here they would cancel the run in progress, and a run cancelled
+# before its jobs start leaves the required checks unreported.
 #
 # Runners are ubuntu-24.04. ubuntu-latest moves to Ubuntu 26 on 2026-10-19.
 #
@@ -18,28 +18,18 @@ name: CI
 
 on:
   pull_request:
-    types:
-      [
-        opened,
-        synchronize,
-        reopened,
-        ready_for_review,
-        edited,
-        labeled,
-        unlabeled,
-        milestoned,
-        demilestoned,
-      ]
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
   workflow_call:
 
 permissions:
   contents: read
-  pull-requests: write
-  issues: read
 
+# Only a newer pull-request head cancels a run. A main or tag run finishes.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   lint:
@@ -246,40 +236,6 @@ jobs:
       - name: Site build
         run: bun run site:build
 
-  pr-meta:
-    name: pr-meta
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      pull-requests: write
-      issues: read
-    steps:
-      - name: Checkout
-        id: checkout
-        continue-on-error: true
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-      - name: Checkout (retry)
-        if: steps.checkout.outcome == 'failure'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 1
-      - name: Apply area labels
-        continue-on-error: true
-        uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
-        with:
-          configuration-path: .github/labeler.yml
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version-file: .bun-version
-      - name: Check pull request metadata
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
-        run: bun scripts/github/check-pr.ts
-
   # Report-only performance numbers. Never a required check and never blocking
   # (continue-on-error). Output goes to the job summary only.
   #
@@ -291,9 +247,6 @@ jobs:
   #     bench, base against PR, interleaved paired rounds on this one runner.
   #     The step says so when it skips.
   #   Level 3 (profiling) is the manual perf-profile workflow.
-  #
-  # It runs on label and milestone edits too: those events cancel the run
-  # before them, so skipping them would leave the latest run without a report.
   #
   # Absolute size caps stay blocking in the test shards above
   # (src/kernel|client|console/budget.test.ts). The job prints its own wall

@@ -239,6 +239,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 🐛 Fixed
 
+#### CI
+
+- A label or milestone change on a pull request no longer restarts or cancels the code checks, which could leave required checks unreported. `pr-meta` runs in its own workflow, and the `Project` workflow no longer ends in a startup failure.
+
 #### Runtime
 
 - Two consumers could each claim a different row of one `once` signal ordering key at once, so per-key order broke: under READ COMMITTED the claim's `NOT EXISTS (… inflight …)` cannot see another consumer's uncommitted claim. On PostgreSQL 16 with six consumers it happened in every round of the new test (`signal-key-race.postgres.test.ts`). `oke_signal_messages` now has a partial unique index, `oke_signal_messages_key_inflight`, on `(signal, ordering_key)` where `status = 'inflight' and ordering_key is not null`, declared in `okeTables`. `claimOnce` treats the unique violation as "nothing to claim right now" and returns no row, with no error and no log line; the claim is still one statement. A lapsed lease is still reclaimed first, and a newer row of the same key waits until it is done. The SQL driver's claim (`signal-postgres`) treats that violation the same way. A database made from an earlier migration needs the index: create it with `okm generate` (the new `okeTables`), as the migration step `create unique index concurrently`.

@@ -52,7 +52,7 @@ async function main(): Promise<void> {
   const item = await ensureItem(project.id, subject.nodeId, token);
   if (event["action"] === "opened" && eventName === "issues") {
     await setOption(project, item, "Status", "Triage", token);
-  } else if (event["action"] === "opened" && eventName === "pull_request_target") {
+  } else if (event["action"] === "opened" && eventName === "pull_request") {
     await setOption(project, item, "Status", "In review", token);
     for (const number of linkedIssueNumbers(subject.body)) {
       const linked = await issueNode(subject.repo, number);
@@ -82,7 +82,7 @@ function subjectOf(
     isRecord(repository) && typeof repository["full_name"] === "string"
       ? repository["full_name"]
       : "";
-  const key = eventName === "pull_request_target" ? "pull_request" : "issue";
+  const key = eventName === "pull_request" ? "pull_request" : "issue";
   const node = event[key];
   if (!isRecord(node) || typeof node["node_id"] !== "string") return null;
   return {

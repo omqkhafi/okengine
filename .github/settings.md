@@ -23,7 +23,7 @@ gh api --method PATCH repos/omqkhafi/okengine \
 
 ## Rulesets
 
-`main` requires a pull request, block direct pushes, force pushes, and deletion, and require review threads to be resolved. Required checks are `lint · fmt`, `typecheck`, `test · console`, `test · elements`, `test · kernel`, `test · cli`, `test · drivers`, `test · core`, `gate`, `site`, and `pr-meta`, all jobs of `.github/workflows/ci.yml`. A failing test shard does not cancel the others. There is no aggregator job. This repository has no app manifest, so CI does not run a manifest diff. Runners are `ubuntu-24.04`. npm and JSR publish run in `.github/workflows/release.yml` on a `v*` tag, so they are not pull-request checks. That workflow calls `ci.yml`, and the caller job grants `contents: read`, `issues: read`, and `pull-requests: write`. A smaller grant fails at startup.
+`main` requires a pull request, block direct pushes, force pushes, and deletion, and require review threads to be resolved. Required checks are `lint · fmt`, `typecheck`, `test · console`, `test · elements`, `test · kernel`, `test · cli`, `test · drivers`, `test · core`, `gate`, `site`, and `pr-meta`. `pr-meta` is the job in `.github/workflows/pr-meta.yml`; the others are jobs of `.github/workflows/ci.yml`. A failing test shard does not cancel the others. There is no aggregator job. This repository has no app manifest, so CI does not run a manifest diff. Runners are `ubuntu-24.04`. npm and JSR publish run in `.github/workflows/release.yml` on a `v*` tag, so they are not pull-request checks. That workflow calls `ci.yml`, and the caller job grants `contents: read`. A smaller grant fails at startup.
 
 The npm trusted publisher was `ci.yml` / `publish-npm`. Point it at `.github/workflows/release.yml`, job `publish-npm`, for `okengine` and `create-oke`, before the next tag. No `NPM_TOKEN`.
 
@@ -85,7 +85,7 @@ Project menu → Workflows. The API can list these and cannot enable or retarget
 | Auto-close issue               | on                               | leave on                                                                                                |
 | Auto-archive                   | not in the API list              | If the UI shows it: `is:closed reason:completed updated:<@today-14d`                                    |
 
-`.github/workflows/project.yml` runs `scripts/github/project-event.ts` when `PROJECT_TOKEN` is present, and skips when the secret is absent. An opened pull request moves its linked issues to In review. A closed issue, which a merged pull request closes through `Closes #N`, moves to Done. A milestone change copies the title into Release.
+`.github/workflows/project.yml` runs `scripts/github/project-event.ts` when `PROJECT_TOKEN` is present, and skips when the secret is absent. It uses `pull_request`, because GitHub blocks `pull_request_target` by default on public repositories, so a fork or Dependabot pull request gets no token and skips. An opened pull request moves its linked issues to In review. A closed issue, which a merged pull request closes through `Closes #N`, moves to Done. A milestone change copies the title into Release.
 
 ## `PROJECT_TOKEN`
 

@@ -61,7 +61,7 @@ describe("publish workflow", () => {
       };
     };
 
-    expect(ci.on?.push).toBeUndefined();
+    expect(ci.on?.push).toEqual({ branches: ["main"] });
     expect(ci.on?.workflow_call).not.toBeUndefined();
     expect(ci.jobs?.["publish-npm"]).toBeUndefined();
     expect(ci.jobs?.["publish-jsr"]).toBeUndefined();
