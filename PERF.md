@@ -82,10 +82,10 @@ Why the 5% default is only a placeholder: on the shared container this file was 
 
 ## Level 1 time budget
 
-Target: about one minute for the whole job, checkout and install included. The job prints its own wall time in the summary. Measured so far:
+Target: about one minute for the whole job, checkout and install included. The job prints its own wall time in the summary. Measured:
 
-| Date       | Where                   | Job time                         |
-| ---------- | ----------------------- | -------------------------------- |
-| 2026-12-21 | local, measurement only | see the summary of the first run |
+| Date       | Where                                | Level 1 measurement | Checkout to last step | Whole job, runner setup and teardown included |
+| ---------- | ------------------------------------ | ------------------- | --------------------- | --------------------------------------------- |
+| 2026-12-21 | `ubuntu-24.04`, first run on PR #125 | 4.0 s               | 16 s                  | 23 s                                          |
 
-The first CI run on a pull request replaces the second row with the measured number.
+Level 2 adds about 10 s per round of each side (`src/okid.bench.ts`), only when a hot path changed.
