@@ -205,6 +205,9 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - The Console's initial load is 372,943 B gzipped (was 349,371 B; cap 716,800 B). The growth is the `xyflow` chunk, 56.9 kB to 80.6 kB gzipped: `@xyflow/react` 13 ships compiler-memoized code (79 kB to 131 kB minified in our build) and a `react-compiler-runtime`. The motion 15 bump trims the initial load by 3.2 kB and adds lazy `layout` and `drag` chunks.
 - The create-oke starters' CI workflow uses `actions/checkout` v7.0.1, pinned by SHA like the repo's own CI.
 - `mermaid` and `@tanstack/react-hotkeys` are removed from the root `package.json`: nothing in the repo imported either one (the Console uses its own `keydown` handlers).
+- Four dependencies move to their current majors, one commit each: `intl-messageformat` `^13.0.0` (11 → 13; 12 only raised the TypeScript floor to 5.4 and 13 only changed `@formatjs/ts-transformer`, which the repo does not use), `arktype` `^3.0.11` (dev dependency, used by the Standard Schema test), `@duckdb/node-api` `^2.0.1-r.2`, and `ink` `^8.0.0` (optional dependency; it needs React 19.3 or newer, and Node 22 or newer when it runs on Node). The framework's own code needed no change for `intl-messageformat`, `arktype` or `ink`.
+- `@duckdb/node-api` 2 is the optional peer floor (`>=2.0.1-r.2`, was `>=1.5.6-r.2`) and the version both create-oke starters declare (`^2.0.1-r.2`). An app on DuckDB 1 has to move to 2 to run Runs DuckDB / Parquet queries. The DuckDB adapter (`src/runs/duckdb.ts`) calls `closeSync` and `interrupt` directly instead of through optional casts.
+- DuckDB 2 types a column of only NULLs as `"NULL"`, where 1.5 gave it a concrete type. The incremental `runs` table did not know that type, so it rebuilt on every sync. It now keeps such a column as is for further NULLs and rebuilds when a real value arrives, the same as a rebuild would type it.
 
 #### Tooling (Bun built-ins)
 
