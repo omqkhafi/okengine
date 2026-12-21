@@ -161,14 +161,9 @@ import { recordObservedEffect } from "./effects.ts";
 import { cacheDimensionOf, createRunTelemetry } from "./run-telemetry.ts";
 import type { RunsRuntime } from "../runs/runtime.ts";
 import type { Effects, ResourceRef } from "../manifest/types.ts";
-import {
-  enrichCdcPayload,
-  pkColumnByTableFromManifest,
-  type CdcPayloadInput,
-  type DeclaredPk,
-} from "./cdc-payload.ts";
+import type { CdcPayload } from "./cdc-payload.ts";
 
-export type { CdcAction, CdcPayload, CdcPayloadInput } from "./cdc-payload.ts";
+export type { CdcOp, CdcPayload } from "./cdc-payload.ts";
 
 /**
  * Auto-cache helpers — loaded only when a Store runtime is bound.
@@ -673,16 +668,14 @@ export interface OkeApp<D extends Record<string, unknown> = {}, R extends AppRou
     extras?: { readonly tenant?: { readonly id: string | null } },
   ): Promise<ExecuteResult[]>;
   /**
-   * Invoke all flows bound to a CDC table change.
+   * Invoke all flows bound to a CDC table change, as the change feed's jobs do.
    *
    * @param tableName - Table name
-   * @param payload - `{ before, after }` (and optional `table` / `action` / `id`)
-   * @param column - Optional column filter
+   * @param payload - `{ table, op, key }`; `table` is filled from `tableName`
    */
   dispatchCdc(
     tableName: string,
-    payload: CdcPayloadInput,
-    column?: string,
+    payload: Omit<CdcPayload, "table"> & { readonly table?: string },
   ): Promise<ExecuteResult[]>;
   /**
    * Call a flow by name/handle (same path as `fx.call`).
@@ -1113,7 +1106,6 @@ export function oke(options: OkeOptions): OkeApp {
   const flushedPlugins = new WeakMap<AnyFlowDef, Set<PluginDef>>();
   /** Runtime route table — types accumulate on the returned {@link OkeApp}. */
   const routes: RuntimeRouteMap = {};
-  let cdcPkByTable: ReadonlyMap<string, DeclaredPk> = pkColumnByTableFromManifest(options.manifest);
 
   let authMaterialization: AuthHttpMaterialization | undefined;
   let wiredAuth: WiredGateAuth | undefined;
@@ -1323,6 +1315,8 @@ export function oke(options: OkeOptions): OkeApp {
 
   // --- boot (vault → store → signal → clock → channel → AI → runs → caps) ---
   let bootResult: BootResult | undefined;
+  /** The running `changed()` feeds; stopped before the store closes. */
+  let cdcFeed: { stop(): Promise<void> } | undefined;
   let bootPromise: Promise<BootResult> | undefined;
   let readyState: ReadyState = "booting";
   let bootEnv: BootOptions["env"] = options.env;
@@ -1381,6 +1375,30 @@ export function oke(options: OkeOptions): OkeApp {
     meta?: SignalMeta,
   ): Promise<void> {
     await app.dispatchSignal(name, payload, meta);
+  }
+
+  /**
+   * Run one `changed()` flow for one change. It runs as `system:<flow>` with the
+   * grants of its registration, and no tenant (a tenant table is refused at boot).
+   */
+  function runCdcFlow(binding: Binding, payload: CdcPayload): Promise<ExecuteResult> {
+    const via: JobVia = { kind: "cdc", name: payload.table };
+    return execute(binding.flow, payload, binding.trigger as CdcTrigger, {
+      job: { handler: binding.flow.name, grants: grantsOfJob(binding.flow, via), via },
+    });
+  }
+
+  /** One job from the change feed: a failure throws, so the queue retries it and then dead-letters it. */
+  async function handleCdcJob(flow: string, payload: CdcPayload): Promise<void> {
+    const binding = adopted.find((b) => b.trigger.kind === "cdc" && b.flow.name === flow);
+    if (binding === undefined) return;
+    const result = await runCdcFlow(binding, payload);
+    if (result.ctx.error !== undefined) throw result.ctx.error;
+    if (result.failure) {
+      throw new Error(
+        `changed() flow "${flow}" failed on ${payload.op} of ${payload.table}: ${JSON.stringify(result.failure)}`,
+      );
+    }
   }
 
   async function handleDurableResume(): Promise<void> {
@@ -1638,7 +1656,16 @@ export function oke(options: OkeOptions): OkeApp {
       ...pluginChannelCatalogs,
     );
 
-    cdcPkByTable = pkColumnByTableFromManifest(overrides?.manifest ?? options.manifest);
+    // Built-in hybrid search — auto-register durable embed CDC flows when the
+    // Manifest declares any `.embed()` column (writer flows stay embed-free).
+    // Before the boot options, so the signals of their jobs are declared at boot.
+    await ensureSearchEmbedFlows(overrides?.manifest ?? options.manifest);
+    const cdcDecls = adopted.some((b) => b.trigger.kind === "cdc")
+      ? (await import("./cdc-feed.ts")).cdcSignalDecls(
+          adopted,
+          (b) => (b.trigger as CdcTrigger).grants,
+        )
+      : [];
 
     const merged: BootOptions = {
       env: bootEnv,
@@ -1651,7 +1678,7 @@ export function oke(options: OkeOptions): OkeApp {
       vault: withRequiredEnv(overrides?.vault ?? options.vault),
       gates: [...baseGates, ...authGates, ...pluginGates],
       unguardedHttp,
-      signals: [...baseSignals, ...pluginSignals],
+      signals: [...baseSignals, ...pluginSignals, ...cdcDecls],
       clocks: [...baseClocks, ...pluginClocks],
       clock: overrides?.clock ?? options.clock,
       stores: overrides?.stores ?? effectiveStores,
@@ -1710,23 +1737,30 @@ export function oke(options: OkeOptions): OkeApp {
       const { bindHostIdentitySqlFromStore } = await import("../auth/identity-sql.ts");
       await bindHostIdentitySqlFromStore(result.store, gateConfig.auth.identities);
     }
-    // Realtime bridge — CDC sink + LiveQuery runtime + outbox poller when a
+    // Realtime bridge — LiveQuery runtime + outbox poller when a
     // Postgres-capable primary SQL connection exists. No-op otherwise.
     if (result.store) {
       const { bindRealtimeBridge } = await import("./realtime-bind.ts");
       const primaryConn = await result.store.primarySql();
-      if (primaryConn) {
-        await bindRealtimeBridge(primaryConn, (tableName, payload) =>
-          app.dispatchCdc(tableName, {
-            before: (payload.before ?? null) as Record<string, unknown> | null,
-            after: (payload.after ?? null) as Record<string, unknown> | null,
-          }),
-        );
-      }
+      if (primaryConn) await bindRealtimeBridge(primaryConn);
     }
-    // Built-in hybrid search — auto-register durable embed CDC flows when the
-    // Manifest declares any `.embed()` column (writer flows stay embed-free).
-    await ensureSearchEmbedFlows(overrides?.manifest ?? options.manifest);
+    // `changed()` flows follow the OKModel change feed, so they run for every write.
+    if (cdcDecls.length > 0) {
+      const store = result.store;
+      const signalRuntime = result.signal;
+      if (store === undefined || signalRuntime === undefined) {
+        throw new Error("oke boot: changed() flows need a store and a signal runtime to start.");
+      }
+      const { cdcTargets, startCdcFeed } = await import("./cdc-feed.ts");
+      cdcFeed = await startCdcFeed({
+        targets: cdcTargets(adopted),
+        stores: effectiveStores.filter((s): s is SqlStoreDecl => s.facet === "sql"),
+        client: (name) => store.model(name),
+        engineClient: () => store.engineModel(),
+        signal: signalRuntime,
+        run: handleCdcJob,
+      });
+    }
     const decisionManifest = overrides?.manifest ?? options.manifest;
     const declaredDecisions = decisionManifest?.ai?.decisions;
     if (declaredDecisions && Object.keys(declaredDecisions).length > 0) {
@@ -2749,6 +2783,12 @@ export function oke(options: OkeOptions): OkeApp {
       if (!bootResult) return;
       clearJournalHeartbeats();
       bootResult.stopScheduler();
+      // The change feed stops before the store and the queue close under it.
+      if (cdcFeed) {
+        const stopping = cdcFeed;
+        cdcFeed = undefined;
+        await stopping.stop();
+      }
       // Realtime bridge down before connections close.
       {
         const { unbindRealtimeBridge } = await import("./realtime-bind.ts");
@@ -3107,43 +3147,11 @@ export function oke(options: OkeOptions): OkeApp {
       }
       return results;
     },
-    async dispatchCdc(tableName, payload, column) {
-      const tenantEnabled = gateConfig.auth?.tenant !== undefined;
-      const enriched = enrichCdcPayload(
-        tableName,
-        payload.before ?? null,
-        payload.after ?? null,
-        cdcPkByTable.get(tableName),
-      );
+    async dispatchCdc(tableName, payload) {
       const results: ExecuteResult[] = [];
       for (const b of adopted) {
-        if (b.trigger.kind !== "cdc") continue;
-        const t = b.trigger as CdcTrigger;
-        if (t.table !== tableName) continue;
-        if (column !== undefined && t.column !== undefined && t.column !== column) {
-          continue;
-        }
-        // The job runs as `system:<flow>` with the grants of its registration.
-        // The tenant is the change record's own, where its table has one.
-        const via: JobVia = { kind: "cdc", name: tableName };
-        const store = effectiveStores.find(
-          (s): s is SqlStoreDecl => s.facet === "sql" && s.name === t.store,
-        );
-        const tenant =
-          tenantEnabled && store !== undefined
-            ? (await import("./principal-tenant.ts")).tenantOfRecord(
-                store,
-                tableName,
-                enriched.before,
-                enriched.after,
-              )
-            : null;
-        results.push(
-          await execute(b.flow, enriched, t, {
-            ...(tenant !== null ? { tenant: { id: tenant } } : {}),
-            job: { handler: b.flow.name, grants: grantsOfJob(b.flow, via), via },
-          }),
-        );
+        if (b.trigger.kind !== "cdc" || b.trigger.table !== tableName) continue;
+        results.push(await runCdcFlow(b, { ...payload, table: tableName }));
       }
       return results;
     },

@@ -4,9 +4,8 @@
 
 export {
   oke,
-  type CdcAction,
+  type CdcOp,
   type CdcPayload,
-  type CdcPayloadInput,
   type ExecuteResult,
   type OkeApp,
   type OkeOptions,

@@ -116,6 +116,14 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 💥 Breaking Changes
 
+#### CDC
+
+- `changed()` flows run from the OKModel change feed, for every write: a Flow, a plain OKModel client, raw SQL, the Console, another service, a migration. Before, only a write through `fx.store` ran them. The table must declare `watch: watch({ feed: { keep: "7d" } })` (`okmodel/pg/watch`), then `oke migrate`. Each change is one `signal.once` job per flow, ordered by `table:key`: one key runs in order, other keys do not wait on it, and a failing flow retries and then dead-letters (`_oke_cdc.<flow>`).
+- The CDC payload is `{ table, op, key }` (`op` is `insert` · `update` · `delete` · `truncate`). `before`, `after`, `action`, and `id` are gone; the Flow reads the row itself. `CdcAction` and `CdcPayloadInput` are removed from the exports (`CdcOp` is new).
+- `changed("column")` is removed: `changed()` takes only `{ grants }`. `trigger.cdc.column` is gone from the Manifest and its schema.
+- A `changed()` flow that cannot run stops the boot, naming the table and the fix: a table with no `watch({ feed })`, a table that is not in an OKModel `store.sql`, a tenant table (refused until tenant CDC lands), a transaction pooler (OKM1936: use a direct or session URL), and a one-connection pool such as PGlite (OKM1120: a named feed needs PostgreSQL). Search `.embed()` flows follow the same rule, so a legacy table with `.embed()` no longer embeds and stops the boot.
+- The realtime dispatch of CDC to flows is removed from `kernel/app.ts` (`bindRealtimeBridge` no longer takes a dispatcher). `oke_cdc_outbox` stays for live queries.
+
 #### Store cache
 
 - Cross-instance cache invalidation follows OKModel `watch()`. A cached table must declare `watch: watch()` (`okmodel/pg/watch`) on its OKModel table: on boot the store subscribes to the table's change wake and drops the store's cached reads on each wake, after a reconnect of the listen connection, and at least every `maxLag` (30s). A write from raw SQL, the Console, another service, or a migration now invalidates other instances too. A table without `watch()` is TTL-only across instances, and `oke doctor` warns with the new finding `cache_ttl_only`, naming the table. Migration: add `watch: watch()` to each application table and run `oke migrate`.

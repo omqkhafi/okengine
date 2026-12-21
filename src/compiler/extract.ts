@@ -3259,18 +3259,14 @@ function parseHttpTrigger(
 }
 
 function parseCdcTrigger(call: CallExpression, scope?: ProjectScope): Trigger["cdc"] | undefined {
-  // *.changed("col") or *.changed()
+  // *.changed() or *.changed({ grants })
   const callee = call.callee;
   if (callee.type !== "MemberExpression") return undefined;
   const member = callee as AstNode & { object: AstNode; property: AstNode };
   if (identifierName(member.property) !== "changed") return undefined;
 
-  const column = stringArg(call.arguments[0]);
-  // `changed({ grants })` or `changed("col", { grants })`
-  const grants = stringArrayProp(
-    column === undefined ? call.arguments[0] : call.arguments[1],
-    "grants",
-  );
+  // `changed({ grants })`
+  const grants = stringArrayProp(call.arguments[0], "grants");
   // object is db.table(orders) or <storeName>.table(orders)
   const obj = member.object;
   if (obj.type === "CallExpression") {
@@ -3290,7 +3286,6 @@ function parseCdcTrigger(call: CallExpression, scope?: ProjectScope): Trigger["c
       if (!tableName) return undefined;
       return {
         table: tableName,
-        ...(column ? { column } : {}),
         ...(grants !== undefined ? { grants } : {}),
       };
     }

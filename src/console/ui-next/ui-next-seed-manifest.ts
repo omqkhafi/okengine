@@ -204,7 +204,7 @@ export const UI_NEXT_SEEDED_MANIFEST: Manifest = {
       source: "src/flows/search/index.ts:140",
     },
     "tasks.onStatus": {
-      trigger: { cdc: { table: "tasks", column: "status" } },
+      trigger: { cdc: { table: "tasks" } },
       plane: "operator",
       effects: {
         reads: ["sql:tasks"],

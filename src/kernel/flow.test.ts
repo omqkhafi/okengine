@@ -98,10 +98,10 @@ describe("five trigger kinds", () => {
     });
 
     on(
-      db.table(orders).changed("status"),
+      db.table(orders).changed(),
       flow("t.cdc", {
-        do: (p: { before: { status: string }; after: { status: string } }) => {
-          seen.push(`cdc:${p.before.status}->${p.after.status}`);
+        do: (p: { table: string; op: string; key: { id: string } }) => {
+          seen.push(`cdc:${p.op}:${p.table}:${p.key.id}`);
         },
       }),
     );
@@ -124,19 +124,12 @@ describe("five trigger kinds", () => {
 
     await app.dispatchEvery("hourly");
     await app.dispatchSignal("link-clicked", { code: "sa" });
-    await app.dispatchCdc(
-      "orders",
-      {
-        before: { status: "open" },
-        after: { status: "paid" },
-      },
-      "status",
-    );
+    await app.dispatchCdc("orders", { op: "update", key: { id: "o1" } });
 
     const internalResult = await app.call("t.internal");
     expect(internalResult).toEqual({ ok: true });
 
-    expect(seen).toEqual(["http:abc", "every", "signal:sa", "cdc:open->paid", "internal"]);
+    expect(seen).toEqual(["http:abc", "every", "signal:sa", "cdc:update:orders:o1", "internal"]);
     expect(httpFlow.triggers[0]?.kind).toBe("http");
   });
 });

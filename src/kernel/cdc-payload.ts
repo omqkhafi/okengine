@@ -1,30 +1,27 @@
 /**
- * CDC flow payload — `{ before, after }` plus additive `table` / `action` / `id`.
+ * CDC flow payload — `{ table, op, key }`, from the OKModel change feed.
  *
- * PK lookup reuses the Manifest `DeclaredColumn.primaryKey` walk already proven
- * by search-embed (not `resolvePkColumn`'s `"id"`/`"code"` heuristics).
+ * PK lookup reuses the Manifest `DeclaredColumn.primaryKey` walk proven by
+ * search-embed (not `resolvePkColumn`'s `"id"`/`"code"` heuristics).
  */
 
 import type { DeclaredColumn, Manifest, Table } from "../manifest/types.ts";
 
-/** Insert / update / delete derived from before/after presence. */
-export type CdcAction = "created" | "updated" | "deleted";
-
-/** Payload for a CDC invocation. */
-export interface CdcPayload {
-  readonly before: Record<string, unknown> | null;
-  readonly after: Record<string, unknown> | null;
-  readonly table: string;
-  readonly action: CdcAction;
-  readonly id: string | number;
-}
+/** What happened to the row: the op of the OKModel change feed. */
+export type CdcOp = "insert" | "update" | "delete" | "truncate";
 
 /**
- * Images-only (or partially enriched) input accepted by {@link dispatchCdc}.
- * Missing `table` / `action` / `id` are filled in before the Flow runs.
+ * Payload for a CDC invocation. It names the row; it does not carry it. The Flow
+ * reads the row itself, so it always sees the row as it is now, and a change
+ * that is old by the time the job runs is not acted on as if it were current.
+ * A `truncate` has an empty `key`.
  */
-export type CdcPayloadInput = Pick<CdcPayload, "before" | "after"> &
-  Partial<Pick<CdcPayload, "table" | "action" | "id">>;
+export interface CdcPayload {
+  readonly table: string;
+  readonly op: CdcOp;
+  /** Primary key of the row, by the table's field names. */
+  readonly key: Readonly<Record<string, unknown>>;
+}
 
 /** JS key + SQL name for a declared primary-key column. */
 export interface DeclaredPk {
@@ -36,7 +33,7 @@ const DEFAULT_PK: DeclaredPk = { key: "id", sqlName: "id" };
 
 /**
  * Declared PK from a Manifest table column map.
- * `primaryKey: true` wins; otherwise `"id"` (CDC does not require a PK).
+ * `primaryKey: true` wins; otherwise `"id"`.
  *
  * @param columns - Manifest `tables.*.columns`
  */
@@ -74,73 +71,4 @@ export function pkColumnByTableFromManifest(
     }
   }
   return out;
-}
-
-/**
- * Derive action from row images. `before === null` → created; `after === null`
- * → deleted; otherwise updated. Not `event.op`.
- *
- * @param before - Prior row image
- * @param after - New row image
- */
-export function cdcActionFromImages(
-  before: Record<string, unknown> | null,
-  after: Record<string, unknown> | null,
-): CdcAction {
-  if (before === null) return "created";
-  if (after === null) return "deleted";
-  return "updated";
-}
-
-function pkNames(pkColumn: string | DeclaredPk): DeclaredPk {
-  return typeof pkColumn === "string" ? { key: pkColumn, sqlName: pkColumn } : pkColumn;
-}
-
-function asCdcId(raw: unknown): string | number {
-  if (typeof raw === "number" && Number.isFinite(raw)) return raw;
-  if (typeof raw === "string") return raw;
-  return String(raw ?? "");
-}
-
-/**
- * Extract the PK value from the surviving image (`after` for created/updated,
- * `before` for deleted). Tries the JS key then the SQL name.
- *
- * @param before - Prior row image
- * @param after - New row image
- * @param pkColumn - Declared PK key and/or SQL name
- */
-export function cdcIdFromImages(
-  before: Record<string, unknown> | null,
-  after: Record<string, unknown> | null,
-  pkColumn: string | DeclaredPk,
-): string | number {
-  const { key, sqlName } = pkNames(pkColumn);
-  const row = after ?? before;
-  if (!row) return "";
-  const raw = key in row ? row[key] : row[sqlName];
-  return asCdcId(raw);
-}
-
-/**
- * Build the full CDC payload from table name, images, and the declared PK.
- *
- * @param tableName - Physical table name (`resolveTableName` / `dispatchCdc` arg)
- * @param before - Prior row image
- * @param after - New row image
- * @param pkColumn - Declared PK (Manifest) or a column name string
- */
-export function enrichCdcPayload(
-  tableName: string,
-  before: Record<string, unknown> | null,
-  after: Record<string, unknown> | null,
-  pkColumn: string | DeclaredPk = DEFAULT_PK,
-): CdcPayload {
-  return {
-    before,
-    after,
-    table: tableName,
-    action: cdcActionFromImages(before, after),
-    id: cdcIdFromImages(before, after, pkColumn),
-  };
 }

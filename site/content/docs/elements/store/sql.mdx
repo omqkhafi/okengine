@@ -556,12 +556,25 @@ export default defineSeed({
 
 <Callout title="Detailed section">
   Full consumer patterns live on [Consumers · CDC](/docs/elements/flow/consumers#cdc). Here is the
-  SQL-side trigger: `db.table(handle).changed(column?, { grants? })`.
+  SQL-side trigger: `db.table(handle).changed({ grants? })`.
 </Callout>
 
-`db.table(notes).changed(column?, { grants? })` builds a CDC trigger for `on(...)`. Input is `{ before, after }` plus `table` / `action` / `id`. `changed("status")` stamps a **column** name on the Manifest. It is not an op filter. `grants` are the scopes the flow holds as `system:<flow>`; `changed({ grants })` takes them without a column.
+`db.table(notes).changed({ grants? })` builds a CDC trigger for `on(...)`. Input is `{ table, op, key }`: `op` is `insert`, `update`, `delete`, or `truncate`, and `key` is the row's primary key. The flow reads the row itself. `grants` are the scopes the flow holds as `system:<flow>`.
 
-**Consequence:** CDC is fed by writes made through `fx.store`. A raw SQL client bypasses the sink, so no consumer runs.
+CDC runs from the OKModel change feed, so it runs for every write to the table: a flow, a plain OKModel client, raw SQL, the Console, another service. Declare the feed on the table, then generate and run a migration (`oke migrate`):
+
+```typescript
+import { table, t } from "okmodel/pg";
+import { watch } from "okmodel/pg/watch";
+
+export const notes = table(
+  "notes",
+  { id: t.text().primaryKey(), body: t.text() },
+  { watch: watch({ feed: { keep: "7d" } }) },
+);
+```
+
+`keep` is how long changes are retained for an instance that was down. `watch()` alone (the wake that drops cached reads, above) is not a feed. A `changed()` flow on a table with no feed, on a tenant table, or on a connection that cannot run a named feed (PGlite, a transaction pooler) stops the boot with a message that names the table and the fix. Delivery, ordering, and retries are on [Consumers · CDC](/docs/elements/flow/consumers#cdc).
 
 ## Drivers
 

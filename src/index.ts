@@ -16,9 +16,8 @@
 
 export {
   oke,
-  type CdcAction,
+  type CdcOp,
   type CdcPayload,
-  type CdcPayloadInput,
   type OkeApp,
   type OkeOptions,
   type ReadyState,

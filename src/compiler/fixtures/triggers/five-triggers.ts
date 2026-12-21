@@ -49,9 +49,9 @@ on(
 
 // ④ CDC
 on(
-  db.table(orders).changed("status"),
+  db.table(orders).changed(),
   flow("triggers.cdc", {
-    do: ({ before, after }, fx) => fx.store(db).insert(orders).values({ before, after }),
+    do: ({ table, op, key }, fx) => fx.store(db).insert(orders).values({ table, op, key }),
   }),
 );
 

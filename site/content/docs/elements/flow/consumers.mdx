@@ -11,8 +11,8 @@ For developers wiring background work on okengine — bind the trigger, keep `do
 
 <Callout title="The one rule">
   Bind with `on(signal)`, `on(clockDecl)`, or `on(db.table(…).changed())`. Delivery physics live on
-  the Signal; `cron` / `every` live on the Clock; CDC input is `{ before, after }` plus `table` /
-  `action` / `id`. World access still goes through `fx`.
+  the Signal; `cron` / `every` live on the Clock; CDC input is `{ table, op, key }` and the Flow reads
+  the row. World access still goes through `fx`.
 </Callout>
 
 ## Smallest Example
@@ -126,8 +126,8 @@ export const cleanupMetrics = on(
 
 <Tab value="CDC">
 
-`db.table(handle).changed()` fires on insert, update, and delete. Input is `{ before, after }`
-plus `table`, `action`, and `id`:
+`db.table(handle).changed()` runs the Flow for every insert, update, delete, and truncate of the
+table, whoever makes the write. Input is `{ table, op, key }`; the Flow reads the row itself:
 
 ```typescript title="src/flows/audit/users.ts"
 import { on, flow } from "okengine";
@@ -137,21 +137,19 @@ import { users } from "@/db/schema";
 export const onUserWrite = on(
   db.table(users).changed(),
   flow("audit.users", {
-    do: async ({ table, action, id }, fx) => {
+    do: async ({ table, op, key }, fx) => {
       const { auditLogs } = fx.store(db);
-      await auditLogs.insert({ table, recordId: String(id), action });
+      await auditLogs.insert({ table, recordId: String(key.id), op });
     },
   }),
 );
 ```
 
-A CDC flow runs as `system:<flow name>` (surface `"worker"`) and holds exactly the `grants` of its
-registration, none by default. Pass them in the options bag, as on a Signal or Clock:
-`db.table(users).changed({ grants: ["audit:write"] })` or
-`db.table(users).changed("status", { grants: ["audit:write"] })`. The Manifest lists them on the
-trigger and on the flow. With `gate.auth.tenant` on, the job's tenant is the changed row's tenant
-(the OKModel schema's tenancy key, for a tenant table); a change with none runs with no tenant and is
-refused only on tenant tables (**OKE1840**).
+The table must declare a change feed (`watch: watch({ feed: { keep: "7d" } })`, see
+[CDC](#cdc)). A CDC flow runs as `system:<flow name>` (surface `"worker"`) and holds exactly the
+`grants` of its registration, none by default. Pass them in the options bag, as on a Signal or Clock:
+`db.table(users).changed({ grants: ["audit:write"] })`. The Manifest lists them on the trigger and
+on the flow. A tenant table is refused at boot until tenant CDC lands.
 
 </Tab>
 
@@ -186,12 +184,11 @@ Omit `key` for competing consumers with no ordering.
 
 ## Trigger Reference
 
-| Trigger    | Signature                                                        | Purpose                                     | `do` input                             |
-| ---------- | ---------------------------------------------------------------- | ------------------------------------------- | -------------------------------------- |
-| Signal     | `on(handle, flow("name", { do }))`                               | Queue (`once`) or fan-out (`broadcast`)     | Payload (`schema`)                     |
-| Clock      | `on(clockDecl, flow("name", { do }))` or inline `clock.every(…)` | Interval or cron tick                       | none (`_`)                             |
-| CDC any    | `on(db.table(t).changed(), flow)`                                | Every insert / update / delete              | `{ before, after, table, action, id }` |
-| CDC column | `on(db.table(t).changed("col"), flow)`                           | Same writes; column stamped on the Manifest | `{ before, after, table, action, id }` |
+| Trigger | Signature                                                        | Purpose                                   | `do` input           |
+| ------- | ---------------------------------------------------------------- | ----------------------------------------- | -------------------- |
+| Signal  | `on(handle, flow("name", { do }))`                               | Queue (`once`) or fan-out (`broadcast`)   | Payload (`schema`)   |
+| Clock   | `on(clockDecl, flow("name", { do }))` or inline `clock.every(…)` | Interval or cron tick                     | none (`_`)           |
+| CDC     | `on(db.table(t).changed(), flow)`                                | Every insert / update / delete / truncate | `{ table, op, key }` |
 
 `signal.live` is an HTTP SSE tape — bind it with [`http.live`](/docs/elements/flow/http#live-streams),
 not as a worker. A Flow with no trigger is [call-only](/docs/elements/flow).
@@ -507,145 +504,105 @@ do not fire.
 ## CDC
 
 <Callout title="Detailed section">
-  If you only need any-write, jump to Bare or enriched below. The handle is
-  `db.table(table).changed(column?)` — `db` is a `store.sql` declaration, `table` is a schema
-  handle. `changed("insert")` is **not** an op filter; it stamps a column named `insert`.
+  The handle is `db.table(table).changed({ grants? })` — `db` is a `store.sql` declaration, `table`
+  is a table of its OKModel schema. It takes no column and no op filter: a flow runs for every
+  change and reads the row.
 </Callout>
 
-SQL writes through `fx.store` notify CDC after commit. The Flow input is always
-`{ before, after, table, action, id }` (`CdcPayload`).
+A `changed()` Flow runs from the database's own change feed, so it runs for every write to the
+table: a Flow, a plain OKModel client, raw SQL, the Console, another service, a migration. The Flow
+input is always `{ table, op, key }` (`CdcPayload`).
 
-### Bare or enriched
+| Field   | Value                                                                       |
+| ------- | --------------------------------------------------------------------------- |
+| `table` | The table name                                                              |
+| `op`    | `"insert"` · `"update"` · `"delete"` · `"truncate"`                         |
+| `key`   | The row's primary key by field name (`{ id: "o1" }`). Empty on a `truncate` |
 
-| Style                     | When                                                                   |
-| ------------------------- | ---------------------------------------------------------------------- |
-| `({ before, after })`     | Bound to one table — images are enough (search reindex, listing cache) |
-| `({ table, action, id })` | Log, route, or branch — kind of change and which record (audit log)    |
+The payload names the row; it does not carry it. The Flow reads the row as it is when the job runs,
+so an old change is never acted on as if it were current. A row that no longer exists reads as
+gone: `delete` and "not found" mean the same thing.
 
-Both styles receive the same object. There is no second dispatch path, no
-performance difference, and no correctness difference — the choice is which
-fields this handler destructures.
+### Declare the feed
 
-`{ table, action, id }` are always populated; omitting them from `do` does not
-drop them from the payload.
+CDC needs a change feed on the table: OKModel's `watch({ feed })`. The database writes it, so a
+write that skips `fx` is recorded too. `keep` is how long changes are retained for an instance that
+was down.
 
-<Tabs items={["Bare", "Enriched", "Images"]}>
+```typescript title="src/db/schema.ts"
+import { table, t } from "okmodel/pg";
+import { watch } from "okmodel/pg/watch";
 
-<Tab value="Bare">
+export const orders = table(
+  "orders",
+  { id: t.text().primaryKey(), status: t.text() },
+  { watch: watch({ feed: { keep: "7d" } }) },
+);
+```
 
-Bound to `notes` — the table is already in the trigger. Images decide upsert vs
-drop; the row's `id` is on the surviving image:
+Adding `watch()` is a schema change: generate and run a migration (`oke migrate`).
 
-```typescript title="src/flows/search/reindex.ts"
+```typescript title="src/flows/orders/on-status.ts"
 import { on, flow } from "okengine";
 import { db } from "@/core/store";
-import { notes } from "@/db/schema";
+import { orders } from "@/db/schema";
 
-export const reindexNotes = on(
-  db.table(notes).changed(),
-  flow("search.reindexNotes", {
+export const onOrder = on(
+  db.table(orders).changed(),
+  flow("orders.onChange", {
     plane: "operator",
-    do: async ({ before, after }, fx) => {
-      if (!after) {
-        await fx.call(dropNoteIndex, { id: String(before?.id ?? "") });
-        return;
-      }
-      await fx.call(upsertNoteIndex, { id: String(after.id) });
+    do: async ({ op, key }, fx) => {
+      if (op === "delete" || op === "truncate") return;
+      const { orders: rows } = fx.store(db);
+      const row = await rows.one({ where: { id: String(key.id) } });
+      if (row === null) return; // gone by now; a later `delete` change follows
+      await fx.emit(orderChanged, { id: row.id, status: row.status });
     },
   }),
 );
 ```
 
-</Tab>
+### Delivery
 
-<Tab value="Enriched">
+- **One job per change and per flow.** Each change becomes one `signal.once` job, with the ordering
+  key `table:key`. The same key runs one job at a time, in order. Different keys have no order
+  between them. A `truncate` has the key `table:`.
+- **Retries.** A failing Flow is retried (three more attempts) and then dead-lettered, like any
+  `once` signal (`_oke_cdc.<flow>` in the dead-letter list). A failing key does not hold up others.
+- **At least once.** When the signal queue lives in the same database as the table (the engine
+  store), the jobs and the feed cursor move in one transaction. Otherwise a crash between them can
+  run a change twice. Read the row and make the Flow idempotent.
+- **Several instances.** Instances share one cursor per table: one reads the feed, the jobs go to
+  whichever instance claims them. A change runs once, not once per instance.
+- **While nothing runs.** The cursor survives a restart. Changes made while every instance was down
+  are delivered on the next start, up to `keep`. A cursor older than `keep` loses the pruned
+  changes; the app logs it (raise `keep`). A feed with no cursor yet starts from now.
+- **One drain per process.** An instance runs one job at a time. Run more instances to run
+  different keys side by side.
 
-`table` is the real table name. `action` is `"created"` / `"updated"` / `"deleted"`.
-`id` is the declared primary-key value — not a hardcoded `"id"` column:
+### Boot checks
 
-```typescript title="src/flows/audit/users.ts"
-import { on, flow } from "okengine";
-import { db } from "@/core/store";
-import { users } from "@/db/schema";
+A project that cannot run its `changed()` flows does not start:
 
-export const onUserWrite = on(
-  db.table(users).changed(),
-  flow("audit.users", {
-    do: async ({ table, action, id }, fx) => {
-      const { auditLogs } = fx.store(db);
-      await auditLogs.insert({ table, recordId: String(id), action });
-    },
-  }),
-);
-```
-
-</Tab>
-
-<Tab value="Images">
-
-Op is inferred from which image is null — the same derivation as `action`:
-
-| Write  | `before`     | `after` | `action`    |
-| ------ | ------------ | ------- | ----------- |
-| Insert | `null`       | new row | `"created"` |
-| Update | previous row | new row | `"updated"` |
-| Delete | previous row | `null`  | `"deleted"` |
-
-```typescript
-do: async ({ before, after, action }, fx) => {
-  if (action === "created") {
-    /* insert */
-  } else if (action === "updated") {
-    /* update */
-  } else {
-    /* delete */
-  }
-};
-```
-
-</Tab>
-
-</Tabs>
-
-`changed("status")` stamps `trigger.cdc.column` on the Manifest. Still the same
-payload — filter in `do` when you only care about that field:
-
-```typescript title="src/flows/tasks/on-status.ts"
-import { on, flow } from "okengine";
-import { db } from "@/core/store";
-import { tasks } from "@/db/schema";
-
-export const onStatus = on(
-  db.table(tasks).changed("status"),
-  flow("tasks.onStatus", {
-    plane: "operator",
-    do: async ({ before, after, id }, fx) => {
-      if (before?.status === after?.status) return;
-      await fx.emit(taskStatusChanged, {
-        id,
-        from: before?.status ?? null,
-        to: after?.status ?? null,
-      });
-    },
-  }),
-);
-```
+| Cause                                     | What boot says                                                                       |
+| ----------------------------------------- | ------------------------------------------------------------------------------------ |
+| Table has no `watch({ feed })`            | Names the table and the declaration to add, then `oke migrate`                       |
+| Table is not in an OKModel `store.sql`    | Names the table; CDC runs only from the OKModel feed                                 |
+| Tenant table                              | Refused until tenant CDC lands; mark the table `global(...)` or follow it elsewhere  |
+| Transaction pooler (**OKM1936**)          | Use a direct or session-mode URL, not a transaction pooler                           |
+| One-connection pool (PGlite, **OKM1120**) | A named feed holds one connection for its lease and reads on another; use PostgreSQL |
 
 <Accordions>
 
 <Accordion title="CDC payload">
-  `{ before, after }` are always present. `{ table, action, id }` are always populated — `id` is
-  the table's declared primary-key value, not a column assumed to be named `"id"`. There is no
-  `record` field and no `{ op }`.
-
-Writes must go through `fx.store`. A raw SQL client bypasses the sink, so no consumer runs.
-
+  `{ table, op, key }` only. There is no `before` / `after` image, no `action`, no `id`, and no
+  `record`. Read the row with `fx.store`. To see what a column was, keep a history table or read
+  it before the write.
 </Accordion>
 
 <Accordion title="Outbox">
-  On RLS-capable SQL (`postgres` / `pglite`) the same write is appended to `oke_cdc_outbox`
-  for multi-host delivery. Pending backlog is a doctor finding (`cdc_outbox_backlog`).
-
+  `oke_cdc_outbox` feeds live queries on RLS-capable SQL (`postgres` / `pglite`). It no longer
+  carries `changed()` flows. Pending backlog is a doctor finding (`cdc_outbox_backlog`).
 </Accordion>
 
 </Accordions>
@@ -660,7 +617,7 @@ is retried.
 | Signal `once`      | `fx.emit`           | Signal `retries` then DLQ              | `fx.clock.now()` |
 | Signal `broadcast` | `fx.emit`           | Per-subscriber; no `once` DLQ          | `fx.clock.now()` |
 | Clock              | scheduler tick      | Flow `retry` if set; no catch-up burst | `fx.clock.*`     |
-| CDC                | committed SQL write | Flow `retry` if set                    | `fx.clock.now()` |
+| CDC                | any committed write | Signal `retries` then DLQ              | `fx.clock.now()` |
 
 Mark long work `durable: true` and wrap side effects in `fx.step` — see
 [Workflows](/docs/elements/flow/workflows).
@@ -708,15 +665,19 @@ Clock drivers: **postgres** in `dev`/`prod`, **frozen** in `test`. Signal driver
   payload; the consumer never ran.
 </Accordion>
 
-<Accordion title='changed("insert") never fires on inserts only'>
-  `changed()` takes an optional **column** name, not an op. `changed("insert")` waits for a column
-  named `insert`. Use `changed()` and branch on `before` / `after` being null.
+<Accordion title='changed("status") is a type error'>
+  `changed()` no longer takes a column (breaking). It runs for every change; read the row and
+  compare in `do`. It takes only `{grants}`.
 </Accordion>
 
-<Accordion title="CDC do never sees record / op">
-  Input is `{ before, after, table, action, id }`. There is no `record` field. `action` is
-  `"created"` / `"updated"` / `"deleted"` from which image is null. `{ op }` is live-query /
-  outbox only.
+<Accordion title="CDC do never sees before / after">
+  Input is `{ table, op, key }`. There are no row images. Read the row with `fx.store`.
+</Accordion>
+
+<Accordion title="A changed() flow stops the boot">
+  The table has no change feed, is not in an OKModel `store.sql`, is a tenant table, or the
+  connection cannot run a named feed. The message names the table and the fix. See [CDC · Boot
+  checks](#boot-checks).
 </Accordion>
 
 <Accordion title="Cron fired 24 times after overnight downtime">
