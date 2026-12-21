@@ -225,7 +225,7 @@
     "happy-dom": "^20.14.6",
     "hast-util-to-jsx-runtime": "^2.3.7",
     "mermaid": "^11.17.2",
-    "motion": "^13.5.1",
+    "motion": "^15.0.3",
     "nuqs": "^2.10.3",
     "playwright": "^1.66.0",
     "postgres": "^4.3.0",
