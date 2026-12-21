@@ -210,6 +210,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### Runtime
 
+#### Runs
+
+- The run record's `principal` is now the Principal's id (`fx.identity.id`) on every surface: `service:<key id>` for an API key call, `system:<handler>` for a worker or Clock job, the user id for an operator acting as a user. Before, it was the signed-in user (or the operator on the operator plane), so a key call showed the key's creator. The record gains `actor` (and a Parquet column) when the Principal has one: the operator for view-as, the creator for an API key. `subjectId` for crypto-shredding is unchanged.
+
 - The in-process `memory` SQL driver now has the engine tables (`okeTables`, auth, vault), as a migration leaves them, and answers `to_regclass` checks (its literal rewrite hid the table name), so a boot on it no longer stops with `OKE1115`. Test fixtures that open PGlite by URL start from an engine-tables copy (`engineTablesDir`).
 - The statement-count test for one signal emit (`src/engine-state/single-statement.test.ts`) counted the bus's own wake-up read when the emit's `pg_notify` reached its listener before the assertion, so it failed intermittently on real PostgreSQL. The test opens the bus without a listener; the emit is still asserted as one statement with no transaction.
 - A route shape (`key`, `updateBy`, `insertIn`, `scope`) whose table has camelCase field keys over snake_case SQL columns (`casing: "snake"` or `.sqlName()`) showed `"…"` in the Manifest. The schema facts asked OKModel about SQL column names, OKModel takes field keys (OKM1120), and the error was swallowed, so no path field was found. Each facts column now carries its `field` key beside its SQL name, `validators.pathFields` is keyed by field key, and a route shape's map and default primary key resolve by field key. An OKModel error other than "not a key or foreign key" is kept as `validators.pathErrors` and surfaces as an `oke build` warning on the route that names the field. The OKE1903 hint for a parent key now suggests the field of the same name (`projectId: "projectId"`).

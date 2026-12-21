@@ -17,6 +17,9 @@ import { fsDriver, memoryFilesDriver } from "../drivers/index.ts";
 import { gate } from "../elements/gate.ts";
 import { oke } from "../kernel/app.ts";
 import { flow } from "../kernel/flow.ts";
+import type { Fx } from "../kernel/fx.ts";
+import { identityOf, type AuthnFacts, type JobIdentity } from "../kernel/principal.ts";
+import { createRunTelemetry } from "../kernel/run-telemetry.ts";
 import { on, resetBindings } from "../kernel/on.ts";
 import { http } from "../kernel/triggers.ts";
 import {
@@ -31,6 +34,8 @@ import {
   subjectKeyName,
   type WideEvent,
 } from "./index.ts";
+import { collectWideEvent } from "./collect.ts";
+import { wideEventToRow, rowToWideEvent } from "./parquet.ts";
 
 const temps: string[] = [];
 
@@ -417,5 +422,58 @@ describe("optional drivers", () => {
     const rows = await runs.query("SELECT count() AS count FROM oke_runs");
     expect(Number(rows[0]!.count)).toBe(1);
     await runs.close();
+  });
+});
+
+describe("run record principal comes from the Principal", () => {
+  function record(authn: AuthnFacts, job?: JobIdentity, plane: "user" | "operator" = "user") {
+    const identity = identityOf(job ? "worker" : "http", "req_1", null, authn, job);
+    const fx = {
+      identity,
+      auth: { userId: authn.userId },
+      operator: { id: authn.operatorId },
+      tenant: { id: null },
+    } as unknown as Fx;
+    return collectWideEvent({
+      flow: { name: "t.flow", plane } as never,
+      trigger: { kind: "http", gates: [] } as never,
+      fx,
+      ledger: { entries: [] } as never,
+      telemetry: createRunTelemetry(),
+      startedAt: 1,
+      endedAt: 2,
+    });
+  }
+  const base = { userId: null, operatorId: null, scopes: [] as string[] };
+
+  test("user session", () => {
+    const e = record({ ...base, userId: "user-1" });
+    expect(e.principal).toBe("user-1");
+    expect(e.actor).toBeUndefined();
+    expect(e.subjectId).toBe("user-1");
+  });
+
+  test("API key: service id, creator as actor, subject unchanged", () => {
+    const e = record({ ...base, userId: "user-1", apiKeyId: "key-9" });
+    expect(e.principal).toBe("service:key-9");
+    expect(e.actor).toBe("user-1");
+    expect(e.dimensions.principal).toBe("service:key-9");
+    expect(e.subjectId).toBe("user-1");
+  });
+
+  test("worker: system:<handler>", () => {
+    const e = record(base, { handler: "flows.reindex", grants: [] });
+    expect(e.principal).toBe("system:flows.reindex");
+  });
+
+  test("operator view-as: user id, operator as actor", () => {
+    const e = record({ ...base, userId: "user-1", operatorId: "op-1" });
+    expect(e.principal).toBe("user-1");
+    expect(e.actor).toBe("op-1");
+  });
+
+  test("actor round-trips through the parquet row", () => {
+    const e = record({ ...base, userId: "user-1", apiKeyId: "key-9" });
+    expect(rowToWideEvent(wideEventToRow(e)).actor).toBe("user-1");
   });
 });
