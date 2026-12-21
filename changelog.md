@@ -103,8 +103,11 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - `createTestApp` runs an app whose `store.sql` is an OKModel schema on a PGlite that the harness starts once per test process: the store, the engine state (journal, signals, durable KV, runs) and `fx.store(db)`. When the schema carries `okeTables`, the durable journal, the signal queue, and `oke_runs` use that database; without them the engine state stays in memory as before. Each `createTestApp` gets the schema applied and empty: tables are truncated and identity counters restart, or, for a schema with views, functions, policies, or extensions, dropped and applied again. The first start takes about 1.7 s and each later app about 20 ms, against about 2.3 s for every app on a private PGlite. `t.close()` and `app.stop()` give the database back, not the instance; the instance closes at process exit.
 - Only one OKModel test app holds the shared database at a time. A second `createTestApp` waits for the first to close and fails after 4 s with a message that names the cause.
 - An explicit `boot.config.drivers.store.sql` still wins and boots as named, and an app with no OKModel store keeps the memory SQL driver. `db.driver` is `pglite` in the harness. The new Testing reference page (`/docs/reference/testing`) covers the harness.
+- Tenant isolation is proven on a database that enforces it: `src/kernel/isolation.test.ts` runs the same checks on PGlite and, with `OKE_TEST_POSTGRES_URL`, on real PostgreSQL (the `postgres · <major>` CI job picks it up on its own). It covers `for()` without `with()`, cross-tenant reads and writes, owner and scope policies, settings that end with the transaction and after an error, `oke_app` unable to bypass row-level security, `oke_console` seeing every tenant and running no DDL, and, through `fx` and an HTTP flow, tenant A unable to touch tenant B, a tenant-less worker refused (OKE1840), and `unscoped()` / `trusted()` refused under a user (OKE1850, OKE1852). The raw `SET` of a session setting to spoof a tenant is `test.todo` until the signed context (6g, OKModel 0.12.3).
 
 ### 💥 Breaking Changes
+
+#### Runtime
 
 - Removed runtime DDL, and the exports behind it: `ensureVaultTables` and `VAULT_DDL_STATEMENTS` (now `requireVaultTables`, `VAULT_TABLES`), `ensureApiKeyTable` and `ensureIdentityTables` (now `requireApiKeyTable`, `requireIdentityTables`), `ensureOkeKvSchema`, `OKE_CDC_OUTBOX_DDL`, `migrateOperatorSchema`, `grantOperatorSchema`, and the decision-drift table migration. The Console operator tables are no longer created from `MIGRATE_DATABASE_URL` at start: push `okeConsoleTables` with `namespace: "oke_console"` and `grants: { app: "read" }` in a second `okm` config, then start. A database made by 0.24.1 already has them.
 - `DATABASE_URL` is the `oke_app` login in `dev` and `prod`: a superuser or table-owner URL stops the start with OKE1114. Migrations connect with `MIGRATE_DATABASE_URL` (the create-oke starters' `okmodel.config.ts` reads it first, then `DATABASE_URL`, and no longer `OKE_STORE_SQL_URL`). The Console creates its `oke_console` operator tables with `MIGRATE_DATABASE_URL` when it is set, and grants the app login row access only; with one URL it keeps creating them on that connection.
@@ -194,10 +197,9 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 🐛 Fixed
 
-- The in-process `memory` SQL driver now has the engine tables (`okeTables`, auth, vault), as a migration leaves them, and answers `to_regclass` checks (its literal rewrite hid the table name), so a boot on it no longer stops with `OKE1115`. Test fixtures that open PGlite by URL start from an engine-tables copy (`engineTablesDir`).
-
 #### Runtime
 
+- The in-process `memory` SQL driver now has the engine tables (`okeTables`, auth, vault), as a migration leaves them, and answers `to_regclass` checks (its literal rewrite hid the table name), so a boot on it no longer stops with `OKE1115`. Test fixtures that open PGlite by URL start from an engine-tables copy (`engineTablesDir`).
 - The statement-count test for one signal emit (`src/engine-state/single-statement.test.ts`) counted the bus's own wake-up read when the emit's `pg_notify` reached its listener before the assertion, so it failed intermittently on real PostgreSQL. The test opens the bus without a listener; the emit is still asserted as one statement with no transaction.
 - A route shape (`key`, `updateBy`, `insertIn`, `scope`) whose table has camelCase field keys over snake_case SQL columns (`casing: "snake"` or `.sqlName()`) showed `"…"` in the Manifest. The schema facts asked OKModel about SQL column names, OKModel takes field keys (OKM1120), and the error was swallowed, so no path field was found. Each facts column now carries its `field` key beside its SQL name, `validators.pathFields` is keyed by field key, and a route shape's map and default primary key resolve by field key. An OKModel error other than "not a key or foreign key" is kept as `validators.pathErrors` and surfaces as an `oke build` warning on the route that names the field. The OKE1903 hint for a parent key now suggests the field of the same name (`projectId: "projectId"`).
 - A contract that refuses unknown keys, such as an OKModel body validator, answered `unknown_key` for `headers` and `cookie` whenever the handler passed its `input` on (`fx.store(db).tasks.insert(input)`), because the transport adds both bags for any handler it cannot read. They are now left out of the checked input unless the contract lists them. Zod's default object, which strips them, and a contract that declares `headers` / `cookie` are unchanged.
@@ -223,6 +225,11 @@ needed). Large groups add `####` area headings so the list stays scannable.
 #### CLI
 
 - `oke upgrade` printed a diff that compared line N with line N, so one line inserted near the top of a file showed every line after it as removed and added, and it had no `@@` hunk headers. It now prints a real unified diff from `Bun.diff.createPatch`, and nothing for a file a codemod left unchanged.
+
+### 🔒 Security
+
+- Console view-as has a ceiling. Running a flow as a seeded user, a Gate, or the public now needs `console:view-as` on the operator's credential when the flow only reads, and `console:view-as:write` when it declares anything beyond reads. Below it the invoke is refused with the typed error `ViewAsDenied` (`scope`, `access`, `reason`) and the flow does not run; the check comes before the identity is looked up. Before, any operator could run any flow as any user. An Operator invoke (as no one) is unchanged.
+- The identity runs with its own scopes and tenant only: never the operator's scopes (an identity that holds a `console:…` scope is refused), never the operator's tenant (the identity's `tenantId`, or none). The run record carries `view_as_operator`, `view_as_user`, `view_as_gate`, `view_as_access`, and `view_as_scope`. `resolveInvokeAs` takes the acting operator as a fourth argument.
 
 ## v0.24.1 — 2026-10-10
 

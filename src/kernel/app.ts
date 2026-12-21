@@ -617,6 +617,18 @@ export interface OkeApp<D extends Record<string, unknown> = {}, R extends AppRou
       readonly revealPii?: boolean;
       /** Forced RLS bag (Console / Call API). Operator omit = no stamp. */
       readonly rls?: import("../drivers/pg-rls.ts").RlsIdentity;
+      /**
+       * Console invoke-as: who looked as whom. Stamped on the run's dimensions
+       * (`view_as_operator`, `view_as_user`, `view_as_gate`, `view_as_access`, `view_as_scope`).
+       * Takes effect only with {@link trustedInvoke}.
+       */
+      readonly viewAs?: {
+        readonly operator: string;
+        readonly user: string | null;
+        readonly gate: string | null;
+        readonly access: "read" | "write";
+        readonly scope: string;
+      };
       /** Parent WideEvent id when this execution was caused by another. */
       readonly parentId?: string;
       /** Explicit run / WideEvent id (defaults to a new UUID). */
@@ -1818,6 +1830,14 @@ export function oke(options: OkeOptions): OkeApp {
       readonly revealPii?: boolean;
       /** Forced RLS bag (Console / Call API). Operator omit = no stamp. */
       readonly rls?: import("../drivers/pg-rls.ts").RlsIdentity;
+      /** Console invoke-as: who looked as whom. Requires {@link trustedInvoke}. */
+      readonly viewAs?: {
+        readonly operator: string;
+        readonly user: string | null;
+        readonly gate: string | null;
+        readonly access: "read" | "write";
+        readonly scope: string;
+      };
       /** Frozen origin identity for {@link Fx.principal} across `fx.call`. */
       readonly originPrincipal?: FxPrincipal;
       /** Explicit locale override for {@link Fx.t} / channel sends. */
@@ -1893,6 +1913,13 @@ export function oke(options: OkeOptions): OkeApp {
       readonly bypassGates?: boolean;
       readonly revealPii?: boolean;
       readonly rls?: import("../drivers/pg-rls.ts").RlsIdentity;
+      readonly viewAs?: {
+        readonly operator: string;
+        readonly user: string | null;
+        readonly gate: string | null;
+        readonly access: "read" | "write";
+        readonly scope: string;
+      };
       readonly originPrincipal?: FxPrincipal;
       readonly locale?: string;
       readonly parentId?: string;
@@ -1970,6 +1997,16 @@ export function oke(options: OkeOptions): OkeApp {
       // invoke-as (`extras.trustedInvoke`). Never from public HTTP fetch.
       const testMode = bootEnv === "test";
       const allowInjectedPrincipals = testMode || extras?.trustedInvoke === true;
+      if (extras?.trustedInvoke === true && extras.viewAs !== undefined) {
+        // The run record says who looked as whom, and under which ceiling.
+        Object.assign(telemetry.dimensions, {
+          view_as_operator: extras.viewAs.operator,
+          view_as_user: extras.viewAs.user,
+          view_as_gate: extras.viewAs.gate,
+          view_as_access: extras.viewAs.access,
+          view_as_scope: extras.viewAs.scope,
+        });
+      }
       if (allowInjectedPrincipals) {
         applyPrincipal(principals, extras?.auth as ResolvedPrincipal | undefined);
         applyPrincipal(principals, extras?.principal);

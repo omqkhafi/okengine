@@ -107,6 +107,8 @@ export interface ConsoleIdentity {
   readonly name: string;
   readonly status: "active" | "disabled";
   readonly scopes: readonly string[];
+  /** The identity's own tenant, when the app is multi-tenant. Invoke-as runs in it, or in none. */
+  readonly tenantId?: string | null;
 }
 
 /** Mutable Console runtime state for one process. */
