@@ -292,14 +292,15 @@ jobs:
   #     The step says so when it skips.
   #   Level 3 (profiling) is the manual perf-profile workflow.
   #
+  # It runs on label and milestone edits too: those events cancel the run
+  # before them, so skipping them would leave the latest run without a report.
+  #
   # Absolute size caps stay blocking in the test shards above
   # (src/kernel|client|console/budget.test.ts). The job prints its own wall
   # time; the target is about a minute.
   perf-report:
     name: perf-report
-    if: >-
-      github.event_name == 'pull_request' &&
-      contains(fromJSON('["opened","synchronize","reopened","ready_for_review"]'), github.event.action)
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     continue-on-error: true
     permissions:
