@@ -52,6 +52,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### CI
 
+- Contributors: `main` is the only long-lived branch and pull requests now target `main` (squash merge), not `dev`. Dependabot, `ci:quick`'s base-branch diff, the labels workflow, and the `main` ruleset follow; releases are tagged from `main`. The "pull requests into main must come from dev" check and the Merged board status are gone.
 - Wall-clock assertions no longer gate a merge. `src/compiler/aot.test.ts` asserted AoT ≥ 1.5× dynamic and failed at 1.46× on a busy runner; it now asserts that AoT reads fewer request parts than the dynamic path, and the ratio is in `src/compiler/aot.bench.ts`. The `schemaToTsString` cache test counts `toJSONSchema` calls instead of timing them. The routing p99 (`routing-budget.bench.ts`) and the 1M-row query (`runs/query.bench.ts`) moved to `bun run bench`.
 - Checkout and `bun install` retry in CI, because runners have failed to reach github.com or the registry before the first test ran. Test, lint, and typecheck steps never retry.
 - `okmodel lifecycle — postgres > stop during a slow start leaves no open connection` waited for the connection count to equal the count taken before the test, which never held when an earlier test's connections closed in between. It now waits for the count to reach or fall below it.

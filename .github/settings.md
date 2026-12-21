@@ -6,9 +6,9 @@ Applied with `gh api`. Re-run the commands from the repository root. They do not
 
 ## Merge
 
-`main` stays the default branch. The repository allows squash and merge commits. Rebase stays off. Feature pull requests squash into `dev`: the commit title is the pull request title and the body is the description. The release pull request merges `dev` into `main` with a merge commit, so `dev`'s history and its `Closes #N` commit messages land on `main`. The head branch is deleted after a squash. Do not delete `dev` when merging the release. Auto-merge is off.
+`main` stays the default branch. The repository allows squash and merge commits. Rebase stays off. `main` is the only long-lived branch. Every pull request targets `main` and squashes into it: the commit title is the pull request title and the body is the description. The head branch is deleted after a squash. Auto-merge is off.
 
-`dev` ruleset allows squash only. `main` ruleset allows merge commit only.
+The `main` ruleset allows squash only.
 
 ```bash
 gh api --method PATCH repos/omqkhafi/okengine \
@@ -23,25 +23,23 @@ gh api --method PATCH repos/omqkhafi/okengine \
 
 ## Rulesets
 
-`dev` and `main` require a pull request, block direct pushes, force pushes, and deletion, and require review threads to be resolved. Required checks are `lint · fmt`, `typecheck`, `test · console`, `test · elements`, `test · kernel`, `test · cli`, `test · drivers`, `test · core`, `gate`, `site`, and `pr-meta`, all jobs of `.github/workflows/ci.yml`. A failing test shard does not cancel the others. There is no aggregator job. This repository has no app manifest, so CI does not run a manifest diff. Runners are `ubuntu-24.04`. npm and JSR publish run in `.github/workflows/release.yml` on a `v*` tag, so they are not pull-request checks. That workflow calls `ci.yml`, and the caller job grants `contents: read`, `issues: read`, and `pull-requests: write`. A smaller grant fails at startup.
+`main` requires a pull request, block direct pushes, force pushes, and deletion, and require review threads to be resolved. Required checks are `lint · fmt`, `typecheck`, `test · console`, `test · elements`, `test · kernel`, `test · cli`, `test · drivers`, `test · core`, `gate`, `site`, and `pr-meta`, all jobs of `.github/workflows/ci.yml`. A failing test shard does not cancel the others. There is no aggregator job. This repository has no app manifest, so CI does not run a manifest diff. Runners are `ubuntu-24.04`. npm and JSR publish run in `.github/workflows/release.yml` on a `v*` tag, so they are not pull-request checks. That workflow calls `ci.yml`, and the caller job grants `contents: read`, `issues: read`, and `pull-requests: write`. A smaller grant fails at startup.
 
 The npm trusted publisher was `ci.yml` / `publish-npm`. Point it at `.github/workflows/release.yml`, job `publish-npm`, for `okengine` and `create-oke`, before the next tag. No `NPM_TOKEN`.
 
-Pull requests into `main` must come from `dev`. The ruleset schema has no source-branch rule, so `scripts/github/check-pr.ts` rejects any other head. That check is part of `pr-meta`.
-
-Applied: `dev` is ruleset `24659394`, `main` is ruleset `24659396`. Creating them again would add a second copy. Reapply with PUT:
+Releases are tagged from `main`. `main` is ruleset `24659396`. Creating it again would add a second copy. Reapply with PUT, which moves the ruleset from merge commit only to squash only:
 
 ```bash
-gh api --method PUT repos/omqkhafi/okengine/rulesets/24659394 --input .github/rulesets/dev.json
 gh api --method PUT repos/omqkhafi/okengine/rulesets/24659396 --input .github/rulesets/main.json
 ```
 
-The create commands, if the rulesets are missing:
+The create command, if the ruleset is missing:
 
 ```bash
-gh api --method POST repos/omqkhafi/okengine/rulesets --input .github/rulesets/dev.json
 gh api --method POST repos/omqkhafi/okengine/rulesets --input .github/rulesets/main.json
 ```
+
+The old `dev` ruleset (`24659394`) goes away with the `dev` branch. Delete it with `gh api --method DELETE repos/omqkhafi/okengine/rulesets/24659394`.
 
 ## Discussions
 
@@ -77,17 +75,17 @@ bun scripts/github/setup-board.ts
 
 Project menu → Workflows. The API can list these and cannot enable or retarget them.
 
-| Workflow                       | State when this file was written | Set                                                                                                                                                  |
-| ------------------------------ | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Item added to project          | off                              | Status = Triage                                                                                                                                      |
-| Pull request linked to issue   | off                              | Status = In review                                                                                                                                   |
-| Item closed                    | on                               | Status = Done. An issue reaches Done when it closes, which is when the release reaches `main`.                                                       |
-| Pull request merged            | on                               | The pull request item goes to Done. `project-event.ts` sets linked issues to Merged when the pull request merges into `dev`. Those issues stay open. |
-| Auto-add sub-issues to project | on                               | leave on                                                                                                                                             |
-| Auto-close issue               | on                               | leave on                                                                                                                                             |
-| Auto-archive                   | not in the API list              | If the UI shows it: `is:closed reason:completed updated:<@today-14d`                                                                                 |
+| Workflow                       | State when this file was written | Set                                                                                                     |
+| ------------------------------ | -------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Item added to project          | off                              | Status = Triage                                                                                         |
+| Pull request linked to issue   | off                              | Status = In review                                                                                      |
+| Item closed                    | on                               | Status = Done. An issue reaches Done when it closes, which is when its pull request merges into `main`. |
+| Pull request merged            | on                               | The pull request item goes to Done. Linked issues close with it and reach Done through Item closed.     |
+| Auto-add sub-issues to project | on                               | leave on                                                                                                |
+| Auto-close issue               | on                               | leave on                                                                                                |
+| Auto-archive                   | not in the API list              | If the UI shows it: `is:closed reason:completed updated:<@today-14d`                                    |
 
-`.github/workflows/project.yml` runs `scripts/github/project-event.ts` when `PROJECT_TOKEN` is present, and skips when the secret is absent. An opened pull request moves its linked issues to In review. A merge into `dev` moves those issues to Merged. A closed issue moves to Done. A milestone change copies the title into Release.
+`.github/workflows/project.yml` runs `scripts/github/project-event.ts` when `PROJECT_TOKEN` is present, and skips when the secret is absent. An opened pull request moves its linked issues to In review. A closed issue, which a merged pull request closes through `Closes #N`, moves to Done. A milestone change copies the title into Release.
 
 ## `PROJECT_TOKEN`
 

@@ -2,7 +2,7 @@ name: Labels
 
 on:
   push:
-    branches: [dev]
+    branches: [main]
     paths:
       - .github/labels.yml
       - scripts/github/sync-labels.ts
