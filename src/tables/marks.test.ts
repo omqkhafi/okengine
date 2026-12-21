@@ -36,9 +36,9 @@ const MARKS: Record<string, Record<string, "hidden" | "sensitive">> = {
 
 const built = () => okeTestSchema({ auth: true, vault: true });
 
-/** `catalogHash` of {@link built}, measured before any mark existed. */
+/** `catalogHash` of {@link built}: unchanged by marks; moves only with an engine DDL change (last: the signal ordering-key index). */
 const CATALOG_HASH_BEFORE_MARKS =
-  "9bb3f3b1a6ebc7beb42c492584cc3bed11eac0e296ac8bdcceaa069a4476f409";
+  "7b864ff16d40f9dd86bbdfb9bc98089f2a13f8a7e21d14c7c0ccdafe024780c3";
 
 describe("engine table marks", () => {
   test("describe() reports exactly the marks above, and no other column is marked", () => {
