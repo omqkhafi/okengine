@@ -86,7 +86,7 @@
         "oke_vault_status"
       ],
       "okmodel": {
-        "catalogHash": "e419271f88b1f7ead5eca75216571f7934e70c0fba5fc4b1d2788f55704e9a2c",
+        "catalogHash": "2fee2d4c509770b123b8ff27e546be04a3647831ed2bee3cbf78fc472315a45e",
         "minPostgres": 15,
         "extensions": []
       }

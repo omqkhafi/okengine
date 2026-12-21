@@ -110,6 +110,12 @@ const signalMessages = table(
     indexes: (c) => [
       index(c.signal, c.delivery, c.createdAt).name("oke_signal_messages_live_created"),
       index(c.signal, c.delivery, c.dbAt).name("oke_signal_messages_delivery_db_at"),
+      // One in-flight message per ordering key. The claim's `NOT EXISTS` cannot see another
+      // consumer's uncommitted claim under READ COMMITTED; this index is what holds the rule.
+      index(c.signal, c.orderingKey)
+        .unique()
+        .name("oke_signal_messages_key_inflight")
+        .where(sql`${c.status} = 'inflight' AND ${c.orderingKey} IS NOT NULL`),
     ],
   },
 );

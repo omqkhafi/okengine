@@ -10,6 +10,7 @@ import { asSignalSql } from "../kernel/boot-bind/signal.ts";
 import {
   POSTGRES_SIGNAL_FANOUT_SQL,
   createPostgresSignalFake,
+  openPostgresSignal,
   postgresSignalFakeBranches,
 } from "./signal-postgres.ts";
 
@@ -184,3 +185,70 @@ for (const variant of signalVariants()) {
     });
   });
 }
+
+describe("postgres signal claim — one in-flight row per ordering key", () => {
+  /** A connection whose claim `UPDATE` fails as PostgreSQL fails it, from the table's partial unique index. */
+  const losing = (error: Error) => {
+    const sql = createPostgresSignalFake({ now: () => 10_000 });
+    const exec = sql.exec.bind(sql);
+    return Object.assign(sql, {
+      exec: (text: string, params?: readonly unknown[]) =>
+        text.startsWith("UPDATE oke_signal_messages SET status = 'inflight'")
+          ? Promise.reject(error)
+          : exec(text, params),
+    });
+  };
+  const keyViolation = () =>
+    Object.assign(new Error("duplicate key value violates unique constraint"), {
+      code: "23505",
+      constraint: "oke_signal_messages_key_inflight",
+    });
+
+  const claimWith = async (sql: ReturnType<typeof losing>) => {
+    const once = signal.once("order-events", { retries: 3 });
+    const bus = await openPostgresSignal({
+      signals: new Map([[once.name, once]]),
+      now: () => 10_000,
+      leaseMs: 50,
+      sql,
+    });
+    const seen: string[] = [];
+    await bus.subscribe("order-events", "c1", async (m) => {
+      seen.push(String(m.id));
+    });
+    await sql.exec(legacyInsert, [
+      "m1",
+      "order-events",
+      "{}",
+      "ord_42",
+      "once",
+      0,
+      "[]",
+      1,
+      1,
+      "pending",
+      null,
+      null,
+      "[]",
+      null,
+    ]);
+    try {
+      await bus.drain();
+    } finally {
+      await bus.close();
+    }
+    return seen;
+  };
+
+  test("losing the race for a key is nothing to claim, not an error", async () => {
+    expect(await claimWith(losing(keyViolation()))).toEqual([]);
+  });
+
+  test("any other failure of the claim still surfaces", async () => {
+    const other = Object.assign(new Error("duplicate key value"), {
+      code: "23505",
+      constraint: "oke_signal_messages_pkey",
+    });
+    await expect(claimWith(losing(other))).rejects.toThrow("duplicate key value");
+  });
+});

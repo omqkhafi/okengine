@@ -674,6 +674,26 @@ function insertParams(m: NewSignalMessage): unknown[] {
   ];
 }
 
+/** The unique index that holds one in-flight row per ordering key (`src/tables/core.ts`). */
+const KEY_INFLIGHT_INDEX = "oke_signal_messages_key_inflight";
+
+/** A `23505` on {@link KEY_INFLIGHT_INDEX}, however the SQL connection wraps it. */
+function isKeyInflightViolation(error: unknown): boolean {
+  for (let e = error, depth = 0; e !== undefined && e !== null && depth < 4; depth++) {
+    const { code, errno, constraint, message } = e as {
+      code?: unknown;
+      errno?: unknown;
+      constraint?: unknown;
+      message?: unknown;
+    };
+    if (code === "23505" || errno === "23505") {
+      return constraint === KEY_INFLIGHT_INDEX || String(message).includes(KEY_INFLIGHT_INDEX);
+    }
+    e = (e as Error).cause;
+  }
+  return false;
+}
+
 /** The signal tables as seen through a {@link PostgresSignalSql}. */
 function sqlSignalTable(sql: PostgresSignalSql): SignalTable<PostgresSignalSql> {
   const rows = async (text: string, params: readonly unknown[]) =>
@@ -693,25 +713,32 @@ function sqlSignalTable(sql: PostgresSignalSql): SignalTable<PostgresSignalSql> 
       }
       return { rows: out, dbNow };
     },
-    claimOnce(signal, now, subscriberId, leaseMs) {
-      return sql.begin(async (tx) => {
-        const claimed = await tx.query(CLAIM_ONCE_SQL, [signal, now, now, now]);
-        const hit = claimed[0];
-        if (!hit) return undefined;
-        const attempts = Number(hit.attempts) + 1;
-        const leaseExpiresAt = now + leaseMs;
-        await tx.exec(
-          `UPDATE oke_signal_messages SET status = 'inflight', locked_by = ?, attempts = ?, lease_expires_at = ? WHERE id = ?`,
-          [subscriberId, attempts, leaseExpiresAt, hit.id],
-        );
-        return signalRowFromSql({
-          ...hit,
-          locked_by: subscriberId,
-          attempts,
-          status: "inflight",
-          lease_expires_at: leaseExpiresAt,
+    async claimOnce(signal, now, subscriberId, leaseMs) {
+      try {
+        return await sql.begin(async (tx) => {
+          const claimed = await tx.query(CLAIM_ONCE_SQL, [signal, now, now, now]);
+          const hit = claimed[0];
+          if (!hit) return undefined;
+          const attempts = Number(hit.attempts) + 1;
+          const leaseExpiresAt = now + leaseMs;
+          await tx.exec(
+            `UPDATE oke_signal_messages SET status = 'inflight', locked_by = ?, attempts = ?, lease_expires_at = ? WHERE id = ?`,
+            [subscriberId, attempts, leaseExpiresAt, hit.id],
+          );
+          return signalRowFromSql({
+            ...hit,
+            locked_by: subscriberId,
+            attempts,
+            status: "inflight",
+            lease_expires_at: leaseExpiresAt,
+          });
         });
-      });
+      } catch (error) {
+        // Where the table has `oke_signal_messages_key_inflight`, the consumer that loses the
+        // race for a key gets a unique violation: nothing to claim for it right now.
+        if (isKeyInflightViolation(error)) return undefined;
+        throw error;
+      }
     },
     async commit(writes, messages) {
       await sql.begin(async (tx) => {

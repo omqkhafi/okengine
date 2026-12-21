@@ -498,6 +498,11 @@ await fx.emit(orderPlaced, { orderId: "ord_1", userId: "usr_1" }, { key: "usr_1"
 | Same `key`     | Serialized by lease     | FIFO for that key |
 | Different keys | May overlap             | Independent       |
 
+The database holds this rule, not only the claim query: `oke_signal_messages` has a partial unique
+index (`oke_signal_messages_key_inflight`) on `(signal, ordering_key)` for `inflight` rows. Two
+consumers that race for two rows of one key cannot both win; the one that loses finds nothing to
+claim and tries again on the next wake. A migration that creates the engine tables includes the index.
+
 <Accordions>
 
 <Accordion title="Lease is the lock">
