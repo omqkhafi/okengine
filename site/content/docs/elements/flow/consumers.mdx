@@ -600,12 +600,6 @@ A project that cannot run its `changed()` flows does not start:
   it before the write.
 </Accordion>
 
-<Accordion title="Outbox">
-  `oke_cdc_outbox` records writes through the table-map store on `postgres` / `pglite`. It carries
-  neither `changed()` flows nor [live reads](/docs/elements/store/sql#live-reads). Pending backlog
-  is a doctor finding (`cdc_outbox_backlog`).
-</Accordion>
-
 </Accordions>
 
 ## Execution

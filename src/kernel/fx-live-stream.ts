@@ -42,6 +42,8 @@ export interface CreateLiveStreamOptions {
   readonly match?: (payload: unknown) => boolean;
   readonly gated: LiveStreamGate;
   readonly signalRuntime: LiveStreamRuntime | undefined;
+  /** Watch the request's credential; `end` runs when it expires or is revoked. */
+  readonly watchPrincipal?: ((end: () => void) => () => void) | undefined;
 }
 
 /**
@@ -75,7 +77,7 @@ export interface CreateLiveReadStreamOptions {
   readonly watchPrincipal?: ((end: () => void) => () => void) | undefined;
 }
 
-/** SSE comment sent before a live read closes because the credential no longer holds. */
+/** SSE comment sent before a live stream closes because the credential no longer holds. */
 const AUTH_END = "oke:auth";
 
 /**
@@ -142,9 +144,10 @@ export function createLiveReadStream(options: CreateLiveReadStreamOptions): Live
 }
 
 /**
- * Build the SSE carrier for `fx.live`.
+ * Build the SSE carrier of a signal stream. A credential that expires or is
+ * revoked ends it with a `: oke:auth` comment.
  *
- * @param options - Signal name, cursor, gate, runtime
+ * @param options - Signal name, cursor, gate, runtime, credential watch
  */
 export function createLiveStream(options: CreateLiveStreamOptions): LiveStreamResult {
   const { name, afterId, match, gated, signalRuntime } = options;
@@ -164,15 +167,22 @@ export function createLiveStream(options: CreateLiveStreamOptions): LiveStreamRe
       void iter.return?.();
     };
     local.signal.addEventListener("abort", onAbort, { once: true });
+    let revoked = false;
+    const unwatch = options.watchPrincipal?.(() => {
+      revoked = true;
+      onAbort();
+    });
     try {
-      for (;;) {
-        if (local.signal.aborted) break;
+      // `revoked` flips in the watch callback, also while `next` is pending.
+      while (!revoked && !local.signal.aborted) {
         const step = await iter.next();
-        if (step.done || local.signal.aborted) break;
+        if (step.done || revoked || local.signal.aborted) break;
         if (match && !match(step.value.payload)) continue;
         yield sseFrame(step.value.payload, step.value.id);
       }
+      if (revoked) yield { [sseFrameBrand]: true, comment: AUTH_END };
     } finally {
+      unwatch?.();
       local.signal.removeEventListener("abort", onAbort);
       unlink();
       await iter.return?.();

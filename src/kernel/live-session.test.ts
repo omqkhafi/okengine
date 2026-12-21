@@ -1,5 +1,5 @@
 /**
- * An open live read ends when its credential does: access-token expiry,
+ * An open live read or signal stream ends when its credential does: access-token expiry,
  * sign-out, API key revocation, a lost scope, a membership change.
  */
 
@@ -11,6 +11,7 @@ import { columnTenancy, global } from "okmodel/tenancy";
 import { createApiKey, createApiKeyStore, revokeApiKey } from "../auth/api-keys.ts";
 import { emitAuthChange, type UserScopeSource } from "../auth/live-scopes.ts";
 import { createSessionStore, issueSessionWithScopes, revokeFamily } from "../auth/sessions.ts";
+import { signal } from "../elements/signal/declare.ts";
 import { store } from "../elements/store/declare.ts";
 import { gate } from "../elements/gate.ts";
 import { okeTables } from "../tables/index.ts";
@@ -41,13 +42,19 @@ afterEach(async () => {
   harness = undefined;
 });
 
-/** An app with one gated live read, and its session and key stores. */
+const ticks = signal.live("live-session.ticks", { optional: true });
+
+/** An app with one gated live read and signal stream, and its session store. */
 async function setup(options: { scopes?: UserScopeSource } = {}) {
   const sessions = createSessionStore();
   const live = flow("feed.live", {
     effects: { reads: ["sql:live_session_feed"] },
     do: (_input: unknown, fx: Fx) =>
       fx.live(fx.store(db).live_session_feed, { query: { limit: 5 } }),
+  });
+  const tail = flow("ticks.live", {
+    effects: { reads: ["signal:live-session.ticks"] },
+    do: (_input: unknown, fx: Fx) => fx.live(ticks),
   });
   const app = oke({
     name: "live-session",
@@ -63,7 +70,11 @@ async function setup(options: { scopes?: UserScopeSource } = {}) {
       policies: [member],
     },
     stores: [db],
-    bindings: [{ trigger: http.get("/feed/live").gate(member), flow: live as AnyFlowDef }],
+    signals: [ticks],
+    bindings: [
+      { trigger: http.get("/feed/live").gate(member), flow: live as AnyFlowDef },
+      { trigger: http.get("/ticks/live").gate(member), flow: tail as AnyFlowDef },
+    ],
     registry: "ignore",
   });
   const test = await createTestApp(app, { capability: "open" });
@@ -77,17 +88,19 @@ async function setup(options: { scopes?: UserScopeSource } = {}) {
     );
 
   /** Open the stream and wait for its first frame. */
-  async function open(token: string) {
+  async function open(token: string, path = "/feed/live") {
     const res = await test.app.fetch(
-      new Request("http://localhost/feed/live", {
+      new Request(`http://localhost${path}`, {
         headers: { authorization: `Bearer ${token}` },
       }),
     );
     expect(res.status).toBe(200);
     const reader = res.body!.getReader();
     const dec = new TextDecoder();
+    // A live read sends its rows at once; a signal stream waits for an event.
+    if (path === "/ticks/live") await test.app.bootResult!.signal!.emit(ticks.name, { n: 1 });
     let text = dec.decode((await reader.read()).value);
-    expect(text).toContain('"rows"');
+    expect(text).toContain(path === "/ticks/live" ? '{"n":1}' : '"rows"');
     let pending: Promise<string> | undefined;
     const rest = () =>
       (pending ??= (async () => {
@@ -154,6 +167,26 @@ describe("a live read and its credential", () => {
     const issued = await app.signIn();
     const stream = await app.open(issued.accessToken);
     emitAuthChange({ kind: "membership", tenantId: "t1", userId: "u1" });
+    expect(await stream.ended()).toContain(": oke:auth");
+  }, 30_000);
+});
+
+describe("a signal stream and its credential", () => {
+  test("ends when the access token expires", async () => {
+    const app = await setup();
+    const issued = await app.signIn(1_000);
+    const stream = await app.open(issued.accessToken, "/ticks/live");
+    expect(await stream.stillOpen()).toBe(true);
+    await app.clock.advance(2_000);
+    expect(await stream.ended()).toEndWith(": oke:auth\n\ndata: [DONE]\n\n");
+  }, 30_000);
+
+  test("ends when the session is revoked", async () => {
+    const app = await setup();
+    const issued = await app.signIn();
+    const stream = await app.open(issued.accessToken, "/ticks/live");
+    expect(await stream.stillOpen()).toBe(true);
+    revokeFamily(app.sessions, issued.session.familyId);
     expect(await stream.ended()).toContain(": oke:auth");
   }, 30_000);
 });

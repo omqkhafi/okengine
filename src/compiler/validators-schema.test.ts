@@ -119,7 +119,7 @@ describe("facts carry OKModel's own validator JSON Schemas", () => {
       }),
     );
     const engine = withEngine.tables.filter((x) => x.engine);
-    expect(engine.length).toBe(21);
+    expect(engine.length).toBe(20);
     for (const tb of engine) expect(tb.validators).toBeUndefined();
     expect(withEngine.tables.find((x) => x.name === "notes")!.validators).toBeDefined();
   });

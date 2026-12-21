@@ -102,6 +102,25 @@ describe("watchCachedTables", () => {
     expect(fake.stopped).toEqual(["notes"]);
   });
 
+  test("ready waits for each watch's first run, which is when it hears writes", async () => {
+    const listening = Promise.withResolvers<void>();
+    const watches = watchCachedTables({
+      store: "app",
+      schema: built,
+      client: {
+        notes: { watch: () => ({ run: () => listening.promise, stop: async () => {} }) },
+      },
+      acceptRemote: () => {},
+    });
+    let ready = false;
+    void watches.ready.then(() => (ready = true));
+    await Bun.sleep(0);
+    expect(ready).toBe(false);
+    listening.resolve();
+    await watches.ready;
+    expect(ready).toBe(true);
+  });
+
   test("a client without the table's watch, or a watch that throws, is TTL-only and reported", () => {
     const errors: string[] = [];
     const watches = watchCachedTables({

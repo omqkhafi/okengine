@@ -21,6 +21,8 @@ import type { OkModelSchemaLike } from "./okmodel-schema.ts";
 
 /** The part of an OKModel `WatchSubscription` the store keeps. */
 export interface CacheWatchSubscription {
+  /** Resolves after the first run, once the watch hears writes (or is polling). */
+  run?(): Promise<void>;
   /** Stops the watch, waiting for a handler that is running. */
   stop(): Promise<void>;
 }
@@ -45,6 +47,8 @@ export interface CacheWatches {
   readonly watched: readonly string[];
   /** Application tables without `watch()`: TTL-only across instances. */
   readonly ttlOnly: readonly string[];
+  /** Resolves once a write made from now on wakes every watched table. */
+  readonly ready: Promise<void>;
   /** Stop every subscription. */
   stop(): Promise<void>;
 }
@@ -70,6 +74,7 @@ export function watchCachedTables(options: CacheWatchOptions): CacheWatches {
   const watched: string[] = [];
   const ttlOnly: string[] = [];
   const subscriptions: CacheWatchSubscription[] = [];
+  const starting: Promise<void>[] = [];
   // A tenant schema's root client refuses reads without a scope. The handler
   // reads nothing, and a wake concerns every tenant, so ask for no scope.
   const root = options.client as {
@@ -94,12 +99,14 @@ export function watchCachedTables(options: CacheWatchOptions): CacheWatches {
       continue;
     }
     try {
-      subscriptions.push(
-        api.watch(
-          { onError: (error: unknown) => onError(error, name) },
-          () => void options.acceptRemote([resource]),
-        ),
+      const subscription = api.watch(
+        { onError: (error: unknown) => onError(error, name) },
+        () => void options.acceptRemote([resource]),
       );
+      subscriptions.push(subscription);
+      // `watch()` returns before LISTEN is in place; a write in between is lost.
+      const started = subscription.run?.();
+      if (started) starting.push(started.catch((error: unknown) => onError(error, name)));
       watched.push(name);
     } catch (error) {
       ttlOnly.push(name);
@@ -110,6 +117,7 @@ export function watchCachedTables(options: CacheWatchOptions): CacheWatches {
   return {
     watched,
     ttlOnly,
+    ready: Promise.all(starting).then(() => undefined),
     async stop() {
       await Promise.all(subscriptions.splice(0).map((subscription) => subscription.stop()));
     },

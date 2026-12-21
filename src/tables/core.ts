@@ -5,7 +5,6 @@
  * column: types, nullability, defaults, keys, and index names.
  */
 import { index, sql, table, t } from "okmodel/pg";
-import { sequence } from "okmodel/seq";
 
 import { engineTable, ms } from "./engine.ts";
 
@@ -304,36 +303,6 @@ const agentEvent = table(
   { ...engineTable(["select", "insert", "delete"]), primaryKey: ["runId", "seq"] },
 );
 
-/** Change-data-capture outbox. */
-// app grant: rows are inserted, claimed, marked delivered, and purged.
-const cdcOutbox = table(
-  "oke_cdc_outbox",
-  {
-    id: t.text().primaryKey(),
-    // 0.24.1 declares `generated always as identity`; OKModel allows identity on a primary key only (OKM1020).
-    seq: sequence("oke_cdc_outbox_seq_seq").column(),
-    tableName: t.text().sqlName("table_name"),
-    op: t.text(),
-    beforeData: t.jsonb().nullable().sqlName("before_data"),
-    afterData: t.jsonb().nullable().sqlName("after_data"),
-    mutationId: t.text().nullable().sqlName("mutation_id"),
-    createdAt: ms().sqlName("created_at"),
-    claimedAt: ms().nullable().sqlName("claimed_at"),
-    deliveredAt: ms().nullable().sqlName("delivered_at"),
-  },
-  {
-    ...engineTable("write"),
-    indexes: (c) => [
-      index(c.seq)
-        .name("oke_cdc_outbox_pending_idx")
-        .where(sql`${c.deliveredAt} IS NULL`),
-      index(c.createdAt)
-        .name("oke_cdc_outbox_delivered_created_idx")
-        .where(sql`${c.deliveredAt} IS NOT NULL`),
-    ],
-  },
-);
-
 /** Hybrid-search corpus statistics. */
 // app grant: read by search; rebuilt by `oke db search-backfill`, which runs as the migration role.
 const searchStats = table(
@@ -372,8 +341,7 @@ const searchPlanes = table(
 
 /**
  * Core engine tables: journal, idempotency, signals, crons, instances, kv,
- * runs, the channel ledger, decisions, agents, CDC outbox, and
- * search statistics. Spread it into the app schema's `tables`.
+ * runs, the channel ledger, decisions, agents, and search statistics. Spread it into the app schema's `tables`.
  */
 export const okeTables = [
   journalRuns,
@@ -393,7 +361,6 @@ export const okeTables = [
   decisionDrift,
   agentRun,
   agentEvent,
-  cdcOutbox,
   searchStats,
   searchDf,
   searchPlanes,

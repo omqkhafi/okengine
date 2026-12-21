@@ -297,6 +297,11 @@ Fix: a different gate, a path-param filter, or drop the extra route.
 | `fx.emit(signal, payload?)`   | `emits`                 | Append to the live tape         |
 | `fx.live(signal, { match? })` | `reads` `signal:<name>` | Server SSE body for a live tape |
 
+A live stream ends, with an `: oke:auth` comment, when the caller's token or API key expires or is
+revoked, the user signs out, loses a scope, or has a membership change. A change made by another
+process is seen within 60 seconds. `api.live` refreshes once and reopens, or stops with
+`error.kind: "auth"`.
+
 Invalid `schema` payloads fail at emit with **OKE1250** (`"{resource}": {detail}`) before any
 client receives the frame. Cross-signal `fx.live` without a declared read throws **OKE1001**.
 

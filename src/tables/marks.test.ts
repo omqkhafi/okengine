@@ -36,9 +36,9 @@ const MARKS: Record<string, Record<string, "hidden" | "sensitive">> = {
 
 const built = () => okeTestSchema({ auth: true, vault: true });
 
-/** `catalogHash` of {@link built}: unchanged by marks; moves only with an engine DDL change (last: removing oke_cache_invalidations). */
+/** `catalogHash` of {@link built}: unchanged by marks; moves only with an engine DDL change (last: removing the CDC outbox table). */
 const CATALOG_HASH_BEFORE_MARKS =
-  "a7b966d3e5df23eccbf365ba917f489337771d6ef95b1d495a26ad7ba9d98640";
+  "f0376550d39ea0be55d4ab125efc2aba799535cef463526354759f91b87a47a1";
 
 describe("engine table marks", () => {
   test("describe() reports exactly the marks above, and no other column is marked", () => {

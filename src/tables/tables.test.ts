@@ -7,7 +7,7 @@ const names = (tables: readonly { readonly name: string }[]) => tables.map((t) =
 
 describe("okengine/tables", () => {
   test("groups hold the engine tables", () => {
-    expect(okeTables).toHaveLength(21);
+    expect(okeTables).toHaveLength(20);
     expect(names(okeAuthTables)).toEqual(["oke_api_keys", "oke_identities", "oke_credentials"]);
     expect(names(okeVaultTables)).toEqual([
       "oke_vault_secrets",

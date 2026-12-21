@@ -17,7 +17,6 @@ import { requireVaultTables } from "../elements/vault/storage.ts";
 import { createPostgresAgentEventStore } from "../kernel/agent-event-store.ts";
 import { createPostgresDecisionLabelStore } from "../kernel/decision-label-store.ts";
 import { OkeError } from "../kernel/errors.ts";
-import { CdcOutbox } from "./cdc-outbox.ts";
 import { createPostgresCronStore } from "./clock-postgres.ts";
 import { createPostgresInstanceStore } from "./instances-postgres.ts";
 import { createPostgresJournalStore } from "./journal-postgres.ts";
@@ -73,7 +72,6 @@ const cases: ReadonlyArray<readonly [string, string, Parameters<typeof stoppedWi
     (sql) => openPostgresSignal({ sql: sql as never, signals: new Map() }),
   ],
   ["instances", "oke_instances", (sql) => createPostgresInstanceStore({ sql: sql as never })],
-  ["CDC outbox", "oke_cdc_outbox", (sql) => new CdcOutbox(sql as never).ensure()],
   [
     "durable KV",
     "oke_kv",

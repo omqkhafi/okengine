@@ -409,18 +409,20 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
   function startCacheWatches(): Promise<void> {
     cacheWatchStart ??= (async () => {
       const { watchCachedTables } = await import("./cache-watch.ts");
+      const ready: Promise<void>[] = [];
       for (const decl of modelDecls()) {
         const client = models?.client(decl.name);
         if (client === undefined) continue;
-        cacheWatches.push(
-          watchCachedTables({
-            store: decl.name,
-            schema: decl.schema,
-            client,
-            acceptRemote: (resources) => cache.acceptRemote(resources),
-          }),
-        );
+        const watches = watchCachedTables({
+          store: decl.name,
+          schema: decl.schema,
+          client,
+          acceptRemote: (resources) => cache.acceptRemote(resources),
+        });
+        cacheWatches.push(watches);
+        ready.push(watches.ready);
       }
+      await Promise.all(ready);
     })();
     return cacheWatchStart;
   }
