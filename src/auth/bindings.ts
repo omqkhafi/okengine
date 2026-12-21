@@ -23,6 +23,7 @@ import {
   IdentityError,
   type IdentityStore,
 } from "./identity.ts";
+import type { LiveScopes } from "./live-scopes.ts";
 import { getActiveGateAuthContext } from "./method-context.ts";
 import { PasswordPolicyError } from "./password-policy.ts";
 import {
@@ -69,6 +70,8 @@ export interface AuthRuntimeContext {
   readonly authGates: readonly GateDecl[];
   now(): number;
   sessionCrypto(): SessionCrypto;
+  /** Live scope source: sign-in mints from it, refresh narrows by it. */
+  readonly liveScopes?: LiveScopes;
 }
 
 /** Result of {@link createAuthHttpBindings}. */
@@ -210,6 +213,7 @@ export function createAuthHttpBindings(
     readonly rateLimitEnabled?: boolean;
     readonly sessions?: SessionStore;
     readonly identities?: IdentityStore;
+    readonly liveScopes?: LiveScopes;
   } = {},
 ): AuthHttpMaterialization {
   const {
@@ -250,6 +254,7 @@ export function createAuthHttpBindings(
       singleSessionPerUser: config.session.singleSessionPerUser,
       audience: config.audience,
     }),
+    ...(options.liveScopes !== undefined ? { liveScopes: options.liveScopes } : {}),
   };
 
   const base = config.basePath;
@@ -264,7 +269,10 @@ export function createAuthHttpBindings(
     plane: "user",
     do: async (input) => {
       try {
-        const issued = await rotateRefresh(sessions, ctx.sessionCrypto(), input.refreshToken);
+        const live = ctx.liveScopes;
+        const issued = await rotateRefresh(sessions, ctx.sessionCrypto(), input.refreshToken, {
+          ...(live !== undefined ? { liveScopes: (id, tid) => live.read(id, tid) } : {}),
+        });
         return {
           accessToken: issued.accessToken,
           refreshToken: issued.refreshToken,
@@ -373,7 +381,7 @@ export function createAuthHttpBindings(
         const issued = await issueSessionWithScopes(sessions, ctx.sessionCrypto(), {
           id: user.id,
           plane: "user",
-          scopes: [],
+          scopes: (await ctx.liveScopes?.read(user.id, null)) ?? [],
         });
         return {
           accessToken: issued.accessToken,
@@ -413,7 +421,7 @@ export function createAuthHttpBindings(
           const issued = await issueSessionWithScopes(sessions, ctx.sessionCrypto(), {
             id: user.id,
             plane: "user",
-            scopes: [],
+            scopes: (await ctx.liveScopes?.read(user.id, null)) ?? [],
           });
           return {
             accessToken: issued.accessToken,

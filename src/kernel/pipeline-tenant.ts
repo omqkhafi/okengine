@@ -6,6 +6,7 @@
  * including Store-only apps that never enable `gate.auth.tenant`.
  */
 
+import { narrowTo } from "../auth/live-scopes.ts";
 import { tenantRoleForMember, tenantScopesForMember } from "../auth/tenants.ts";
 import type { FlowFailure } from "./errors.ts";
 import type { PipelineDeps } from "./pipeline.ts";
@@ -37,8 +38,17 @@ export function applyPipelineTenant(
   if (result.failure) return result.failure;
   deps.principals.tenant.id = result.id;
   const userId = deps.principals.auth.userId;
-  if (result.id && userId && tenant.flowTenantScoped && tenant.flowPlane !== "operator") {
-    for (const scope of tenantScopesForMember(tenant.store, result.id, userId)) {
+  // A key is its own principal: its creator's membership lends it nothing.
+  if (
+    result.id &&
+    userId &&
+    !auth.apiKeyId &&
+    tenant.flowTenantScoped &&
+    tenant.flowPlane !== "operator"
+  ) {
+    const fromRole = tenantScopesForMember(tenant.store, result.id, userId);
+    const ceiling = auth.ceiling;
+    for (const scope of ceiling ? narrowTo(fromRole, [...ceiling]) : fromRole) {
       deps.principals.auth.scopes.add(scope);
     }
     const role = tenantRoleForMember(tenant.store, result.id, userId);

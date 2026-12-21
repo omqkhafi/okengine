@@ -184,23 +184,25 @@ Key methods: `createApiKey` · `listApiKeys` · `revokeApiKey` · `rotateApiKey`
 
 ## Options
 
-| Option                                      | Type          | Default            | Meaning                                                    |
-| ------------------------------------------- | ------------- | ------------------ | ---------------------------------------------------------- |
-| `secret`                                    | `string`      | minted in non-prod | HMAC for access tokens; required in prod                   |
-| `basePath`                                  | `string`      | `"/auth"`          | HTTP prefix for auth Flows                                 |
-| `http`                                      | `boolean`     | `true`             | `false` skips `/auth/*` bindings (secret + tables only)    |
-| `audience`                                  | `string`      | `"oke-app"`        | Access-token audience claim                                |
-| `emailAndPassword.enabled`                  | `boolean`     | `false`            | Credential method knobs                                    |
-| `emailAndPassword.requireEmailVerification` | `boolean`     | `false`            | Block sign-in until verified                               |
-| `session.accessTtlMs`                       | `number`      | `14m`              | Access token lifetime                                      |
-| `session.refreshTtlMs`                      | `number`      | `30d`              | Refresh token lifetime                                     |
-| `session.freshAgeMs`                        | `number`      | `24h`              | Max age for "fresh" step-up policies                       |
-| `session.idleTtlMs`                         | `number`      | off                | Idle timeout from last activity                            |
-| `session.absoluteTtlMs`                     | `number`      | off                | Absolute lifetime from creation                            |
-| `session.singleSessionPerUser`              | `boolean`     | `false`            | One live family per user                                   |
-| `cookies`                                   | bag           | off                | HttpOnly cookie mirror                                     |
-| `secondaryStorage`                          | bag           | off                | Hot-path KV cache (`prefix` default `"auth:"`)             |
-| `tenant`                                    | `true` \| bag | off                | Multi-tenancy — see [Tenancy](/docs/elements/gate/tenancy) |
+| Option                                      | Type                   | Default            | Meaning                                                               |
+| ------------------------------------------- | ---------------------- | ------------------ | --------------------------------------------------------------------- |
+| `secret`                                    | `string`               | minted in non-prod | HMAC for access tokens; required in prod                              |
+| `basePath`                                  | `string`               | `"/auth"`          | HTTP prefix for auth Flows                                            |
+| `http`                                      | `boolean`              | `true`             | `false` skips `/auth/*` bindings (secret + tables only)               |
+| `audience`                                  | `string`               | `"oke-app"`        | Access-token audience claim                                           |
+| `emailAndPassword.enabled`                  | `boolean`              | `false`            | Credential method knobs                                               |
+| `emailAndPassword.requireEmailVerification` | `boolean`              | `false`            | Block sign-in until verified                                          |
+| `session.accessTtlMs`                       | `number`               | `14m`              | Access token lifetime                                                 |
+| `session.refreshTtlMs`                      | `number`               | `30d`              | Refresh token lifetime                                                |
+| `session.freshAgeMs`                        | `number`               | `24h`              | Max age for "fresh" step-up policies                                  |
+| `session.idleTtlMs`                         | `number`               | off                | Idle timeout from last activity                                       |
+| `session.absoluteTtlMs`                     | `number`               | off                | Absolute lifetime from creation                                       |
+| `session.singleSessionPerUser`              | `boolean`              | `false`            | One live family per user                                              |
+| `cookies`                                   | bag                    | off                | HttpOnly cookie mirror                                                |
+| `secondaryStorage`                          | bag                    | off                | Hot-path KV cache (`prefix` default `"auth:"`)                        |
+| `tenant`                                    | `true` \| bag          | off                | Multi-tenancy — see [Tenancy](/docs/elements/gate/tenancy)            |
+| `scopes`                                    | function               | off                | What a user holds now — see [Live scopes](#live-scopes)               |
+| `oauthResource`                             | `{ stores, resource }` | off                | Accept OAuth access tokens — see [OAuth tokens](#oauth-access-tokens) |
 
 ## What `fx.auth` carries
 
@@ -213,6 +215,60 @@ Key methods: `createApiKey` · `listApiKeys` · `revokeApiKey` · `rotateApiKey`
 | `apiKeyId`      | Present when the principal is an API key                                   |
 
 Inside `do`, read identity from `fx.auth` — not `fx.user`. World access stays on `fx`.
+
+## Live scopes
+
+A session does not freeze its scopes at sign-in. Give `gate.auth.scopes` the place your app keeps
+them (roles, grants, memberships) and every request asks it again:
+
+```typescript title="src/app.ts"
+gate: {
+  auth: {
+    secret: process.env.OKE_AUTH_SECRET!,
+    scopes: async ({ userId, tenantId }) => myRoles.scopesOf(userId, tenantId),
+  },
+},
+```
+
+- Sign-in mints the session from it. A request keeps the session's scopes **minus** any the source
+  no longer gives the user. A refresh does the same, so it never brings back a scope the user lost.
+  A scope the user gains applies from the next sign-in.
+- The answer is cached for at most **60 s** per session. A role, grant, API key, or tenant-membership
+  change drops the cache at once (`emitAuthChange`; `setRoleGrants`, `revokeApiKey`, `removeMember`
+  and the other writers in `okengine/auth` call it). The signal is in-process: another instance sees
+  the change when its entry expires.
+- A key revoked in another process (a durable key store with `reload`) stops within 60 s. In the
+  same process it stops on the next request.
+- Removing a member from a tenant ends that user's sessions in that tenant. Their sessions in other
+  tenants keep working.
+
+Without `gate.auth.scopes`, a session keeps the scopes it was minted with.
+
+## What each credential becomes
+
+| Credential         | Principal (`fx.identity`)                                                    |
+| ------------------ | ---------------------------------------------------------------------------- |
+| User session       | `user:<id>` — the session's scopes (narrowed as above), the session's tenant |
+| API key            | `service:<key id>` — the **key's** scopes and tenant; the creator is `actor` |
+| OAuth access token | the user it was issued for, with the token's scopes narrowed to the user's   |
+| No credential      | `anonymous`                                                                  |
+
+A key never carries its creator's scopes, including the creator's tenant-role scopes.
+`fx.auth.userId` stays the creator for ownership and audit; `fx.identity.id` is the key.
+
+### OAuth access tokens
+
+Pass the Authorization Server's stores and resource to accept its tokens (`Authorization: DPoP <token>`
+or `Bearer`):
+
+```typescript
+gate: { auth: { secret, scopes, oauthResource: { stores: asStores, resource: "https://api.example.com/mcp" } } }
+```
+
+A token is accepted when its signature, expiry, audience (equal to `resource`), database row (not
+revoked), and DPoP proof all hold. It becomes the user it was issued for, holding the scopes the user
+consented to **and** still holds. Tenant-role scopes are added only inside that grant. Without
+`gate.auth.scopes` the user's current scopes are unknown, so the token holds none.
 
 ## Sessions & Cookies
 

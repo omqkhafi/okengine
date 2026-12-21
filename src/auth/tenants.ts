@@ -6,6 +6,7 @@
  */
 
 import { isApplicationScope } from "../elements/gate/permissions.ts";
+import { emitAuthChange } from "./live-scopes.ts";
 import type { TenantMemberRow, TenantRoleRow, TenantRow } from "./tables.ts";
 import { okid } from "../okid.ts";
 
@@ -146,6 +147,7 @@ export async function deleteTenant(store: TenantStore, id: string): Promise<Tena
   for (const [key, role] of [...store.roles.entries()]) {
     if (role.tenantId === id) store.roles.delete(key);
   }
+  emitAuthChange({ kind: "membership", tenantId: id, removed: true });
   await store.hooks?.onDelete?.(row);
   return row;
 }
@@ -175,6 +177,7 @@ export function addMember(store: TenantStore, options: AddMemberOptions): Tenant
     if (options.role !== undefined && options.role !== existing.role) {
       const next: TenantMemberRow = { ...existing, role: options.role };
       store.members.set(key, next);
+      emitAuthChange({ kind: "membership", tenantId: options.tenantId, userId: options.userId });
       return next;
     }
     return existing;
@@ -188,6 +191,7 @@ export function addMember(store: TenantStore, options: AddMemberOptions): Tenant
     createdAt: now(),
   };
   store.members.set(key, row);
+  emitAuthChange({ kind: "membership", tenantId: options.tenantId, userId: options.userId });
   return row;
 }
 
@@ -207,6 +211,7 @@ export function removeMember(
   const row = store.members.get(key);
   if (!row) return undefined;
   store.members.delete(key);
+  emitAuthChange({ kind: "membership", tenantId, userId, removed: true });
   return row;
 }
 
@@ -339,6 +344,7 @@ export function upsertTenantRole(
     updatedAt: t,
   };
   store.roles.set(key, row);
+  emitAuthChange({ kind: "role", roleId: options.roleName });
   return row;
 }
 

@@ -290,6 +290,7 @@ export {
   verifyAccess,
   revokeFamily,
   revokePrincipalSessions,
+  revokeTenantSessions,
   bindSessionScopes,
   bindSessionAudience,
   ACCESS_TTL_MS,
@@ -368,6 +369,19 @@ export {
   type TenantStoreHooks,
   type UpsertTenantRoleOptions,
 } from "./tenants.ts";
+
+export {
+  createLiveScopes,
+  createScopeCache,
+  emitAuthChange,
+  narrowTo,
+  onAuthChange,
+  SCOPE_CACHE_TTL_MS,
+  type AuthChange,
+  type LiveScopes,
+  type ScopeCache,
+  type UserScopeSource,
+} from "./live-scopes.ts";
 
 export {
   resolveTenantAuth,
