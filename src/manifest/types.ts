@@ -150,7 +150,6 @@ export interface HttpTrigger {
 /** Change-data-capture trigger. */
 export interface CdcTrigger {
   table: string;
-  column?: string;
   store?: string;
   /** Scopes the flow holds (`system:<flow>`) when it runs for a change. */
   grants?: string[];

@@ -14,7 +14,6 @@ import { resolveTableName, type TableHandle } from "./table.ts";
 export interface StoreCdcTrigger {
   readonly kind: "cdc";
   readonly table: string;
-  readonly column?: string;
   readonly store?: string;
   /** Scopes the flow holds as `system:<flow>` when it runs for a change. */
   readonly grants?: readonly string[];
@@ -30,12 +29,12 @@ export interface StoreCdcOptions {
 export interface StoreTableCdc {
   readonly name: string;
   /**
-   * CDC trigger when `column` (or any column) changes.
+   * CDC trigger: a flow runs once for every insert, update, delete and truncate of
+   * the table, from any writer. Input is `{ table, op, key }`; the flow reads the row.
    *
-   * @param column - Optional column name
+   * @param options - Grants of the registration
    */
   changed(options?: StoreCdcOptions): StoreCdcTrigger;
-  changed(column: string, options?: StoreCdcOptions): StoreCdcTrigger;
 }
 
 /** Base fields shared by every facet declaration. */
@@ -95,7 +94,7 @@ export interface SqlStoreDecl<
   readonly schema?: S;
   readonly classify?: SqlStoreOptions["classify"];
   /**
-   * CDC handle — `db.table(orders).changed("status")`.
+   * CDC handle — `db.table(orders).changed()`.
    *
    * @param table - Table handle or Drizzle table
    */
@@ -201,13 +200,11 @@ export function sql<const S extends SqlStoreSchema | undefined = undefined>(
       const tableName = resolveTableName(table);
       return {
         name: tableName,
-        changed(first?: string | StoreCdcOptions, second?: StoreCdcOptions): StoreCdcTrigger {
-          const column = typeof first === "string" ? first : undefined;
-          const grants = (typeof first === "string" ? second : first)?.grants;
+        changed(options?: StoreCdcOptions): StoreCdcTrigger {
+          const grants = options?.grants;
           return {
             kind: "cdc",
             table: tableName,
-            ...(column !== undefined ? { column } : {}),
             store: name,
             ...(grants !== undefined ? { grants: Object.freeze([...grants]) } : {}),
           };

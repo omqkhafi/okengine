@@ -196,17 +196,24 @@ describe("a CDC flow", () => {
       flow("notes.index", { do: (_i: unknown, fx) => void seen.push(fx.identity) }),
     );
     on(
-      db.table("notes").changed("body", { grants: ["notes:audit"] }),
+      db.table("notes").changed({ grants: ["notes:audit"] }),
       flow("notes.audit", { do: (_i: unknown, fx) => void seen.push(fx.identity) }),
     );
     on(
       db.table("plans").changed(),
       flow("plans.watch", { do: (_i: unknown, fx) => void seen.push(fx.identity) }),
     );
-    const app = oke({ name: "cdc", env: "test", startScheduler: false, stores: [db] });
-    await app.boot({ env: "test", startScheduler: false, stores: [db] });
-    await app.dispatchCdc("notes", { before: null, after: { id: 1, body: "x" } });
-    await app.dispatchCdc("plans", { before: null, after: { id: 1, name: "p" } });
+    // Not booted: a `changed()` flow on a table with no change feed is a boot error, and
+    // this test is about who the job runs as, not about the feed.
+    const app = oke({
+      name: "cdc",
+      env: "test",
+      startScheduler: false,
+      autoBoot: false,
+      stores: [db],
+    });
+    await app.dispatchCdc("notes", { op: "insert", key: { id: 1 } });
+    await app.dispatchCdc("plans", { op: "insert", key: { id: 1 } });
 
     const byId = Object.fromEntries(seen.map((p) => [p.id, p]));
     expect(byId["system:notes.index"]).toMatchObject({
@@ -240,16 +247,16 @@ describe("a CDC flow", () => {
         import { on, flow } from "okengine";
         import { db } from "./db.ts";
         on(db.table("notes").changed({ grants: ["notes:index"] }), flow("notes.index", { do: () => {} }));
-        on(db.table("plans").changed("name", { grants: ["plans:audit"] }), flow("plans.audit", { do: () => {} }));
+        on(db.table("plans").changed({ grants: ["plans:audit"] }), flow("plans.audit", { do: () => {} }));
         on(db.table("logs").changed(), flow("logs.watch", { do: () => {} }));
       `,
     });
     expect(manifest.flows?.["notes.index"]?.grants).toEqual(["notes:index"]);
     expect(manifest.flows?.["notes.index"]?.trigger?.cdc?.grants).toEqual(["notes:index"]);
     expect(manifest.flows?.["plans.audit"]?.grants).toEqual(["plans:audit"]);
-    expect(manifest.flows?.["plans.audit"]?.trigger?.cdc).toMatchObject({
+    expect(manifest.flows?.["plans.audit"]?.trigger?.cdc).toEqual({
       table: "plans",
-      column: "name",
+      grants: ["plans:audit"],
     });
     expect(manifest.flows?.["logs.watch"]?.grants).toBeUndefined();
   });

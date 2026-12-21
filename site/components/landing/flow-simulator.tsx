@@ -35,7 +35,7 @@ const TRIGGERS: ReadonlyArray<{
   { kind: "http", code: 'http.post("/bookings")', zoo: "an API endpoint" },
   { kind: "cron", code: 'clock.every("cleanup", "10m")', zoo: "a cron job" },
   { kind: "signal", code: "orderPlaced", zoo: "a queue consumer" },
-  { kind: "cdc", code: 'db.table(users).changed("email")', zoo: "a CDC trigger" },
+  { kind: "cdc", code: "db.table(users).changed()", zoo: "a CDC trigger" },
 ];
 
 const RUN_MS = 4200;

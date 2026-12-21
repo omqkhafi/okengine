@@ -243,7 +243,7 @@ The door makes each of those problems visible, and the fix is one line in a know
 | `http.post()` (path from file tree)                 | Flow    | A request arrives                |
 | `clock.every("name", "10m")`                        | Clock   | A time interval elapses          |
 | `signal.once("name", {…})` / `.broadcast` / `.live` | Signal  | Another flow announces something |
-| `db.table(users).changed("email")`                  | Store   | A database row changes           |
+| `db.table(users).changed()`                         | Store   | A database row changes           |
 | `mcp.tool("name")`                                  | AI      | An AI agent calls it             |
 
 The Elements section walks through each element in depth — this is just enough to recognize them when you see them.

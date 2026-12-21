@@ -4,6 +4,7 @@
  */
 
 import type { Manifest } from "../../manifest/types.ts";
+import type { CdcPayload } from "../../kernel/cdc-payload.ts";
 import type { Binding } from "../../kernel/on.ts";
 import { flow } from "../../kernel/flow.ts";
 import {
@@ -15,8 +16,8 @@ import {
 /**
  * Adopt `_oke_search_embed_<table>` durable CDC bindings for each embed-declared
  * table. Idempotent on flow name — safe to call once at boot after Manifest is
- * known. Prefer {@link adopt} with real CDC {@link Binding}s so
- * `dispatchCdc` runs them (bare `app.adopt([flow])` only registers the flow).
+ * known. Prefer {@link adopt} with real CDC {@link Binding}s so the change feed
+ * runs them (bare `app.adopt([flow])` only registers the flow).
  *
  * @param adopt - App binding adopter (`adoptBinding` inside `oke()`)
  * @param manifest - Project manifest
@@ -40,19 +41,9 @@ export function bindSearchEmbedFlows(
         writes: [sqlRef],
         embeds: models,
       },
-      do: async (payload: { before: unknown; after: unknown }, fx) => {
+      do: async (payload: CdcPayload, fx) => {
         await fx.step(`embed:${t.table}`, async () => {
-          await applySearchEmbedCdc(
-            fx,
-            t.table,
-            t.pk,
-            t.columns,
-            {
-              before: (payload.before ?? null) as Record<string, unknown> | null,
-              after: (payload.after ?? null) as Record<string, unknown> | null,
-            },
-            sqlRef,
-          );
+          await applySearchEmbedCdc(fx, t.table, t.pk, t.columns, payload, sqlRef);
         });
       },
     });

@@ -77,7 +77,7 @@ describe("extractManifest — five trigger types", () => {
     expect(manifest.flows?.["triggers.signal"]?.effects?.emits).toContain("link-clicked");
 
     expect(manifest.flows?.["triggers.cdc"]?.trigger).toEqual({
-      cdc: { table: "orders", column: "status" },
+      cdc: { table: "orders" },
     });
     expect(manifest.flows?.["triggers.cdc"]?.effects?.writes).toEqual(["sql:orders"]);
 

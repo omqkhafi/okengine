@@ -4,8 +4,8 @@
  * When the booted Store exposes a primary SQL connection on a
  * `row_passes_policies`-capable driver (`postgres` / `pglite`):
  *  1. Install the process-wide `sql-session` CDC sink → LiveQuery runtime
- *     ingest, outbox append (multi-host durability), and user-declared CDC
- *     flow dispatch.
+ *     ingest and outbox append (multi-host durability). `changed()` flows do
+ *     not run from here: they follow the OKModel change feed (`cdc-feed.ts`).
  *  2. Start a {@link CdcOutboxRunner} SKIP LOCKED poller draining durable
  *     events back into the same runtime.
  *  3. Register each subscribed table's live signal on the Signal bus so
@@ -72,17 +72,11 @@ export interface LiveSubscriptionHandle {
  * SSE frames never fire.
  *
  * @param primary - Shared primary SQL connection (postgres/pglite only)
- * @param dispatchCdc - App-level dispatcher for user-declared CDC flows
  * @returns The process runtime, or `null` when the SQL driver cannot host it
  * @throws OkeError `STORE_ENGINE_TABLES_MISSING` (OKE1115) when `oke_cdc_outbox` is not in the database
  */
 export async function bindRealtimeBridge(
   primary: SqlConnection,
-  dispatchCdc: (
-    tableName: string,
-    payload: { readonly before: unknown; readonly after: unknown },
-    column?: string,
-  ) => Promise<unknown[]> | unknown[],
 ): Promise<ReturnType<typeof liveQueryRuntimeFromConn> | null> {
   if (!RLS_CONTEXT_DRIVERS.has(primary.driverId)) return null;
   if (active) {
@@ -109,7 +103,6 @@ export async function bindRealtimeBridge(
     // are also appended so a restarted process replays un-delivered rows;
     // the poller redelivery is idempotent at the client by PK+seq.
     if (durable) void outbox.append(event).catch(() => undefined);
-    void dispatchCdc(event.tableName, { before: event.before, after: event.after });
   };
   setSqlCdcSink(sink);
 

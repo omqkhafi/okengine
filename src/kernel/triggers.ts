@@ -116,7 +116,6 @@ export interface SignalAsTrigger {
 export interface CdcTrigger {
   readonly kind: "cdc";
   readonly table: string;
-  readonly column?: string;
   readonly store?: string;
   /** Scopes the flow holds as `system:<flow>` when it runs for a change. */
   readonly grants?: readonly string[];

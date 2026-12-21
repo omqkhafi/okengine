@@ -211,7 +211,6 @@
       "additionalProperties": false,
       "properties": {
         "table": { "type": "string", "minLength": 1 },
-        "column": { "type": "string", "minLength": 1 },
         "store": { "type": "string", "minLength": 1 },
         "grants": {
           "description": "Scopes the flow holds (system:<flow>) when it runs for a change.",
