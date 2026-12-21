@@ -237,6 +237,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 - `oke upgrade` printed a diff that compared line N with line N, so one line inserted near the top of a file showed every line after it as removed and added, and it had no `@@` hunk headers. It now prints a real unified diff from `Bun.diff.createPatch`, and nothing for a file a codemod left unchanged.
 
+#### Runs
+
+- The run record's `principal` is now the Principal's id (`fx.identity.id`) on every surface: `service:<key id>` for an API key call, `system:<handler>` for a worker or Clock job, the user id for an operator acting as a user. Before, it was the signed-in user (or the operator on the operator plane), so a key call showed the key's creator. The record gains `actor` (and a Parquet column) when the Principal has one: the operator for view-as, the creator for an API key. `subjectId` for crypto-shredding is unchanged.
+
 ### 🔒 Security
 
 - Console view-as has a ceiling. Running a flow as a seeded user, a Gate, or the public now needs `console:view-as` on the operator's credential when the flow only reads, and `console:view-as:write` when it declares anything beyond reads. Below it the invoke is refused with the typed error `ViewAsDenied` (`scope`, `access`, `reason`) and the flow does not run; the check comes before the identity is looked up. Before, any operator could run any flow as any user. An Operator invoke (as no one) is unchanged.

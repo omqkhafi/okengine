@@ -71,9 +71,9 @@ describe("pipeline — API key Bearer identity", () => {
     expect(res.status).toBe(200);
 
     const event = await lastEvent(runs);
-    expect(event?.principal).toBe("u1");
+    expect(event?.principal).toBe("service:key_demo");
     expect(event?.dimensions.api_key).toBe("key_demo");
-    expect(event?.dimensions.principal).toBe("u1");
+    expect(event?.dimensions.principal).toBe("service:key_demo");
 
     await app.stop();
   });
@@ -442,7 +442,7 @@ describe("pipeline — API key Bearer identity", () => {
     expect(body.data.operatorId).toBe("op1");
 
     const event = await lastEvent(runs);
-    expect(event?.principal).toBe("op1");
+    expect(event?.principal).toBe("service:key_ops");
     expect(event?.plane).toBe("operator");
     expect(event?.dimensions.api_key).toBe("key_ops");
 
