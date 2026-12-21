@@ -1,154 +1,191 @@
 /**
- * Live query client core — reducer + snapshot/SSE ordering primitives.
+ * Live query store over a live-read route (`fx.live(table, { query })`).
  *
- * Framework-agnostic so React (`useLiveQuery` in `client-react`) and other
- * renderers share one implementation. The wire taxonomy mirrors the server's
- * `LiveQueryEvent` exactly: classified per-subscriber RLS verdicts pushed
- * directly per subscriber (never a shared tape).
+ * Framework-agnostic so `useLiveQuery` (`okengine/client-react`) and other
+ * renderers share it. Every frame is the whole result `{ rows }`, so a frame
+ * replaces the rows. Reconnects send `Last-Event-ID` (see `live.ts`).
+ *
+ * An optimistic patch is a function over the rows, re-applied to each frame
+ * until the first one that arrives after the mutation's response.
  *
  * @module
  */
 
-/** Wire event kinds served by a resource live route (`GET <path>/live`). */
-export type LiveQueryEvent<Row = Record<string, unknown>> =
-  | {
-      readonly kind: "upsert";
-      readonly row: Row;
-      readonly seq?: number;
-      /** Echoed `X-Oke-Mutation-Id` — identifies the write that caused it. */
-      readonly mutationId?: string;
-    }
-  | {
-      readonly kind: "revoked";
-      readonly id: string;
-      readonly reason: "rls" | "query";
-      readonly seq?: number;
-    }
-  | { readonly kind: "delete"; readonly id: string; readonly seq?: number };
+import { transportOf } from "./create.ts";
+import { subscribeLive } from "./live.ts";
 
-/** Error codes surfaced on `error` in hook state. */
+/** One frame of a live read. */
+export interface LiveQueryFrame<Row> {
+  readonly rows: readonly Row[];
+}
+
+/**
+ * `initial`: nothing arrived yet. `connection`: the stream dropped and is being
+ * reopened. `auth`: the credential expired or was refused; nothing reopens.
+ */
 export type LiveQueryError =
   | { readonly kind: "initial"; readonly error: unknown }
-  | { readonly kind: "connection"; readonly error: unknown };
+  | { readonly kind: "connection"; readonly error: unknown }
+  | { readonly kind: "auth"; readonly error: unknown };
 
-/** Field names probed for LWW guards when no explicit `versionOf` is given. */
-const VERSION_FIELD_CANDIDATES = ["updatedAt", "updated_at", "version"] as const;
+/** What a renderer shows. A new object on every change. */
+export interface LiveQueryState<Row> {
+  /** Latest frame plus pending optimistic patches; `null` until the first frame. */
+  readonly data: readonly Row[] | null;
+  readonly error: LiveQueryError | null;
+  readonly isLoading: boolean;
+  readonly isConnected: boolean;
+  /** Dropped after the first frame and reopening. Rows stay shown. */
+  readonly isReconnecting: boolean;
+}
 
-/**
- * Pure row-list reducer for the three event kinds.
- *
- * - `upsert` → replace-or-append by PK (optimistic overrides re-applied)
- * - `revoked` / `delete` → remove by PK (silent staleness impossible)
- *
- * @param rows - Current row list
- * @param idOf - Primary-key extractor
- * @param event - Classified server event
- * @param overrides - Optimistic patches keyed by PK
- */
-export function reduceLiveQueryRows<Row>(
-  rows: readonly Row[],
-  idOf: (row: Row) => string,
-  event: LiveQueryEvent<Row>,
-  overrides?: ReadonlyMap<string, Partial<Row>>,
-): Row[] {
-  if (event.kind === "upsert") {
-    const id = idOf(event.row);
-    const patch = overrides?.get(id);
-    const patched = patch !== undefined ? ({ ...event.row, ...patch } as Row) : event.row;
-    const idx = rows.findIndex((r) => idOf(r) === id);
-    if (idx === -1) return [...rows, patched];
-    const next = [...rows];
-    next[idx] = patched;
-    return next;
-  }
-  return rows.filter((r) => idOf(r) !== event.id);
+/** State before `start()`. */
+export const IDLE_LIVE_QUERY: LiveQueryState<never> = {
+  data: null,
+  error: null,
+  isLoading: true,
+  isConnected: false,
+  isReconnecting: false,
+};
+
+/** One live query. */
+export interface LiveQuery<Row> {
+  getState(): LiveQueryState<Row>;
+  subscribe(listener: () => void): () => void;
+  /** Open the stream. No-op while open. */
+  start(): void;
+  /** Close the stream and forget rows and patches. */
+  stop(): void;
+  /** Reopen without a cursor, so the server sends the current snapshot. */
+  refetch(): void;
+  /**
+   * Run `send`, showing `optimistic(rows)` meanwhile. The patch is dropped on
+   * the first frame after the response, and at once when `send` fails.
+   *
+   * @param send - The mutation; a result with a non-null `error` failed
+   * @param optimistic - Pure projection of the rows
+   */
+  mutate<R extends { readonly error: unknown }>(
+    send: () => Promise<R>,
+    optimistic?: (rows: readonly Row[]) => readonly Row[],
+  ): Promise<R>;
+}
+
+interface Patch<Row> {
+  readonly apply: (rows: readonly Row[]) => readonly Row[];
+  /** The response arrived: the next frame replaces this patch. */
+  settled: boolean;
 }
 
 /**
- * Idempotence guard for replayed SSE events: drop anything at or below the
- * highest sequence number already applied for this subscription (Realtime
- * correctness contract — reconnect replay must not double-apply). Events
- * without a `seq` always apply.
+ * Create a live query on a `createClient` instance.
  *
- * @param lastAppliedSeq - Highest seq applied so far (`0` = none)
- * @param event - Incoming classified event
- * @returns True when the event must be ignored
+ * @param api - Client the request goes through (origin, headers, auth)
+ * @param path - Live-read route (`/tasks/live`); `:params` come from `input`
+ * @param input - The Flow's input, as path params and query string
  */
-export function isReplayedEvent(
-  lastAppliedSeq: number,
-  event: { readonly kind: string; readonly seq?: number },
-): boolean {
-  return event.seq !== undefined && event.seq <= lastAppliedSeq;
-}
+export function createLiveQuery<Row>(api: object, path: string, input?: unknown): LiveQuery<Row> {
+  const listeners = new Set<() => void>();
+  let state: LiveQueryState<Row> = IDLE_LIVE_QUERY;
+  let rows: readonly Row[] | null = null;
+  let patches: Patch<Row>[] = [];
+  let frames = 0;
+  let close: (() => void) | undefined;
 
-/**
- * LWW guard between an existing row image and an incoming event row.
- *
- * True when `incoming` is provably older: both sides expose a comparable
- * version field (`versionOf` override, else `updatedAt`/`updated_at`/
- * `version`) and `existing >= incoming`. Uncomparable → never stale.
- *
- * @param existing - Row currently held client-side
- * @param incoming - Row carried by the CDC upsert
- * @param versionOf - Optional explicit version extractor
- */
-export function isStaleUpsert<Row>(
-  existing: Row,
-  incoming: Row,
-  versionOf?: ((row: Row) => number | string | null) | undefined,
-): boolean {
-  const extract =
-    versionOf ??
-    ((row: Row): number | string | null => {
-      const bag = row as Record<string, unknown>;
-      for (const f of VERSION_FIELD_CANDIDATES) {
-        const v = bag[f];
-        if (typeof v === "number" || typeof v === "string") return v;
+  const emit = (next: Partial<LiveQueryState<Row>>): void => {
+    let data = rows;
+    if (data !== null) for (const patch of patches) data = patch.apply(data);
+    state = { ...state, ...next, data };
+    for (const listener of [...listeners]) listener();
+  };
+
+  const open = (): void => {
+    const bag = transportOf(api);
+    if (!bag) throw new Error("useLiveQuery requires a client from createClient");
+    const unsubscribe = subscribeLive(
+      bag.base,
+      { flow: path, method: "GET", path, matchKey: [] },
+      input,
+      {
+        autoResubscribe: true,
+        onOpen: () => emit({ isConnected: true, isReconnecting: false, error: null }),
+        onEvent: (event) => {
+          rows = (event as LiveQueryFrame<Row>).rows;
+          frames += 1;
+          patches = patches.filter((patch) => !patch.settled);
+          emit({ isLoading: false, error: null });
+        },
+        onError: (error) => {
+          const status = (error as { status?: number }).status;
+          const refused = status === 401 || status === 403;
+          emit({
+            error: {
+              kind: refused ? "auth" : rows === null ? "initial" : "connection",
+              error,
+            },
+            isLoading: false,
+            isConnected: false,
+            isReconnecting: !refused && rows !== null,
+          });
+        },
+      },
+      bag.opts,
+    );
+    close = unsubscribe;
+  };
+
+  const refetch = (): void => {
+    if (!close) return;
+    close();
+    open();
+  };
+
+  return {
+    getState: () => state,
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    start() {
+      if (!close) open();
+    },
+    stop() {
+      close?.();
+      close = undefined;
+      rows = null;
+      patches = [];
+      state = IDLE_LIVE_QUERY;
+    },
+    refetch,
+    async mutate(send, optimistic) {
+      let patch: Patch<Row> | undefined;
+      if (optimistic && rows !== null) {
+        patch = { apply: optimistic, settled: false };
+        patches.push(patch);
+        emit({});
       }
-      return null;
-    });
-  const a = extract(existing);
-  const b = extract(incoming);
-  if (a === null || b === null) return false;
-  if (typeof a === "number" && typeof b === "number") return a >= b;
-  // ISO-ish strings compare lexicographically; mixed kinds fall back safe.
-  if (typeof a === "string" && typeof b === "string") return a >= b;
-  return false;
-}
-
-/**
- * Reconcile one row into the optimistic override map.
- *
- * The map only carries the fields the caller patched, so a later server
- * upsert re-applies them over the possibly-older wire image. Cleared when a
- * PK round-trips (confirm from response or CDC) or rolls back on error.
- *
- * @param current - Existing override map (or `undefined`)
- * @param id - Row PK
- * @param patch - Fields to overlay
- */
-export function applyOptimisticPatch<Row>(
-  current: ReadonlyMap<string, Partial<Row>> | undefined,
-  id: string,
-  patch: Partial<Row>,
-): ReadonlyMap<string, Partial<Row>> {
-  const next = new Map(current ?? []);
-  next.set(id, { ...(next.get(id) ?? {}), ...patch });
-  return next;
-}
-
-/**
- * Drop overrides for ids confirmed gone (delete/revoked, failed mutation).
- *
- * @param current - Override map
- * @param removedIds - Ids to clear
- */
-export function clearOptimisticPatch<Row>(
-  current: ReadonlyMap<string, Partial<Row>> | undefined,
-  removedIds: readonly string[],
-): ReadonlyMap<string, Partial<Row>> {
-  if (!current || removedIds.length === 0) return current ?? new Map();
-  const next = new Map(current);
-  for (const id of removedIds) next.delete(id);
-  return next;
+      const drop = (): void => {
+        if (!patch || !patches.includes(patch)) return;
+        patches = patches.filter((other) => other !== patch);
+        emit({});
+      };
+      const framesBefore = frames;
+      try {
+        const result = await send();
+        if (result.error !== null) drop();
+        else if (patch) {
+          patch.settled = true;
+          // A frame overtook the response and may already hold the write, in which
+          // case no other follows: ask for the current snapshot.
+          if (frames !== framesBefore) refetch();
+        }
+        return result;
+      } catch (error) {
+        drop();
+        throw error;
+      }
+    },
+  };
 }

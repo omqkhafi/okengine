@@ -71,12 +71,18 @@ export interface CreateLiveReadStreamOptions {
   readonly afterId?: string | undefined;
   readonly principal: string | null;
   readonly limits: LiveConfig;
+  /** Watch the request's credential; `end` runs when it expires or is revoked. */
+  readonly watchPrincipal?: ((end: () => void) => () => void) | undefined;
 }
+
+/** SSE comment sent before a live read closes because the credential no longer holds. */
+const AUTH_END = "oke:auth";
 
 /**
  * Build the SSE carrier of a live read: each frame is the whole result
  * `{ rows }`. The watch starts on `ready()` or the first read, so a carrier
- * nobody sends watches nothing.
+ * nobody sends watches nothing. A credential that expires or is revoked ends the
+ * stream with a `: oke:auth` comment.
  *
  * @param options - Table, query, resume id, principal, limits
  * @throws OKE1118 for a table without `watch()` or a query without a `limit`
@@ -88,17 +94,33 @@ export function createLiveReadStream(options: CreateLiveReadStreamOptions): Live
   const read: LiveRead | undefined = isDryRun() ? undefined : openLiveRead(options);
   const local = new AbortController();
   const unlink = linkAbort(ambient, local);
+  let revoked = false;
+  let unwatch: (() => void) | undefined;
   const cancel = (): void => {
     unlink();
+    unwatch?.();
     read?.close();
+  };
+  const guard = (): void => {
+    if (read === undefined || unwatch !== undefined || local.signal.aborted) return;
+    unwatch = options.watchPrincipal?.(() => {
+      revoked = true;
+      read.close();
+    });
+    // It may have ended the read while registering.
+    if (revoked) unwatch?.();
   };
   if (local.signal.aborted) cancel();
   else local.signal.addEventListener("abort", cancel, { once: true });
   const chunks = (async function* () {
     try {
+      guard();
       for (;;) {
         const frame = await read?.next();
-        if (frame === undefined) return;
+        if (frame === undefined) {
+          if (revoked) yield { [sseFrameBrand]: true, comment: AUTH_END };
+          return;
+        }
         yield sseFrame(frame.data, frame.id);
       }
     } finally {
@@ -113,6 +135,7 @@ export function createLiveReadStream(options: CreateLiveReadStreamOptions): Live
     cancel,
     ready: async () => {
       await read?.ready();
+      guard();
     },
   };
   return Object.assign(carrier, { [jsonResultBrand]: true });

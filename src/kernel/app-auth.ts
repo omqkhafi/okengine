@@ -19,6 +19,7 @@ import {
   createAppAuthBinding,
   verifyBearerOrApiKey,
   verifyBearerToken,
+  watchPrincipal,
   type AppAuthBinding,
 } from "./auth-resolve.ts";
 import type { PluginDef } from "./plugin.ts";
@@ -31,6 +32,7 @@ export interface WiredGateAuth {
   readonly verifyBearerToken: typeof verifyBearerToken;
   readonly verifyBearerOrApiKey: typeof verifyBearerOrApiKey;
   readonly tokenFromCookieHeader: typeof tokenFromCookieHeader;
+  readonly watchPrincipal: typeof watchPrincipal;
   /** Rebuild binding when boot supplies a clock. */
   rebind(now: () => number): AppAuthBinding;
 }
@@ -118,6 +120,7 @@ export function wireGateAuth(options: WireGateAuthOptions): WiredGateAuth {
     verifyBearerToken,
     verifyBearerOrApiKey,
     tokenFromCookieHeader,
+    watchPrincipal,
     rebind(now) {
       authBinding = createAppAuthBinding({
         secret: authBinding.secret,

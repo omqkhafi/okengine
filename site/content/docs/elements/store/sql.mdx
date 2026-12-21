@@ -510,10 +510,12 @@ curl -N http://localhost:6530/tasks/live -H "authorization: Bearer …"
 Push needs a direct or session connection (PostgreSQL) or PGlite. Behind a transaction pooler,
 OKModel warns and polls every 30s.
 
-<Callout type="warn" title="Checked when the stream opens">
-  Gates run once, at the request. A session that expires or a role that is revoked does not end an
-  open stream. Frames carry the columns the query reads: the Flow's `out` contract is not applied to
-  a stream, so use `select` to leave columns out.
+<Callout type="warn" title="Gates run when the stream opens">
+  The stream ends, with an `: oke:auth` comment, when the caller's token or API key expires or is
+  revoked, the user signs out, loses a scope, or has a membership change. A change made by another
+  instance is seen within 60 seconds. The reconnect runs the gates again. Other gate conditions are
+  not re-checked while the stream is open. Frames carry the columns the query reads: the Flow's
+  `out` contract is not applied to a stream, so use `select` to leave columns out.
 </Callout>
 
 ## Cache across instances

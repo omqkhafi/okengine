@@ -7,7 +7,7 @@
  * @see docs/spec/unified-theory.md §13 · console.md §9.14
  */
 
-import { narrowTo } from "./live-scopes.ts";
+import { emitAuthChange, narrowTo } from "./live-scopes.ts";
 import type { AuthPlane } from "./planes.ts";
 import type { RefreshTokenRow, SessionRow } from "./tables.ts";
 
@@ -389,6 +389,7 @@ export function revokeFamily(store: SessionStore, familyId: string, at: number =
   for (const token of store.refresh.values()) {
     if (token.familyId === familyId) token.revokedAt = at;
   }
+  emitAuthChange({ kind: "session", familyId });
 }
 
 /**

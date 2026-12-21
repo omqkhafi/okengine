@@ -17,8 +17,6 @@ import type { SqlConnection } from "../drivers/types.ts";
 import { setSqlCdcSink, type SqlCdcSink } from "../elements/store/sql-session.ts";
 import { OKE_ERRORS } from "./errors.ts";
 
-export { MUTATION_ID_HEADER } from "./mutation-id.ts";
-
 /** Active bridge state (singleton per process). */
 let active: {
   /** Primary connection the outbox polls. */

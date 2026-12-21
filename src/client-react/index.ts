@@ -6,12 +6,6 @@
  */
 
 export {
-  subscribeLiveResource,
-  type ResourceStreamHandlers,
-  type ResourceStreamOptions,
-  type ResourceStreamStop,
-} from "./live-resource.ts";
-export {
   useAgentRun,
   type AgentPendingApproval,
   type AgentRunState,
@@ -19,7 +13,6 @@ export {
 } from "./use-agent-run.ts";
 export {
   useLiveQuery,
-  type LiveRouteContract,
   type UseLiveQueryOptions,
   type UseLiveQueryState,
 } from "./use-live-query.ts";

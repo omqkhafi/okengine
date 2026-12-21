@@ -163,6 +163,8 @@ async function pump(
   let delayMs = LIVE_RESUBSCRIBE_INITIAL_MS;
   let attempt = 0;
   let lastSeenId: string | undefined;
+  /** A refresh after an auth close that no healthy connection has followed yet. */
+  let reauthed = false;
   /** Report `err`. Returns whether the loop should resubscribe. */
   const note = (err: unknown): boolean => {
     handlers.onError?.(err);
@@ -190,13 +192,37 @@ async function pump(
         if (note(sseError(410, text))) continue;
         return;
       }
-      lastSeenId = await consumeSse(res, handlers, signal, lastSeenId);
+      const openedAt = Date.now();
+      let closedOnAuth: unknown;
+      try {
+        await consumeSse(res, handlers, signal, (id) => {
+          lastSeenId = id;
+        });
+      } catch (err) {
+        if (!res.ok || (err as { status?: number }).status !== 401) throw err;
+        closedOnAuth = err;
+      }
+      if (Date.now() - openedAt > LIVE_RESUBSCRIBE_MAX_MS) reauthed = false;
+      if (closedOnAuth !== undefined) {
+        // Expired or revoked: refresh once. Without a new credential it is over.
+        if (signal.aborted) return;
+        if (!reauthed && opts.auth?.refresh && (await opts.auth.refresh()) !== null) {
+          reauthed = true;
+          attempt = 0;
+          delayMs = LIVE_RESUBSCRIBE_INITIAL_MS;
+          continue;
+        }
+        handlers.onError?.(closedOnAuth);
+        return;
+      }
       if (signal.aborted) return;
       if (note(new Error("live connection closed"))) continue;
       return;
     } catch (err) {
       if (signal.aborted) return;
-      if (note(err)) continue;
+      // Refused credential: asking again cannot help.
+      const status = (err as { status?: number }).status;
+      if (note(err) && status !== 401 && status !== 403) continue;
       return;
     }
   }
@@ -206,14 +232,12 @@ async function consumeSse(
   res: Response,
   handlers: LiveHandlers<unknown>,
   signal: AbortSignal,
-  lastSeenId: string | undefined,
-): Promise<string | undefined> {
-  let cursor = lastSeenId;
+  cursor: (id: string) => void,
+): Promise<void> {
   for await (const frame of iterateSseFrames(res, signal, handlers.onOpen)) {
     handlers.onEvent(frame.event);
-    if (frame.id !== undefined && frame.id.length > 0) cursor = frame.id;
+    if (frame.id !== undefined && frame.id.length > 0) cursor(frame.id);
   }
-  return cursor;
 }
 
 /**

@@ -24,6 +24,8 @@ export type AuthChange =
   | { readonly kind: "role"; readonly roleId?: string }
   | { readonly kind: "grant"; readonly roleId?: string; readonly userId?: string }
   | { readonly kind: "key"; readonly keyId?: string }
+  /** A session family was revoked (sign-out, reuse detection). Scopes are unaffected. */
+  | { readonly kind: "session"; readonly familyId: string }
   | {
       readonly kind: "membership";
       readonly tenantId: string;
@@ -102,7 +104,8 @@ export function createScopeCache(options: ScopeCacheOptions = {}): ScopeCache {
   >();
   // A change that lands while a load is in flight must not be cached over.
   let epoch = 0;
-  const stop = onAuthChange(() => {
+  const stop = onAuthChange((change) => {
+    if (change.kind === "session") return;
     epoch++;
     entries.clear();
   });

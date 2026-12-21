@@ -143,13 +143,12 @@ Cleanup calls `stop()` on unmount. Changing `signal` / `input` / `via` resets `e
 | `createAuthClient` / `memorySession` | `okengine/client/auth`  | Secure session orchestration                |
 | `vault` / `vault.env`                | `okengine/vault`        | Env + config contracts (subpath — not root) |
 | `useSession` / `useLive`             | `okengine/client-react` | React hooks (`react` optional peer)         |
+| `useLiveQuery`                       | `okengine/client-react` | Rows of a live read, with optimistic writes |
 
 Prefer [`createAuthClient`](/docs/client/auth) for cookie/Bearer sessions and method helpers.
 
-<Callout type="warn" title="Live queries">
-  `useLiveQuery` still expects the removed per-row events and has no server route. Stream a read
-  with [live reads](/docs/client/live#live-reads).
-</Callout>
+`useLiveQuery` shows the rows of a [live read](/docs/client/live#live-reads) and patches them
+optimistically while a mutation runs.
 
 ## Troubleshooting
 
