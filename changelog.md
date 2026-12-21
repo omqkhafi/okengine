@@ -116,6 +116,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 💥 Breaking Changes
 
+#### Engine state
+
+- On an OKModel store, `oke_kv.value` and `oke_runs.payload` hold the value as JSONB, not a JSONB string of JSON text, so SQL can look inside and a read parses once. A 0.24.1 instance can no longer share these two tables. Migration: stop the old instances, then `oke db generate --jsonb-cells` and `oke db migrate`. Object key order is no longer kept, and a KV `set` of text with U+0000 or a lone surrogate fails with SQLSTATE `22P05` (a run event stores U+FFFD instead). See [JSONB cells](/docs/reference/engine-tables#jsonb-cells).
+
 #### Client
 
 - `useLiveQuery` takes live-read frames. It reads a route that returns `fx.live(table, { query })`, and each frame replaces the rows: `useLiveQuery({ api, path: "/tasks/live", query })`. `listFlow`, `listPath`, `live`, `idOf`, `versionOf`, `pkOf` and `pkFromResult` are gone, and no list request is made. An optimistic patch is a pure function over the rows, shown until the first frame that arrives after the mutation's response, and removed when the mutation fails. Migration: serve the list as a live read, pass its path, and drop the PK and version options.

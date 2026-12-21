@@ -6,6 +6,7 @@
  * | command  | engine                          | why                                              |
  * | -------- | ------------------------------- | ------------------------------------------------ |
  * | generate | `okm generate` (child)          | `okmodel/migrate` has `plan`, which writes nothing |
+ * | generate `--jsonb-cells` | `./jsonb-cells.ts`   | a data rewrite, which no schema diff produces    |
  * | migrate  | `okmodel/migrate` `apply`       | exported; typed result, no process               |
  * | status   | `okmodel/migrate` `status`      | exported; typed result, no process               |
  * | check    | `okm check` (child)             | not exported                                     |
@@ -51,7 +52,7 @@ export interface DbReport {
   readonly ok: boolean;
   readonly command: OkModelDbCommand;
   /** What ran: the programmatic API or the `okm` child. */
-  readonly engine: "okmodel/migrate" | "okm";
+  readonly engine: "okmodel/migrate" | "okm" | "oke";
   readonly exit: number;
   /** The `okm` exit code, when a child ran. */
   readonly okmExit?: number;
@@ -80,6 +81,8 @@ export interface OkModelDbOptions {
   readonly target?: string;
   /** `generate [name]`. */
   readonly name?: string;
+  /** `generate --jsonb-cells`: write the 0.24 JSONB cell rewrite instead of a schema diff. */
+  readonly jsonbCells?: boolean;
   readonly flags?: DbGuardFlags;
   /** Arguments after `--`, passed to `okm` as they are (`generate`, `push`, `check`). */
   readonly passthrough?: readonly string[];
@@ -244,6 +247,7 @@ export async function executeOkModelDb(
   command: OkModelDbCommand,
   options: OkModelDbOptions,
 ): Promise<DbReport> {
+  if (command === "generate" && options.jsonbCells === true) return jsonbCells(options);
   const engine = command === "migrate" || command === "status" ? "okmodel/migrate" : "okm";
   const overlay = await okModelEnvOverlay(options.cwd, options.env);
   const chosen = await targetOf(options, overlay);
@@ -282,6 +286,31 @@ export async function executeOkModelDb(
       ...failure(command, engine, issue),
       ...(target !== undefined ? { target } : {}),
     };
+  }
+}
+
+async function jsonbCells(options: OkModelDbOptions): Promise<DbReport> {
+  const overlay = await okModelEnvOverlay(options.cwd, options.env);
+  const restore = applyEnvOverlay(overlay);
+  try {
+    const { writeJsonbCellsMigration } = await import("./jsonb-cells.ts");
+    const result = await writeJsonbCellsMigration(options.cwd);
+    if (!result.ok) {
+      return failure("generate", "oke", { code: "jsonb-cells", message: result.message });
+    }
+    return {
+      ok: true,
+      command: "generate",
+      engine: "oke",
+      exit: EXIT_OK,
+      data: { path: result.path },
+      errors: [],
+      warnings: [],
+    };
+  } catch (error) {
+    return failure("generate", "oke", issueFromError(error, secretsOf(Object.values(overlay))));
+  } finally {
+    restore();
   }
 }
 

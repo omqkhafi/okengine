@@ -272,6 +272,34 @@ for (const impl of kvImpls) {
   });
 }
 
+describe("oke_kv — OKModel cells are JSONB values", () => {
+  for (const variant of okeModelVariants()) {
+    test(`a cell holds the value, and a read gives what JSON keeps of it (${variant.name})`, async () => {
+      const model = await variant.open();
+      try {
+        const ns = await createEngineState(model.db).kv("ledger", () => 1_000_000);
+        const cell = async (key: string) =>
+          (await model.db.oke_kv.one({ where: { namespace: "ledger", key } }))?.value;
+
+        await ns.set("obj", { a: 1 });
+        await ns.set("text", "5");
+        await ns.set("date", new Date(0));
+        await ns.set("map", new Map([["a", 1]]));
+        expect(await cell("obj")).toEqual({ a: 1 });
+        expect(await ns.get("text")).toBe("5");
+        expect(await ns.get("date")).toBe("1970-01-01T00:00:00.000Z");
+        expect(await ns.get("map")).toEqual({});
+
+        // JSONB refuses U+0000: the write fails, it is not stored altered.
+        const error = await ns.set("nul-char", "a\0b").catch((caught: unknown) => caught);
+        expect((error as { code?: unknown }).code).toBe("22P05");
+      } finally {
+        await model.close();
+      }
+    });
+  }
+});
+
 describe("oke_kv — OKModel error mapping", () => {
   for (const variant of okeModelVariants()) {
     test(`an OkmError keeps its kind and sqlstate under the mapped error (${variant.name})`, async () => {

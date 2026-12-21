@@ -199,7 +199,7 @@ for (const variant of okeModelVariants()) {
         await handle.set("idemp", { orderId: "o1" });
         expect(await handle.get("idemp")).toEqual({ orderId: "o1" });
         const row = await harness.db.oke_kv.one({ where: { namespace: "ledger", key: "idemp" } });
-        expect(row?.value).toBe(JSON.stringify({ orderId: "o1" })); // JSON text, as 0.24 wrote it
+        expect(row?.value).toEqual({ orderId: "o1" });
         await handle.delete("idemp");
         expect(await harness.db.oke_kv.count()).toBe(0);
         await runtime.close();

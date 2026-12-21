@@ -190,6 +190,19 @@ for (const variant of okeModelVariants()) {
       }
     });
 
+    test("the payload is a JSONB object, and text JSONB cannot hold becomes U+FFFD", async () => {
+      const model = await variant.open();
+      try {
+        const store = createEngineState(model.db).runs();
+        await store.append(event("a", "x\0y\uD800"));
+        const row = await model.db.oke_runs.one({ where: { id: "a" } });
+        expect(row?.payload).toMatchObject({ id: "a", flow: "x\uFFFDy\uFFFD" });
+        expect((await store.all())[0]?.flow).toBe("x\uFFFDy\uFFFD");
+      } finally {
+        await model.close();
+      }
+    });
+
     test("a query that writes to the runs table does not leak into the next one", async () => {
       const model = await variant.open();
       try {
