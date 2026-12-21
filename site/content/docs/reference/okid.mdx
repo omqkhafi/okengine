@@ -94,7 +94,7 @@ The same 21-character id lands in your SQL primary keys, KV keys, and trace ids.
 
 ## Collision resistance
 
-Every character is drawn uniformly from the alphabet with `crypto.getRandomValues()`. Because it uses an unbiased character selection (never modulo), each character carries exactly `log2(alphabet)` bits of entropy. At the default 21 characters over 64 symbols, that is 126 bits — the birthday-bound collision probability across one billion ids is on the order of `10⁻²¹`. You do not need a UUID for collision resistance; this is where a UUID is stronger only because it is a different format, not a different amount of randomness.
+Every character is drawn uniformly from the alphabet using bytes from `crypto.getRandomValues()`, read from a small per-process pool that one CSPRNG call refills (a byte is served once, never reused). Because it uses an unbiased character selection (never modulo), each character carries exactly `log2(alphabet)` bits of entropy. At the default 21 characters over 64 symbols, that is 126 bits — the birthday-bound collision probability across one billion ids is on the order of `10⁻²¹`. You do not need a UUID for collision resistance; this is where a UUID is stronger only because it is a different format, not a different amount of randomness.
 
 **Consequence:** two ids minted at the same millisecond are still distinct — the timestamp prefix never replaces entropy, it prefixes it.
 
@@ -118,7 +118,7 @@ Turning groups off shrinks the alphabet. With a non-power-of-two alphabet, OKID 
 
 ## Under the hood
 
-The generator is a pure function: no counters, no process or machine fingerprint, no shared mutable state. It is safe to call concurrently from any number of workers, and every body uses only the bytes it needs — no hidden timestamp unless `sortable` is on.
+The generator keeps no counters and no process or machine fingerprint. Its only state is the random-byte pool and a scratch buffer, both private to one isolate, so it is safe to call concurrently from any number of workers (each has its own pool), and every body uses only the bytes it needs — no hidden timestamp unless `sortable` is on.
 
 ## Troubleshooting
 

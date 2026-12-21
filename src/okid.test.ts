@@ -169,14 +169,60 @@ describe("okid validation", () => {
   });
 });
 
+const OKID_DEFAULT_CHARS_FOR_TEST =
+  "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_";
+
 describe("okid secure randomness", () => {
   test("generation goes through crypto.getRandomValues (never Math.random)", () => {
     const spy = spyOn(crypto, "getRandomValues");
     try {
-      okid();
+      // The pool refills lazily, so draw enough ids to force at least one fill
+      // regardless of how much of the current pool earlier tests consumed.
+      for (let i = 0; i < 2_000; i++) okid();
       expect(spy).toHaveBeenCalled();
       const [view] = spy.mock.calls[0] ?? [];
-      expect(view instanceof Uint8Array || ArrayBuffer.isView(view)).toBe(true);
+      expect(view instanceof Uint8Array).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("pool never serves a byte twice and refills in whole pools", () => {
+    // Deterministic "CSPRNG": byte g of the stream is g & 255, so the stream
+    // position of every served byte can be recovered from the id's chars.
+    let streamPos = 0;
+    let poolSize = 0;
+    const fills: number[] = [];
+    const spy = spyOn(crypto, "getRandomValues").mockImplementation(((view: Uint8Array) => {
+      poolSize = view.length;
+      fills.push(streamPos);
+      for (let i = 0; i < view.length; i++) view[i] = (streamPos + i) & 255;
+      streamPos += view.length;
+      return view;
+    }) as typeof crypto.getRandomValues);
+    try {
+      // Draw until a refill happens, so the pool is aligned with the mock stream.
+      while (fills.length === 0) okid();
+      const base = fills.at(-1)!;
+      let expectedByte = base;
+      let used = 21;
+      let seen = 0;
+      for (let n = 0; n < 3_000; n++) {
+        if (used + 21 > poolSize) {
+          // Refill: the unserved tail is skipped, never re-served.
+          expectedByte = streamPos;
+          used = 0;
+        }
+        const id = okid();
+        for (let k = 0; k < 21; k++) {
+          const want = OKID_DEFAULT_CHARS_FOR_TEST[(expectedByte + used + k) & 63];
+          expect(id[k]).toBe(want);
+        }
+        used += 21;
+        seen++;
+      }
+      expect(seen).toBe(3_000);
+      expect(fills.length).toBeGreaterThan(2);
     } finally {
       spy.mockRestore();
     }
@@ -198,6 +244,49 @@ describe("okid secure randomness", () => {
       expect(count).toBeGreaterThan(expected * 0.75);
       expect(count).toBeLessThan(expected * 1.25);
     }
+  });
+});
+
+describe("okid distribution (chi-square)", () => {
+  /** Pearson chi-square statistic against a uniform distribution. */
+  function chiSquare(ids: readonly string[], alphabet: string): number {
+    const counts = new Map<string, number>([...alphabet].map((c) => [c, 0]));
+    let total = 0;
+    for (const id of ids) {
+      for (const c of id) {
+        expect(counts.has(c)).toBe(true);
+        counts.set(c, counts.get(c)! + 1);
+        total++;
+      }
+    }
+    const expected = total / alphabet.length;
+    let stat = 0;
+    for (const n of counts.values()) stat += (n - expected) ** 2 / expected;
+    return stat;
+  }
+  const batch = (opts: Parameters<typeof okid>[0]) =>
+    Array.from({ length: 20_000 }, () => okid(opts));
+
+  // Critical values at p = 0.0001 (a false failure is ~1 in 10 000 runs).
+  test("default alphabet is uniform (df=63, crit 111.6)", () => {
+    expect(chiSquare(batch(100), OKID_DEFAULT_CHARS_FOR_TEST)).toBeLessThan(111.6);
+  });
+
+  test("non-power-of-two alphabet is uniform — no modulo bias (df=52, crit 94.5)", () => {
+    const alphabet = [...OKID_DEFAULT_CHARS_FOR_TEST]
+      .filter((c) => !OKID_LOOKALIKE_CHARS.includes(c))
+      .join("");
+    expect(alphabet.length).toBe(53);
+    expect(chiSquare(batch({ length: 100, lookAlikes: false }), alphabet)).toBeLessThan(94.5);
+  });
+
+  test("digits-only (size 10, mask 15) is uniform (df=9, crit 33.7)", () => {
+    expect(
+      chiSquare(
+        batch({ length: 100, lowercase: false, uppercase: false, symbols: false }),
+        "0123456789",
+      ),
+    ).toBeLessThan(33.7);
   });
 });
 
