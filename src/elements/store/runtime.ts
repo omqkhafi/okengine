@@ -38,7 +38,6 @@ import {
   tier1KeysForReads,
   type StoreCache,
 } from "./cache.ts";
-import { openCacheInvalidation, type CacheBusOptions } from "./cache-bus.ts";
 import { resolveSqlTarget, type SqlBindingConfig } from "./replica.ts";
 import { createSqlStoreHandle, type SqlStoreHandle } from "./sql-session.ts";
 import { classificationsFromTable, type TableHandle } from "./table.ts";
@@ -117,11 +116,6 @@ export interface CreateStoreRuntimeOptions {
   readonly cacheMaxEntries?: number;
   /** Auto-cache TTL when a flow sets none. Default 60_000. */
   readonly cacheDefaultTtlMs?: number;
-  /**
-   * Cross-instance invalidation. Omit for a single process.
-   * Redis is push. Postgres is polled from the scheduler.
-   */
-  readonly cacheBus?: CacheBusOptions;
   /**
    * Domain DDL policy for SQL handles. Default `ensure` (test-friendly).
    * Boot sets `off` for docker/prod and local+autoPush.
@@ -381,13 +375,6 @@ export interface StoreRuntime {
   /** Close all open connections. */
   close(): Promise<void>;
   /**
-   * Pull Postgres cache invalidations. No-op unless {@link CreateStoreRuntimeOptions.cacheBus}
-   * is `postgres`.
-   */
-  pollCacheInvalidations(): Promise<void>;
-  /** Which invalidation transport this runtime opened. */
-  readonly cacheInvalidation: "off" | "redis" | "postgres";
-  /**
    * Capability-gated files handle for `fx.store` (CRUD + image pipeline).
    *
    * Lives on the runtime so the kernel edge profile does not pull Bun.Image.
@@ -410,25 +397,40 @@ export interface StoreRuntime {
  */
 export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRuntime {
   const now = options.now ?? (() => Date.now());
-  let publishInvalidation: ((resources: readonly ResourceRef[]) => void) | undefined;
   const cache = createStoreCache({
     now,
-    fanout: (resources) => {
-      publishInvalidation?.(resources);
-    },
     ...(options.cacheMaxEntries !== undefined ? { maxEntries: options.cacheMaxEntries } : {}),
     ...(options.cacheDefaultTtlMs !== undefined ? { defaultTtlMs: options.cacheDefaultTtlMs } : {}),
   });
-  const cacheInvalidation = options.cacheBus?.kind ?? "off";
-  let pollInvalidation: (() => Promise<void>) | undefined;
-  let stopInvalidation: (() => Promise<void>) | undefined;
-  if (options.cacheBus) {
-    const bus = openCacheInvalidation(cache, options.cacheBus);
-    publishInvalidation = (resources) => {
-      bus.publish(resources);
-    };
-    pollInvalidation = () => bus.poll();
-    stopInvalidation = () => bus.stop();
+  // Cross-instance invalidation: the `watch()` wakes of the OKModel stores' tables.
+  let cacheWatches: Array<{ stop(): Promise<void> }> = [];
+  let cacheWatchStart: Promise<void> | undefined;
+  /** Subscribe once, after the OKModel clients are open. Loaded on first use. */
+  function startCacheWatches(): Promise<void> {
+    cacheWatchStart ??= (async () => {
+      const { watchCachedTables } = await import("./cache-watch.ts");
+      for (const decl of modelDecls()) {
+        const client = models?.client(decl.name);
+        if (client === undefined) continue;
+        cacheWatches.push(
+          watchCachedTables({
+            store: decl.name,
+            schema: decl.schema,
+            client,
+            acceptRemote: (resources) => cache.acceptRemote(resources),
+          }),
+        );
+      }
+    })();
+    return cacheWatchStart;
+  }
+  async function stopCacheWatches(): Promise<void> {
+    const started = cacheWatchStart;
+    cacheWatchStart = undefined;
+    if (started) await started.catch(() => undefined);
+    const stopping = cacheWatches;
+    cacheWatches = [];
+    await Promise.all(stopping.map((watch) => watch.stop()));
   }
   const declarations = new Map<string, StoreDecl>();
   // Loaded on first use: a runtime without `appRole` never imports the check.
@@ -804,17 +806,15 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
       }
       return keys;
     },
-    cacheInvalidation,
-    async pollCacheInvalidations() {
-      if (pollInvalidation) await pollInvalidation();
-    },
     async startModels() {
       const decls = modelDecls();
       if (decls.length === 0) return;
       selectEngineStore(decls);
       await (await modelLifecycle()).start();
+      await startCacheWatches();
     },
     async stopModels() {
+      await stopCacheWatches();
       await models?.stop();
     },
     model(name) {
@@ -840,7 +840,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
       return models?.client(name);
     },
     async close() {
-      if (stopInvalidation) await stopInvalidation();
+      await stopCacheWatches();
       await models?.stop();
       for (const c of sqlConns.values()) await c.close();
       for (const n of kvNs.values()) await n.close();
@@ -866,11 +866,6 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     },
   };
 
-  Object.assign(runtime, {
-    stopCacheInvalidation: async () => {
-      if (stopInvalidation) await stopInvalidation();
-    },
-  });
   return runtime;
 }
 

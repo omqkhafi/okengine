@@ -127,6 +127,7 @@ export interface DoctorFinding {
     | "live_subscriber_pressure"
     | "live_fanout_queue_saturated"
     | "search_backfill_required"
+    | "cache_ttl_only"
     // An app on OKModel (`./okmodel/doctor.ts`).
     | "okmodel_schema"
     | "okmodel_target"
@@ -500,6 +501,13 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
     for (const store of Object.values(manifest.stores ?? {})) {
       if (store.facet !== "sql" || !store.tables) continue;
       for (const [tableName, table] of Object.entries(store.tables)) {
+        if (store.okmodel !== undefined && table.watch !== true) {
+          findings.push({
+            code: "cache_ttl_only",
+            severity: "warn",
+            message: `table "${tableName}" has no watch() — another instance keeps its cached reads until the TTL. Add \`watch: watch()\` (import { watch } from "okmodel/pg/watch") to the table options and run \`oke migrate\``,
+          });
+        }
         if (table.search?.backfillRequired === true) {
           findings.push({
             code: "search_backfill_required",

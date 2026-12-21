@@ -70,6 +70,26 @@ interface FlaggedSchema {
 const casedNames = new Map<string, string>();
 
 /**
+ * Names of the tables that declare `watch: watch()` with the change trigger on.
+ * `watch({ notify: false })` keeps the methods and installs nothing, so it is
+ * not in the set.
+ *
+ * @param built - A `schema()` result
+ */
+function watchedTables(built: object): ReadonlySet<string> {
+  const out = new Set<string>();
+  const tables = (built as { readonly tables?: unknown }).tables;
+  if (!Array.isArray(tables)) return out;
+  for (const entry of tables as ReadonlyArray<{
+    readonly name?: unknown;
+    readonly options?: { readonly watch?: { readonly push?: unknown } };
+  } | null>) {
+    if (typeof entry?.name === "string" && entry.options?.watch?.push === true) out.add(entry.name);
+  }
+  return out;
+}
+
+/**
  * The SQL name `schema({ casing })` gives a field key. OKModel has no public
  * field-to-SQL map, so the key is built as the one column of a throwaway schema
  * and read back from its catalog.
@@ -356,6 +376,7 @@ export async function describeSchemaFacts(
   const { describe } = await import("okmodel/migrate");
   const description = describe(schema as DescribeInput);
   const names = await columnNames(schema as FlaggedSchema);
+  const watched = watchedTables(schema);
   return {
     version: SCHEMA_FACTS_VERSION,
     ...(options.generator !== undefined ? { generator: options.generator } : {}),
@@ -366,7 +387,11 @@ export async function describeSchemaFacts(
     extensions: description.extensions.map((e) => ({ name: e.name, reason: e.reason })),
     tables: await withValidators(
       schema,
-      tablesOf(description.catalog, columnFlags(names, description.boundary), columnFields(names)),
+      tablesOf(
+        description.catalog,
+        columnFlags(names, description.boundary),
+        columnFields(names),
+      ).map((table) => (watched.has(table.name) ? { ...table, watch: true as const } : table)),
     ),
   };
 }

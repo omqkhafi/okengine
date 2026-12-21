@@ -1,0 +1,117 @@
+/**
+ * Cross-instance cache invalidation from OKModel `watch()` wakes.
+ *
+ * A table that declares `watch: watch()` makes the database notify on every
+ * statement that changes it, whoever runs the statement: another instance, raw
+ * SQL, the Console, a migration. The store subscribes to that wake for each
+ * table of an OKModel `store.sql` and drops the store's cache entries
+ * (`sql:<store>`, the resource a flow's read effect names) on each run.
+ *
+ * OKModel runs the handler at start, on each wake, after a reconnect of its
+ * listen connection, and at least every `maxLag`. It passes no payload and no
+ * cause, so every run invalidates: a wake missed while the connection was down
+ * is covered by the run after the reconnect, and a client that cannot receive
+ * pushes (PGlite, a transaction pooler) still invalidates on the `maxLag`
+ * floor. A table without `watch()` stays TTL-only across instances.
+ */
+
+import type { ResourceRef } from "../../manifest/types.ts";
+import { isEngineTable } from "./engine-model.ts";
+import type { OkModelSchemaLike } from "./okmodel-schema.ts";
+
+/** The part of an OKModel `WatchSubscription` the store keeps. */
+export interface CacheWatchSubscription {
+  /** Stops the watch, waiting for a handler that is running. */
+  stop(): Promise<void>;
+}
+
+/** What {@link watchCachedTables} needs of one store. */
+export interface CacheWatchOptions {
+  /** `store.sql` name: the cache resource is `sql:<name>`. */
+  readonly store: string;
+  /** The store's OKModel schema. */
+  readonly schema: OkModelSchemaLike;
+  /** The store's started OKModel client. */
+  readonly client: unknown;
+  /** Drops entries that read the resources. */
+  readonly acceptRemote: (resources: readonly ResourceRef[]) => unknown;
+  /** Receives a failure to start or run a watch. Default: `console.error`. */
+  readonly onError?: (error: unknown, table: string) => void;
+}
+
+/** Result of {@link watchCachedTables}. */
+export interface CacheWatches {
+  /** Tables whose wake invalidates the cache. */
+  readonly watched: readonly string[];
+  /** Application tables without `watch()`: TTL-only across instances. */
+  readonly ttlOnly: readonly string[];
+  /** Stop every subscription. */
+  stop(): Promise<void>;
+}
+
+interface TableLike {
+  readonly name?: unknown;
+  readonly options?: { readonly watch?: { readonly push?: unknown } };
+}
+
+/**
+ * Subscribe to the change wake of every watched application table of a store.
+ *
+ * @param options - Store, schema, client, and the invalidation callback
+ * @returns The watched and TTL-only tables, and `stop`
+ */
+export function watchCachedTables(options: CacheWatchOptions): CacheWatches {
+  const resource = `sql:${options.store}` as ResourceRef;
+  const onError =
+    options.onError ??
+    ((error: unknown, table: string) => {
+      console.error(`oke store: cache watch on "${options.store}.${table}" failed`, error);
+    });
+  const watched: string[] = [];
+  const ttlOnly: string[] = [];
+  const subscriptions: CacheWatchSubscription[] = [];
+  // A tenant schema's root client refuses reads without a scope. The handler
+  // reads nothing, and a wake concerns every tenant, so ask for no scope.
+  const root = options.client as {
+    unscoped?: (reason: string) => unknown;
+  };
+  const client = (
+    typeof root.unscoped === "function"
+      ? root.unscoped("store cache invalidation on a table change")
+      : options.client
+  ) as Record<string, { watch?: (...args: unknown[]) => CacheWatchSubscription } | undefined>;
+
+  for (const entry of options.schema.tables as readonly (TableLike | null)[]) {
+    const name = entry?.name;
+    if (typeof name !== "string" || isEngineTable(name)) continue;
+    if (entry?.options?.watch?.push !== true) {
+      ttlOnly.push(name);
+      continue;
+    }
+    const api = client[name];
+    if (typeof api?.watch !== "function") {
+      ttlOnly.push(name);
+      continue;
+    }
+    try {
+      subscriptions.push(
+        api.watch(
+          { onError: (error: unknown) => onError(error, name) },
+          () => void options.acceptRemote([resource]),
+        ),
+      );
+      watched.push(name);
+    } catch (error) {
+      ttlOnly.push(name);
+      onError(error, name);
+    }
+  }
+
+  return {
+    watched,
+    ttlOnly,
+    async stop() {
+      await Promise.all(subscriptions.splice(0).map((subscription) => subscription.stop()));
+    },
+  };
+}

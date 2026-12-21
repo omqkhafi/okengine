@@ -5,6 +5,7 @@
 import { describe, expect, test } from "bun:test";
 import { describe as describeSchema } from "okmodel/migrate";
 import { schema, table, t } from "okmodel/pg";
+import { watch } from "okmodel/pg/watch";
 import { columnTenancy, global } from "okmodel/tenancy";
 
 import { okeTestSchema } from "../tables/test-helpers.ts";
@@ -95,5 +96,27 @@ describe("schema facts — field keys", () => {
     expect(field("due_date")).toBe("dueDate");
     expect(field("owned_by")).toBe("owner");
     expect(field("id")).toBeUndefined();
+  });
+});
+
+describe("schema facts — watch", () => {
+  test("a table that declares watch() is flagged; notify: false and no watch are not", async () => {
+    const built = schema({
+      tables: [
+        table("a", { id: t.text().primaryKey() }, { tenancy: global("test"), watch: watch() }),
+        table(
+          "b",
+          { id: t.text().primaryKey() },
+          { tenancy: global("test"), watch: watch({ notify: false }) },
+        ),
+        table("c", { id: t.text().primaryKey() }, { tenancy: global("test") }),
+      ],
+      tenancy: columnTenancy({ key: "tenantId", type: "text" }),
+    });
+    const facts = await describeSchemaFacts(built);
+    const watched = (name: string) => facts.tables.find((x) => x.name === name)?.watch;
+    expect(watched("a")).toBe(true);
+    expect(watched("b")).toBeUndefined();
+    expect(watched("c")).toBeUndefined();
   });
 });

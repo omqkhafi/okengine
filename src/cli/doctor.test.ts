@@ -125,6 +125,36 @@ describe("oke doctor", () => {
     expect(findings.some((f) => f.code === "vault_master_key")).toBe(true);
   });
 
+  test("warns once per OKModel table without watch(), naming the table and the fix", async () => {
+    const manifest: Manifest = {
+      oke: "1.0",
+      app: "test",
+      flows: {},
+      stores: {
+        db: {
+          facet: "sql",
+          okmodel: { catalogHash: "h", minPostgres: 16, extensions: [] },
+          tables: { notes: { watch: true }, tags: {}, posts: {} },
+          engineTables: ["oke_kv"],
+        },
+        legacy: { facet: "sql", tables: { old: {} } },
+      },
+    };
+    const { findings } = await runDoctor({
+      manifest,
+      secrets: [],
+      ports: [],
+      currentSchemaFingerprint: null,
+      skipDbDrift: true,
+      write: () => {},
+    });
+    const ttl = findings.filter((f) => f.code === "cache_ttl_only");
+    expect(ttl.map((f) => f.severity)).toEqual(["warn", "warn"]);
+    expect(ttl[0]!.message).toContain('table "tags"');
+    expect(ttl[1]!.message).toContain('table "posts"');
+    expect(ttl[0]!.message).toContain("watch: watch()");
+  });
+
   test("fails with flow name when PII reaches unguarded ask", async () => {
     const manifest: Manifest = {
       oke: "1.0",

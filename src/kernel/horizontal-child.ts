@@ -22,7 +22,6 @@ import { createPostgresJournalStore } from "../drivers/journal-postgres.ts";
 import { lockRelation, PG_DDL_LOCK } from "../drivers/pg-ddl.ts";
 import { memorySignalDriver } from "../drivers/signal-memory.ts";
 import { createBunSignalRedisClient, redisSignalDriver } from "../drivers/signal-redis.ts";
-import { bunRedisCacheClient } from "../elements/store/cache-bus.ts";
 import { postgresDriver } from "../drivers/postgres.ts";
 import { redisDriver } from "../drivers/redis.ts";
 import { clock } from "../elements/clock/declare.ts";
@@ -172,7 +171,6 @@ try {
     drivers: { sql: postgresDriver },
     sql: { db: { name: "db", primary: { url: pgUrl } } },
     now: () => Date.now(),
-    cacheBus: { kind: "redis", redis: bunRedisCacheClient(redisUrl), origin: instanceId },
   });
   storeRt.register(db);
 
@@ -181,14 +179,6 @@ try {
   });
   const rate = flow("horizontal.rate", {
     do: () => ({ ok: true as const, instanceId }),
-  });
-  let cachedReads = 0;
-  const cached = flow("horizontal.cached", {
-    effects: { reads: ["sql:db"] },
-    do: () => {
-      cachedReads += 1;
-      return { reads: cachedReads, instanceId };
-    },
   });
   const write = flow("horizontal.write", {
     effects: { writes: ["sql:db"] },
@@ -258,7 +248,6 @@ try {
   const bindings: Binding[] = [
     { trigger: http.get("/ping").public(), flow: ping as AnyFlowDef },
     { trigger: http.get("/rate").gate(rateGate), flow: rate as AnyFlowDef },
-    { trigger: http.get("/cached").public(), flow: cached as AnyFlowDef },
     { trigger: http.post("/write").public(), flow: write as AnyFlowDef },
     { trigger: http.post("/emit").public(), flow: emit as AnyFlowDef },
     { trigger: http.post("/news").public(), flow: publishNews as AnyFlowDef },

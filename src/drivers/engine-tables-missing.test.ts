@@ -11,8 +11,6 @@ import { bindHostIdentitySql } from "../auth/identity-sql.ts";
 import { createIdentityStore } from "../auth/identity.ts";
 import { openConsolePersistence } from "../console/server/operator-db.ts";
 import { openPostgresChannelLedger } from "../elements/channel/sql-ledger.ts";
-import { createStoreCache } from "../elements/store/cache.ts";
-import { openCacheInvalidation } from "../elements/store/cache-bus.ts";
 import { openSqlKvNamespace } from "../elements/store/kv-sql.ts";
 import { createBuiltinVaultAdapter } from "../elements/vault/builtin-adapter.ts";
 import { requireVaultTables } from "../elements/vault/storage.ts";
@@ -76,21 +74,6 @@ const cases: ReadonlyArray<readonly [string, string, Parameters<typeof stoppedWi
   ],
   ["instances", "oke_instances", (sql) => createPostgresInstanceStore({ sql: sql as never })],
   ["CDC outbox", "oke_cdc_outbox", (sql) => new CdcOutbox(sql as never).ensure()],
-  [
-    "cache bus",
-    "oke_cache_invalidations",
-    async (sql) => {
-      const bus = openCacheInvalidation(createStoreCache(), {
-        kind: "postgres",
-        sql: async () => sql as never,
-      });
-      try {
-        await bus.poll();
-      } finally {
-        await bus.stop();
-      }
-    },
-  ],
   [
     "durable KV",
     "oke_kv",

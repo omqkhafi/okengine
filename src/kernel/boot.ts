@@ -584,15 +584,13 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
   const startScheduler = options.startScheduler ?? env !== "test";
   const signalBus = signal?.bus ?? undefined;
   let refreshChannel: (() => Promise<void>) | undefined;
-  const pollCache = store?.cacheInvalidation === "postgres";
   if (
     startScheduler &&
     (clock !== undefined ||
       journal !== undefined ||
       instances !== undefined ||
       signalBus !== undefined ||
-      needs.channel ||
-      pollCache)
+      needs.channel)
   ) {
     const period = options.schedulerIntervalMs ?? 1000;
     const clockRt = clock;
@@ -621,7 +619,6 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
       if (clockRt) spawn("clock", () => Promise.resolve(clockRt.tick()));
       if (journal && durableResume) spawn("durable", () => Promise.resolve(durableResume()));
       if (fleet) spawn("fleet", () => fleet.maybeHeartbeat());
-      if (pollCache && store) spawn("cache", () => store.pollCacheInvalidations());
       const stem = ["run", "events"].join("-");
       spawn("agents", () =>
         import(`../elements/ai/${stem}.ts`).then(
@@ -735,9 +732,6 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
       const journalStore = journal?.store as { close?: () => Promise<void> } | undefined;
       await journalStore?.close?.();
       await instances?.close();
-      await (
-        store as { stopCacheInvalidation?: () => Promise<void> } | undefined
-      )?.stopCacheInvalidation?.();
       await store?.stopModels?.();
     },
   };
