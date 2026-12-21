@@ -200,6 +200,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - `oxc-parser` and `@oxc-project/types` move to `^0.163.0` (the create-oke starters too), `oxfmt` to `^0.83.0`, and `@types/bun` to `^1.4.5`. The Manifest for `examples/keel` is byte for byte what 0.149 produced.
 - CI actions are pinned to `actions/checkout` v7.0.1, `actions/setup-node` v7.2.0, `actions/labeler` v7.0.0, and `actions/add-to-project` v2.0.1. Dependabot now opens its pull requests against `dev`, skips `drizzle-orm` and `drizzle-kit`, and puts major updates in their own group.
 - `okmodel` is `^0.12.2` (okengine and Keel), for the route shapes `key`, `updateBy`, `insertIn` and `scope` of `validators(app)`.
+- Console UI dependencies move to their current majors: `@xyflow/react` `^13.1.0`, `motion` `^15.0.3`, `mermaid` `^13.0.0`, `@tanstack/react-hotkeys` `^1.1.0`, and `happy-dom` `^21.0.4` (test DOM). `mermaid` and `@tanstack/react-hotkeys` are declared in the root `package.json` but nothing in the repo imports them, so there was nothing to migrate.
+- The flow graph and the schema visualizer no longer pass `colorMode` to React Flow, which v13 dropped. The canvas follows CSS `color-scheme` from the `.light`/`.dark` class the theme provider already sets on `<html>`, so the manual `matchMedia` read (stale after an OS theme change) is gone.
+- The Console's initial load is 372,943 B gzipped (was 349,371 B; cap 716,800 B). The growth is the `xyflow` chunk, 56.9 kB to 80.6 kB gzipped: `@xyflow/react` 13 ships compiler-memoized code (79 kB to 131 kB minified in our build) and a `react-compiler-runtime`. The motion 15 bump trims the initial load by 3.2 kB and adds lazy `layout` and `drag` chunks.
+- The create-oke starters' CI workflow uses `actions/checkout` v7.0.1, pinned by SHA like the repo's own CI.
 
 #### Tooling (Bun built-ins)
 
