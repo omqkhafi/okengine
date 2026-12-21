@@ -1159,6 +1159,8 @@ export interface CreateFxOptions {
    * open reads are counted against it. Absent, only this `fx` is counted.
    */
   readonly liveLimits?: LiveConfig;
+  /** Watch the request's credential; `end` runs when it expires or is revoked. */
+  readonly watchPrincipal?: (end: () => void) => () => void;
   /** HTTP `Last-Event-ID` for {@link Fx.live} resume (tests may pass `opts.afterId`). */
   readonly lastEventId?: string;
   /** Reveal PII through the store runtime (requires `pii:reveal` upstream). */
@@ -2007,6 +2009,7 @@ export function createFxContext(options: CreateFxOptions): FxContext {
                   ? `operator:${operator.id}`
                   : null,
           limits: liveLimits,
+          watchPrincipal: options.watchPrincipal,
         }) as JsonStreamResult;
       }
       return loadFxLiveStream().createLiveStream({

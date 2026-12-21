@@ -18,8 +18,6 @@ export interface OutboxRow {
   readonly op: "insert" | "update" | "delete";
   readonly before: Record<string, unknown> | null;
   readonly after: Record<string, unknown> | null;
-  /** Echoed `X-Oke-Mutation-Id` (client dedupe), when the write carried one. */
-  readonly mutationId?: string;
   readonly createdAt: number;
 }
 
@@ -106,20 +104,18 @@ export class CdcOutbox {
     readonly op: "insert" | "update" | "delete";
     readonly before?: Record<string, unknown> | null;
     readonly after?: Record<string, unknown> | null;
-    readonly mutationId?: string;
   }): Promise<void> {
     await this.ensure();
     const { okid } = await import("../okid.ts");
     await this.conn.exec(
-      `INSERT INTO oke_cdc_outbox (id, table_name, op, before_data, after_data, mutation_id, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO oke_cdc_outbox (id, table_name, op, before_data, after_data, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
       [
         entry.id ?? okid(),
         entry.tableName,
         entry.op,
         entry.before === null || entry.before === undefined ? null : JSON.stringify(entry.before),
         entry.after === null || entry.after === undefined ? null : JSON.stringify(entry.after),
-        entry.mutationId ?? null,
         this.now(),
       ],
     );
@@ -200,7 +196,7 @@ export class CdcOutbox {
     limit: number,
   ): Promise<OutboxRow[]> {
     const rows = await tx.query(
-      `SELECT id, seq, table_name, op, before_data, after_data, mutation_id, created_at
+      `SELECT id, seq, table_name, op, before_data, after_data, created_at
          FROM oke_cdc_outbox
         WHERE delivered_at IS NULL
           AND (claimed_at IS NULL OR claimed_at <= ?)
@@ -216,9 +212,6 @@ export class CdcOutbox {
       op: r.op as OutboxRow["op"],
       before: parseImages(r.before_data),
       after: parseImages(r.after_data),
-      ...(typeof r.mutation_id === "string" && r.mutation_id.length > 0
-        ? { mutationId: r.mutation_id }
-        : {}),
       createdAt: Number(r.created_at),
     }));
     const ids = mapped.map((r) => r.id);

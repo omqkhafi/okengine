@@ -7,7 +7,13 @@
  */
 
 import { authenticateApiKey, clientIpFromRequest, type ApiKeyStore } from "../auth/api-keys.ts";
-import { narrowTo, type LiveScopes } from "../auth/live-scopes.ts";
+import {
+  narrowTo,
+  onAuthChange,
+  SCOPE_CACHE_TTL_MS,
+  type AuthChange,
+  type LiveScopes,
+} from "../auth/live-scopes.ts";
 import type { OAuthResourceBinding } from "../auth/oauth-as/binding.ts";
 import type { ApiKeyRow } from "../auth/tables.ts";
 import {
@@ -33,6 +39,79 @@ export interface AppAuthBinding {
   readonly liveScopes?: LiveScopes;
   /** Authorization Server whose access tokens this app accepts. */
   readonly oauth?: OAuthResourceBinding;
+}
+
+/** How long a verified credential stays good, for work that outlives its request. */
+interface Lease {
+  /** Epoch ms the credential expires, or `null` when it has no expiry. */
+  readonly expiresAt: number | null;
+  /** False once revoked, or once the holder lost a scope it had. */
+  valid(): boolean | Promise<boolean>;
+}
+
+/** Leases of the principals this module verified. */
+const leases = new WeakMap<ResolvedPrincipal, Lease>();
+
+/**
+ * Watch a verified principal: `end` runs once when its credential expires or is
+ * revoked. Changes made in this process are seen at once; another process's are
+ * seen at the next check, at most {@link SCOPE_CACHE_TTL_MS} later.
+ *
+ * @param principal - What {@link verifyBearerOrApiKey} returned
+ * @param now - Clock the credential was verified with
+ * @param end - Called at most once
+ * @returns Stop watching
+ */
+export function watchPrincipal(
+  principal: ResolvedPrincipal,
+  now: () => number,
+  end: () => void,
+): () => void {
+  const lease = leases.get(principal);
+  if (lease === undefined) return () => {};
+  let done = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = (): void => {
+    done = true;
+    clearTimeout(timer);
+    unlisten();
+  };
+  const finish = (): void => {
+    if (done) return;
+    stop();
+    end();
+  };
+  const check = (): void => {
+    if (done) return;
+    clearTimeout(timer);
+    if (lease.expiresAt !== null && lease.expiresAt <= now()) return finish();
+    const left = lease.expiresAt === null ? SCOPE_CACHE_TTL_MS : lease.expiresAt - now();
+    timer = setTimeout(check, Math.min(left, SCOPE_CACHE_TTL_MS));
+    const valid = lease.valid();
+    if (valid === false) finish();
+    // A source that cannot answer is not a yes.
+    else if (valid !== true) void valid.then((ok) => ok || finish(), finish);
+  };
+  const unlisten = onAuthChange((change) => {
+    // A membership change of this holder ends the work: the gates answer again.
+    if (change.kind !== "membership") check();
+    else if (concerns(change, principal)) finish();
+  });
+  check();
+  return stop;
+}
+
+function holds(now: readonly string[], had: Iterable<string>): boolean {
+  const current = new Set(now);
+  return [...had].every((scope) => current.has(scope));
+}
+
+function concerns(
+  change: Extract<AuthChange, { kind: "membership" }>,
+  principal: ResolvedPrincipal,
+): boolean {
+  if (change.userId !== undefined) return change.userId === principal.userId;
+  return principal.tenantId == null || principal.tenantId === change.tenantId;
 }
 
 /** Options for {@link createAppAuthBinding}. */
@@ -71,11 +150,26 @@ export async function verifyBearerToken(
   token: string,
 ): Promise<ResolvedPrincipal> {
   const claims = await verifyAccess(auth.sessions, auth.secret, token, auth.now);
-  const principal = claimsToPrincipal(claims);
-  if (auth.liveScopes === undefined || claims.plane !== "user") return principal;
+  let principal = claimsToPrincipal(claims);
+  const { liveScopes } = auth;
+  const user = claims.plane === "user" ? liveScopes : undefined;
   // The session keeps what it was minted with, minus what the user has lost since.
-  const live = await auth.liveScopes.ofUser(claims.sub, claims.tid ?? null, claims.sid);
-  return { ...principal, scopes: narrowTo(claims.scopes, live) };
+  const current = async (): Promise<string[]> =>
+    user === undefined
+      ? [...claims.scopes]
+      : narrowTo(claims.scopes, await user.ofUser(claims.sub, claims.tid ?? null, claims.sid));
+  if (user !== undefined) principal = { ...principal, scopes: await current() };
+  const held = [...(principal.scopes ?? [])];
+  const session = auth.sessions.sessions.get(claims.sid);
+  leases.set(principal, {
+    expiresAt: Math.min(claims.exp, session?.expiresAt ?? claims.exp),
+    valid: () => {
+      const row = auth.sessions.sessions.get(claims.sid);
+      if (!row || row.revokedAt !== null || row.principalId !== claims.sub) return false;
+      return user === undefined ? true : current().then((scopes) => holds(scopes, held));
+    },
+  });
+  return principal;
 }
 
 /**
@@ -105,13 +199,54 @@ export async function verifyOAuthBearer(
     auth.liveScopes !== undefined
       ? await auth.liveScopes.ofUser(verified.userId, null, `oauth:${verified.tokenId}`)
       : [];
-  return {
+  const principal: ResolvedPrincipal = {
     plane: "user",
     userId: verified.userId,
     scopes: narrowTo(verified.scopes, live),
     ceiling: verified.scopes,
     verified: true,
   };
+  const held = [...(principal.scopes ?? [])];
+  // The token row decides revocation. The DPoP proof was for the opening request only.
+  const record = () => oauth.stores.accessTokens.get(verified.tokenId);
+  leases.set(principal, {
+    expiresAt: record()?.expiresAt ?? null,
+    valid: () => {
+      if (record()?.revokedAt !== null) return false;
+      if (auth.liveScopes === undefined) return true;
+      return auth.liveScopes
+        .ofUser(verified.userId, null, `oauth:${verified.tokenId}`)
+        .then((scopes) => holds(narrowTo(verified.scopes, scopes), held));
+    },
+  });
+  return principal;
+}
+
+/** Lease of an API key: revoked, expired, rotated, or narrowed ends it. */
+function leaseApiKey(store: ApiKeyStore, row: ApiKeyRow, principal: ResolvedPrincipal): void {
+  const { hash } = row;
+  const held = [...row.scopes];
+  const still = (): boolean => {
+    const current = store.keys.get(row.id);
+    return (
+      current !== undefined &&
+      current.revokedAt === null &&
+      current.hash === hash &&
+      holds(current.scopes, held)
+    );
+  };
+  leases.set(principal, {
+    expiresAt: row.expiresAt,
+    valid: () => {
+      // Another process may have revoked it: re-read the durable table once a cache lifetime.
+      const stale =
+        store.reload !== undefined &&
+        Date.now() - (store.reloadedAt ?? -Infinity) >= SCOPE_CACHE_TTL_MS;
+      if (!stale) return still();
+      store.reloadedAt = Date.now();
+      return Promise.resolve(store.reload!()).then(still, still);
+    },
+  });
 }
 
 /**
@@ -202,7 +337,11 @@ export async function verifyBearerOrApiKey(
     if (apiKeys) {
       const ip = request ? clientIpFromRequest(request) : undefined;
       const row = await authenticateApiKey(apiKeys, token, { now: auth.now, ip });
-      if (row) return apiKeyRowToPrincipal(row);
+      if (row) {
+        const principal = apiKeyRowToPrincipal(row);
+        leaseApiKey(apiKeys, row, principal);
+        return principal;
+      }
     }
     throw err;
   }

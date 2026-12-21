@@ -48,9 +48,7 @@ import { runWithLocale } from "../i18n/locale-context.ts";
 import { isFlow, type AnyFlowDef } from "./flow.ts";
 import { failureFromUnknown, runCompensationPhase } from "./compensate.ts";
 import { runDetached, withAbortSignal } from "./abort-scope.ts";
-import { withCdcMutationId } from "../elements/store/sql-session.ts";
 import type { SqlStoreDecl } from "../elements/store/declare.ts";
-import { MUTATION_ID_HEADER } from "./mutation-id.ts";
 import { fxRetry } from "./concurrency.ts";
 import {
   isOkmForbidden,
@@ -1903,32 +1901,8 @@ export function oke(options: OkeOptions): OkeApp {
     );
 
     return runWithLocale({ locale: resolvedLocale, defaultLocale }, () => {
-      const run = async (): Promise<ExecuteResult> => {
-        // Ambient mutation id — the client's `X-Oke-Mutation-Id` header rides
-        // onto every CDC event this write produces so optimistic clients can
-        // dedupe their own writes (Realtime correctness contract).
-        const mutationId = extras?.request?.headers.get(MUTATION_ID_HEADER)?.trim();
-        if (mutationId !== undefined && mutationId.length > 0) {
-          return withCdcMutationId(mutationId, () =>
-            executeInLocale({
-              flowDef,
-              input,
-              trigger,
-              extras,
-              resolvedLocale,
-              defaultLocale,
-            }),
-          );
-        }
-        return executeInLocale({
-          flowDef,
-          input,
-          trigger,
-          extras,
-          resolvedLocale,
-          defaultLocale,
-        });
-      };
+      const run = (): Promise<ExecuteResult> =>
+        executeInLocale({ flowDef, input, trigger, extras, resolvedLocale, defaultLocale });
       const abort = extras?.request?.signal;
       return abort ? withAbortSignal(abort, run) : run();
     });
@@ -2015,6 +1989,8 @@ export function oke(options: OkeOptions): OkeApp {
     let principals: PrincipalBag | undefined;
     let hooks: HookMap = composedHooks;
     let capability: CapabilityToken | undefined;
+    // Set once a bearer credential verifies: work that outlives the request watches it.
+    let watch: ((end: () => void) => () => void) | undefined;
     let journalSession: JournalSession | undefined;
 
     if (booted) {
@@ -2065,8 +2041,16 @@ export function oke(options: OkeOptions): OkeApp {
           : {}),
         verifyBearer:
           binding && wiredAuth
-            ? (token, request) =>
-                wiredAuth.verifyBearerOrApiKey(binding, token, apiKeyStore, request)
+            ? async (token, request) => {
+                const principal = await wiredAuth.verifyBearerOrApiKey(
+                  binding,
+                  token,
+                  apiKeyStore,
+                  request,
+                );
+                watch = (end) => wiredAuth.watchPrincipal(principal, binding.now, end);
+                return principal;
+              }
             : undefined,
         // Phase 1a: opt-in cookie → Bearer when Authorization is absent.
         resolveToken:
@@ -2184,6 +2168,7 @@ export function oke(options: OkeOptions): OkeApp {
     const { fx, ledger } = loadFx().createFxContext({
       ...options.fx,
       liveLimits,
+      watchPrincipal: (end) => watch?.(end) ?? (() => {}),
       flow: flowDef.name,
       effects,
       runTelemetry: telemetry,

@@ -116,9 +116,15 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 💥 Breaking Changes
 
+#### Client
+
+- `useLiveQuery` takes live-read frames. It reads a route that returns `fx.live(table, { query })`, and each frame replaces the rows: `useLiveQuery({ api, path: "/tasks/live", query })`. `listFlow`, `listPath`, `live`, `idOf`, `versionOf`, `pkOf` and `pkFromResult` are gone, and no list request is made. An optimistic patch is a pure function over the rows, shown until the first frame that arrives after the mutation's response, and removed when the mutation fails. Migration: serve the list as a live read, pass its path, and drop the PK and version options.
+- Removed: `subscribeLiveResource` and `client-react/live-resource.ts`; the per-row event reducer and its helpers (`reduceLiveQueryRows`, `applyOptimisticPatch`, `clearOptimisticPatch`, `isStaleUpsert`, `LiveQueryEvent`) from `okengine/client`, which now exports `createLiveQuery`; and the `X-Oke-Mutation-Id` request header, which the server no longer reads. The `mutation_id` column of `oke_cdc_outbox` stays and is no longer written.
+- A 401 or 403 ends a live subscription (`api.live`, `useLive`, `useLiveQuery`), also with `autoResubscribe: true`.
+
 #### Live reads
 
-- The old live query path is removed: `live-query-runtime.ts`, `live-query-server.ts`, and the live half of `kernel/realtime-bind.ts` (`openLiveStream`, `subscribeLive`, `liveSignalName`, `realtimeBridgeRuntime`). It saw only writes through the table-map store, so writes through the OKModel client never reached it. `useLiveQuery` still expects its per-row events and has no server route. `oke doctor` drops `live_subscriber_pressure` and `live_fanout_queue_saturated`.
+- The old live query path is removed: `live-query-runtime.ts`, `live-query-server.ts`, and the live half of `kernel/realtime-bind.ts` (`openLiveStream`, `subscribeLive`, `liveSignalName`, `realtimeBridgeRuntime`). It saw only writes through the table-map store, so writes through the OKModel client never reached it. `oke doctor` drops `live_subscriber_pressure` and `live_fanout_queue_saturated`.
 - Live reads are snapshots: `fx.live(fx.store(db).tasks, { query: { where, orderBy, limit } })` streams the whole result `{ rows }` over SSE at start and on each change, not per-row `upsert` / `delete` / `revoked` events. OKModel watches every table the statement reads, in the caller's tenant, so any writer wakes it. The table declares `watch: watch()` and the query has a `limit` (**OKE1118**). The `id:` is a SHA-256 of the frame, and a matching `Last-Event-ID` skips the first frame. `live: { maxPerPrincipal, max }` in `oke.config.ts` limits open reads (**OKE1119**, HTTP 429). The compiler records a `read` on the table. Migration: declare `watch: watch()`, run `oke migrate`, return `fx.live(table, { query })` from a GET route, and replace the client's list with each frame.
 
 #### CDC
@@ -277,6 +283,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 - Console view-as has a ceiling. Running a flow as a seeded user, a Gate, or the public now needs `console:view-as` on the operator's credential when the flow only reads, and `console:view-as:write` when it declares anything beyond reads. Below it the invoke is refused with the typed error `ViewAsDenied` (`scope`, `access`, `reason`) and the flow does not run; the check comes before the identity is looked up. Before, any operator could run any flow as any user. An Operator invoke (as no one) is unchanged.
 - The identity runs with its own scopes and tenant only: never the operator's scopes (an identity that holds a `console:…` scope is refused), never the operator's tenant (the identity's `tenantId`, or none). The run record carries `view_as_operator`, `view_as_user`, `view_as_gate`, `view_as_access`, and `view_as_scope`. `resolveInvokeAs` takes the acting operator as a fourth argument.
+
+#### Live reads
+
+- An open live read ends when its credential does: at access-token, API-key or OAuth-token expiry, and on sign-out, session or key revocation, a lost scope, or a membership change of the user. The stream sends `: oke:auth` and closes. A change made in another process is seen within 60 seconds. The client refreshes once and reopens, or stops with `error.kind: "auth"`. Before, the stream kept sending rows until the client disconnected.
 
 ## v0.24.1 — 2026-10-10
 

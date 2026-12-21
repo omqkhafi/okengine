@@ -4,6 +4,9 @@
  * @module
  */
 
+/** Comment a live read sends before closing because the credential no longer holds. */
+const AUTH_END = ": oke:auth";
+
 /** One parsed SSE data frame. */
 export interface ParsedSseFrame {
   readonly event: unknown;
@@ -11,7 +14,8 @@ export interface ParsedSseFrame {
 }
 
 /**
- * Shared frame pump. `[DONE]` and abort end the iterator without throwing.
+ * Shared frame pump. `[DONE]` and abort end the iterator without throwing; a
+ * live read that ends on an expired or revoked credential throws `status: 401`.
  *
  * @param res - Fetch response
  * @param signal - Abort signal
@@ -42,6 +46,7 @@ export async function* iterateSseFrames(
       while (sep >= 0) {
         const raw = buf.slice(0, sep);
         buf = buf.slice(sep + 2);
+        if (raw === AUTH_END) throw sseError(401, "");
         const frame = parseFrame(raw);
         if (frame === "done" || signal.aborted) return;
         if (frame) yield frame;

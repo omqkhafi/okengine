@@ -122,7 +122,7 @@ Reconnects send `Last-Event-ID` from the last `id:` the client actually received
 | `onEvent`         | `(event) => void`    | —       | Required — each SSE payload                   |
 | `onError`         | `(err) => void`      | —       | 4xx, envelope, network drop                   |
 | `onOpen`          | `() => void`         | —       | Stream connected                              |
-| `autoResubscribe` | `boolean`            | `false` | Reopen after drop (500ms…30s backoff)         |
+| `autoResubscribe` | `boolean`            | `false` | Reopen after drop; never after 401 or 403     |
 | `via`             | `"unit.flow"` string | —       | Disambiguate when two exposures match equally |
 
 ## Exposure matching
@@ -167,8 +167,45 @@ source.onmessage = (message) => {
 };
 ```
 
-`useLiveQuery` still expects the removed per-row events and has no server route. Signal tapes
-(`api.live`, `useLive`) are unaffected.
+In React, `useLiveQuery` does this with your client's headers and auth:
+
+```tsx
+import { useLiveQuery } from "okengine/client-react";
+
+type Task = { id: number; title: string; done: boolean };
+
+const { data, error, isLoading, isReconnecting, mutate } = useLiveQuery<Task>({
+  api,
+  path: "/tasks/live",
+});
+
+await mutate(
+  api.tasks.finish,
+  { id: 1 },
+  { optimistic: (rows) => rows.filter((task) => task.id !== 1) },
+);
+```
+
+| Field                          | Meaning                                                           |
+| ------------------------------ | ----------------------------------------------------------------- |
+| `data`                         | Latest frame plus pending patches; `null` until the first frame   |
+| `error`                        | `{ kind: "initial" \| "connection" \| "auth", error }` or `null`  |
+| `isReconnecting`               | The stream dropped and is reopening with `Last-Event-ID`          |
+| `refetch()`                    | Reopen, so the server sends the current result                    |
+| `mutate(flow, input, options)` | Call a Flow; `optimistic(rows)` shows until the next frame        |
+| `query`                        | Argument: the route's input, sent as path params and query string |
+| `options`                      | Argument: `enabled`, `refreshKey`, `onAuthRefresh`                |
+
+`optimistic` must be pure, because it runs again on each frame: make temporary ids outside it. The
+patch is dropped on the first frame after the response, and at once when the call fails. A write
+that leaves the result unchanged sends no frame, so its patch stays until the next change.
+
+<Callout title="When the credential ends">
+  The client runs `auth.refresh` once and reopens. Without a new token, `error.kind` is `"auth"` and
+  nothing reconnects.
+</Callout>
+
+Outside React, `createLiveQuery(api, path, input)` from `okengine/client` is the same store.
 
 ## Troubleshooting
 
@@ -194,7 +231,7 @@ source.onmessage = (message) => {
 
 ## Learn more
 
-- [React](/docs/client/react) — `useLive`
+- [React](/docs/client/react) — `useLive`, `useLiveQuery`
 - [Calling](/docs/client/calling) — typed proxy and envelopes
 - [Signal · Live](/docs/elements/signal/live) — tape, resume, OKE1210
 - [HTTP · Live Streams](/docs/elements/flow/http#live-streams) — server exposure
@@ -202,7 +239,11 @@ source.onmessage = (message) => {
 ## Next
 
 <Cards>
-  <Card title="React" description="useSession and useLive hooks." href="/docs/client/react" />
+  <Card
+    title="React"
+    description="useSession, useLive and useLiveQuery hooks."
+    href="/docs/client/react"
+  />
   <Card
     title="Signal · Live"
     description="Server tape, Last-Event-ID, resume gaps."

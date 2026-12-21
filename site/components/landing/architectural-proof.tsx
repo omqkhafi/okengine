@@ -23,10 +23,10 @@ const STORIES: ReadonlyArray<Story> = [
   {
     id: "realtime",
     title: "Realtime",
-    subtitle: "Store + Signal + Gate RLS",
+    subtitle: "Store + Gate + Flow",
     icon: Activity,
-    steps: ["Global CDC", "RLS re-check", "Signal SSE", "useLiveQuery"],
-    takeaway: "No new physics — composed from Store, Signal, and per-subscriber RLS stamping.",
+    steps: ["Table watch", "Scoped read", "SSE snapshot", "useLiveQuery"],
+    takeaway: "No new physics — composed from Store reads, Gate permission, and a streaming Flow.",
   },
   {
     id: "security",

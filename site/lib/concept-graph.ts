@@ -111,12 +111,11 @@ export const COMPOSITION_PROOFS = [
   {
     id: "realtime",
     title: "Realtime",
-    elements: ["Store", "Gate", "Signal", "Flow"],
-    formula: "Store + Gate + Signal + Flow → Live Query",
-    mechanism:
-      "Global CDC → Row-level security re-check → Signal SSE stream → useLiveQuery subscriber",
+    elements: ["Store", "Gate", "Flow"],
+    formula: "Store + Gate + Flow → Live Query",
+    mechanism: "Table watch → Scoped, row-secured read → SSE snapshot → useLiveQuery subscriber",
     proof:
-      "Realtime is not a distinct engine; it emerges by composing Store writes, Gate RLS stamping, and Signal delivery physics.",
+      "Realtime is not a distinct engine; it emerges by composing Store reads, Gate permission, and a Flow that streams.",
   },
   {
     id: "security",
