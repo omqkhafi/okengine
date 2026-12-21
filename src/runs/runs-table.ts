@@ -16,6 +16,7 @@ import type { WideEvent } from "./types.ts";
 
 /** What a column holds, as far as an append can keep it unchanged. */
 type ColumnKind =
+  | { readonly kind: "null" }
   | { readonly kind: "text" }
   | { readonly kind: "bool" }
   | { readonly kind: "int"; readonly bits: 32 | 64 }
@@ -25,6 +26,8 @@ const DECIMAL = /^DECIMAL\((\d+),\s*(\d+)\)$/;
 
 /** Column kinds DuckDB types a `VALUES` list as; anything else is rebuilt, never appended to. */
 function kindOf(duckType: string): ColumnKind | undefined {
+  // DuckDB 2 types a column of only NULLs as `"NULL"`; it keeps that type for further NULLs only.
+  if (duckType === '"NULL"') return { kind: "null" };
   if (duckType === "VARCHAR") return { kind: "text" };
   if (duckType === "BOOLEAN") return { kind: "bool" };
   if (duckType === "INTEGER") return { kind: "int", bits: 32 };
@@ -48,6 +51,8 @@ const INT32_MAX = 2_147_483_647;
 function fits(kind: ColumnKind, value: string | number | boolean | null): boolean {
   if (value === null) return true;
   switch (kind.kind) {
+    case "null":
+      return false;
     case "text":
       return typeof value === "string";
     case "bool":

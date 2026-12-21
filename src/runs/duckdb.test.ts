@@ -26,7 +26,7 @@ describe("openDuckDB", () => {
         dependencies?: { "@duckdb/node-api"?: string };
         trustedDependencies?: readonly string[];
       };
-      expect(pkg.dependencies?.["@duckdb/node-api"]).toMatch(/^\^1\.5\./);
+      expect(pkg.dependencies?.["@duckdb/node-api"]).toMatch(/^\^2\./);
       expect(pkg.trustedDependencies).toContain("@duckdb/node-api");
     }
   });
