@@ -4,6 +4,7 @@
  * Kept off the kernel edge profile. `okid()` and `okid(length)` never load it.
  */
 
+import { decodeScratch, pool, scratch, takeBytes } from "./okid-pool.ts";
 import {
   assertLength,
   OKID_ALPHABET,
@@ -26,14 +27,18 @@ const GROUPS = {
 
 /** Resolved alphabet + encoding metadata for one options combination. */
 interface ResolvedAlphabet {
-  readonly chars: string;
+  /** Char codes of the alphabet, in order. */
+  readonly codes: Uint8Array;
   readonly size: number;
-  /** Bitmask covering `size` values (`size` is always a power of two here). */
+  /** Bitmask covering `size` values (rounded up to a power of two). */
   readonly mask: number;
 }
 
 /** Memoized resolutions keyed by the toggle bitmask (32 combinations max). */
-const ALPHABET_CACHE = new Map<number, ResolvedAlphabet>();
+const ALPHABET_CACHE: (ResolvedAlphabet | undefined)[] = new Array(32);
+
+/** Sortable timestamp alphabet as char codes (codepoint order). */
+const SORTABLE_CODES = Uint8Array.from(OKID_SORTABLE_ALPHABET, (c) => c.charCodeAt(0));
 
 /**
  * Resolve a toggle combination to an alphabet and rejection-sampling mask.
@@ -57,7 +62,7 @@ function resolveAlphabet(
     (uppercase ? 4 : 0) |
     (symbols ? 8 : 0) |
     (lookAlikes ? 0 : 16);
-  const cached = ALPHABET_CACHE.get(key);
+  const cached = ALPHABET_CACHE[key];
   if (cached) return cached;
 
   let chars = "";
@@ -72,48 +77,55 @@ function resolveAlphabet(
     chars = [...chars].filter((c) => !OKID_LOOKALIKE_CHARS.includes(c)).join("");
   }
 
-  // Round up to a power of two for mask-based rejection sampling: bytes below
-  // `size` map uniformly, bytes above are discarded and re-drawn — unbiased at
-  // every alphabet size, unlike naive modulo.
-  const rawSize = chars.length;
-  const size = 1 << Math.ceil(Math.log2(rawSize));
-  const resolved: ResolvedAlphabet = { chars, size: rawSize, mask: size - 1 };
-  ALPHABET_CACHE.set(key, resolved);
+  // Round up to a power of two for mask-based rejection sampling: bytes whose
+  // masked value is below `size` map uniformly, the rest are discarded and
+  // re-drawn — unbiased at every alphabet size, unlike naive modulo.
+  const resolved: ResolvedAlphabet = {
+    codes: Uint8Array.from(chars, (c) => c.charCodeAt(0)),
+    size: chars.length,
+    mask: (1 << Math.ceil(Math.log2(chars.length))) - 1,
+  };
+  ALPHABET_CACHE[key] = resolved;
   return resolved;
 }
 
 /**
- * Encode one random byte stream into `length` characters of `alphabet`.
+ * Write `count` random chars of `alphabet` into `scratch[at, at + count)`.
+ * Rejection sampling draws from the shared pool; a draw is sized to the
+ * expected need (plus slack) and topped up only if rejections outrun it.
  *
  * @param alphabet - Resolved charset
- * @param length - Output length
+ * @param at - First scratch index to write
+ * @param count - Chars to generate
  */
-function encodeAlphabet(alphabet: ResolvedAlphabet, length: number): string {
-  const { chars, size, mask } = alphabet;
-  const bytes = new Uint8Array(length + Math.ceil(length >> 2));
-  crypto.getRandomValues(bytes.subarray(0, length));
-  let out = "";
-  let i = 0;
-  while (out.length < length && i < bytes.length) {
-    const byte = bytes[i++]!;
-    if ((byte & mask) < size) out += chars[byte & mask];
+function fillRandom(alphabet: ResolvedAlphabet, at: number, count: number): void {
+  const { codes, size, mask } = alphabet;
+  const end = at + count;
+  let w = at;
+  while (w < end) {
+    // Expected draws per char = (mask + 1) / size (< 2); +25% slack, min 4.
+    const draw = Math.min(((end - w) * (mask + 1) * 1.25) / size + 4, 512) | 0;
+    const start = takeBytes(draw);
+    for (let i = 0; i < draw && w < end; i++) {
+      const v = pool[start + i]! & mask;
+      if (v < size) scratch[w++] = codes[v]!;
+    }
   }
-  return out;
 }
 
 /**
- * Pack epoch-ms into exactly 8 codepoint-ordered characters (48 bits).
+ * Pack epoch-ms into exactly 8 codepoint-ordered chars (48 bits) at
+ * `scratch[at, at + 8)`, without allocating.
  *
+ * @param at - First scratch index to write
  * @param nowMs - Epoch milliseconds
  */
-function encodeTimestamp(nowMs: number): string {
+function writeTimestamp(at: number, nowMs: number): void {
   let t = nowMs % 2 ** 48;
-  let out = "";
-  for (let i = 0; i < 8; i++) {
-    out = OKID_SORTABLE_ALPHABET[t & 63]! + out;
+  for (let i = at + 7; i >= at; i--) {
+    scratch[i] = SORTABLE_CODES[t % 64]!;
     t = Math.floor(t / 64);
   }
-  return out;
 }
 
 /**
@@ -155,21 +167,19 @@ export function okidWithOptions(options: OkidOptions): string {
 
   if (prefix) assertPrefix(prefix);
 
-  let body: string;
+  const p = prefix.length;
+  for (let i = 0; i < p; i++) scratch[i] = prefix.charCodeAt(i);
+
   if (sortable) {
     assertLength(length, OKID_SORTABLE_MIN_LENGTH, "length");
     // Time ordering requires lexicographic encoding, which requires the full
     // codepoint-ordered alphabet — partial subsets cannot preserve both the
     // caller's charset choice AND cross-ms ordering, so toggles are ignored.
-    const alphabet = resolveAlphabet(true, true, true, true, true);
-    body = encodeTimestamp(Date.now()) + encodeAlphabet(alphabet, length - 8);
+    writeTimestamp(p, Date.now());
+    fillRandom(resolveAlphabet(true, true, true, true, true), p + 8, length - 8);
   } else {
     assertLength(length, OKID_MIN_LENGTH, "length");
-    body = encodeAlphabet(
-      resolveAlphabet(numbers, lowercase, uppercase, symbols, lookAlikes),
-      length,
-    );
+    fillRandom(resolveAlphabet(numbers, lowercase, uppercase, symbols, lookAlikes), p, length);
   }
-
-  return prefix ? prefix + body : body;
+  return decodeScratch(p + length);
 }

@@ -148,6 +148,8 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### ♻️ Changed
 
+- `okid()` runs at about 60–80 ns/id (was 175–205), within ~1.3× of `crypto.randomUUID()`; `okid({ sortable: true })` and `okid({ lookAlikes: false })` run at about 150–170 ns/id (was ~1,400). Ids read bytes from a per-isolate random pool refilled by one `crypto.getRandomValues` call (`src/okid-pool.ts`) and are built in a reused buffer instead of by string concatenation; the options path caches its loaded module and resolved alphabets. Same output contract and entropy (CSPRNG only, rejection sampling, no modulo bias); ids are still not secrets.
+
 #### Bun 1.5
 
 - A Postgres statement stops when its request does. `Bun.SQL` 1.5 can cancel a running query (`query.cancel()`), and the `postgres` driver now does when the ambient `fx.signal` aborts: the client disconnected, an `fx.race` branch lost, or an `fx.all` sibling failed. The server stops the statement (SQLSTATE `57014`), the call throws `AbortError`, and the pooled connection is reusable. A statement not yet sent is never sent. `BEGIN`, `COMMIT`, `ROLLBACK`, engine state, and detached work (a claimed idempotent `do`) are not cancelled. The served request's own signal now enters the ambient scope in `secureFetch`, so the app server, the Console server, and the web-standard adapter all start under it; a flow already ran under it. Before, the statement ran to its end on the server for nobody.

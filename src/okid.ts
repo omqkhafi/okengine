@@ -27,11 +27,14 @@
  *   sampling, so every character remains equally likely — no modulo bias at
  *   any alphabet size.
  * - **Randomness** — exclusively `crypto.getRandomValues()`. Never
- *   `Math.random`. Stateless, therefore concurrency-safe.
+ *   `Math.random`. Bytes come from a per-isolate pool refilled by one CSPRNG
+ *   call (see `okid-pool.ts`); each byte is served once, so entropy is
+ *   unchanged. Single-threaded JS makes concurrent calls safe, and each worker
+ *   owns its pool.
  *
  * Use OKID for application identifiers: database primary keys, request /
  * job / workflow / resource ids. Do NOT use it as a secret or token (ids are
- * not unguessable credentials), and use UUID instead where an external
+ * not unguessable credentials; the pool lives in process memory), and use UUID instead where an external
  * protocol explicitly requires that format. Sortable ids embed their creation
  * time (~ms precision) — keep them internal, not publicly enumerable.
  *
@@ -53,6 +56,7 @@
  */
 
 import { lazyRequire } from "./kernel/lazy-require.ts";
+import { decodeScratch, pool, scratch, takeBytes } from "./okid-pool.ts";
 import {
   assertLength,
   OKID_DEFAULT_CHARS,
@@ -73,13 +77,23 @@ export {
   OKID_SORTABLE_MIN_LENGTH,
 } from "./okid-shared.ts";
 
+/** Char codes of {@link OKID_DEFAULT_CHARS}, so the hot loop never builds a string. */
+const DEFAULT_CODES = Uint8Array.from(OKID_DEFAULT_CHARS, (c) => c.charCodeAt(0));
+
 /**
  * Load sortable / prefix / alphabet-toggle encoding.
  * Computed stem so the edge profile does not inline it.
  */
 function loadOkidExtended(): typeof import("./okid-extended.ts") {
-  return lazyRequire(import.meta.dir, ["okid", "extended"].join("-"));
+  extended ??= lazyRequire<typeof import("./okid-extended.ts")>(
+    import.meta.dir,
+    ["okid", "extended"].join("-"),
+  );
+  return extended;
 }
+
+/** Loaded once on first options-form call; `require` re-resolves per call otherwise. */
+let extended: typeof import("./okid-extended.ts") | undefined;
 
 /**
  * Generate an OKE-native id.
@@ -96,11 +110,9 @@ function loadOkidExtended(): typeof import("./okid-extended.ts") {
 export function okid(options: number | OkidOptions = OKID_DEFAULT_LENGTH): string {
   if (typeof options === "number") {
     assertLength(options, OKID_MIN_LENGTH, "length");
-    const bytes = new Uint8Array(options);
-    crypto.getRandomValues(bytes);
-    let out = "";
-    for (let i = 0; i < options; i++) out += OKID_DEFAULT_CHARS[bytes[i]! & 63]!;
-    return out;
+    const start = takeBytes(options);
+    for (let i = 0; i < options; i++) scratch[i] = DEFAULT_CODES[pool[start + i]! & 63]!;
+    return decodeScratch(options);
   }
   return loadOkidExtended().okidWithOptions(options);
 }
