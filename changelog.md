@@ -174,6 +174,8 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### ♻️ Changed
 
+#### Ids
+
 - `okid()` runs at about 60–80 ns/id (was 175–205), within ~1.3× of `crypto.randomUUID()`; `okid({ sortable: true })` and `okid({ lookAlikes: false })` run at about 150–170 ns/id (was ~1,400). Ids read bytes from a per-isolate random pool refilled by one `crypto.getRandomValues` call (`src/okid-pool.ts`) and are built in a reused buffer instead of by string concatenation; the options path caches its loaded module and resolved alphabets. Same output contract and entropy (CSPRNG only, rejection sampling, no modulo bias); ids are still not secrets.
 
 #### Bun 1.5
@@ -244,6 +246,8 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Linting runs on Bun's built-in `bun lint --type-aware` instead of the `oxlint` and `oxlint-tsgolint` packages (`lint:repo`, `lint:fix`). `.oxlintrc.json` stays: Bun reads it, and `bun lint --doctor` reports 204 rules native, none in JavaScript. The effective root config is the same 111 rules at the same levels. The gate (`--quiet`, errors only) gives the same result as before, including on an injected `react/jsx-key` error. Warning counts differ on two rules, because Bun's engine is newer than `oxlint` 1.98: `typescript/no-meaningless-void-operator` 40 → 1 and `jsx-a11y/prefer-tag-over-role` 2 → 10 (827 → 796 warnings in all). The type-aware rules run without the `tsgolint` binary. `oxlint` and `oxlint-tsgolint` leave the root `devDependencies`.
 
 ### 🐛 Fixed
+
+#### Store cache
 
 - Boot waits until each cache `watch()` is listening, so a write right after start is not missed by the instance that booted.
 
