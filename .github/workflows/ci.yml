@@ -1,7 +1,8 @@
-# Code checks. Runs on code events only: a new head on a pull request, and a
-# push to main. Title, body, label, and milestone edits start pr-meta.yml
-# instead: here they would cancel the run in progress, and a run cancelled
-# before its jobs start leaves the required checks unreported.
+# Code checks. Runs on a new head on a pull request. A push to main does not
+# start it: a squash merge lands code that already passed on its pull request
+# head. Title, body, label, and milestone edits start pr-meta.yml instead: here
+# they would cancel the run in progress, and a run cancelled before its jobs
+# start leaves the required checks unreported.
 #
 # Runners are ubuntu-24.04. ubuntu-latest moves to Ubuntu 26 on 2026-10-19.
 #
@@ -19,14 +20,12 @@ name: CI
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-  push:
-    branches: [main]
   workflow_call:
 
 permissions:
   contents: read
 
-# Only a newer pull-request head cancels a run. A main or tag run finishes.
+# Only a newer pull-request head cancels a run. A tag run finishes.
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
