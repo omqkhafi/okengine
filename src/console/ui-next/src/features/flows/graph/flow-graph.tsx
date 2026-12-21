@@ -15,7 +15,6 @@ import "@xyflow/react/dist/style.css";
 import type { Manifest } from "../../../../../../manifest/types.ts";
 import type { RunRow } from "@/client.ts";
 import { EXPLORER_STRIP_CLASS } from "@/components/explorer/explorer-chrome.ts";
-import { useTheme } from "@/components/theme-provider";
 import type { OkeElement } from "@/lib/element-icons.ts";
 import {
   applyChainHighlight,
@@ -75,14 +74,7 @@ function Canvas({
   onPaneClick,
 }: FlowGraphProps) {
   const { fitView } = useReactFlow();
-  const { theme } = useTheme();
   const [hoverNodeId, setHoverNodeId] = useState<string | null>(null);
-  const colorMode =
-    theme === "system"
-      ? window.matchMedia("(prefers-color-scheme: dark)").matches
-        ? "dark"
-        : "light"
-      : theme;
 
   const neighborhood = neighborhoodFocusOf(graphFilter);
   const isolateElement = graphFilter?.kind === "element" ? graphFilter.element : null;
@@ -170,7 +162,6 @@ function Canvas({
         nodes={nodes}
         edges={edges}
         nodeTypes={flowGraphNodeTypes}
-        colorMode={colorMode}
         fitView
         nodesDraggable={false}
         nodesConnectable={false}

@@ -25,7 +25,6 @@ import {
 } from "@/components/explorer/explorer-chrome.ts";
 import { ExplorerSearch } from "@/components/explorer/explorer-search.tsx";
 import { SheetTextToggle } from "@/components/ui/sheet-form.tsx";
-import { useTheme } from "@/components/theme-provider";
 import { useReducedMotion } from "@/lib/motion";
 import { cn } from "@/lib/utils.ts";
 import { colorizeSchemaGraph } from "../lib/schema-color.ts";
@@ -79,20 +78,12 @@ function Canvas({
   leading,
 }: SchemaVisualizerProps): JSX.Element {
   const { fitView } = useReactFlow();
-  const { theme } = useTheme();
   const reduceMotion = useReducedMotion();
   const [query, setQuery] = useState("");
   const [layoutTick, setLayoutTick] = useState(0);
   const [copied, setCopied] = useState(false);
   const [colorize, setColorize] = useState(true);
   const [isolate, setIsolate] = useState(true);
-
-  const colorMode =
-    theme === "system"
-      ? window.matchMedia("(prefers-color-scheme: dark)").matches
-        ? "dark"
-        : "light"
-      : theme;
 
   const tables = useMemo(() => schemaGraphTables(stores, manifest), [stores, manifest]);
   const graph = useMemo(
@@ -193,7 +184,6 @@ function Canvas({
             edgeTypes={schemaGraphEdgeTypes}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
-            colorMode={colorMode}
             fitView
             nodesConnectable={false}
             elementsSelectable
