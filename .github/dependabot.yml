@@ -1,5 +1,4 @@
-# Dependabot opens its pull requests against `dev`, where work lands.
-# `main` only receives release merges, so a PR targeting it conflicts with `dev`.
+# Dependabot opens its pull requests against `main`, the only long-lived branch.
 #
 # Each ecosystem has two groups: minor and patch updates share one weekly PR,
 # and major updates have their own, so a breaking bump never rides along.
@@ -9,7 +8,7 @@ version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
-    target-branch: dev
+    target-branch: main
     schedule:
       interval: weekly
     groups:
@@ -32,7 +31,7 @@ updates:
       include: "scope"
   - package-ecosystem: bun
     directory: /
-    target-branch: dev
+    target-branch: main
     schedule:
       interval: weekly
     # drizzle-orm and drizzle-kit leave the codebase in 0.25.

@@ -40,9 +40,9 @@ function sh(cmd: string[]): string {
   return r.exitCode === 0 ? r.stdout.toString() : "";
 }
 
-/** Files changed against the branch point with `origin/dev`, plus uncommitted and untracked ones. */
+/** Files changed against the branch point with `origin/main`, plus uncommitted and untracked ones. */
 function changedFiles(): string[] {
-  const base = sh(["git", "merge-base", "HEAD", "origin/dev"]).trim() || "HEAD";
+  const base = sh(["git", "merge-base", "HEAD", "origin/main"]).trim() || "HEAD";
   const files = new Set<string>();
   for (const out of [
     sh(["git", "diff", "--name-only", base]),
