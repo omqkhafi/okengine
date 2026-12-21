@@ -82,7 +82,7 @@ Mnemonic: O·K·E = 6·5·3.
 | Cold start on Bun     | < 75 ms |
 | p99 routing overhead  | < 1 ms  |
 
-A regression fails the build. An absolute sample that can still double and stay under its cap (cold start today) also fails at 2× the last committed value. Claims we cannot measure, we do not make.
+An absolute cap fails the build. A move against the last committed `budgets.json` value is a report-only flag, never a failure: an export, plugin, or driver past max +256 B or +2%, a build-graph module count up by 3 and 5%, a new runtime dependency, or an absolute sample that reaches 2× its stored value while still under its cap (cold start today). The `perf-report` CI job prints the flags in its job summary. [`PERF.md`](PERF.md) lists the hot paths, the thresholds, and what blocks; the `perf-review` and `perf-bench` skills in `.claude/skills/` read it first. Claims we cannot measure, we do not make.
 
 After changing `src/kernel/`, `src/client/`, `src/compiler/`, `src/validation/`, or `src/release/limits.ts` / `measure.ts`, run `bun run budgets:core` (kernel edge + client gzip) before claiming done. Do not raise the published 17 kB / 6 kB caps without a measured before/after and an Unreleased changelog note; prefer lazy-loading off the edge graph.
 

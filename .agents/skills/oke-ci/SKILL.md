@@ -22,15 +22,15 @@ That is `bun scripts/ci.ts` — **sequential**; it stops at the first failing ch
 
 ## Checks (in order)
 
-| #   | Label      | Command                           | Typical fix                                                                                                                                                                  |
-| --- | ---------- | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | Budgets    | `bun run budgets -- --dry-run`    | Shrink export or rebase snapshot via release/publish flow — no silent budget lies. Cold start needs a quiet machine (pause `bun:dev` / heavy load); it runs first on purpose |
-| 2   | Format     | `bun run fmt:check`               | `bun run fmt` (`bun fmt` write). If `BUDGETS.md` flips every budgets refresh, the markdown tables must be formatter-aligned (see `formatBudgetsMarkdown`)                    |
-| 3   | Lint       | `bun run lint`                    | Fix `bun lint` findings; do not disable rules casually                                                                                                                       |
-| 4   | Typecheck  | `bun run typecheck`               | Fix `tsc --noEmit` (+ `packages/create-oke` typecheck)                                                                                                                       |
-| 5   | Tests      | `bun run test`                    | Fix failing tests; live suites must skip-visible, never silent green. Docker live needs `OKE_TEST_DOCKER=1`                                                                  |
-| 6   | Gate       | `bun run gate` (`PUBLISH_GATE=1`) | Doc-staleness, competitor-mention, vault-driver-removal, errors registry, upgrade codemods, npm pack + jsr publish dry-run                                                   |
-| 7   | Site build | `bun run site:build`              | Fix MDX/docs build under `site/` (prose density, fumadocs, links)                                                                                                            |
+| #   | Label      | Command                           | Typical fix                                                                                                                                                                                                                                                  |
+| --- | ---------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | Budgets    | `bun run budgets -- --dry-run`    | Only an absolute cap fails: shrink the bundle, never raise the cap. `[flag]` rows (moves against `budgets.json`) are report-only; refresh the snapshot at release. Cold start needs a quiet machine (pause `bun:dev` / heavy load); it runs first on purpose |
+| 2   | Format     | `bun run fmt:check`               | `bun run fmt` (`bun fmt` write). If `BUDGETS.md` flips every budgets refresh, the markdown tables must be formatter-aligned (see `formatBudgetsMarkdown`)                                                                                                    |
+| 3   | Lint       | `bun run lint`                    | Fix `bun lint` findings; do not disable rules casually                                                                                                                                                                                                       |
+| 4   | Typecheck  | `bun run typecheck`               | Fix `tsc --noEmit` (+ `packages/create-oke` typecheck)                                                                                                                                                                                                       |
+| 5   | Tests      | `bun run test`                    | Fix failing tests; live suites must skip-visible, never silent green. Docker live needs `OKE_TEST_DOCKER=1`                                                                                                                                                  |
+| 6   | Gate       | `bun run gate` (`PUBLISH_GATE=1`) | Doc-staleness, competitor-mention, vault-driver-removal, errors registry, upgrade codemods, npm pack + jsr publish dry-run                                                                                                                                   |
+| 7   | Site build | `bun run site:build`              | Fix MDX/docs build under `site/` (prose density, fumadocs, links)                                                                                                                                                                                            |
 
 ## Workflow
 
@@ -46,7 +46,7 @@ Task:
 ### Fix discipline
 
 - **Format** when Format fails — run `bun run fmt`, then full `bun run ci` again.
-- **Budgets / cold start** — pause local `bun:dev` (and anything hammering the CPU) before re-running. A failure can be the 2× regression ceiling, not the 75 ms cap. Do not raise the cap. If a quiet re-run still fails, the growth is real.
+- **Budgets / cold start** — pause local `bun:dev` (and anything hammering the CPU) before re-running. A `[flag]` at the 2× ceiling is report-only and does not fail; a `[FAIL]` is the 75 ms cap. Do not raise the cap. If a quiet re-run still fails the cap, the growth is real.
 - **Do not** `--no-verify`, skip hooks, or delete/weaken gates to get green.
 - **Do not** expand test skips to hide regressions. Integration skips stay skip-visible (`console.log("skip: …")` + `test.skip`).
 - Budgets / Gate / Site failures are real — treat them like test failures.

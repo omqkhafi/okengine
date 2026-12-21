@@ -116,7 +116,7 @@ jobs:
           - name: drivers
             paths: src/drivers src/plugins src/auth src/docker
           - name: core
-            paths: src/compiler src/client src/client-react src/manifest src/runtime src/release src/tables src/schema-facts src/runs src/engine-state src/mcp src/config src/i18n src/validation src/shared src/upgrade src/test src/okid.test.ts src/term.test.ts src/okid.bench.test.ts
+            paths: src/compiler src/client src/client-react src/manifest src/runtime src/release src/tables src/schema-facts src/runs src/engine-state src/mcp src/config src/i18n src/validation src/shared src/upgrade src/test src/okid.test.ts src/term.test.ts
     steps:
       - name: Checkout
         id: checkout
@@ -280,24 +280,47 @@ jobs:
           PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}
         run: bun scripts/github/check-pr.ts
 
-  # Wall-clock measurements: cold start, routing p99, AoT throughput ratio, the
-  # 1M-row query. They move with runner load, so they never gate a merge. A red
-  # run here is a signal to look at, not a reason to block. Deterministic
-  # claims (bundle sizes, work counts) are asserted in the test shards above.
-  bench:
-    name: bench (non-gating)
+  # Report-only performance numbers. Never a required check and never blocking
+  # (continue-on-error). Output goes to the job summary only.
+  #
+  #   Level 1, every PR: gzip bytes and build-graph module count per export,
+  #     runtime dependencies, package shape, and moves against budgets.json.
+  #     It reuses the budgets measurement; nothing is measured twice and no
+  #     package is rebuilt just to be reported on.
+  #   Level 2, only when the PR touches a hot path listed in PERF.md: that
+  #     bench, base against PR, interleaved paired rounds on this one runner.
+  #     The step says so when it skips.
+  #   Level 3 (profiling) is the manual perf-profile workflow.
+  #
+  # It runs on label and milestone edits too: those events cancel the run
+  # before them, so skipping them would leave the latest run without a report.
+  #
+  # Absolute size caps stay blocking in the test shards above
+  # (src/kernel|client|console/budget.test.ts). The job prints its own wall
+  # time; the target is about a minute.
+  perf-report:
+    name: perf-report
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     continue-on-error: true
     permissions:
       contents: read
+    env:
+      PERF_BASE_SHA: ${{ github.event.pull_request.base.sha }}
     steps:
+      - name: Start clock
+        run: echo "PERF_JOB_START=$(date +%s)" >> "$GITHUB_ENV"
       - name: Checkout
         id: checkout
         continue-on-error: true
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - name: Checkout (retry)
         if: steps.checkout.outcome == 'failure'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: .bun-version
@@ -309,5 +332,12 @@ jobs:
             sleep $((attempt * 10))
           done
           exit 1
-      - name: Bench
-        run: bun run bench
+      - name: Level 1 (every pull request)
+        run: bun run perf:l1
+      - name: Level 2 (only when a PERF.md hot path changed)
+        if: ${{ !cancelled() }}
+        run: bun run perf:l2
+      - name: Job time
+        if: ${{ !cancelled() }}
+        run: |
+          echo "**perf-report wall time, checkout and install included:** $(( $(date +%s) - PERF_JOB_START )) s (target about 60 s for Level 1)" >> "$GITHUB_STEP_SUMMARY"

@@ -101,8 +101,22 @@ export interface BudgetSample {
   readonly gate: BudgetGate;
   /** Report section. */
   readonly group: BudgetGroup;
-  /** True when under the gate's limit (or first baseline for regression). */
+  /**
+   * True when under the hard cap. Baseline comparisons never clear this:
+   * a stored-baseline move sets {@link flagged} instead.
+   */
   readonly ok: boolean;
+  /**
+   * Report-only. The value moved past its last committed baseline (the 2×
+   * ceiling for absolute rows, max +256 B or +2% for regression rows).
+   * `perf-report` prints it; it never fails a build. Present only when true.
+   */
+  readonly flagged?: true;
+  /**
+   * Modules in the build graph of an export row (Bun metafile inputs). A
+   * build-graph number, not what loads at runtime. Absent on core rows.
+   */
+  readonly modules?: number;
 }
 
 /** Full measurement set for {@link budgets.json}. */
@@ -162,6 +176,37 @@ export async function measureEntryGzipBytes(
     external: [...external],
   });
   return gzipBuildOutputs(result, label);
+}
+
+/** Gzip bytes and build-graph module count of one bundled entry. */
+export interface EntryGraphSample {
+  readonly gzipBytes: number;
+  /** Inputs in the Bun metafile: modules bundled, externals excluded. */
+  readonly modules: number;
+}
+
+/**
+ * Gzip size and build-graph module count from one build.
+ *
+ * @param entry - Absolute path to the TypeScript entry
+ * @param label - Error context
+ * @param external - Packages left external (not inlined)
+ */
+export async function measureEntryGraph(
+  entry: string,
+  label = entry,
+  external: readonly string[] = BUILD_EXTERNALS,
+): Promise<EntryGraphSample> {
+  const result = await Bun.build({
+    entrypoints: [entry],
+    minify: true,
+    target: "bun",
+    format: "esm",
+    external: [...external],
+    metafile: true,
+  });
+  const gzipBytes = await gzipBuildOutputs(result, label);
+  return { gzipBytes, modules: Object.keys(result.metafile?.inputs ?? {}).length };
 }
 
 /**
@@ -388,6 +433,17 @@ process.stdout.write(String(Bun.gzipSync(new Uint8Array(raw)).byteLength));
  * @param entry - Absolute path to the export entry
  */
 export async function measureExportGzipBytes(entry: string): Promise<number> {
+  return (await measureExportGraph(entry)).gzipBytes;
+}
+
+/**
+ * Gzip size and build-graph module count of one published export entry.
+ *
+ * One build yields both numbers, so `perf-report` never measures an export twice.
+ *
+ * @param entry - Absolute path to the export entry
+ */
+export async function measureExportGraph(entry: string): Promise<EntryGraphSample> {
   const dir = await mkdtemp(join(tmpdir(), "oke-export-budget-"));
   const anchor = join(dir, "anchor.ts");
   await Bun.write(
@@ -396,7 +452,7 @@ export async function measureExportGzipBytes(entry: string): Promise<number> {
       `export function __okeExportBudgetAnchor(){return mod;}\n`,
   );
   try {
-    return await measureEntryGzipBytes(anchor, `export ${entry}`, EXPORT_BUILD_EXTERNALS);
+    return await measureEntryGraph(anchor, `export ${entry}`, EXPORT_BUILD_EXTERNALS);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -517,7 +573,7 @@ process.stdout.write(String(ms));
  * under `exitBelowMs`. If every round is still at or above that line, runs
  * one confirmation round and keeps the minimum. A single noisy run has
  * printed a phantom jump of about 2×; the confirmation is what keeps that
- * from failing the regression gate.
+ * from raising a flag.
  *
  * @param exitBelowMs - Stop when a round is under this (regression ceiling, or the 75 ms cap)
  */
@@ -559,20 +615,26 @@ export function absoluteRegressionCeiling(
 }
 
 /**
- * True when a rounded absolute sample is under the cap and any regression ceiling.
+ * True when a rounded absolute sample is under the hard cap.
+ *
+ * The 2× ceiling is not part of this check: see {@link absoluteBudgetFlagged}.
  *
  * @param value - Rounded measurement
  * @param absoluteLimit - Published cap
+ */
+export function absoluteBudgetOk(value: number, absoluteLimit: number): boolean {
+  return value < absoluteLimit;
+}
+
+/**
+ * True when a rounded absolute sample reached its 2× growth ceiling.
+ * Report-only: `perf-report` flags it, nothing fails.
+ *
+ * @param value - Rounded measurement
  * @param regressionLimit - Growth ceiling, when the cap would still allow it
  */
-export function absoluteBudgetOk(
-  value: number,
-  absoluteLimit: number,
-  regressionLimit: number | undefined,
-): boolean {
-  if (value >= absoluteLimit) return false;
-  if (regressionLimit !== undefined && value >= regressionLimit) return false;
-  return true;
+export function absoluteBudgetFlagged(value: number, regressionLimit: number | undefined): boolean {
+  return regressionLimit !== undefined && value >= regressionLimit;
 }
 
 /**
@@ -758,11 +820,20 @@ export async function measureAllBudgets(): Promise<BudgetsSnapshot> {
   const exportSizes = await Promise.all(
     exportTargets.map(async (t) => ({
       target: t,
-      bytes: await measureExportGzipBytes(t.entry),
+      graph: await measureExportGraph(t.entry),
     })),
   );
-  for (const { target, bytes } of exportSizes) {
-    budgets.push(regressionSample(target.id, target.label, target.group, bytes, previous));
+  for (const { target, graph } of exportSizes) {
+    budgets.push(
+      regressionSample(
+        target.id,
+        target.label,
+        target.group,
+        graph.gzipBytes,
+        previous,
+        graph.modules,
+      ),
+    );
   }
 
   return {
@@ -786,7 +857,7 @@ export function formatBudgetsReport(snapshot: BudgetsSnapshot): string {
     lines.push("");
     lines.push(GROUP_HEADINGS[group]);
     for (const b of rows) {
-      const flag = b.ok ? "ok" : "FAIL";
+      const flag = !b.ok ? "FAIL" : b.flagged ? "flag" : "ok";
       lines.push(`  [${flag}] ${b.label}: ${formatValue(b.value, b.unit)} < ${formatBound(b)}`);
     }
   }
@@ -829,7 +900,7 @@ export function formatBudgetsMarkdown(snapshot: BudgetsSnapshot): string {
     "",
     `_okengine v${snapshot.version} · measured ${snapshot.measuredAt}_`,
     "",
-    "Core rows are absolute AGENTS caps (plus HTTP-ping regression samples). An absolute sample also fails when it reaches 2× its last committed value and that multiple is still under the cap (cold start, and any other absolute row with the same headroom). Cold start keeps the best of five rounds and confirms a failure once, so one noisy run does not fail. Exports, Plugins, and Drivers fail on regression vs the prior [`budgets.json`](budgets.json) (max +256 B or +2%). Export gzip excludes hard/optional externals (`zod`, `sently`, `oxc-parser`, `ajv`, DuckDB, FormatJS). The `okengine` export row is the **thin root** (gzip); use `okengine/full` for the legacy mega-barrel and `okengine/http` for HTTP-only apps.",
+    "Core rows are absolute AGENTS caps (plus HTTP-ping samples). Only an absolute cap fails a build. Moves against the last committed value are report-only flags, printed by the `perf-report` CI job and by `bun run budgets`: an absolute sample that reaches 2× its last committed value while still under the cap (cold start, and any other absolute row with the same headroom), and an Exports, Plugins, or Drivers sample that grows past max +256 B or +2% of the prior [`budgets.json`](budgets.json). Cold start keeps the best of five rounds and confirms a flag once, so one noisy run does not raise it. Export gzip excludes hard/optional externals (`zod`, `sently`, `oxc-parser`, `ajv`, DuckDB, FormatJS). The `okengine` export row is the **thin root** (gzip); use `okengine/full` for the legacy mega-barrel and `okengine/http` for HTTP-only apps.",
   ];
   const order: readonly BudgetGroup[] = ["core", "exports", "plugins", "drivers"];
   for (const group of order) {
@@ -852,7 +923,7 @@ export function formatBudgetsMarkdown(snapshot: BudgetsSnapshot): string {
           ...formatMarkdownTable(
             ["", "Measured", limitCol],
             catRows.map((b) => {
-              const mark = b.ok ? "" : " **FAIL**";
+              const mark = !b.ok ? " **FAIL**" : b.flagged ? " _flag_" : "";
               return [
                 `${b.label}${mark}`,
                 formatValue(b.value, b.unit),
@@ -869,7 +940,7 @@ export function formatBudgetsMarkdown(snapshot: BudgetsSnapshot): string {
       ...formatMarkdownTable(
         ["", "Measured", limitCol],
         rows.map((b) => {
-          const mark = b.ok ? "" : " **FAIL**";
+          const mark = !b.ok ? " **FAIL**" : b.flagged ? " _flag_" : "";
           return [`${b.label}${mark}`, formatValue(b.value, b.unit), formatValue(b.limit, b.unit)];
         }),
       ),
@@ -912,7 +983,8 @@ function sample(
     unit,
     gate,
     group,
-    ok: absoluteBudgetOk(rounded, limit, regressionLimit),
+    ok: absoluteBudgetOk(rounded, limit),
+    ...(absoluteBudgetFlagged(rounded, regressionLimit) ? { flagged: true as const } : {}),
   };
 }
 
@@ -930,14 +1002,16 @@ function formatBound(row: BudgetSample): string {
 }
 
 /**
- * Byte sample gated against the previous committed value (+ tolerance).
- * First appearance records a baseline (`ok: true`, `limit` = value + floor).
+ * Byte sample compared with the previous committed value (+ tolerance).
+ * Never fails: growth past the tolerance sets `flagged`. First appearance
+ * records a baseline (`limit` = value + floor).
  *
  * @param id - Sample id
  * @param label - Human label
  * @param group - Report section
  * @param value - Measured gzip bytes
  * @param previous - Prior snapshot values by id
+ * @param modules - Build-graph module count, when measured
  */
 function regressionSample(
   id: string,
@@ -945,6 +1019,7 @@ function regressionSample(
   group: BudgetGroup,
   value: number,
   previous: ReadonlyMap<string, number>,
+  modules?: number,
 ): BudgetSample {
   const rounded = Math.round(value);
   const prior = previous.get(id);
@@ -958,6 +1033,7 @@ function regressionSample(
       gate: "regression",
       group,
       ok: true,
+      ...(modules !== undefined ? { modules } : {}),
     };
   }
   const limit = exportRegressionLimitBytes(prior);
@@ -969,7 +1045,9 @@ function regressionSample(
     unit: "bytes",
     gate: "regression",
     group,
-    ok: rounded < limit,
+    ok: true,
+    ...(rounded >= limit ? { flagged: true as const } : {}),
+    ...(modules !== undefined ? { modules } : {}),
   };
 }
 

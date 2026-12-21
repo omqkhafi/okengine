@@ -1,0 +1,58 @@
+# Level 3 of the performance checks: manual only. CPU profile of one bench, or
+# the noise of the okid suite on the branch you pick (run it on `main` to set
+# the Level 2 flag line). Never runs on a pull request, never required.
+# See PERF.md.
+
+name: perf-profile
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "What to run"
+        type: choice
+        default: noise
+        options:
+          - noise
+          - okid
+          - cold-start
+          - routing
+          - aot
+          - run-query
+      rounds:
+        description: "Repeated runs, for the noise target"
+        type: string
+        default: "10"
+
+permissions:
+  contents: read
+
+jobs:
+  profile:
+    name: perf-profile · ${{ inputs.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Install
+        run: |
+          for attempt in 1 2 3; do
+            bun install --frozen-lockfile && exit 0
+            echo "bun install attempt $attempt failed" >&2
+            sleep $((attempt * 10))
+          done
+          exit 1
+      - name: Profile
+        env:
+          TARGET: ${{ inputs.target }}
+          ROUNDS: ${{ inputs.rounds }}
+        run: bun scripts/perf/level3.ts "$TARGET" "$ROUNDS"

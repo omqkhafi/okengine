@@ -29,6 +29,7 @@ export {
 } from "./limits.ts";
 
 export {
+  absoluteBudgetFlagged,
   absoluteBudgetOk,
   absoluteRegressionCeiling,
   budgetsPass,
@@ -40,12 +41,15 @@ export {
   measureClientGzipBytes,
   measureColdStartMedianMs,
   measureConsoleInitialGzipBytes,
+  measureEntryGraph,
   measureEntryGzipBytes,
+  measureExportGraph,
   measureExportGzipBytes,
   measureKernelEdgeGzipBytes,
   measureRoutingP99Ms,
   type BudgetGate,
   type BudgetSample,
+  type EntryGraphSample,
   type BudgetsSnapshot,
 } from "./measure.ts";
 

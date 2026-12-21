@@ -12,7 +12,7 @@ description: >-
 
 # OKE perf — drift before a release
 
-CI fails a real regression (absolute caps, the 2× ceiling on absolute samples that still sit under the cap, and export +2% / +256 B). This skill catches the moves those gates still allow, and fixes them before `bun run bump`.
+CI fails only an absolute cap. A move against the stored `budgets.json` (export +2% / +256 B, the 2× ceiling on an absolute sample under its cap) is a report-only flag that the `perf-report` job prints on every pull request. This skill is the release-time half: it reads those moves together, bisects the real ones, fixes them, and refreshes the snapshot before `bun run bump`. The hot paths, thresholds, and the `perf-review` and `perf-bench` skills are in [`PERF.md`](../../../PERF.md).
 
 Canonical user prompt:
 
