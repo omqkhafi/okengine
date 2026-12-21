@@ -86,8 +86,8 @@ Only two planes exist: **user** (application Flows, `fx.auth`) and **operator**
 that must stay off the public API.
 
 A user-plane token on an operator Flow (or the reverse) throws `CrossPlaneError`.
-API keys and Console `invoke-as` are attenuated — a derived principal never
-exceeds the creator's scopes.
+API keys are attenuated — a derived key never exceeds the creator's scopes. Console
+view-as has its own ceiling, below.
 
 </Tab>
 
@@ -116,6 +116,43 @@ never forwarded upstream. Tools declare scopes; writes need confirmation.
 
 `allowedHosts` lives on **serve options**, not in `oke.config.ts`. Pass it wherever
 you call `serve` for **6530**, Console **6533**, and app MCP **6535**.
+
+## Console view-as
+
+The Console can run a flow as someone else: a seeded user, a policy Gate, or the public. That is
+**view-as**, and it has a ceiling on the operator's own credential (a session or an operator key):
+
+| The flow declares…                                          | The operator needs      |
+| ----------------------------------------------------------- | ----------------------- |
+| Only reads, or no effect                                    | `console:view-as`       |
+| Anything beyond reads (writes, emits, sends, asks, secrets) | `console:view-as:write` |
+
+`console:view-as:write` does not cover `console:view-as`, and the other way round
+([Scopes](/docs/elements/gate/scopes#delegation)); `console:*` covers both.
+
+<Callout title="Below the ceiling">
+  The check runs first, before the identity is looked up, so an operator below it learns nothing
+  about who exists. The refusal is the typed error `ViewAsDenied` (`scope`, `access`, `reason`), and
+  the flow does not run.
+</Callout>
+
+The flow then runs with **that identity's own scopes and tenant, and nothing more**:
+
+- Never the operator's scopes. An identity that holds an operator scope (`console:…`) is refused, not
+  run with it.
+- Never the operator's tenant. It is the identity's own tenant, or none (`null`) when it has none, and
+  none for a Gate or the public.
+- The flow's own Gates still apply. Only an Operator invoke (as no one) skips them.
+
+The run record names both sides. The run is the identity's, and its dimensions say who looked:
+
+| Dimension                          | Value                                            |
+| ---------------------------------- | ------------------------------------------------ |
+| `view_as_operator`                 | The operator who invoked                         |
+| `view_as_user` · `view_as_gate`    | The identity or Gate assumed (the other `null`)  |
+| `view_as_access` · `view_as_scope` | `read` or `write`, and the scope that allowed it |
+
+The Console's own `console.flows.invoke` run logs the operator, the target, and the scope as well.
 
 ## Console Posture
 
@@ -166,8 +203,14 @@ the family.
 </Accordion>
 
 <Accordion title="AttenuationError">
-  A derived key or invoke-as identity requested a scope the creator cannot grant. Re-issue with a
-  subset of the creator's scopes.
+  A derived key requested a scope the creator cannot grant. Re-issue with a subset of the creator's
+  scopes.
+</Accordion>
+
+<Accordion title="ViewAsDenied on a Console invoke">
+  The operator's own credential is below the view-as ceiling: reading as someone needs
+  `console:view-as`, writing as someone needs `console:view-as:write`. The error names the scope and
+  whether the flow reads or writes. Use a credential that holds it, or invoke as the Operator.
 </Accordion>
 
 </Accordions>

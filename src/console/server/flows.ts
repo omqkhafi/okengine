@@ -35,7 +35,7 @@ import type { ConsoleState } from "./state.ts";
 import { consoleFailureMessage } from "./i18n.ts";
 import { CONSOLE_PASSWORD_POLICY } from "../password-policy.ts";
 import { PUBLIC_CONSOLE_FLOWS } from "./public-flows.ts";
-import { resolveInvokeAs } from "./invoke-user-flow.ts";
+import { resolveInvokeAs, viewAsAccessOf } from "./invoke-user-flow.ts";
 import { resolveRlsIdentity } from "../../elements/store.ts";
 import type { RlsIdentity } from "../../drivers/pg-rls.ts";
 import { accessUserCeiling } from "./access.ts";
@@ -422,6 +422,12 @@ const QueryFailed = z.object({ reason: z.string() });
 const AuthRateLimited = z.object({ reason: z.string() });
 const NotFound = z.object({ flowId: z.string() });
 const InvokeDenied = z.object({ reason: z.string() });
+/** The operator is below the view-as ceiling: `scope` is what reading or writing as someone needs. */
+const ViewAsDenied = z.object({
+  scope: z.string(),
+  access: z.enum(["read", "write"]),
+  reason: z.string(),
+});
 const ConfirmRequired = z.object({
   phrase: z.enum([
     "INVOKE",
@@ -2054,7 +2060,7 @@ export function createConsoleBindings(state: ConsoleState): ConsoleBindings {
       http.post("/console/flows/invoke", {
         in: InvokeIn,
         out: InvokeOut,
-        errors: { AuthFailed, NotFound, InvokeDenied, ConfirmRequired },
+        errors: { AuthFailed, NotFound, InvokeDenied, ViewAsDenied, ConfirmRequired },
       }),
       flowsInvoke,
     ),
@@ -3069,8 +3075,29 @@ function createFlowsInvoke(state: ConsoleState) {
         },
         state.identities,
         manifest ?? null,
+        {
+          id: fx.operator.id,
+          // What this operator's own credential holds: a session, or a key with fewer scopes.
+          scopes: fx.auth.scopes,
+          access: viewAsAccessOf(declared.effects),
+        },
       );
       if (!assumed.ok) {
+        if (assumed.code === "ViewAsDenied") {
+          fx.log.warn("console.flows.invoke.view-as-denied", {
+            operatorId: fx.operator.id,
+            flowId: input.flowId,
+            asUserId: input.asUserId,
+            asGate: input.asGate,
+            scope: assumed.scope,
+            access: assumed.access,
+          });
+          return fail("ViewAsDenied", {
+            scope: assumed.scope!,
+            access: assumed.access!,
+            reason: assumed.reason,
+          });
+        }
         return fail("InvokeDenied", { reason: assumed.reason });
       }
 
@@ -3100,6 +3127,10 @@ function createFlowsInvoke(state: ConsoleState) {
         ...(input.reason !== undefined ? { reason: input.reason } : {}),
         ...(input.revealPii === true ? { revealPii: true } : {}),
         ...(assumed.rls ? { rls: assumed.rls } : {}),
+        ...(assumed.tenantId !== undefined ? { tenantId: assumed.tenantId } : {}),
+        ...(assumed.viewAs !== undefined
+          ? { viewAs: { operator: fx.operator.id, ...assumed.viewAs } }
+          : {}),
       });
 
       const reveal = input.revealPii === true;
@@ -3129,6 +3160,10 @@ function createFlowsInvoke(state: ConsoleState) {
         asUserId: assumed.asUserId,
         asGate: assumed.asGate,
         scopes: [...assumed.principal.scopes],
+        ...(assumed.tenantId !== undefined ? { asTenant: assumed.tenantId } : {}),
+        ...(assumed.viewAs !== undefined
+          ? { viewAsAccess: assumed.viewAs.access, viewAsScope: assumed.viewAs.scope }
+          : {}),
         peakTier,
         reason: input.reason,
         status: host.status,

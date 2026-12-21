@@ -144,6 +144,10 @@ fewer scopes can still edit the rest of a role.
 Nothing else is implied: `invoices:read:own` does not cover `invoices:read`, and
 `console:view-as:write` does not cover `console:view-as`.
 
+The Console's view-as (running a flow as a seeded user) is not delegation: it does not copy the
+operator's scopes to the user, it needs `console:view-as` to read and `console:view-as:write` to
+write, and the user runs with its own scopes. See [Console view-as](/docs/reference/security#console-view-as).
+
 ## Troubleshooting
 
 <Accordions>

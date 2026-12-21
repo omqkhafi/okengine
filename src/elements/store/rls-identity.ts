@@ -12,6 +12,8 @@ export type RlsIdentityRow = {
   readonly id: string;
   readonly scopes: readonly string[];
   readonly status?: string;
+  /** The identity's own tenant, stamped as `oke.tenant` when set. */
+  readonly tenantId?: string | null;
 };
 
 /** Input to {@link resolveRlsIdentity}. */
@@ -41,7 +43,12 @@ export function resolveRlsIdentity(input: ResolveRlsIdentityInput): RlsIdentity 
     if (!identity) return null;
     const gate = asGate ?? policyGateForScopes(identity.scopes, input.manifest);
     if (!gate) return null;
-    return { gate, userId: identity.id, scopes: [...identity.scopes] };
+    return {
+      gate,
+      userId: identity.id,
+      scopes: [...identity.scopes],
+      ...(identity.tenantId ? { tenantId: identity.tenantId } : {}),
+    };
   }
 
   if (!asGate) return null;
