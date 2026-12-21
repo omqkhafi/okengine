@@ -116,6 +116,11 @@ export interface BootOptions {
   readonly scopes?: import("../auth/scopes.ts").ScopeCatalog;
   /** Signal declarations. */
   readonly signals?: readonly SignalDecl[];
+  /**
+   * Signal element defaults. `concurrency` is how many `once` jobs one process
+   * runs at once, each with a different ordering key (default 4).
+   */
+  readonly signal?: { readonly concurrency?: number };
   /** Named clock declarations. */
   readonly clocks?: readonly ClockDecl[];
   /**
@@ -731,6 +736,8 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
         schedulerTimer = undefined;
       }
       clock?.stopWakes();
+      // Claims stop first, so the scheduler's drain ends with the running jobs.
+      await signal?.bus?.quiesce?.();
       await Promise.all([...inflight.values()]);
       await signal?.close();
       await vault?.close();

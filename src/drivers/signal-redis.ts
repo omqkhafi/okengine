@@ -1084,6 +1084,7 @@ export async function openRedisSignal(options: SignalOpenOptions): Promise<Signa
       });
     },
     checkLiveResume: (signal, afterId) => outbox.checkLiveResume(signal, afterId),
+    quiesce: () => outbox.quiesce!(),
     async drain() {
       if (compete) await drainOnceStreams();
       await outbox.drain();

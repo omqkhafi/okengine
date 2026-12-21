@@ -16,6 +16,7 @@ import { LIVE_RESUME_GAP } from "../kernel/errors-live-resume.ts";
 import type { SignalDelivery } from "../manifest/types.ts";
 import { okid } from "../okid.ts";
 import { createLiveIterable } from "./signal-live-iter.ts";
+import { createOncePool, resolveSignalConcurrency } from "./signal-pool.ts";
 import { liveIdsToPrune, skipAfterId } from "./signal-retention.ts";
 import {
   SIGNAL_DEFAULT_LEASE_MS,
@@ -91,8 +92,6 @@ export interface SignalSettlement {
   readonly status: SignalRow["status"];
   /** JSON text. Left as it was when absent. */
   readonly failures?: string;
-  /** Left as it was when absent. */
-  readonly availableAt?: number;
 }
 
 /**
@@ -146,9 +145,18 @@ export interface SignalTable<Tx> {
    * Settle a `once` message after an attempt: clears the lease and the holder.
    *
    * @param id - Message id
-   * @param settlement - New status, and the failures and availability when they change
+   * @param settlement - New status, and the failures when they change
    */
   settle(id: string, settlement: SignalSettlement): Promise<void>;
+  /**
+   * Push the lease of a claim forward while its handler runs. Changes nothing
+   * once the message is settled or claimed again.
+   *
+   * @param id - Message id
+   * @param attempts - Attempt number of the claim
+   * @param leaseExpiresAt - New lease end, epoch ms
+   */
+  renewLease(id: string, attempts: number, leaseExpiresAt: number): Promise<void>;
   /**
    * Replace the failure list of a message.
    *
@@ -241,6 +249,8 @@ export interface TableSignalBusOptions {
   readonly lagMs?: number;
   /** Poll `drain` on this interval (ms) when the table cannot be woken. */
   readonly pollMs?: number;
+  /** `once` handlers this process runs at once. */
+  readonly concurrency?: number;
 }
 
 /** {@link SignalBus} plus enrolment in the caller's transaction. */
@@ -304,18 +314,18 @@ export async function createTableSignalBus<Tx>(
     fanoutSeen.set(row.id, bootSnap.dbNow);
   }
 
-  const consumers: Array<{
+  interface Consumer {
     signal: string;
     subscriberId: string;
     handler: SignalHandler;
-  }> = [];
+  }
+  const consumers: Consumer[] = [];
   const liveHandlers = new Map<string, Set<LiveHandler>>();
   const deliveredAt: number[] = [];
   const recentLive = new Map<string, unknown[]>();
   const subscriberErrors = new Map<string, number>();
   let unlisten: (() => void | Promise<void>) | null = null;
   let timer: ReturnType<typeof setInterval> | null = null;
-  let draining: Promise<void> | null = null;
   let closed = false;
 
   function failureFromError(err: unknown, attempt: number): SignalFailureReason {
@@ -552,10 +562,7 @@ export async function createTableSignalBus<Tx>(
     }
   }
 
-  async function deliverOnce(
-    row: SignalRow,
-    consumer: { subscriberId: string; handler: SignalHandler },
-  ): Promise<void> {
+  async function deliverOnce(row: SignalRow, consumer: Consumer): Promise<void> {
     const decl = requireDecl(row.signal);
     const msg = rowToMessage(row);
     try {
@@ -573,25 +580,9 @@ export async function createTableSignalBus<Tx>(
         await table.settle(msg.id, {
           status: "pending",
           failures: JSON.stringify(failures),
-          availableAt: now(),
         });
       }
     }
-  }
-
-  async function drainOncePass(): Promise<boolean> {
-    let progress = false;
-    const t = now();
-    for (const consumer of consumers) {
-      const decl = signals.get(consumer.signal);
-      if (decl?.delivery !== "once") continue;
-      const row = await table.claimOnce(consumer.signal, t, consumer.subscriberId, leaseMs);
-      if (row) {
-        progress = true;
-        await deliverOnce(row, consumer);
-      }
-    }
-    return progress;
   }
 
   async function drainFanoutPass(): Promise<boolean> {
@@ -652,32 +643,18 @@ export async function createTableSignalBus<Tx>(
     return progress;
   }
 
-  async function drainPasses(): Promise<void> {
-    for (let i = 0; i < 1000; i++) {
-      const a = await drainOncePass();
-      const b = await drainFanoutPass();
-      if (!a && !b) break;
-    }
-  }
+  const pool = createOncePool({
+    concurrency: resolveSignalConcurrency(options.concurrency),
+    leaseMs,
+    consumers: () => consumers.filter((c) => signals.get(c.signal)?.delivery === "once"),
+    claim: (consumer) => table.claimOnce(consumer.signal, now(), consumer.subscriberId, leaseMs),
+    run: deliverOnce,
+    renew: (row) => table.renewLease(row.id, row.attempts, now() + leaseMs),
+    others: drainFanoutPass,
+  });
 
-  // One drain runs at a time. A call that arrives while one is under way may
-  // have committed after that drain read, so it gets one more full drain
-  // (shared by every call that arrives meanwhile) before it returns.
-  let queued: Promise<void> | null = null;
   function drain(): Promise<void> {
-    if (draining === null) {
-      draining = drainPasses().finally(() => {
-        draining = null;
-      });
-      return draining;
-    }
-    queued ??= draining
-      .catch(() => {})
-      .then(() => {
-        queued = null;
-        return drain();
-      });
-    return queued;
+    return pool.drain();
   }
 
   async function deadLetters(signal: string): Promise<readonly DeadLetter[]> {
@@ -902,6 +879,7 @@ export async function createTableSignalBus<Tx>(
     live,
     checkLiveResume,
     drain,
+    quiesce: () => pool.quiesce(),
     deadLetters,
     inspect,
     replay,
@@ -909,6 +887,7 @@ export async function createTableSignalBus<Tx>(
     getWrite,
     async close() {
       closed = true;
+      pool.close();
       if (timer !== null) clearInterval(timer);
       await unlisten?.();
       await table.close();

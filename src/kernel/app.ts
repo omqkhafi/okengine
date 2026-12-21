@@ -339,6 +339,12 @@ export interface OkeOptions {
   readonly gate?: GateOptions;
   /** Signal declarations. */
   readonly signals?: BootOptions["signals"];
+  /**
+   * Signal element defaults. `concurrency` is how many `once` jobs this process
+   * runs at once, each with a different ordering key (default 4; `1` runs them
+   * one at a time).
+   */
+  readonly signal?: BootOptions["signal"];
   /** Named clock declarations. */
   readonly clocks?: BootOptions["clocks"];
   /**
@@ -1686,6 +1692,7 @@ export function oke(options: OkeOptions): OkeApp {
       gates: [...baseGates, ...authGates, ...pluginGates],
       unguardedHttp,
       signals: [...baseSignals, ...pluginSignals, ...cdcDecls],
+      signal: overrides?.signal ?? options.signal,
       clocks: [...baseClocks, ...pluginClocks],
       clock: overrides?.clock ?? options.clock,
       stores: overrides?.stores ?? effectiveStores,
@@ -2791,6 +2798,7 @@ export function oke(options: OkeOptions): OkeApp {
       // Proactive lease release so survivors need not wait for TTL reclaim.
       await releaseInstanceLeases({
         bootResult: {
+          signal: bootResult.signal,
           clock: bootResult.clock,
           journal: bootResult.journal,
           instances: bootResult.instances,

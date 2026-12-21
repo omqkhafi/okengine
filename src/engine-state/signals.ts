@@ -230,10 +230,15 @@ export function createModelSignalTable(
             lockedBy: null,
             leaseExpiresAt: null,
             ...(settlement.failures !== undefined ? { failures: settlement.failures } : {}),
-            ...(settlement.availableAt !== undefined
-              ? { availableAt: settlement.availableAt }
-              : {}),
           },
+        }),
+      );
+    },
+    async renewLease(id, attempts, leaseExpiresAt) {
+      await mapped(() =>
+        messages.update({
+          where: { id, status: "inflight", attempts },
+          set: { leaseExpiresAt },
         }),
       );
     },
@@ -340,5 +345,6 @@ export function openModelSignal(
     leaseMs: options.leaseMs,
     lagMs: options.lagMs,
     pollMs: options.pollMs,
+    concurrency: options.concurrency,
   });
 }

@@ -577,8 +577,9 @@ export const onOrder = on(
 - **While nothing runs.** The cursor survives a restart. Changes made while every instance was down
   are delivered on the next start, up to `keep`. A cursor older than `keep` loses the pruned
   changes; the app logs it (raise `keep`). A feed with no cursor yet starts from now.
-- **One drain per process.** An instance runs one job at a time. Run more instances to run
-  different keys side by side.
+- **Side by side.** One instance runs up to `signal.concurrency` jobs at once (default 4), each on a
+  different key. See [Once · Concurrency](/docs/elements/signal/once#concurrency). A `truncate` job
+  is not ordered against row jobs.
 
 ### Boot checks
 

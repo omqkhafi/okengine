@@ -32,6 +32,8 @@ export interface CreateSignalRuntimeOptions {
   readonly compete?: boolean;
   /** Redis consumer name. */
   readonly consumerId?: string;
+  /** `once` handlers this process runs at once. Forwarded to the driver. */
+  readonly concurrency?: number;
 }
 
 /** Signal runtime. */
@@ -115,6 +117,7 @@ export function createSignalRuntime(options: CreateSignalRuntimeOptions): Signal
         pollMs: options.pollMs,
         compete: options.compete,
         consumerId: options.consumerId,
+        concurrency: options.concurrency,
       });
       return bus;
     },

@@ -75,6 +75,9 @@ export interface PostgresSignalSql {
 /** Claim next once-row: pending/unlocked or lease-expired, blocked by same-key inflight. */
 const CLAIM_ONCE_SQL = `SELECT * FROM oke_signal_messages WHERE signal=? AND delivery='once' AND available_at<=? AND ((status='pending' AND locked_by IS NULL) OR (status='inflight' AND lease_expires_at IS NOT NULL AND lease_expires_at<=?)) AND (ordering_key IS NULL OR NOT EXISTS (SELECT 1 FROM oke_signal_messages h WHERE h.signal=oke_signal_messages.signal AND h.ordering_key=oke_signal_messages.ordering_key AND h.id<>oke_signal_messages.id AND h.status='inflight' AND h.lease_expires_at IS NOT NULL AND h.lease_expires_at>?)) ORDER BY created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED`;
 
+/** Extend the lease of one claim; a settled or reclaimed row is left alone. */
+const RENEW_LEASE_SQL = `UPDATE oke_signal_messages SET lease_expires_at = ? WHERE id = ? AND status = 'inflight' AND attempts = ?`;
+
 /** `clock_timestamp()` in milliseconds. Stamped in SQL, not from the app clock. */
 const DB_CLOCK_MS_SQL = `(extract(epoch from clock_timestamp())*1000)::bigint`;
 
@@ -177,6 +180,12 @@ function isBackfillDbAt(text: string): boolean {
   );
 }
 
+function isRenewLease(text: string): boolean {
+  return /^UPDATE\s+oke_signal_messages\s+SET\s+lease_expires_at\s*=\s*\?\s+WHERE\s+id\s*=\s*\?\s+AND\s+status\s*=\s*'inflight'\s+AND\s+attempts\s*=\s*\?\s*$/i.test(
+    text,
+  );
+}
+
 function isUpdateById(text: string): boolean {
   return (
     /^UPDATE\s+oke_signal_messages\s+SET\s+(.+)\s+WHERE\s+id\s*=\s*\?\s*$/i.test(text) &&
@@ -203,6 +212,7 @@ const POSTGRES_SIGNAL_FAKE_BRANCHES: ReadonlyArray<{
   { name: "insert-message", test: isInsertMessage },
   { name: "insert-write", test: isInsertWrite },
   { name: "backfill-db-at", test: isBackfillDbAt },
+  { name: "renew-lease", test: isRenewLease },
   { name: "update-by-id", test: isUpdateById },
 ];
 
@@ -474,6 +484,14 @@ export function createPostgresSignalFake(options?: {
           }
         }
         return { changes };
+      }
+
+      if (isRenewLease(text)) {
+        const row = state.messages.find(
+          (m) => m.id === params[1] && m.status === "inflight" && m.attempts === params[2],
+        );
+        if (row) row.lease_expires_at = Number(params[0]);
+        return { changes: row ? 1 : 0 };
       }
 
       // Before the generic INSERT: `db_at` is `clock_timestamp()`, not a placeholder.
@@ -765,14 +783,13 @@ function sqlSignalTable(sql: PostgresSignalSql): SignalTable<PostgresSignalSql> 
         sets.push("failures = ?");
         params.push(s.failures);
       }
-      if (s.availableAt !== undefined) {
-        sets.push("available_at = ?");
-        params.push(s.availableAt);
-      }
       await sql.exec(`UPDATE oke_signal_messages SET ${sets.join(", ")} WHERE id = ?`, [
         ...params,
         id,
       ]);
+    },
+    async renewLease(id, attempts, leaseExpiresAt) {
+      await sql.exec(RENEW_LEASE_SQL, [leaseExpiresAt, id, attempts]);
     },
     async setFailures(id, failures) {
       await sql.exec(`UPDATE oke_signal_messages SET failures = ? WHERE id = ?`, [failures, id]);
@@ -854,6 +871,7 @@ export async function openPostgresSignal(options: PostgresSignalOpenOptions): Pr
     leaseMs: options.leaseMs,
     lagMs: options.lagMs,
     pollMs: options.pollMs,
+    concurrency: options.concurrency,
   });
   return Object.assign(bus, { sql });
 }

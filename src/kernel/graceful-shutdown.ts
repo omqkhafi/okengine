@@ -3,8 +3,8 @@
  * row held by this instance, then stop the HTTP server and close element
  * runtimes.
  *
- * Reuses existing `releaseLease` APIs. Signal message leases have no release
- * surface today — survivors reclaim after TTL (lazy claim).
+ * Reuses existing `releaseLease` APIs. Signal messages are not handed back:
+ * running ones finish here, and a killed process's are reclaimed after TTL.
  */
 
 import { releaseLease } from "../elements/clock/leader.ts";
@@ -15,6 +15,9 @@ import { hasJournalLease, type JournalStore } from "./journal.ts";
 /** Minimal app surface for shutdown. */
 export interface GracefulShutdownApp {
   readonly bootResult?: {
+    readonly signal?: {
+      readonly bus: { quiesce?(): Promise<void> } | null;
+    };
     readonly clock?: {
       readonly instanceId: string;
       readonly store: CronStore;
@@ -32,13 +35,17 @@ export interface GracefulShutdownApp {
 }
 
 /**
- * Release Clock cron leases, Journal run leases, and this process's fleet row.
+ * Stop claiming signal jobs and wait for the running ones, then release Clock
+ * cron leases, Journal run leases, and this process's fleet row.
  *
  * @param app - Booted app
  */
 export async function releaseInstanceLeases(app: GracefulShutdownApp): Promise<void> {
   const boot = app.bootResult;
   if (!boot) return;
+
+  // Running signal handlers finish first: they work under the leases released below.
+  await boot.signal?.bus?.quiesce?.();
 
   const clock = boot.clock;
   if (clock) {

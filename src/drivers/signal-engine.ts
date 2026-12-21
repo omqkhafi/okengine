@@ -36,6 +36,7 @@ import {
   type LiveSubscribeOptions,
 } from "./signal-types.ts";
 import { createLiveIterable } from "./signal-live-iter.ts";
+import { createOncePool, resolveSignalConcurrency } from "./signal-pool.ts";
 import { liveIdsToPrune, skipAfterId } from "./signal-retention.ts";
 
 /** Internal mutable message. */
@@ -183,7 +184,16 @@ export async function createSignalEngine(
     }
   }
 
-  async function persist(): Promise<void> {
+  /** Snapshot writes run one after another, so an older one cannot land last. */
+  let persisting: Promise<void> = Promise.resolve();
+  function persist(): Promise<void> {
+    if (!durablePath) return Promise.resolve();
+    const next = persisting.then(writeSnapshot);
+    persisting = next.catch(() => {});
+    return next;
+  }
+
+  async function writeSnapshot(): Promise<void> {
     if (!durablePath) return;
     const snap: Snapshot = {
       messages: messages.map((m) => ({
@@ -470,25 +480,6 @@ export async function createSignalEngine(
     }
   }
 
-  async function drainOnce(): Promise<boolean> {
-    let progress = false;
-    const onceConsumers = consumers.filter((c) => {
-      const d = signals.get(c.signal);
-      return d?.delivery === "once";
-    });
-    // Competing consumers: each claim is exclusive (SKIP LOCKED).
-    for (const consumer of onceConsumers) {
-      const m = claimOnce(consumer.signal, consumer.subscriberId);
-      if (!m) continue;
-      progress = true;
-      // Persist claim + lease before the handler runs so a crash mid-handler
-      // leaves a reclaimable inflight row (not a silent pending that never locked).
-      await persist();
-      await deliverOnce(m, consumer);
-    }
-    return progress;
-  }
-
   async function drainBroadcast(): Promise<boolean> {
     let progress = false;
     for (const m of messages) {
@@ -541,13 +532,37 @@ export async function createSignalEngine(
     return progress;
   }
 
+  const pool = createOncePool({
+    concurrency: resolveSignalConcurrency(options.concurrency),
+    leaseMs,
+    consumers: () => consumers.filter((c) => signals.get(c.signal)?.delivery === "once"),
+    async claim(consumer: Consumer) {
+      // Competing consumers: each claim is exclusive (SKIP LOCKED).
+      const m = claimOnce(consumer.signal, consumer.subscriberId);
+      if (!m) return undefined;
+      // Persist claim + lease before the handler runs so a crash mid-handler
+      // leaves a reclaimable inflight row (not a silent pending that never locked).
+      await persist();
+      return m;
+    },
+    async run(m, consumer) {
+      await deliverOnce(m, consumer);
+      await persist();
+    },
+    async renew(m) {
+      if (m.status !== "inflight") return;
+      m.leaseExpiresAt = now() + leaseMs;
+      await persist();
+    },
+    async others() {
+      const broadcast = await drainBroadcast();
+      const live = await drainLive();
+      return broadcast || live;
+    },
+  });
+
   async function drain(): Promise<void> {
-    for (let i = 0; i < 1000; i++) {
-      const a = await drainOnce();
-      const b = await drainBroadcast();
-      const c = await drainLive();
-      if (!a && !b && !c) break;
-    }
+    await pool.drain();
     await persist();
   }
 
@@ -762,6 +777,7 @@ export async function createSignalEngine(
 
   async function close(): Promise<void> {
     closed = true;
+    pool.close();
     consumers.length = 0;
     liveHandlers.clear();
     onCommitted.clear();
@@ -779,6 +795,7 @@ export async function createSignalEngine(
     live,
     checkLiveResume,
     drain,
+    quiesce: () => pool.quiesce(),
     deadLetters,
     inspect,
     replay,
