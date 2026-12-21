@@ -7,6 +7,7 @@
  * @see docs/spec/unified-theory.md §13 · console.md §9.14
  */
 
+import { narrowTo } from "./live-scopes.ts";
 import type { AuthPlane } from "./planes.ts";
 import type { RefreshTokenRow, SessionRow } from "./tables.ts";
 
@@ -171,17 +172,28 @@ export async function issueSession(
   return { session, accessToken, refreshToken: refreshRaw, accessExpiresAt };
 }
 
+/** What refresh asks the scope source, so a refresh never re-mints a lost scope. */
+export interface RotateRefreshOptions {
+  /**
+   * Scopes the user holds now. The session keeps those it already had that
+   * they still cover; nothing is added.
+   */
+  readonly liveScopes?: (userId: string, tenantId: string | null) => Promise<readonly string[]>;
+}
+
 /**
  * Rotate a refresh token. Reuse of an already-used token revokes the family.
  *
  * @param store - Session store
  * @param crypto - Signing + TTLs
  * @param refreshToken - Raw refresh token
+ * @param options - Live scope source
  */
 export async function rotateRefresh(
   store: SessionStore,
   crypto: SessionCrypto,
   refreshToken: string,
+  options: RotateRefreshOptions = {},
 ): Promise<IssuedSession> {
   const now = crypto.now ?? (() => Date.now());
   const t = now();
@@ -211,6 +223,12 @@ export async function rotateRefresh(
   const lastActive = session.lastActiveAt ?? session.createdAt;
   if (crypto.idleTtlMs !== undefined && lastActive + crypto.idleTtlMs <= t) {
     throw new SessionError("session idle timeout exceeded");
+  }
+
+  if (options.liveScopes !== undefined && session.plane === "user") {
+    const live = await options.liveScopes(session.principalId, existing.tid ?? null);
+    // Never re-mint a scope the user no longer holds (or one the session never had).
+    (session as { scopes: string[] }).scopes = narrowTo(session.scopes, live);
   }
 
   existing.usedAt = t;
@@ -396,6 +414,32 @@ export function revokePrincipalSessions(
       revokeFamily(store, session.familyId, at);
     }
   }
+}
+
+/**
+ * End the sessions a user holds in one tenant (the user was removed from it).
+ * Without a user, ends every session of the tenant (the tenant was deleted).
+ * Sessions the user holds in other tenants are untouched.
+ *
+ * @param store - Session store
+ * @param tenantId - Tenant id
+ * @param userId - Removed member, or all members when omitted
+ * @param at - Timestamp
+ */
+export function revokeTenantSessions(
+  store: SessionStore,
+  tenantId: string,
+  userId?: string,
+  at: number = Date.now(),
+): void {
+  const families = new Set<string>();
+  for (const token of store.refresh.values()) {
+    if (token.tid !== tenantId) continue;
+    const session = store.sessions.get(token.sessionId);
+    if (session === undefined) continue;
+    if (userId === undefined || session.principalId === userId) families.add(token.familyId);
+  }
+  for (const familyId of families) revokeFamily(store, familyId, at);
 }
 
 /** Session / token error. */

@@ -11,6 +11,7 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { parseDurationMs } from "../elements/clock/duration.ts";
 import { assertAttenuated } from "./attenuation.ts";
+import { emitAuthChange, SCOPE_CACHE_TTL_MS } from "./live-scopes.ts";
 import type { AuthPlane } from "./planes.ts";
 import type { ApiKeyRow } from "./tables.ts";
 import { okid } from "../okid.ts";
@@ -90,6 +91,8 @@ export interface ApiKeyStore {
    * in separate processes; a miss on an `oke_` secret refreshes this cache.
    */
   reload?: () => void | Promise<void>;
+  /** When `reload` last ran (epoch ms). A key revoked in another process shows within 60 s. */
+  reloadedAt?: number;
   /** Sliding-window hits for per-key rateLimit (subject = key id). */
   rateHits?: Map<string, number[]>;
 }
@@ -207,8 +210,13 @@ export async function authenticateApiKey(
   const now = options.now ?? (() => Date.now());
   const pepper = store.pepper ?? DEFAULT_PEPPER;
   const hash = await hashApiKeySecret(secret, pepper);
-  let row = matchApiKeyHash(store, hash);
+  // The durable table is the source. Another process may have revoked or edited
+  // a key, so a hit is re-read once the last read is a cache lifetime old.
+  const stale =
+    store.reload !== undefined && now() - (store.reloadedAt ?? -Infinity) >= SCOPE_CACHE_TTL_MS;
+  let row = stale ? undefined : matchApiKeyHash(store, hash);
   if (!row && secret.startsWith("oke_") && store.reload) {
+    store.reloadedAt = now();
     try {
       await store.reload();
     } catch {
@@ -274,6 +282,7 @@ export function revokeApiKey(
   if (!row || row.revokedAt !== null) return null;
   row.revokedAt = now();
   void persistRow(store, row);
+  emitAuthChange({ kind: "key", keyId: id });
   return row;
 }
 
@@ -325,6 +334,7 @@ export function updateApiKey(
   if (options.rateLimit !== undefined) row.rateLimit = options.rateLimit;
   if (options.ipAllowlist !== undefined) row.ipAllowlist = [...options.ipAllowlist];
   void persistRow(store, row);
+  emitAuthChange({ kind: "key", keyId: id });
   return row;
 }
 

@@ -7,6 +7,8 @@
  */
 
 import { authenticateApiKey, clientIpFromRequest, type ApiKeyStore } from "../auth/api-keys.ts";
+import { narrowTo, type LiveScopes } from "../auth/live-scopes.ts";
+import type { OAuthResourceBinding } from "../auth/oauth-as/binding.ts";
 import type { ApiKeyRow } from "../auth/tables.ts";
 import {
   createSessionStore,
@@ -24,6 +26,13 @@ export interface AppAuthBinding {
   readonly sessions: SessionStore;
   /** Injectable clock (tests / frozen harness). */
   readonly now: () => number;
+  /**
+   * Live scope source (`gate.auth.scopes`), read per request through a 60 s
+   * cache. Without it a session keeps the scopes it was minted with.
+   */
+  readonly liveScopes?: LiveScopes;
+  /** Authorization Server whose access tokens this app accepts. */
+  readonly oauth?: OAuthResourceBinding;
 }
 
 /** Options for {@link createAppAuthBinding}. */
@@ -31,6 +40,8 @@ export interface CreateAppAuthBindingOptions {
   readonly secret: string;
   readonly sessions?: SessionStore;
   readonly now?: () => number;
+  readonly liveScopes?: LiveScopes;
+  readonly oauth?: OAuthResourceBinding;
 }
 
 /**
@@ -43,6 +54,8 @@ export function createAppAuthBinding(options: CreateAppAuthBindingOptions): AppA
     secret: options.secret,
     sessions: options.sessions ?? createSessionStore(),
     now: options.now ?? (() => Date.now()),
+    ...(options.liveScopes !== undefined ? { liveScopes: options.liveScopes } : {}),
+    ...(options.oauth !== undefined ? { oauth: options.oauth } : {}),
   };
 }
 
@@ -58,7 +71,47 @@ export async function verifyBearerToken(
   token: string,
 ): Promise<ResolvedPrincipal> {
   const claims = await verifyAccess(auth.sessions, auth.secret, token, auth.now);
-  return claimsToPrincipal(claims);
+  const principal = claimsToPrincipal(claims);
+  if (auth.liveScopes === undefined || claims.plane !== "user") return principal;
+  // The session keeps what it was minted with, minus what the user has lost since.
+  const live = await auth.liveScopes.ofUser(claims.sub, claims.tid ?? null, claims.sid);
+  return { ...principal, scopes: narrowTo(claims.scopes, live) };
+}
+
+/**
+ * Verify an OAuth access token and map it to the user it was issued for,
+ * narrowed to the token's granted scopes and never wider than the user holds now.
+ *
+ * @param auth - Binding with `oauth`
+ * @param token - Raw token
+ * @param request - Request (DPoP proof)
+ */
+export async function verifyOAuthBearer(
+  auth: AppAuthBinding,
+  token: string,
+  request?: Request,
+): Promise<ResolvedPrincipal> {
+  const oauth = auth.oauth;
+  if (oauth === undefined) throw new Error("oauth: no Authorization Server bound");
+  const { verifyOAuthAccessToken } = await import("../auth/oauth-as/resource.ts");
+  const verified = await verifyOAuthAccessToken(token, {
+    stores: oauth.stores,
+    resource: oauth.resource,
+    now: auth.now,
+    ...(request !== undefined ? { request } : {}),
+  });
+  // Without a scope source the user's current scopes are unknown: hold none.
+  const live =
+    auth.liveScopes !== undefined
+      ? await auth.liveScopes.ofUser(verified.userId, null, `oauth:${verified.tokenId}`)
+      : [];
+  return {
+    plane: "user",
+    userId: verified.userId,
+    scopes: narrowTo(verified.scopes, live),
+    ceiling: verified.scopes,
+    verified: true,
+  };
 }
 
 /**
@@ -91,8 +144,10 @@ export function claimsToPrincipal(claims: AccessClaims): ResolvedPrincipal {
 /**
  * Map an authenticated API key row to the pipeline principal shape.
  *
- * The key is the issuer with fewer gates: `userId` / `operatorId` is
- * {@link ApiKeyRow.creatorId}. The credential id is {@link ResolvedPrincipal.apiKeyId}.
+ * The key is its own principal (`service:<key id>`, the key's own scopes).
+ * `userId` / `operatorId` stay the creator for ownership and the audit trail;
+ * the Principal carries the creator as `actor`, and the creator's tenant roles
+ * are never added to the key.
  *
  * @param row - Authenticated key
  */
@@ -119,7 +174,8 @@ export function apiKeyRowToPrincipal(row: ApiKeyRow): ResolvedPrincipal {
 }
 
 /**
- * Verify a Bearer token as a session JWT, then as an API key when a store is bound.
+ * Verify a Bearer token as a session JWT, then as an OAuth access token or an
+ * API key when one is bound.
  *
  * @param auth - Session binding
  * @param token - Raw Bearer token
@@ -135,6 +191,14 @@ export async function verifyBearerOrApiKey(
   try {
     return await verifyBearerToken(auth, token);
   } catch (err) {
+    // An AS access token is a JWT; a key secret is `oke_…` and never is.
+    if (auth.oauth !== undefined && token.split(".").length === 3) {
+      try {
+        return await verifyOAuthBearer(auth, token, request);
+      } catch {
+        throw err;
+      }
+    }
     if (apiKeys) {
       const ip = request ? clientIpFromRequest(request) : undefined;
       const row = await authenticateApiKey(apiKeys, token, { now: auth.now, ip });

@@ -6,6 +6,8 @@
 
 import { createEnv } from "../runtime/primitives.ts";
 import type { PasswordHashOptions } from "../runtime/types.ts";
+import type { UserScopeSource } from "./live-scopes.ts";
+import type { OAuthResourceBinding } from "./oauth-as/binding.ts";
 import type { SessionStore } from "./sessions.ts";
 import { createApiKeyStore, type ApiKeyStore } from "./api-keys.ts";
 import type { BreachCheckFn } from "./breach-check.ts";
@@ -137,6 +139,18 @@ export interface GateAuthOptions extends AuthSchemaOptions {
    * Shared tenant registry. Created automatically when {@link tenant} is on.
    */
   readonly tenantStore?: TenantStore;
+  /**
+   * Where a user's scopes come from, read on every request (cached at most
+   * 60 s, dropped by a role, grant, key, or membership change). A session
+   * keeps only what this still says the user holds; sign-in mints from it.
+   * Without it a session keeps the scopes it was minted with.
+   */
+  readonly scopes?: UserScopeSource;
+  /**
+   * Accept access tokens from this OAuth Authorization Server (`mcpOauth`):
+   * its stores and the resource URI its tokens are for.
+   */
+  readonly oauthResource?: OAuthResourceBinding;
   /** Injectable clock. */
   readonly now?: () => number;
 }
@@ -197,6 +211,8 @@ export interface ResolvedGateAuth {
   readonly identities: IdentityStore;
   readonly tenant: ResolvedTenantAuth | undefined;
   readonly tenantStore: TenantStore | undefined;
+  readonly scopes: UserScopeSource | undefined;
+  readonly oauthResource: OAuthResourceBinding | undefined;
   readonly now: (() => number) | undefined;
 }
 
@@ -311,6 +327,8 @@ export function resolveGateAuth(options: ResolveGateAuthOptions): ResolvedGateAu
     identities: auth.identities ?? createIdentityStore(),
     tenant: auth.tenant ? resolveTenantAuth(auth.tenant) : undefined,
     tenantStore: auth.tenant ? (auth.tenantStore ?? createTenantStore()) : auth.tenantStore,
+    scopes: auth.scopes,
+    oauthResource: auth.oauthResource,
     now: auth.now,
   };
 }

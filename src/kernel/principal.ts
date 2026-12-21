@@ -25,7 +25,7 @@ export type PrincipalSurface = "http" | "console" | "worker" | "clock" | "mcp";
 
 /** The one identity every piece of work runs as. */
 export interface Principal {
-  /** `user-1`, an API key owner, an operator id, or `system:<handler>`. */
+  /** `user-1`, `service:<key id>`, an operator id, or `system:<handler>`. */
   readonly id: string;
   readonly kind: PrincipalKind;
   /** Tenant the work runs in, or `null`. */
@@ -33,7 +33,11 @@ export interface Principal {
   /** Scopes it holds. A worker or Clock job holds exactly its declared grants. */
   readonly scopes: readonly string[];
   readonly surface: PrincipalSurface;
-  /** The operator, when an operator acts as someone else (Console invoke-as). */
+  /**
+   * Who stands behind the work: the operator when an operator acts as someone
+   * else (Console invoke-as), or the creator of an API key. It never lends
+   * scopes; the scopes are the principal's own.
+   */
   readonly actor?: string;
   /** Correlation id. A job keeps the request id of the work that caused it. */
   readonly request: string;
@@ -113,7 +117,20 @@ export function identityOf(
     };
   }
   const scopes = Object.freeze([...authn.scopes]);
-  const { userId, operatorId } = authn;
+  const { userId, operatorId, apiKeyId } = authn;
+  if (apiKeyId) {
+    // A key is its own principal, with the key's scopes. Its creator is only the actor.
+    const creator = operatorId ?? userId;
+    return {
+      id: `service:${apiKeyId}`,
+      kind: "service",
+      tenant,
+      scopes,
+      surface,
+      ...(creator !== null ? { actor: creator } : {}),
+      request,
+    };
+  }
   if (operatorId !== null) {
     // An operator acting as a user is that user, with the operator as actor.
     return userId !== null
@@ -122,7 +139,7 @@ export function identityOf(
   }
   return {
     id: userId ?? ANONYMOUS,
-    kind: authn.apiKeyId ? "service" : "user",
+    kind: "user",
     tenant,
     scopes,
     surface,

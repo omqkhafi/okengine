@@ -5,6 +5,7 @@
  */
 
 import type { AuthPlane } from "./planes.ts";
+import { emitAuthChange } from "./live-scopes.ts";
 import { assertRolePlane, assertScopePlane } from "./scopes.ts";
 import type { RoleGrantRow, RoleRow } from "./tables.ts";
 
@@ -30,6 +31,7 @@ export function createRoleStore(): RoleStore {
 export function upsertRole(store: RoleStore, role: RoleRow): void {
   store.roles.set(role.id, role);
   if (!store.grants.has(role.id)) store.grants.set(role.id, new Set());
+  emitAuthChange({ kind: "role", roleId: role.id });
 }
 
 /**
@@ -47,6 +49,7 @@ export function setRoleGrants(store: RoleStore, roleId: string, actions: readonl
   }
   assertScopePlane(role.plane, actions, `role "${roleId}"`);
   store.grants.set(roleId, new Set(actions));
+  emitAuthChange({ kind: "grant", roleId });
 }
 
 /**

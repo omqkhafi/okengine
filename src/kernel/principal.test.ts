@@ -37,8 +37,21 @@ describe("Principal — identity per surface", () => {
       surface: "http",
       request: "r1",
     });
-    const key = identityOf("http", "r2", null, { ...none, userId: "u1", apiKeyId: "k1" });
-    expect(key.kind).toBe("service");
+    const key = identityOf("http", "r2", "t1", {
+      ...none,
+      userId: "u1",
+      apiKeyId: "k1",
+      scopes: ["notes:read"],
+    });
+    expect(key).toEqual({
+      id: "service:k1",
+      kind: "service",
+      tenant: "t1",
+      scopes: ["notes:read"],
+      surface: "http",
+      actor: "u1",
+      request: "r2",
+    });
     const anon = identityOf("http", "r3", null, none);
     expect([anon.id, anon.kind]).toEqual(["anonymous", "user"]);
   });
