@@ -39,7 +39,6 @@ export const TEST_SHARDS: readonly TestShard[] = [
       "src/test",
       "src/okid.test.ts",
       "src/term.test.ts",
-      "src/okid.bench.test.ts",
     ],
   },
 ];

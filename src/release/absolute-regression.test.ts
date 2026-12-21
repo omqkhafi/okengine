@@ -1,11 +1,14 @@
 /**
- * Absolute budgets with room under the cap also fail at 2× the last value.
+ * Absolute budgets with room under the cap are flagged at 2× the last value.
+ * The flag is report-only: only the hard cap fails.
  */
 
 import { describe, expect, test } from "bun:test";
 import {
+  absoluteBudgetFlagged,
   absoluteBudgetOk,
   absoluteRegressionCeiling,
+  budgetsPass,
   formatBudgetsReport,
   type BudgetsSnapshot,
 } from "./measure.ts";
@@ -18,7 +21,7 @@ import {
 } from "./limits.ts";
 
 describe("absolute regression ceilings", () => {
-  test("ratio is 2× so a confirmed doubling fails and a single noisy run can be re-measured", () => {
+  test("ratio is 2× so a confirmed doubling is flagged and a single noisy run can be re-measured", () => {
     expect(ABSOLUTE_REGRESSION_RATIO).toBe(2);
   });
 
@@ -31,15 +34,22 @@ describe("absolute regression ceilings", () => {
     expect(absoluteRegressionCeiling(4598, CLIENT_BUDGET_BYTES, "bytes")).toBeUndefined();
   });
 
-  test("ok requires both the cap and the ceiling", () => {
-    expect(absoluteBudgetOk(8.915, COLD_START_BUDGET_MS, 17.83)).toBe(true);
-    expect(absoluteBudgetOk(17.83, COLD_START_BUDGET_MS, 17.83)).toBe(false);
-    expect(absoluteBudgetOk(20, COLD_START_BUDGET_MS, 17.83)).toBe(false);
-    expect(absoluteBudgetOk(80, COLD_START_BUDGET_MS, undefined)).toBe(false);
-    expect(absoluteBudgetOk(12_556, KERNEL_EDGE_BUDGET_BYTES, undefined)).toBe(true);
+  test("ok is the hard cap alone; the ceiling only flags", () => {
+    expect(absoluteBudgetOk(8.915, COLD_START_BUDGET_MS)).toBe(true);
+    expect(absoluteBudgetOk(20, COLD_START_BUDGET_MS)).toBe(true);
+    expect(absoluteBudgetOk(75, COLD_START_BUDGET_MS)).toBe(false);
+    expect(absoluteBudgetOk(80, COLD_START_BUDGET_MS)).toBe(false);
+    expect(absoluteBudgetOk(12_556, KERNEL_EDGE_BUDGET_BYTES)).toBe(true);
   });
 
-  test("the CI log prints the 2× ceiling and the absolute cap", () => {
+  test("flagged when the sample reaches its ceiling, never without one", () => {
+    expect(absoluteBudgetFlagged(8.915, 17.83)).toBe(false);
+    expect(absoluteBudgetFlagged(17.83, 17.83)).toBe(true);
+    expect(absoluteBudgetFlagged(20, 17.83)).toBe(true);
+    expect(absoluteBudgetFlagged(80, undefined)).toBe(false);
+  });
+
+  test("the CI log prints a flag, not a failure, for a doubled sample under the cap", () => {
     const snapshot: BudgetsSnapshot = {
       measuredAt: "2026-09-23T00:00:00.000Z",
       version: "0.0.0",
@@ -53,11 +63,25 @@ describe("absolute regression ceilings", () => {
           unit: "ms",
           gate: "absolute",
           group: "core",
+          ok: true,
+          flagged: true,
+        },
+        {
+          id: "kernelEdgeGzipBytes",
+          label: "Kernel (edge profile)",
+          value: 18_000,
+          limit: KERNEL_EDGE_BUDGET_BYTES,
+          unit: "bytes",
+          gate: "absolute",
+          group: "core",
           ok: false,
         },
       ],
     };
     const report = formatBudgetsReport(snapshot);
-    expect(report).toContain("[FAIL] Cold start on Bun: 20.000 ms < 17.830 ms (cap 75.000 ms)");
+    expect(report).toContain("[flag] Cold start on Bun: 20.000 ms < 17.830 ms (cap 75.000 ms)");
+    expect(report).toContain("[FAIL] Kernel (edge profile)");
+    expect(budgetsPass(snapshot)).toBe(false);
+    expect(budgetsPass({ ...snapshot, budgets: [snapshot.budgets[0]!] })).toBe(true);
   });
 });

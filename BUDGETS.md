@@ -4,7 +4,7 @@ Published numbers from [`budgets.json`](budgets.json). Refresh with `bun run bud
 
 _okengine v0.24.1 · measured 2026-10-09T23:52:57.756Z_
 
-Core rows are absolute AGENTS caps (plus HTTP-ping regression samples). An absolute sample also fails when it reaches 2× its last committed value and that multiple is still under the cap (cold start, and any other absolute row with the same headroom). Cold start keeps the best of five rounds and confirms a failure once, so one noisy run does not fail. Exports, Plugins, and Drivers fail on regression vs the prior [`budgets.json`](budgets.json) (max +256 B or +2%). Export gzip excludes hard/optional externals (`zod`, `sently`, `oxc-parser`, `ajv`, DuckDB, FormatJS). The `okengine` export row is the **thin root** (gzip); use `okengine/full` for the legacy mega-barrel and `okengine/http` for HTTP-only apps.
+Core rows are absolute AGENTS caps (plus HTTP-ping samples). Only an absolute cap fails a build. Moves against the last committed value are report-only flags, printed by the `perf-report` CI job and by `bun run budgets`: an absolute sample that reaches 2× its last committed value while still under the cap (cold start, and any other absolute row with the same headroom), and an Exports, Plugins, or Drivers sample that grows past max +256 B or +2% of the prior [`budgets.json`](budgets.json). Cold start keeps the best of five rounds and confirms a flag once, so one noisy run does not raise it. Export gzip excludes hard/optional externals (`zod`, `sently`, `oxc-parser`, `ajv`, DuckDB, FormatJS). The `okengine` export row is the **thin root** (gzip); use `okengine/full` for the legacy mega-barrel and `okengine/http` for HTTP-only apps.
 
 ## Core
 

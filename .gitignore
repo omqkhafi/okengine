@@ -84,6 +84,7 @@ reports/
 !.claude/settings.json
 !.claude/hooks/
 !.claude/hooks/session-start.sh
+!.claude/skills/
 
 # Local Taqnyat scratch script (never commit)
 src/plugins/__taqnyat-final.ts
