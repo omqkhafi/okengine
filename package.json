@@ -222,7 +222,7 @@
     "drizzle-kit": "1.0.0-rc.5-5935859",
     "drizzle-orm": "1.0.0-rc.5-5935859",
     "gflows": "^1.2.1",
-    "happy-dom": "^20.14.6",
+    "happy-dom": "^21.0.4",
     "hast-util-to-jsx-runtime": "^2.3.7",
     "mermaid": "^13.0.0",
     "motion": "^15.0.3",
