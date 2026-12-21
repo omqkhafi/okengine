@@ -1,14 +1,16 @@
 /**
- * `fx.live` SSE + Last-Event-ID resume — lazy so Store-only `oke()` graphs
+ * `fx.live` SSE + Last-Event-ID resume (signals and live reads) — lazy so Store-only `oke()` graphs
  * do not pin `checkLiveResume` / 410 encoding.
  *
  * Do not import `fx.ts` (type or value): that cycle pulls `createFx` into
  * this chunk the same way a static `fx-auth-keys` import would.
  */
 
+import type { LiveConfig } from "../config/index.ts";
 import { currentAbortSignal, linkAbort } from "./abort-scope.ts";
 import { isDryRun } from "./dry-run.ts";
 import type { EffectKind } from "./effects.ts";
+import { assertLiveRead, openLiveRead, type LiveRead } from "./live-read.ts";
 
 const jsonResultBrand = Symbol.for("oke.json");
 const sseFrameBrand = Symbol.for("oke.sse.frame");
@@ -54,6 +56,66 @@ export interface LiveStreamResult {
   readonly chunks: AsyncIterable<unknown>;
   ready?: () => Promise<void>;
   finalize?: () => Promise<void>;
+  /** Pull one chunk per client read, so a slow client is not buffered for. */
+  pull?: true;
+  /** The client went away. */
+  cancel?: () => void;
+}
+
+/** Options for {@link createLiveReadStream}. */
+export interface CreateLiveReadStreamOptions {
+  /** A table of the scoped `fx.store(db)` client. */
+  readonly table: unknown;
+  /** What `find` takes, with a `limit`. */
+  readonly query: unknown;
+  readonly afterId?: string | undefined;
+  readonly principal: string | null;
+  readonly limits: LiveConfig;
+}
+
+/**
+ * Build the SSE carrier of a live read: each frame is the whole result
+ * `{ rows }`. The watch starts on `ready()` or the first read, so a carrier
+ * nobody sends watches nothing.
+ *
+ * @param options - Table, query, resume id, principal, limits
+ * @throws OKE1118 for a table without `watch()` or a query without a `limit`
+ */
+export function createLiveReadStream(options: CreateLiveReadStreamOptions): LiveStreamResult {
+  assertLiveRead(options.table, options.query);
+  // The request's signal, read while the Flow runs.
+  const ambient = currentAbortSignal();
+  const read: LiveRead | undefined = isDryRun() ? undefined : openLiveRead(options);
+  const local = new AbortController();
+  const unlink = linkAbort(ambient, local);
+  const cancel = (): void => {
+    unlink();
+    read?.close();
+  };
+  if (local.signal.aborted) cancel();
+  else local.signal.addEventListener("abort", cancel, { once: true });
+  const chunks = (async function* () {
+    try {
+      for (;;) {
+        const frame = await read?.next();
+        if (frame === undefined) return;
+        yield sseFrame(frame.data, frame.id);
+      }
+    } finally {
+      cancel();
+    }
+  })();
+  const carrier: LiveStreamResult = {
+    kind: "stream",
+    status: 200,
+    chunks,
+    pull: true,
+    cancel,
+    ready: async () => {
+      await read?.ready();
+    },
+  };
+  return Object.assign(carrier, { [jsonResultBrand]: true });
 }
 
 /**
@@ -128,10 +190,30 @@ export function encodeGap(err: unknown): Response | undefined {
 }
 
 /**
+ * Map OKE1119 to HTTP 429 `{ error: { code: "RateLimited", data: { oke, scope, max } } }`.
+ *
+ * @param err - Thrown value
+ */
+export function encodeLiveLimit(err: unknown): Response | undefined {
+  const o = err as { code?: unknown; params?: { scope?: string; max?: string } };
+  if (o?.code !== 1119) return;
+  return Response.json(
+    {
+      data: null,
+      error: {
+        code: "RateLimited",
+        data: { oke: 1119, scope: o.params?.scope, max: Number(o.params?.max) },
+      },
+    },
+    { status: 429 },
+  );
+}
+
+/**
  * Await stream `ready` before the 200 SSE body.
  *
  * @param stream - Live / json.stream carrier
- * @returns 410 response when the cursor is missing; otherwise `undefined`
+ * @returns 410 (cursor missing) or 429 (live-read limit); otherwise `undefined`
  */
 export async function awaitLiveReady(stream: {
   readonly ready?: () => Promise<void>;
@@ -141,8 +223,8 @@ export async function awaitLiveReady(stream: {
     await stream.ready?.();
   } catch (err) {
     await stream.finalize?.();
-    const gap = encodeGap(err);
-    if (gap) return gap;
+    const refused = encodeGap(err) ?? encodeLiveLimit(err);
+    if (refused) return refused;
     throw err;
   }
   return undefined;

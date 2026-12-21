@@ -315,6 +315,14 @@ export interface DbConfig {
 /**
  * Application config returned by {@link defineConfig}.
  */
+/** Limits of live reads (`fx.live(table, { query })`). */
+export interface LiveConfig {
+  /** Open live reads of one signed-in Principal on one instance. Default 100. */
+  readonly maxPerPrincipal?: number;
+  /** Open live reads on one instance, anonymous callers included. Default 10 000. */
+  readonly max?: number;
+}
+
 export interface OkeConfig {
   readonly drivers?: DriversConfig;
   readonly images?: ImagesConfig;
@@ -322,6 +330,8 @@ export interface OkeConfig {
   /** Default Clock timezone (and future clock element defaults). */
   readonly clock?: ClockConfig;
   readonly tenancy?: TenancyConfig;
+  /** Limits of live reads. */
+  readonly live?: LiveConfig;
   /**
    * Privacy tooling / redact policy. Presence (or {@link RunsConfig.redact})
    * marks CORE `privacy` as on — not a separate `.plug()` call.

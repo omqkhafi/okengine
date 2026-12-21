@@ -149,7 +149,7 @@ Column `type` uses the Manifest's vocabulary (`timestamptz` is `timestamp` with 
 | Check                                   | OKModel store | Why                                                                                                                                  |
 | --------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Tenant-safe tables (`gate.auth.tenant`) | Skipped       | Tenancy is declared on the schema (`schema({ tenancy })`) and enforced when it is built. The Manifest holds no RLS policies to read. |
-| Live queries (`store.live`)             | Skipped       | Live queries run on the table-map store. No table is marked `live` and no `oke/live/*` signal is added.                              |
+| Live reads (`fx.live(table, …)`)        | Skipped       | A live read is a read in a Flow. No table is marked live and no signal is added.                                                     |
 | Search (`.searchable()`, `.embed()`)    | Skipped       | The facts carry no search declarations, so there is nothing to resolve or refuse.                                                    |
 
 A table-map store in the same app is checked as before.

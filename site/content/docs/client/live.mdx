@@ -153,11 +153,22 @@ dropped, and `autoResubscribe` replays the remaining tape after backoff.
 Server exposure: [Signal · Live](/docs/elements/signal/live) and
 [HTTP · Live Streams](/docs/elements/flow/http#live-streams).
 
-## Live queries
+## Live reads
 
-Table live queries are not served at the moment. They return with the OKModel change feed; until
-then `useLiveQuery` has no server route to connect to. Signal tapes (`api.live`, `useLive`) are
-unaffected.
+A route that returns [`fx.live(table, { query })`](/docs/elements/store/sql#live-reads) sends the
+whole result in every frame, so the client replaces what it shows. `EventSource` resends
+`Last-Event-ID` by itself on reconnect:
+
+```typescript
+const source = new EventSource("/tasks/live", { withCredentials: true });
+source.onmessage = (message) => {
+  if (message.data === "[DONE]") return;
+  renderTasks(JSON.parse(message.data).rows);
+};
+```
+
+`useLiveQuery` still expects the removed per-row events and has no server route. Signal tapes
+(`api.live`, `useLive`) are unaffected.
 
 ## Troubleshooting
 

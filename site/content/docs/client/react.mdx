@@ -147,8 +147,8 @@ Cleanup calls `stop()` on unmount. Changing `signal` / `input` / `via` resets `e
 Prefer [`createAuthClient`](/docs/client/auth) for cookie/Bearer sessions and method helpers.
 
 <Callout type="warn" title="Live queries">
-  `useLiveQuery` reads table live routes that the server does not mount at the moment. Live queries
-  return with the OKModel change feed. See [Live](/docs/client/live#live-queries).
+  `useLiveQuery` still expects the removed per-row events and has no server route. Stream a read
+  with [live reads](/docs/client/live#live-reads).
 </Callout>
 
 ## Troubleshooting

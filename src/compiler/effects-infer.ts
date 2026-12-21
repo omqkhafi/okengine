@@ -263,7 +263,9 @@ export function inferEffects(options: InferEffectsOptions): InferredEffects {
       continue;
     }
 
+    // `fx.live(table, { query })` is a table read, followed by the store-client scan.
     if (chain.rootMethod === "live" && call === chain.rootCall) {
+      if (hasProperty(call.arguments[1], "query")) continue;
       const ref = resolveNamed(call.arguments[0], options.bindings, "signal");
       if (ref) reads.add(`signal:${ref}`);
       continue;
@@ -791,6 +793,17 @@ function resolveBinding(
   const name = identifierName(node);
   if (!name) return undefined;
   return bindings.get(name);
+}
+
+/** True when `node` is an object literal with a property `name`. */
+function hasProperty(node: AstNode | undefined, name: string): boolean {
+  const object = unwrapValue(node);
+  if (object?.type !== "ObjectExpression") return false;
+  const props = (object as AstNode & { properties?: AstNode[] }).properties ?? [];
+  return props.some((prop) => {
+    const key = (prop as AstNode & { key?: AstNode }).key;
+    return (identifierName(key) ?? stringArg(key)) === name;
+  });
 }
 
 function resolveNamed(

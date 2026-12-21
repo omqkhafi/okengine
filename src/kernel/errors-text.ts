@@ -143,6 +143,14 @@ export const OKE_ERROR_TEXT: Readonly<Record<string, OkeErrorText>> = {
       "The database refused the statement: the login lacks a privilege, or a row-level-security policy refused the row.",
     fix: "Check the table's `grants` and its policies. The request is answered 403 with no SQL detail; the database log names the table.",
   },
+  STORE_LIVE_READ_QUERY: {
+    cause: "{problem}.",
+    fix: "{fix}",
+  },
+  STORE_LIVE_READ_LIMIT: {
+    cause: "The {scope} already has {max} open live reads.",
+    fix: "Close a live read before opening another, or raise `{key}` in oke.config.ts.",
+  },
   STORE_CONSOLE_URL_MISSING: {
     cause:
       "The Console operator store needs {url}, the {console} login, and it is not set. The app login ({app}) has no grant on the Console tables.",

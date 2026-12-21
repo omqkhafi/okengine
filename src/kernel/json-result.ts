@@ -26,6 +26,10 @@ export interface JsonStreamResult {
   readonly chunks: AsyncIterable<unknown>;
   /** Awaited before the 200 SSE body; throws OKE1210 on a missing resume cursor. */
   ready?: () => Promise<void>;
+  /** Pull one chunk per client read (live reads: a slow client holds one snapshot). */
+  pull?: true;
+  /** Called when the client cancels the response body. */
+  cancel?: () => void;
   /** Set by the kernel to commit journal / Runs after the stream settles. */
   finalize?: () => Promise<void>;
   /**

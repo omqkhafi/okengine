@@ -42,6 +42,7 @@ import {
 import type { ModelFxClient } from "../elements/store/okmodel-client.ts";
 import { isOkModelSchema, type OkModelSchemaLike } from "../elements/store/okmodel-schema.ts";
 import type { RlsIdentity } from "../drivers/pg-rls.ts";
+import type { LiveConfig } from "../config/index.ts";
 import type { SignalDecl, SignalRuntime } from "../elements/signal.ts";
 import type { DeadLetter, SignalEmitOptions } from "../drivers/signal-types.ts";
 import { currentSignalTransaction } from "./signal-tx.ts";
@@ -420,6 +421,25 @@ export interface FxVerifyOtpOptions {
   readonly note?: string;
 }
 
+/** A table of the scoped client that declares `watch: watch()`. */
+export interface LiveTable {
+  readonly find: (...args: never[]) => unknown;
+  readonly watch: (...args: never[]) => unknown;
+}
+
+/**
+ * What `find` of that table takes, with `limit` required: read off the live form
+ * of `watch`, OKModel's last overload of it (`find` has too many to infer from).
+ */
+export type LiveQuery<T extends LiveTable> = T extends {
+  watch(options: infer O, handler: never): unknown;
+}
+  ? O extends { readonly query: infer Q }
+    ? // OKModel's excess-key guard leaves `never` keys here; they are not options.
+      { [K in keyof Q as [Q[K]] extends [never] ? never : K]: Q[K] } & { readonly limit: number }
+    : never
+  : never;
+
 /** Options for {@link Fx.deliverOtp} (Tier-2 multi-channel delivery). */
 export interface FxDeliverOtpOptions {
   /** Preferred channel order. */
@@ -738,6 +758,23 @@ export interface Fx {
    */
   deadLetters<T>(signal: SignalDecl<T>): Promise<readonly DeadLetter<T>[]>;
   deadLetters(signal: NamedRef): Promise<readonly DeadLetter[]>;
+  /**
+   * Stream a read as SSE: every frame is the whole result `{ rows }`, sent at
+   * start and again when the rows change. OKModel watches every table the
+   * statement reads; the read runs through this client's scope and effects
+   * (records `read` on `sql:<table>`).
+   *
+   * The table declares `watch: watch()` and the query has a `limit` (OKE1118).
+   * A `Last-Event-ID` equal to the current snapshot's id skips the first frame.
+   * Open reads are limited by `live` in `oke.config.ts` (OKE1119, HTTP 429).
+   *
+   * @param table - A table of `fx.store(db)`
+   * @param opts - What `find` takes, and an optional resume id
+   */
+  live<T extends LiveTable>(
+    table: T,
+    opts: { readonly query: LiveQuery<T>; readonly afterId?: string },
+  ): JsonStreamResult;
   /**
    * Stream a `delivery: "live"` signal as SSE (records `read` on `signal:<name>`).
    *
@@ -1117,6 +1154,11 @@ export interface CreateFxOptions {
    * as `parentRunId` so consuming Flows can join the trace chain.
    */
   readonly runId?: string;
+  /**
+   * Live-read limits of the app instance. The object's identity is the instance:
+   * open reads are counted against it. Absent, only this `fx` is counted.
+   */
+  readonly liveLimits?: LiveConfig;
   /** HTTP `Last-Event-ID` for {@link Fx.live} resume (tests may pass `opts.afterId`). */
   readonly lastEventId?: string;
   /** Reveal PII through the store runtime (requires `pii:reveal` upstream). */
@@ -1257,6 +1299,7 @@ export function createFxContext(options: CreateFxOptions): FxContext {
       },
     } satisfies FxPrincipal);
   const journal = options.journal;
+  const liveLimits = options.liveLimits ?? {};
 
   /** The Principal, rebuilt from the live bags on each read. */
   function identity(): Principal {
@@ -1942,11 +1985,32 @@ export function createFxContext(options: CreateFxOptions): FxContext {
       });
     },
     live(
-      signal: NamedRef,
-      opts?: { readonly match?: (payload: unknown) => boolean; readonly afterId?: string },
+      signal: unknown,
+      opts?: {
+        readonly match?: (payload: unknown) => boolean;
+        readonly afterId?: string;
+        readonly query?: unknown;
+      },
     ) {
+      // A table of the client (`find`) is a live read; a signal has a name only.
+      if (typeof (signal as { find?: unknown } | null)?.find === "function" || opts?.query) {
+        return loadFxLiveStream().createLiveReadStream({
+          table: signal,
+          query: opts?.query,
+          afterId: opts?.afterId ?? options.lastEventId,
+          principal:
+            auth.userId !== null
+              ? `user:${auth.userId}`
+              : auth.apiKeyId
+                ? `key:${auth.apiKeyId}`
+                : operator.id !== null
+                  ? `operator:${operator.id}`
+                  : null,
+          limits: liveLimits,
+        }) as JsonStreamResult;
+      }
       return loadFxLiveStream().createLiveStream({
-        name: resolveName(signal),
+        name: resolveName(signal as NamedRef),
         afterId: opts?.afterId ?? options.lastEventId,
         match: opts?.match,
         gated,
