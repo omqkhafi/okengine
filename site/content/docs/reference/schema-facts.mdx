@@ -173,7 +173,7 @@ A flow's `in` and `out` are diffed as any other contract. Raising a limit on `in
 When you boot with a Manifest and a `store.sql` has an OKModel schema, boot compares the live schema with it and warns. Nothing stops the start.
 
 - The Manifest records another catalog hash than the schema now has.
-- No OKModel store declares all 22 tables of `okeTables`, or more than one does.
+- No OKModel store declares all 21 tables of `okeTables`, or more than one does.
 - The built-in vault is on and no OKModel store declares `okeVaultTables`.
 
 The code loads only for such a boot, so the startup graph of an app without an OKModel store does not grow.
