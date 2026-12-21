@@ -442,8 +442,9 @@ flow("catalog.get", {
 
 `cache: false` always disables. A duration string adds TTL on top of write
 invalidation. `oke({ cache: { auto: false } })` turns the default off; a Flow
-can still set `cache: true` or `"30s"`. Cross-instance invalidation and writes
-that skip `fx` are not covered.
+can still set `cache: true` or `"30s"`. Another instance, and a write that skips
+`fx`, invalidate only through a table's `watch()`; without it the entry lives
+until its TTL ([Cache across instances](/docs/elements/store/sql#cache-across-instances)).
 
 </Tab>
 

@@ -549,6 +549,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "watch": {
+          "description": "OKModel only: the table declares watch(), so the store cache invalidates on the database change wake. Absent: TTL-only across instances.",
+          "const": true
+        },
         "columns": {
           "type": "object",
           "propertyNames": { "type": "string", "minLength": 1 },

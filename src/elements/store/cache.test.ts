@@ -260,16 +260,9 @@ describe("autoCacheEligible", () => {
 });
 
 describe("tier-1 cache bounds", () => {
-  test("LRU drops the oldest entry past the cap and a remote invalidation is not republished", () => {
-    const seen: string[][] = [];
+  test("LRU drops the oldest entry past the cap and a remote invalidation drops its entries", () => {
     let now = 1_000;
-    const cache = createStoreCache({
-      now: () => now,
-      maxEntries: 2,
-      fanout: (resources) => {
-        seen.push([...resources]);
-      },
-    });
+    const cache = createStoreCache({ now: () => now, maxEntries: 2 });
     cache.set({ tier: 1, key: "a", value: 1, resources: ["sql:a"], expiresAt: now + 60_000 });
     cache.set({ tier: 1, key: "b", value: 2, resources: ["sql:b"], expiresAt: now + 60_000 });
     cache.get("a");
@@ -277,10 +270,8 @@ describe("tier-1 cache bounds", () => {
     expect(cache.get<number>("b")).toBeUndefined();
     expect(cache.get<number>("a")).toBe(1);
     cache.invalidate(["sql:a"]);
-    expect(seen).toEqual([["sql:a"]]);
     expect(cache.generationOf("sql:a")).toBe(1);
     cache.acceptRemote(["sql:c"]);
-    expect(seen).toEqual([["sql:a"]]);
     expect(cache.get("c")).toBeUndefined();
   });
 

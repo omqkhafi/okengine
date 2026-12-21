@@ -358,7 +358,7 @@ describe.skipIf(!LIVE)("horizontal — two OS processes, Postgres + Redis", () =
     }
   }, 90_000);
 
-  test("broadcast, live, and cache invalidation reach the other instance", async () => {
+  test("broadcast and live reach the other instance", async () => {
     const pg = LIVE!.pg;
     const redis = LIVE!.redis;
     const dir = await mkdtemp(join(tmpdir(), "oke-horizontal-bus-"));
@@ -405,22 +405,7 @@ describe.skipIf(!LIVE)("horizontal — two OS processes, Postgres + Redis", () =
       await waitForReady(a, stderrA, join(dir, "ready-bus-a.json"));
       await waitForReady(b, stderrB, join(dir, "ready-bus-b.json"));
       const readyA = (await Bun.file(join(dir, "ready-bus-a.json")).json()) as { port: number };
-      const readyB = (await Bun.file(join(dir, "ready-bus-b.json")).json()) as { port: number };
       const urlA = `http://127.0.0.1:${readyA.port}`;
-      const urlB = `http://127.0.0.1:${readyB.port}`;
-      const first = (await (await fetch(`${urlA}/cached`)).json()) as { data: { reads: number } };
-      const second = (await (await fetch(`${urlA}/cached`)).json()) as { data: { reads: number } };
-      expect(first.data.reads).toBe(1);
-      expect(second.data.reads).toBe(1);
-      expect((await post(`${urlB}/write`)).status).toBe(200);
-      expect(
-        await waitFor(async () => {
-          const body = (await (await fetch(`${urlA}/cached`)).json()) as {
-            data: { reads: number };
-          };
-          return body.data.reads === 2;
-        }),
-      ).toBe(true);
       expect((await post(`${urlA}/news`)).status).toBe(200);
       expect((await post(`${urlA}/feed`)).status).toBe(200);
       expect(

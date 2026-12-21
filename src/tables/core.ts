@@ -7,7 +7,7 @@
 import { index, sql, table, t } from "okmodel/pg";
 import { sequence } from "okmodel/seq";
 
-import { DB_CLOCK_MS, engineTable, ms } from "./engine.ts";
+import { engineTable, ms } from "./engine.ts";
 
 /** Durable flow runs. */
 // app grant: claimed, renewed, fenced and finished; a run is never deleted.
@@ -304,24 +304,6 @@ const agentEvent = table(
   { ...engineTable(["select", "insert", "delete"]), primaryKey: ["runId", "seq"] },
 );
 
-/** Cache invalidations shared between instances. */
-// app grant: invalidations are appended, polled, and purged, never updated.
-const cacheInvalidations = table(
-  "oke_cache_invalidations",
-  {
-    id: t.text().primaryKey(),
-    resource: t.text(),
-    origin: t.text(),
-    createdAt: ms()
-      .default(sql`${DB_CLOCK_MS}`)
-      .sqlName("created_at"),
-  },
-  {
-    ...engineTable(["select", "insert", "delete"]),
-    indexes: (c) => [index(c.createdAt).name("oke_cache_invalidations_created_at")],
-  },
-);
-
 /** Change-data-capture outbox. */
 // app grant: rows are inserted, claimed, marked delivered, and purged.
 const cdcOutbox = table(
@@ -390,7 +372,7 @@ const searchPlanes = table(
 
 /**
  * Core engine tables: journal, idempotency, signals, crons, instances, kv,
- * runs, the channel ledger, decisions, agents, cache bus, CDC outbox, and
+ * runs, the channel ledger, decisions, agents, CDC outbox, and
  * search statistics. Spread it into the app schema's `tables`.
  */
 export const okeTables = [
@@ -411,7 +393,6 @@ export const okeTables = [
   decisionDrift,
   agentRun,
   agentEvent,
-  cacheInvalidations,
   cdcOutbox,
   searchStats,
   searchDf,

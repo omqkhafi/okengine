@@ -5,7 +5,7 @@ icon: "Table"
 source: "docs/spec/unified-theory.md"
 ---
 
-The engine runs no DDL. Its tables (journal, signals, cache bus, search stats, vault, auth, Console) are declared in `okengine/tables` as OKModel tables, so your OKModel schema and migrations own them: the migration role (`oke_migrate`) creates them, and the runtime (`oke_app`) only reads and writes rows, and only the rows each table needs ([Grants](#grants)). A table that is missing stops the start with [OKE1115](/docs/reference/errors).
+The engine runs no DDL. Its tables (journal, signals, search stats, vault, auth, Console) are declared in `okengine/tables` as OKModel tables, so your OKModel schema and migrations own them: the migration role (`oke_migrate`) creates them, and the runtime (`oke_app`) only reads and writes rows, and only the rows each table needs ([Grants](#grants)). A table that is missing stops the start with [OKE1115](/docs/reference/errors).
 
 <Callout title="The one rule">
   The engine tables are global engine state, not tenant data. Spread the groups you run into your
@@ -48,12 +48,12 @@ export default schema({
 
 ## Groups
 
-| Export             | Tables | Holds                                                                                                         |
-| ------------------ | ------ | ------------------------------------------------------------------------------------------------------------- |
-| `okeTables`        | 22     | Journal, idempotency, signals, clock, instances, kv, runs, channel, decisions, agents, cache bus, CDC, search |
-| `okeAuthTables`    | 3      | API keys, identities, credentials                                                                             |
-| `okeVaultTables`   | 5      | Secrets, keys, audit, master, status                                                                          |
-| `okeConsoleTables` | 6      | Console operators and their sessions                                                                          |
+| Export             | Tables | Holds                                                                                              |
+| ------------------ | ------ | -------------------------------------------------------------------------------------------------- |
+| `okeTables`        | 21     | Journal, idempotency, signals, clock, instances, kv, runs, channel, decisions, agents, CDC, search |
+| `okeAuthTables`    | 3      | API keys, identities, credentials                                                                  |
+| `okeVaultTables`   | 5      | Secrets, keys, audit, master, status                                                               |
+| `okeConsoleTables` | 6      | Console operators and their sessions                                                               |
 
 Every table is `global("engine state")`, and tenant ids are `text`.
 
@@ -150,7 +150,6 @@ The Console data login (`oke_console`) is a member of `oke_app` (`memberOf: ["ok
 | `oke_decision_drift`      | select, insert, update, delete | Drift state is upserted and cleared                              |
 | `oke_agent_run`           | select, insert, update, delete | Headers are inserted, claimed by the sweep, removed              |
 | `oke_agent_event`         | select, insert, delete         | Events are appended and removed with their run                   |
-| `oke_cache_invalidations` | select, insert, delete         | Appended, polled, purged; never updated                          |
 | `oke_cdc_outbox`          | select, insert, update, delete | Inserted, claimed, marked delivered, purged                      |
 | `oke_search_stats`        | select                         | Read by search; `oke db search-backfill` writes it               |
 | `oke_search_df`           | select                         | Read by search; `oke db search-backfill` writes it               |

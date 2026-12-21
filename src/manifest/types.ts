@@ -394,6 +394,11 @@ export interface Table {
   /** When `false`, skip fail-loud tenant-policy requirement. */
   tenantScoped?: boolean;
   /**
+   * OKModel only — the table declares `watch: watch()`, so the store cache
+   * invalidates on the database's change wake. Absent: TTL-only across instances.
+   */
+  watch?: true;
+  /**
    * Derived hybrid-search posture for Console / doctor inspectability.
    * Present when any column has `.searchable()` / `.embed()`.
    */

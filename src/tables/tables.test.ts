@@ -6,8 +6,8 @@ import { openOkeTestModel } from "./test-helpers.ts";
 const names = (tables: readonly { readonly name: string }[]) => tables.map((t) => t.name);
 
 describe("okengine/tables", () => {
-  test("groups hold the 0.24.1 tables", () => {
-    expect(okeTables).toHaveLength(22);
+  test("groups hold the engine tables", () => {
+    expect(okeTables).toHaveLength(21);
     expect(names(okeAuthTables)).toEqual(["oke_api_keys", "oke_identities", "oke_credentials"]);
     expect(names(okeVaultTables)).toEqual([
       "oke_vault_secrets",

@@ -90,6 +90,12 @@ export interface SchemaFactsTable {
   /** Declared by `okengine/tables`, not by the application. */
   readonly engine: boolean;
   readonly columns: readonly SchemaFactsColumn[];
+  /**
+   * The table declares `watch: watch()` and OKModel installed its change trigger
+   * (not `watch({ notify: false })`). Present only when true. The store cache
+   * follows these wakes for cross-instance invalidation.
+   */
+  readonly watch?: true;
   /** Absent for an engine table, and for a table OKModel cannot write schemas for. */
   readonly validators?: SchemaFactsValidators;
 }

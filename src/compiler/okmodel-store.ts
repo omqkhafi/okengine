@@ -103,6 +103,7 @@ function fillStore(store: Store, facts: SchemaFacts): void {
     }
     tables[table.name] = {
       columns: Object.fromEntries(table.columns.map((c) => [c.name, columnOf(c)])),
+      ...(table.watch === true ? { watch: true as const } : {}),
     };
   }
   delete store.tables;

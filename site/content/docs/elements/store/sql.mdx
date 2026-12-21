@@ -456,6 +456,25 @@ A `tx` in a Flow also asks the database what became of a `COMMIT` whose reply wa
 
 The Manifest lists each call on its table. Inference follows the client through `const s = fx.store(db)`, destructuring, `tx` callbacks and local helpers. A call it cannot place on a table (a computed key, a client passed to a function it cannot resolve, a destructured `tx`) is declared as a read and a write of `sql:<store>`, and `oke check` and `oke build` warn with OKE1902 and the call site.
 
+## Cache across instances
+
+A pure read caches until a write drops it. A write through a Flow drops the entry on its own instance. Every other instance, and every write that skips `fx` (raw SQL, the Console, another service, a migration), follows the database instead: declare `watch: watch()` on the table and OKModel makes PostgreSQL notify on each statement that changes it.
+
+```typescript title="src/db/tables/posts.ts"
+import { table, t } from "okmodel/pg";
+import { watch } from "okmodel/pg/watch";
+
+export const posts = table(
+  "posts",
+  { id: t.text().primaryKey(), title: t.text() },
+  { watch: watch() },
+);
+```
+
+On boot the store subscribes to the wake of every watched table of each OKModel `store.sql`. A wake drops the cached reads of that store (`sql:<name>`) on the instance. The subscription also runs after a dropped listen connection reconnects, so a wake missed in the gap costs nothing, and at least every 30 seconds when the connection cannot push (PGlite, a transaction pooler), so the worst case there is that interval and not the TTL.
+
+A table without `watch()` is TTL-only: another instance keeps its cached reads until the entry expires (`cache.defaultTtlMs`, 60 seconds). `oke doctor` warns once per such table (`cache_ttl_only`) and names it. `watch({ notify: false })` installs no trigger, so it counts as TTL-only. The engine's own tables need nothing. Adding `watch()` is a schema change: generate and run a migration (`oke migrate`).
+
 ## Database roles
 
 Each kind of database work runs as its own login, with only the powers it needs. The three roles are declared once, in `okmodel.config.ts` (`roles`), and `okm roles apply` creates them.

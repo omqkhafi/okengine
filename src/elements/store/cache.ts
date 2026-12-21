@@ -89,11 +89,6 @@ export interface CreateStoreCacheOptions {
   readonly maxEntries?: number;
   /** TTL applied when a put does not set one. Default 60_000. */
   readonly defaultTtlMs?: number;
-  /**
-   * Tell other instances which resources changed. Not called for
-   * {@link StoreCache.acceptRemote}.
-   */
-  readonly fanout?: (resources: readonly ResourceRef[]) => void;
 }
 
 /** In-memory multi-tier cache used by the store runtime and tests. */
@@ -133,8 +128,8 @@ export interface StoreCache {
   /** True when every resource is still at the captured generation. */
   sameGeneration(snapshot: Readonly<Record<string, number>>): boolean;
   /**
-   * Apply an invalidation that arrived from another instance.
-   * Does not call `fanout`.
+   * Apply an invalidation that arrived from another instance: a `watch()` wake
+   * of a table the store caches (`cache-watch.ts`).
    *
    * @param resources - Resources the other instance wrote
    */
@@ -249,9 +244,7 @@ export function createStoreCache(
       }
     },
     invalidate(resources: readonly ResourceRef[]): InvalidationEvent {
-      const event = invalidateLocal(resources);
-      options.fanout?.(resources);
-      return event;
+      return invalidateLocal(resources);
     },
     generationOf(resource: string): number {
       return generations.get(resource) ?? 0;
