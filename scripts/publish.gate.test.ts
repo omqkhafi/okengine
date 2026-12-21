@@ -15,6 +15,7 @@ import { join } from "node:path";
 const ROOT = join(import.meta.dir, "..");
 const CI_WORKFLOW = join(ROOT, ".github/workflows/ci.yml");
 const RELEASE_WORKFLOW = join(ROOT, ".github/workflows/release.yml");
+const PR_META_WORKFLOW = join(ROOT, ".github/workflows/pr-meta.yml");
 
 /** Package roots published in lockstep. */
 const PACKAGES = [
@@ -40,7 +41,7 @@ describe("publish workflow", () => {
     };
     const ci = Bun.YAML.parse(ciYml) as {
       permissions?: Record<string, string>;
-      on?: { push?: { tags?: string | string[] }; workflow_call?: unknown };
+      on?: { push?: unknown; pull_request?: { types?: string[] }; workflow_call?: unknown };
       jobs?: {
         lint?: unknown;
         typecheck?: unknown;
@@ -48,6 +49,7 @@ describe("publish workflow", () => {
         gate?: unknown;
         site?: unknown;
         ci?: unknown;
+        "pr-meta"?: unknown;
         "publish-npm"?: unknown;
         "publish-jsr"?: unknown;
       };
@@ -61,8 +63,26 @@ describe("publish workflow", () => {
       };
     };
 
-    expect(ci.on?.push).toEqual({ branches: ["main"] });
-    expect(ci.on?.workflow_call).not.toBeUndefined();
+    // A push to main would rerun code that already passed on its pull request.
+    expect(ci.on?.push).toBeUndefined();
+    expect(Object.keys(ci.on ?? {}).sort()).toEqual(["pull_request", "workflow_call"]);
+    // Code events only: metadata edits belong to pr-meta.yml.
+    expect(ci.on?.pull_request?.types).toEqual([
+      "opened",
+      "synchronize",
+      "reopened",
+      "ready_for_review",
+    ]);
+    expect(ci.jobs?.["pr-meta"]).toBeUndefined();
+    const prMeta = Bun.YAML.parse(readFileSync(PR_META_WORKFLOW, "utf-8")) as {
+      on?: { push?: unknown; pull_request?: { types?: string[] } };
+      jobs?: { "pr-meta"?: unknown };
+    };
+    expect(prMeta.on?.push).toBeUndefined();
+    expect(prMeta.on?.pull_request?.types).toEqual(
+      expect.arrayContaining(["edited", "labeled", "unlabeled", "milestoned", "demilestoned"]),
+    );
+    expect(prMeta.jobs?.["pr-meta"]).toBeTruthy();
     expect(ci.jobs?.["publish-npm"]).toBeUndefined();
     expect(ci.jobs?.["publish-jsr"]).toBeUndefined();
 

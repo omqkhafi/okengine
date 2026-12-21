@@ -250,6 +250,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 #### CI
 
 - A label or milestone change on a pull request no longer restarts or cancels the code checks, which could leave required checks unreported. `pr-meta` runs in its own workflow, and the `Project` workflow no longer ends in a startup failure.
+- A merge into `main` no longer reruns the full CI, the five PostgreSQL jobs included. CI runs on pull requests and on the release tag.
 
 #### Runtime
 
