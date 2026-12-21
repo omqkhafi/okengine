@@ -292,8 +292,9 @@ A write drops the auto-cache on every instance. With Redis configured, the notic
 </Accordion>
 
 <Accordion title="Runs DuckDB / Parquet queries requires @duckdb/node-api">
-  The `files` driver needs `@duckdb/node-api`. create-oke templates add it. Install with `bun add
-  @duckdb/node-api` if an older app is missing the peer.
+  The `files` driver needs `@duckdb/node-api` 2.0.1-r.2 or newer. create-oke templates add it.
+  Install with `bun add @duckdb/node-api` if an older app is missing the peer, or if it is still on
+  version 1.
 </Accordion>
 
 </Accordions>
