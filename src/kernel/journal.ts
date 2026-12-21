@@ -7,8 +7,10 @@
  * (four-applications · Provisions).
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
+import type { SignalOrigin } from "../drivers/signal-types.ts";
 import { okid } from "../okid.ts";
 import { OkeError, throwOke } from "./errors.ts";
 import type { DecisionLabelStore } from "./decision-label-store.ts";
@@ -118,6 +120,22 @@ export interface JournalRun {
   updatedAt: number;
   /** Isolation context for resume (`fx.tenant`). */
   tenant?: string | null;
+  /**
+   * Who a worker, Clock, or CDC run was started for. Written once with the run;
+   * a resume rebuilds the same `system:<handler>` identity from it and reads the
+   * handler's current grants. Absent for HTTP and `fx.call` runs.
+   */
+  origin?: RunOrigin;
+}
+
+/** The identity of a job run, kept with it in `oke_journal_runs.origin` (JSON). */
+export interface RunOrigin {
+  /** Where the job came in. */
+  readonly surface: "worker" | "clock";
+  /** The registration that started it; a resume reads that registration's current grants. */
+  readonly via?: { readonly kind: "signal" | "clock" | "cdc"; readonly name: string };
+  /** The work that caused it: the shape `oke_signal_messages.origin` stores. Absent for a schedule. */
+  readonly origin?: SignalOrigin;
 }
 
 /** Fence presented with every leased journal write. */
@@ -648,6 +666,13 @@ export interface JournalSession {
    */
   sleep(label: string, duration: string, parseMs: (duration: string) => number): Promise<void>;
   /**
+   * True when the caller runs inside a {@link JournalSession.step} body's own async
+   * context, whatever else runs at the same time. Work in a step replays from the
+   * step's value; work outside one replays only through {@link JournalSession.effect}.
+   * A bare call that races a step under `fx.all` is not in it.
+   */
+  inStep(): boolean;
+  /**
    * Journal an arbitrary fx effect (replay returns recorded value).
    *
    * @param effectKind - Effect kind key
@@ -724,6 +749,13 @@ export function createJournalSlot(): {
   return { slot, facade };
 }
 
+/** What a job run stores when it starts (see {@link JournalRun.origin}). */
+export interface JournalJobStart {
+  readonly origin: RunOrigin;
+  /** Tenant of the job, stored with the run before its first step. */
+  readonly tenant?: string | null;
+}
+
 /** Journal facade. */
 export interface Journal {
   readonly store: JournalStore;
@@ -733,7 +765,7 @@ export interface Journal {
    * @param flow - Flow name
    * @param input - Input payload
    */
-  start(flow: string, input?: unknown): Promise<JournalSession>;
+  start(flow: string, input?: unknown, job?: JournalJobStart): Promise<JournalSession>;
   /**
    * Open an existing run for resume / replay.
    *
@@ -761,7 +793,13 @@ export function createJournal(options: CreateJournalOptions): Journal {
     let leaseHeld = leased;
     let registrationPass = false;
     let undoExecution = false;
-    let stepDepth = 0;
+    /**
+     * Set to this session while a `step` body runs, in that body's own async
+     * context. A call is "in a step" only when it runs inside one: a counter per
+     * run would also answer yes to a bare call that races a sibling step under
+     * `fx.all`.
+     */
+    const stepScope = new AsyncLocalStorage<true>();
     /** Outer `effect` calls re-enter when the next row was written by a nested call. */
     let effectDepth = 0;
     const undos: JournalUndoFrame[] = [];
@@ -917,13 +955,7 @@ export function createJournal(options: CreateJournalOptions): Journal {
         }
         assertCanAppendStep(name);
         activeStep = name;
-        stepDepth += 1;
-        let stored: unknown;
-        try {
-          stored = await journalValue(await fn());
-        } finally {
-          stepDepth -= 1;
-        }
+        const stored: unknown = await journalValue(await stepScope.run(true, fn));
         if (lostLease) throwOke("JOURNAL_STALE_LEASE", { runId: run.id });
         const value = reviveJournalValue(stored) as T;
         const entry: JournalStepEntry = {
@@ -983,6 +1015,7 @@ export function createJournal(options: CreateJournalOptions): Journal {
         }
         await persist(entry);
       },
+      inStep: () => stepScope.getStore() === true,
       async effect<T>(
         effectKind: string,
         resource: string,
@@ -990,7 +1023,7 @@ export function createJournal(options: CreateJournalOptions): Journal {
       ): Promise<T> {
         // Inside fx.step the step value is the snapshot. A nested effect must
         // not insert a row ahead of that step, or replay would diverge.
-        if (stepDepth > 0) return execute();
+        if (stepScope.getStore() === true) return execute();
         const called = `effect ${effectKind} ${resource}`;
         const next = cursor < run.entries.length ? run.entries[cursor] : undefined;
         const matches =
@@ -1089,7 +1122,7 @@ export function createJournal(options: CreateJournalOptions): Journal {
 
   return {
     store: options.store,
-    async start(flow, input) {
+    async start(flow, input, job) {
       const t = now();
       const run: JournalRun = {
         id: newId(),
@@ -1100,6 +1133,8 @@ export function createJournal(options: CreateJournalOptions): Journal {
         codeVersion,
         createdAt: t,
         updatedAt: t,
+        ...(job !== undefined ? { origin: job.origin } : {}),
+        ...(job?.tenant ? { tenant: job.tenant } : {}),
       };
       if (coordinated && lease) {
         // Fresh id — insert already holding the lease (no claim race).

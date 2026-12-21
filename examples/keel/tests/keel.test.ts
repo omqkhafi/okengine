@@ -165,7 +165,7 @@ test("comment / project / goal use once + broadcast + live", async () => {
   const taskId = (created.data as { id: string }).id;
 
   const commented = await t.api.comments!.create!(
-    { id: taskId, body: "Need @ben@keel.dev on the live feed" },
+    { taskId: taskId, body: "Need @ben@keel.dev on the live feed" },
     { as: pm },
   );
   expect(commented.error).toBeNull();

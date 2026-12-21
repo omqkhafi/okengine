@@ -3,10 +3,11 @@
  */
 
 import { Box, Text, useInput } from "ink";
-import { useState, type ReactElement } from "react";
+import { useCallback, useEffect, useState, type ReactElement } from "react";
 import { ConfirmDialog } from "../components/ConfirmDialog.tsx";
 import type { FooterStatus } from "../components/StatusBar.tsx";
 import { TUI_ACCENT, TUI_MUTED, TUI_WARN } from "../theme.ts";
+import type { OkModelDbState } from "../../okmodel/state.ts";
 
 /** Props for {@link DatabasePanel}. */
 export type DatabasePanelProps = {
@@ -16,7 +17,7 @@ export type DatabasePanelProps = {
   readonly onStatus: (status: FooterStatus) => void;
 };
 
-type DbAction = "push" | "generate" | "migrate" | "seed" | "studio";
+type DbAction = "push" | "generate" | "migrate" | "status" | "check" | "seed" | "studio";
 
 type Card = {
   readonly id: DbAction;
@@ -64,6 +65,28 @@ const CARDS: readonly Card[] = [
   },
 ];
 
+/** Cards of an app on OKModel: no Studio (drizzle-kit), plus Status and Check. */
+const OKMODEL_CARDS: readonly Card[] = [
+  { id: "push", key: "P", title: "Push", blurb: "okm push → live DB", confirm: true },
+  {
+    id: "generate",
+    key: "G",
+    title: "Generate",
+    blurb: "okm generate (migration file)",
+    confirm: false,
+  },
+  { id: "migrate", key: "M", title: "Migrate", blurb: "apply pending migrations", confirm: true },
+  {
+    id: "status",
+    key: "S",
+    title: "Status",
+    blurb: "pending · floor · extensions",
+    confirm: false,
+  },
+  { id: "check", key: "C", title: "Check", blurb: "okm check: lint + drift", confirm: false },
+  { id: "seed", key: "E", title: "Seed", blurb: "run defineSeed", confirm: true },
+];
+
 /**
  * Database actions as a selectable card grid.
  *
@@ -73,25 +96,42 @@ export function DatabasePanel(props: DatabasePanelProps): ReactElement {
   const [selected, setSelected] = useState(0);
   const [pending, setPending] = useState<DbAction | null>(null);
   const [busy, setBusy] = useState(false);
+  // `undefined` until the first read; `null` for a legacy app (the panel it always was).
+  const [okmodel, setOkmodel] = useState<OkModelView | null | undefined>(undefined);
+  const cards = okmodel ? OKMODEL_CARDS : CARDS;
+
+  const refresh = useCallback(async (): Promise<void> => {
+    try {
+      const { loadOkModelDbState, formatOkModelState } = await import("../../okmodel/state.ts");
+      const state = await loadOkModelDbState(props.cwd);
+      setOkmodel(state === undefined ? null : viewOf(state, formatOkModelState(state)));
+    } catch {
+      setOkmodel(null);
+    }
+  }, [props.cwd]);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
 
   useInput(
     (input, key) => {
       if (!props.active || pending || busy) return;
       if (key.leftArrow) setSelected((i) => Math.max(0, i - 1));
-      if (key.rightArrow) setSelected((i) => Math.min(CARDS.length - 1, i + 1));
+      if (key.rightArrow) setSelected((i) => Math.min(cards.length - 1, i + 1));
       if (key.upArrow) setSelected((i) => Math.max(0, i - 3));
-      if (key.downArrow) setSelected((i) => Math.min(CARDS.length - 1, i + 3));
+      if (key.downArrow) setSelected((i) => Math.min(cards.length - 1, i + 3));
       const upper = input.toUpperCase();
-      const byKey = CARDS.findIndex((c) => c.key === upper);
+      const byKey = cards.findIndex((c) => c.key === upper);
       if (byKey >= 0) {
         setSelected(byKey);
-        const card = CARDS[byKey]!;
+        const card = cards[byKey]!;
         if (card.confirm) setPending(card.id);
         else void run(card.id);
         return;
       }
       if (key.return) {
-        const action = CARDS[selected];
+        const action = cards[selected];
         if (!action) return;
         if (action.confirm) setPending(action.id);
         else void run(action.id);
@@ -107,6 +147,22 @@ export function DatabasePanel(props: DatabasePanelProps): ReactElement {
     props.onLog(`oke db ${id}\n`);
     const prevCwd = process.cwd();
     try {
+      if (okmodel && id !== "seed" && id !== "studio") {
+        // Straight to the report: nothing is written to stdout under Ink.
+        const { executeOkModelDb, formatDbReport } = await import("../../okmodel/db.ts");
+        const report = await executeOkModelDb(id, {
+          cwd: props.cwd,
+          env: "dev",
+          write: () => {},
+        });
+        props.onLog(formatDbReport(report, props.cwd));
+        props.onStatus({
+          kind: "done",
+          label: report.ok ? `db ${id} ok` : `db ${id} exited ${report.exit}`,
+        });
+        await refresh();
+        return;
+      }
       process.chdir(props.cwd);
       const { dbCli } = await import("../../db.ts");
       const writes: string[] = [];
@@ -150,8 +206,8 @@ export function DatabasePanel(props: DatabasePanelProps): ReactElement {
     );
   }
 
-  const row1 = CARDS.slice(0, 3);
-  const row2 = CARDS.slice(3);
+  const row1 = cards.slice(0, 3);
+  const row2 = cards.slice(3);
 
   return (
     <Box flexDirection="column" gap={1} flexGrow={1}>
@@ -159,8 +215,9 @@ export function DatabasePanel(props: DatabasePanelProps): ReactElement {
         Database
       </Text>
       <Text color={TUI_MUTED} dimColor>
-        Domain schema via drizzle-kit
+        {okmodel ? "Schema on OKModel (okm)" : "Domain schema via drizzle-kit"}
       </Text>
+      {okmodel ? <OkModelState view={okmodel} /> : null}
       <Box gap={1}>
         {row1.map((card, i) => (
           <ActionCard key={card.id} card={card} selected={props.active && selected === i} />
@@ -172,6 +229,39 @@ export function DatabasePanel(props: DatabasePanelProps): ReactElement {
         ))}
       </Box>
       <Text color={TUI_WARN}>! Push & Migrate modify the database — confirmation required</Text>
+    </Box>
+  );
+}
+
+/** The OKModel state the panel draws: its lines, and whether something needs attention. */
+type OkModelView = { readonly lines: readonly string[]; readonly warn: boolean };
+
+function viewOf(state: OkModelDbState, lines: readonly string[]): OkModelView {
+  return {
+    lines,
+    warn:
+      state.drift.state === "drift" ||
+      state.migrations.pending.length > 0 ||
+      state.schemaError !== undefined,
+  };
+}
+
+/**
+ * Pending migrations, drift, PostgreSQL floor, and extensions of an OKModel app.
+ */
+function OkModelState(props: { readonly view: OkModelView }): ReactElement {
+  return (
+    <Box
+      flexDirection="column"
+      borderStyle="single"
+      borderColor={props.view.warn ? TUI_WARN : TUI_MUTED}
+      paddingX={1}
+    >
+      {props.view.lines.map((line) => (
+        <Text key={line} color={TUI_MUTED}>
+          {line}
+        </Text>
+      ))}
     </Box>
   );
 }

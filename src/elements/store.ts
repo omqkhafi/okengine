@@ -104,22 +104,6 @@ export {
 } from "./store/table.ts";
 export type { ColumnDef, TableHandle } from "./store/table.ts";
 
-export { resource } from "./store/resource.ts";
-export type {
-  ColumnScope,
-  ListCountMode,
-  ListPageMode,
-  ResourceColumns,
-  ResourceDef,
-  ResourceFlowDefs,
-  ResourceListOptions,
-  ResourceOptions,
-  ResolvedListConfig,
-} from "./store/resource.ts";
-
-export { liveQuery } from "./store/live-query.ts";
-export type { ListOptions } from "./store/list-query.ts";
-
 export {
   defineSeed,
   normalizeSeedFns,

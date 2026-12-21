@@ -30,6 +30,11 @@ export interface PrincipalBag {
     sessionScopes?: Set<string>;
     verified?: boolean;
     apiKeyId?: string | null;
+    /**
+     * Scopes a token was granted (OAuth). Tenant-role scopes are added only
+     * inside it, so a token never reaches past what its user consented to.
+     */
+    ceiling?: Set<string>;
   };
   readonly operator: {
     id: string | null;
@@ -53,6 +58,8 @@ export interface ResolvedPrincipal {
   readonly verified?: boolean;
   /** Authenticating API key id when Bearer was a key secret. */
   readonly apiKeyId?: string;
+  /** Scopes the credential was granted; membership scopes stay inside it. */
+  readonly ceiling?: Iterable<string>;
   /** Signed `tid` / API-key tenant claim (tier 1). */
   readonly tenantId?: string | null;
 }
@@ -188,6 +195,8 @@ export function applyPrincipal(bag: PrincipalBag, resolved: ResolvedPrincipal | 
     }
     if (resolved.verified !== undefined) bag.auth.verified = resolved.verified;
     bag.auth.apiKeyId = resolved.apiKeyId ?? null;
+    if (resolved.ceiling !== undefined) bag.auth.ceiling = new Set(resolved.ceiling);
+    else delete bag.auth.ceiling;
   }
   if (resolved.tenantId !== undefined) bag.tenant.id = resolved.tenantId;
 }
@@ -214,6 +223,9 @@ export function createElementPipelineHooks(deps: PipelineDeps): {
       const header = ctx.request?.headers.get("authorization");
       if (header?.startsWith("Bearer ")) {
         token = header.slice("Bearer ".length).trim() || undefined;
+      } else if (header?.startsWith("DPoP ")) {
+        // OAuth access tokens from the Authorization Server are sender-constrained.
+        token = header.slice("DPoP ".length).trim() || undefined;
       }
     }
 

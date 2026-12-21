@@ -1,8 +1,8 @@
 import { on, flow, call, http, fail, type Fx } from "okengine";
+import { ilike, or } from "okmodel/pg";
+import { z } from "zod";
 
 import { db, member, openaiKey, publicDocsUrl, taskIndex } from "@/core";
-import { comments, tasks } from "@/db/schema";
-import { tasksZod } from "@/db/zod";
 import { listIn, pageOut, queryPage } from "@/lib/http";
 import { Ok } from "@/lib/shapes";
 import { commentChanged } from "@/flows/comments/signals";
@@ -10,10 +10,10 @@ import { formChanged } from "@/flows/forms/signals";
 import { projectChanged } from "@/flows/projects/signals";
 import { taskCompleted, taskCreated } from "@/flows/tasks/signals";
 
-const SearchHit = tasksZod.select.pick({
-  id: true,
-  title: true,
-  identifier: true,
+const SearchHit = z.object({
+  id: z.string(),
+  title: z.string(),
+  identifier: z.string(),
 });
 
 const SearchIn = listIn({ mode: "offset", maxLimit: 50 });
@@ -63,18 +63,16 @@ export const query = on(
           queryPage(items, { ...input, q: undefined }, { mode: "offset", maxLimit: 50 }),
         );
       }
-      const rows = await fx.store(db).select().from(tasks);
-      const items = rows.map((r) => ({
-        id: String(r.id),
-        title: String(r.title),
-        identifier: String(r.identifier),
-      }));
+      const { tasks } = fx.store(db);
+      const needle = `%${input.q.trim()}%`;
+      const rows = await tasks.find({
+        where: or([{ title: ilike(needle) }, { identifier: ilike(needle) }]),
+        select: ["id", "title", "identifier"],
+        orderBy: { identifier: "asc" },
+        limit: 500,
+      });
       return fx.json.with(
-        queryPage(items, input, {
-          mode: "offset",
-          search: ["title", "identifier"],
-          maxLimit: 50,
-        }),
+        queryPage(rows, { ...input, q: undefined }, { mode: "offset", maxLimit: 50 }),
       );
     },
   }),
@@ -102,9 +100,10 @@ export const reindex = on(
     plane: "operator",
     durable: true,
     do: async (_input, fx) => {
-      const rows = await fx.store(db).select().from(tasks);
+      const { tasks } = fx.store(db);
+      const rows = await tasks.find({ select: ["id"] }).all("a reindex walks every task");
       for (const row of rows) {
-        await fx.call(embedTask, { id: String(row.id) });
+        await fx.call(embedTask, { id: row.id });
       }
       return { ok: true as const };
     },
@@ -114,13 +113,14 @@ export const reindex = on(
 /** Index one task (call-only). */
 export const embedTask = call("search.embedTask", {
   plane: "operator",
-  in: tasksZod.select.pick({ id: true }),
+  in: z.object({ id: z.string() }),
   out: Ok,
   do: async (input, fx) => {
     await fx.vault.get(openaiKey);
-    const row = await fx.store(db).findById(tasks, input.id);
+    const { tasks } = fx.store(db);
+    const row = await tasks.one({ where: { id: input.id } });
     if (!row) return fail.notFound({ id: input.id });
-    await upsertTask(fx, row as Record<string, unknown>);
+    await upsertTask(fx, row);
     return { ok: true as const };
   },
 });
@@ -131,8 +131,9 @@ export const indexOnCreate = on(
   flow("search.index", {
     plane: "operator",
     do: async (payload, fx) => {
-      const row = await fx.store(db).findById(tasks, payload.id);
-      if (row) await upsertTask(fx, row as Record<string, unknown>);
+      const { tasks } = fx.store(db);
+      const row = await tasks.one({ where: { id: payload.id } });
+      if (row) await upsertTask(fx, row);
     },
   }),
 );
@@ -143,9 +144,9 @@ export const onComment = on(
   flow("search.onComment", {
     plane: "operator",
     do: async (payload, fx) => {
-      await fx.store(db).findById(comments, payload.id);
-      const row = await fx.store(db).findById(tasks, payload.taskId);
-      if (row) await upsertTask(fx, row as Record<string, unknown>);
+      const { tasks } = fx.store(db);
+      const row = await tasks.one({ where: { id: payload.taskId } });
+      if (row) await upsertTask(fx, row);
     },
   }),
 );
@@ -156,8 +157,9 @@ export const onComplete = on(
   flow("search.onComplete", {
     plane: "operator",
     do: async (payload, fx) => {
-      const row = await fx.store(db).findById(tasks, payload.id);
-      if (row) await upsertTask(fx, row as Record<string, unknown>);
+      const { tasks } = fx.store(db);
+      const row = await tasks.one({ where: { id: payload.id } });
+      if (row) await upsertTask(fx, row);
     },
   }),
 );
@@ -168,8 +170,9 @@ export const onForm = on(
   flow("search.onForm", {
     plane: "operator",
     do: async (payload, fx) => {
-      const row = await fx.store(db).findById(tasks, payload.taskId);
-      if (row) await upsertTask(fx, row as Record<string, unknown>);
+      const { tasks } = fx.store(db);
+      const row = await tasks.one({ where: { id: payload.taskId } });
+      if (row) await upsertTask(fx, row);
     },
   }),
 );
@@ -180,11 +183,11 @@ export const onProject = on(
   flow("search.onProject", {
     plane: "operator",
     do: async (payload, fx) => {
-      const rows = await fx.store(db).select().from(tasks);
-      for (const row of rows) {
-        if (String(row.projectId) !== payload.projectId) continue;
-        await upsertTask(fx, row as Record<string, unknown>);
-      }
+      const { tasks } = fx.store(db);
+      const rows = await tasks
+        .find({ where: { projectId: payload.projectId } })
+        .all("a project change reindexes every task in the project");
+      for (const row of rows) await upsertTask(fx, row);
     },
   }),
 );

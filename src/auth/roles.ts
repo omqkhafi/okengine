@@ -5,6 +5,8 @@
  */
 
 import type { AuthPlane } from "./planes.ts";
+import { emitAuthChange } from "./live-scopes.ts";
+import { assertRolePlane, assertScopePlane } from "./scopes.ts";
 import type { RoleGrantRow, RoleRow } from "./tables.ts";
 
 /** In-memory role store for tests / builtin auth. */
@@ -29,6 +31,7 @@ export function createRoleStore(): RoleStore {
 export function upsertRole(store: RoleStore, role: RoleRow): void {
   store.roles.set(role.id, role);
   if (!store.grants.has(role.id)) store.grants.set(role.id, new Set());
+  emitAuthChange({ kind: "role", roleId: role.id });
 }
 
 /**
@@ -37,12 +40,16 @@ export function upsertRole(store: RoleStore, role: RoleRow): void {
  * @param store - Role store
  * @param roleId - Role id
  * @param actions - Module:Action pairs
+ * @throws OkeError OKE1402 when a pair is not on the role's plane
  */
 export function setRoleGrants(store: RoleStore, roleId: string, actions: readonly string[]): void {
-  if (!store.roles.has(roleId)) {
+  const role = store.roles.get(roleId);
+  if (!role) {
     throw new Error(`unknown role: ${roleId}`);
   }
+  assertScopePlane(role.plane, actions, `role "${roleId}"`);
   store.grants.set(roleId, new Set(actions));
+  emitAuthChange({ kind: "grant", roleId });
 }
 
 /**
@@ -64,6 +71,25 @@ export function scopesForRoles(
     for (const a of store.grants.get(id) ?? []) scopes.add(a);
   }
   return scopes;
+}
+
+/**
+ * Plane rule for assignment: every role must have been made on `plane`.
+ *
+ * @param store - Role store
+ * @param roleIds - Roles being assigned
+ * @param plane - Plane they are assigned on
+ * @throws OkeError OKE1402 for the first role of the other plane
+ */
+export function assertRolesOnPlane(
+  store: RoleStore,
+  roleIds: readonly string[],
+  plane: AuthPlane,
+): void {
+  for (const id of roleIds) {
+    const role = store.roles.get(id);
+    if (role) assertRolePlane({ id, plane: role.plane }, plane);
+  }
 }
 
 /**

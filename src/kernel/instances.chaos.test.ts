@@ -104,6 +104,12 @@ describe("chaos — fleet registry", () => {
       const killAt = Date.now();
       doomed.kill(9);
       await doomed.exited;
+      // The lease runs from the last heartbeat the child managed to write, which on a loaded
+      // runner can be well before the kill. Bound the drop by that, not by the kill.
+      const lastBeat = (await createFileInstanceStore(storePath).list()).find(
+        (row) => row.id === "inst-a",
+      )?.heartbeatAt;
+      expect(lastBeat).toBeDefined();
 
       expect(await aliveIds(storePath)).toContain("inst-a");
       expect((await aliveIds(storePath)).length).toBe(3);
@@ -121,7 +127,7 @@ describe("chaos — fleet registry", () => {
       const after = await aliveIds(storePath);
       expect(after).not.toContain("inst-a");
       expect(after).toEqual(["inst-b", "inst-c"]);
-      expect(Date.now() - killAt).toBeGreaterThanOrEqual(leaseMs - 40);
+      expect(Date.now()).toBeGreaterThanOrEqual(lastBeat! + leaseMs - 40);
     } finally {
       for (const child of children.slice(1)) {
         child.kill(9);

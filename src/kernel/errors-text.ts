@@ -116,4 +116,52 @@ export const OKE_ERROR_TEXT: Readonly<Record<string, OkeErrorText>> = {
     cause: "domain table not found — migrations have not been applied.",
     fix: "run `oke db migrate` against this environment.",
   },
+  STORE_CLIENT_REFUSED: {
+    cause: 'Flow "{flow}" cannot {action} "{resource}" through fx.store: {reason}.',
+    fix: "{fix}",
+  },
+  STORE_OUTCOME_UNKNOWN: {
+    cause: 'Flow "{flow}" lost the reply of a write ({okm}); it may or may not have been applied.',
+    fix: "Retry with the same Idempotency-Key: the claim was released, so the flow runs again under it.",
+  },
+  STORE_OUTCOME_UNKNOWN_UNKEYED: {
+    cause:
+      'Flow "{flow}" lost the reply of a write ({okm}); it may or may not have been applied, and the request had no Idempotency-Key.',
+    fix: "Check whether the write landed before retrying: a retry may run it twice. Send an Idempotency-Key to make the retry safe.",
+  },
+  STORE_ROLE_REFUSED: {
+    cause: "{url} connects as {login}, which is {reason}: row-level security would not hold.",
+    fix: "Set {url} to the {app} login (not the owner, a superuser, or BYPASSRLS). Migrations use {migrate}; the Console data tool uses {console}. Create the roles with `okm roles apply`.",
+  },
+  STORE_ENGINE_TABLES_MISSING: {
+    cause:
+      "{what} needs the engine table(s) {tables}, and the database has no such table. The runtime runs no DDL.",
+    fix: "Run the migrations (`oke migrate`, as the migration role) so the engine tables of okengine/tables exist, then start again. Add `okeTables` (and the vault, auth, or Console groups you enable) to your OKModel schema.",
+  },
+  STORE_FORBIDDEN: {
+    cause:
+      "The database refused the statement: the login lacks a privilege, or a row-level-security policy refused the row.",
+    fix: "Check the table's `grants` and its policies. The request is answered 403 with no SQL detail; the database log names the table.",
+  },
+  STORE_CONSOLE_URL_MISSING: {
+    cause:
+      "The Console operator store needs {url}, the {console} login, and it is not set. The app login ({app}) has no grant on the Console tables.",
+    fix: "Set {url} to the {console} login. `oke dev` creates it and writes it to .env.local; elsewhere `okm roles apply` creates it from okmodel.config.ts. `oke doctor` shows the three role URLs.",
+  },
+  SCOPE_INVALID: {
+    cause: 'The scope "{scope}" at {where} is not valid: {reason}.',
+    fix: "Write it as resource:action, resource:action:own, resource.field:action, or console:name[:action]. See /docs/elements/gate/scopes.",
+  },
+  SCOPE_UNKNOWN: {
+    cause: 'The scope "{scope}" at {where} names an unknown {what} "{name}".',
+    fix: "Use a resource, field, action, and condition the app has: a store table and its columns, a flow's unit and name, or an operator scope. Fix the spelling or declare the missing one.",
+  },
+  SCOPE_NOT_HELD: {
+    cause: "{where} would grant scopes its grantor does not hold: {scopes}.",
+    fix: "Grant only scopes you hold yourself. Ask someone who holds them, or drop them from the request.",
+  },
+  SCOPE_PLANE: {
+    cause: 'The scope "{scope}" at {where} breaks the plane rule: {detail}.',
+    fix: "Operator scopes (console:…) belong to the operator plane and user scopes to the user plane. Use a scope or role of the plane the work runs on.",
+  },
 };

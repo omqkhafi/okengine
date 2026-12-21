@@ -19,7 +19,7 @@ import { resolveDriverId, type ConfigEnv, type OkeConfig } from "../config/index
 import type { TableContribution } from "../kernel/plugin.ts";
 import { runSeed, type SeedOptions } from "./db-seed.ts";
 import { installOkeRlsHelpers as runOkeRlsHelperStatements } from "../drivers/pg-rls.ts";
-import { resolveDrizzleKitEnv } from "./drizzle-env.ts";
+import { applyEnvOverlay, resolveDrizzleKitEnv } from "./drizzle-env.ts";
 import { resolveDevSqlEnv } from "./resolve-dev-sql-env.ts";
 import { EXIT_OK, EXIT_RUNTIME, EXIT_USAGE } from "./exit.ts";
 import { loadOkeConfig } from "./load-config.ts";
@@ -44,19 +44,7 @@ export {
  *
  * @param overlay - Env keys to set
  */
-export function applyDrizzleEnvOverlay(overlay: Record<string, string>): () => void {
-  const previous = new Map<string, string | undefined>();
-  for (const [key, value] of Object.entries(overlay)) {
-    previous.set(key, process.env[key]);
-    process.env[key] = value;
-  }
-  return () => {
-    for (const [key, value] of previous) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  };
-}
+export const applyDrizzleEnvOverlay = applyEnvOverlay;
 
 /**
  * Resolve env + apply the drizzle-kit overlay for the in-process SDK.
@@ -83,7 +71,40 @@ export async function withDrizzleKitEnv<T>(
 }
 
 /** Subcommands under `oke db`. */
-export type DbSubcommand = "push" | "generate" | "migrate" | "seed" | "studio" | "search-backfill";
+export type DbSubcommand =
+  | "push"
+  | "generate"
+  | "migrate"
+  | "status"
+  | "check"
+  | "seed"
+  | "studio"
+  | "search-backfill";
+
+/** What an app on OKModel adds to `oke db` (see `./okmodel/db.ts`). */
+export interface DbOkModelOptions {
+  /** `--target`. */
+  readonly target?: string;
+  /** `--json`. */
+  readonly json?: boolean;
+  /** `generate [name]`. */
+  readonly name?: string;
+  readonly allowProtected?: boolean;
+  readonly allowPooler?: boolean;
+  readonly allowBlocking?: boolean;
+  readonly allowDataLoss?: boolean;
+  /** Arguments after `--`, handed to `okm`. */
+  readonly passthrough?: readonly string[];
+  /**
+   * Usage errors a legacy app reports for the options above, in the words it
+   * always used (an unknown flag, an unexpected argument).
+   */
+  readonly legacyRefusals?: readonly string[];
+  /** Test seams: `okmodel/migrate`, the `okm` launcher, the facts step. */
+  readonly api?: import("./okmodel/app.ts").MigrateApi;
+  readonly spawn?: import("./okmodel/okm.ts").RunOkmOptions["spawn"];
+  readonly refresh?: Parameters<typeof import("./okmodel/app.ts").detectOkModelApp>[1];
+}
 
 /** Options for {@link runDb}. */
 export interface DbOptions {
@@ -142,6 +163,8 @@ export interface DbOptions {
   readonly sqlConn?: import("../drivers/types.ts").SqlConnection;
   /** Injectable Manifest (tests). */
   readonly manifest?: import("../manifest/types.ts").Manifest;
+  /** Options for an app on OKModel. */
+  readonly okmodel?: DbOkModelOptions;
 }
 
 /** drizzle-kit SDK hint — create vs rename vs confirm data loss. */
@@ -251,6 +274,52 @@ export async function runDb(sub: DbSubcommand, options: DbOptions = {}): Promise
 
   if (sub === "search-backfill") {
     return runSearchBackfillCli(cwd, options, write, env, loaded?.config ?? null);
+  }
+
+  // An app on OKModel runs on OKModel; every other app keeps the Drizzle path below.
+  const { detectOkModelApp } = await import("./okmodel/app.ts");
+  const okmodelApp = await detectOkModelApp(cwd, options.okmodel?.refresh);
+  if (okmodelApp !== undefined) {
+    if (
+      sub === "push" ||
+      sub === "generate" ||
+      sub === "migrate" ||
+      sub === "status" ||
+      sub === "check"
+    ) {
+      const { runOkModelDb } = await import("./okmodel/db.ts");
+      const ok = options.okmodel ?? {};
+      return runOkModelDb(sub, {
+        cwd,
+        env,
+        write,
+        app: okmodelApp,
+        ...(ok.json === true ? { json: true } : {}),
+        ...(ok.target !== undefined ? { target: ok.target } : {}),
+        ...(ok.name !== undefined ? { name: ok.name } : {}),
+        flags: {
+          allowProtected: ok.allowProtected === true,
+          allowPooler: ok.allowPooler === true,
+          allowBlocking: ok.allowBlocking === true,
+          allowDataLoss: ok.allowDataLoss === true,
+        },
+        ...(ok.passthrough !== undefined ? { passthrough: ok.passthrough } : {}),
+        ...(ok.api !== undefined ? { api: ok.api } : {}),
+        ...(ok.spawn !== undefined ? { spawn: ok.spawn } : {}),
+      });
+    }
+  } else {
+    const refused = options.okmodel?.legacyRefusals?.[0];
+    if (refused !== undefined) {
+      write(`${refused}\n`);
+      return EXIT_USAGE;
+    }
+    if (sub === "status" || sub === "check") {
+      write(
+        `oke db ${sub}: this app is not on OKModel (it needs an okmodel.config.ts whose schema is an OKModel schema)\n`,
+      );
+      return EXIT_USAGE;
+    }
   }
 
   if (!options.skipEmit) {
@@ -593,7 +662,7 @@ export async function runStudio(
 export async function dbCli(args: readonly string[]): Promise<number> {
   const sub = args[0];
   if (!sub || sub === "--help" || sub === "-h") {
-    console.log(`oke db push|generate|migrate|seed|studio|search-backfill [--config|-c] [--env name] [--force]
+    console.log(`oke db push|generate|migrate|status|check|seed|studio|search-backfill [--config|-c] [--env name] [--force]
 
 Domain schema sync via drizzle-kit, plus explicit seed and hybrid-search backfill.
 When src/db/schema.ts or src/db/schema/index.ts and/or a plugged app
@@ -605,6 +674,8 @@ Not the same as \`oke schema generate\` (core/plugin stub tables).
   push             Apply schema to the live local DB (dev; no migration files)
   generate         Write versioned SQL under drizzle/ for review
   migrate          Apply generated migrations (explicit; never automatic in prod)
+  status           OKModel apps: pending migrations, PostgreSQL floor, extensions
+  check            OKModel apps: lint the schema and compare it with the database (okm check)
   seed             Run defineSeed (essential + env category) — standard CLI path
   studio           Open drizzle-kit Studio (long-running)
   search-backfill  Rebuild BM25 corpus stats / LSH embeddings (never auto on push)
@@ -612,6 +683,15 @@ Not the same as \`oke schema generate\` (core/plugin stub tables).
   --env      Override config env (dev|test|prod)
   --force    Skip docker/prod confirmation prompt (CI)
   --entry    App entry for seed boot / plugin table discovery
+
+An app with okmodel.config.ts and an OKModel schema runs push, generate, migrate,
+status and check on OKModel (no drizzle-kit, no run-time DDL):
+  --target|-t <name>   Database target of okmodel.config.ts (dev: "dev" when there are several)
+  --json|-j            One JSON document on stdout
+  --allow-protected --allow-pooler --allow-blocking --allow-data-loss
+                       The OKModel flags of the same names (push, migrate, check)
+  generate [name]      Name the migration; arguments after \`--\` go to okm as they are
+  Exit codes: 0 done · 1 usage · 2 failed; check: 0 clean · 1 findings · 2 could not run
 `);
     return sub ? EXIT_OK : EXIT_USAGE;
   }
@@ -619,6 +699,8 @@ Not the same as \`oke schema generate\` (core/plugin stub tables).
     sub !== "push" &&
     sub !== "generate" &&
     sub !== "migrate" &&
+    sub !== "status" &&
+    sub !== "check" &&
     sub !== "seed" &&
     sub !== "studio" &&
     sub !== "search-backfill"
@@ -633,8 +715,28 @@ Not the same as \`oke schema generate\` (core/plugin stub tables).
   let entry: string | undefined;
   let table: string | undefined;
   let batchSize: number | undefined;
+  // What only an app on OKModel accepts; a legacy app refuses it in its old words.
+  let target: string | undefined;
+  let json = false;
+  let name: string | undefined;
+  const guard = {
+    allowProtected: false,
+    allowPooler: false,
+    allowBlocking: false,
+    allowDataLoss: false,
+  };
+  let passthrough: string[] | undefined;
+  const legacyRefusals: string[] = [];
+  const onlyOkModel = (flag: string): void => {
+    legacyRefusals.push(`oke db ${sub}: unknown flag ${flag}`);
+  };
   for (let i = 1; i < args.length; i++) {
     const a = args[i]!;
+    if (a === "--") {
+      passthrough = args.slice(i + 1) as string[];
+      onlyOkModel("--");
+      break;
+    }
     if (a === "--config" || a === "-c") config = args[++i];
     else if (a === "--env") {
       const value = args[++i];
@@ -654,6 +756,28 @@ Not the same as \`oke schema generate\` (core/plugin stub tables).
         return EXIT_USAGE;
       }
       batchSize = Math.floor(n);
+    } else if (a === "--target" || a === "-t") {
+      target = args[++i];
+      if (target === undefined || target.startsWith("-")) {
+        console.error(`oke db ${sub}: ${a} needs a target name`);
+        return EXIT_USAGE;
+      }
+      onlyOkModel(a);
+    } else if (a === "--json" || a === "-j") {
+      json = true;
+      onlyOkModel(a);
+    } else if (a === "--allow-protected") {
+      guard.allowProtected = true;
+      onlyOkModel(a);
+    } else if (a === "--allow-pooler") {
+      guard.allowPooler = true;
+      onlyOkModel(a);
+    } else if (a === "--allow-blocking") {
+      guard.allowBlocking = true;
+      onlyOkModel(a);
+    } else if (a === "--allow-data-loss") {
+      guard.allowDataLoss = true;
+      onlyOkModel(a);
     } else if (a === "--help" || a === "-h") {
       return dbCli(["--help"]);
     } else if (a.startsWith("-")) {
@@ -661,13 +785,31 @@ Not the same as \`oke schema generate\` (core/plugin stub tables).
       return EXIT_USAGE;
     } else if (sub === "search-backfill" && table === undefined) {
       table = a;
+    } else if (sub === "generate" && name === undefined) {
+      name = a;
+      legacyRefusals.push(`oke db ${sub}: unexpected argument ${JSON.stringify(a)}`);
     } else {
       console.error(`oke db ${sub}: unexpected argument ${JSON.stringify(a)}`);
       return EXIT_USAGE;
     }
   }
 
-  return runDb(sub, { config, env, force, entry, table, batchSize });
+  return runDb(sub, {
+    config,
+    env,
+    force,
+    entry,
+    table,
+    batchSize,
+    okmodel: {
+      ...(target !== undefined ? { target } : {}),
+      ...(json ? { json } : {}),
+      ...(name !== undefined ? { name } : {}),
+      ...guard,
+      ...(passthrough !== undefined ? { passthrough } : {}),
+      legacyRefusals,
+    },
+  });
 }
 
 /**

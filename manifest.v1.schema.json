@@ -212,7 +212,12 @@
       "properties": {
         "table": { "type": "string", "minLength": 1 },
         "column": { "type": "string", "minLength": 1 },
-        "store": { "type": "string", "minLength": 1 }
+        "store": { "type": "string", "minLength": 1 },
+        "grants": {
+          "description": "Scopes the flow holds (system:<flow>) when it runs for a change.",
+          "type": "array",
+          "items": { "type": "string" }
+        }
       }
     },
     "Trigger": {
@@ -348,6 +353,45 @@
           "type": "string",
           "enum": ["masked", "allow", "denied"]
         },
+        "unscoped": {
+          "description": "Every unscoped(reason) call in the flow: the reason and where it is. Only workers, Clock, CDC and operator flows may have any.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reason", "source"],
+            "properties": {
+              "reason": { "type": "string", "minLength": 1 },
+              "source": {
+                "description": "file:line of the call.",
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "trusted": {
+          "description": "Every trusted(client, reason) call in the flow, which lifts the tenant check on raw SQL: the reason and where it is. Only workers, Clock, CDC and operator flows may have any.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reason", "source"],
+            "properties": {
+              "reason": { "type": "string", "minLength": 1 },
+              "source": {
+                "description": "file:line of the call.",
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "grants": {
+          "description": "Scopes the handler holds when a Signal, Clock, or CDC trigger runs it.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "breaking": {
           "description": "Author intends a contract break; CI still surfaces it, but allows the undeclared-break gate to pass when true.",
           "type": "boolean"
@@ -371,6 +415,11 @@
         "deadLetter": { "type": "boolean" },
         "schema": { "$ref": "#/$defs/JsonSchema" },
         "optional": { "type": "boolean" },
+        "grants": {
+          "description": "Scopes the handler holds when a Signal, Clock, or CDC trigger runs it.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "retention": {
           "description": "Live-tape cap (delivery: live only). Omitted = unbounded.",
           "type": "object",
@@ -452,18 +501,31 @@
           "items": { "type": "string" },
           "minItems": 1
         },
-        "length": { "description": "varchar/char max length.", "type": "integer", "minimum": 1 },
+        "length": {
+          "description": "varchar/char max length.",
+          "type": "integer",
+          "minimum": 1
+        },
         "precision": {
           "description": "Fractional-second digits (time/timestamp, 0-6) or interval precision.",
           "type": "integer"
         },
-        "scale": { "description": "numeric(p, s) scale digits.", "type": "integer" },
-        "withTimezone": { "description": "time/timestamp timezone flavor.", "type": "boolean" },
+        "scale": {
+          "description": "numeric(p, s) scale digits.",
+          "type": "integer"
+        },
+        "withTimezone": {
+          "description": "time/timestamp timezone flavor.",
+          "type": "boolean"
+        },
         "mode": {
           "description": "JS mapping selector for temporal/numeric/point/line/bigint columns.",
           "type": "string"
         },
-        "fields": { "description": "interval field qualifier.", "type": "string" },
+        "fields": {
+          "description": "interval field qualifier.",
+          "type": "string"
+        },
         "sqlName": { "type": "string", "minLength": 1 },
         "description": {
           "description": "Optional human description; consumers fall back to the column map key.",
@@ -532,6 +594,36 @@
           "propertyNames": { "type": "string", "minLength": 1 },
           "additionalProperties": { "$ref": "#/$defs/Table" }
         },
+        "okmodel": {
+          "description": "OKModel store.sql only: what the schema asks of its database. The catalog is not embedded; a changed catalogHash means the schema changed.",
+          "type": "object",
+          "required": ["catalogHash", "minPostgres", "extensions"],
+          "additionalProperties": false,
+          "properties": {
+            "catalogHash": {
+              "description": "SHA-256 (hex) of the schema's catalog document.",
+              "type": "string",
+              "minLength": 1
+            },
+            "minPostgres": {
+              "description": "Lowest PostgreSQL major that supports every feature the schema uses.",
+              "type": "integer",
+              "minimum": 1
+            },
+            "extensions": {
+              "description": "Required extension names, sorted.",
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "uniqueItems": true
+            }
+          }
+        },
+        "engineTables": {
+          "description": "OKModel store.sql only: tables of okengine/tables the schema carries, apart from the application's tables.",
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "uniqueItems": true
+        },
         "namespaces": {
           "type": "array",
           "items": { "type": "string", "minLength": 1 },
@@ -571,6 +663,11 @@
         "every": { "type": "string", "minLength": 1 },
         "timezone": { "type": "string", "minLength": 1 },
         "overridable": { "type": "boolean" },
+        "grants": {
+          "description": "Scopes the handler holds when a Signal, Clock, or CDC trigger runs it.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
         "description": {
           "description": "Optional human description; consumers fall back to the clock map key.",
           "type": "string"
@@ -728,7 +825,9 @@
         "regionStatus": { "enum": ["declared", "verified"] },
         "zdr": { "type": "boolean" },
         "zdrStatus": { "enum": ["declared", "verified"] },
-        "timeout": { "anyOf": [{ "type": "number" }, { "type": "string", "minLength": 1 }] },
+        "timeout": {
+          "anyOf": [{ "type": "number" }, { "type": "string", "minLength": 1 }]
+        },
         "concurrency": { "type": "integer", "minimum": 1 }
       }
     },
@@ -762,7 +861,11 @@
           "additionalProperties": false,
           "required": ["maxError", "audit"],
           "properties": {
-            "maxError": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+            "maxError": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 1
+            },
             "audit": { "type": "number", "minimum": 0, "maximum": 1 },
             "risk": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
           }

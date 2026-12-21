@@ -6,9 +6,10 @@
  * lazily on the next claim attempt (no sweeper).
  */
 
-import type { CronRow, CronStatus, CronStore } from "../elements/clock/reconcile.ts";
+import type { CronRow, CronStore } from "../elements/clock/reconcile.ts";
 import { affectedRows } from "./affected-rows.ts";
-import { lockRelation, PG_DDL_LOCK } from "./pg-ddl.ts";
+import { cronFromStored, cronToStored, storedCronFromSql } from "./clock-rows.ts";
+import { requireEngineTables } from "./pg-ddl.ts";
 import {
   resolvePostgresUrl,
   sharedPostgresClient,
@@ -98,83 +99,29 @@ function wrapBunClient(client: PostgresClientLike): PostgresCronSql {
   return api;
 }
 
-function strOrUndef(v: unknown): string | undefined {
-  if (v === undefined || v === null || v === "") return undefined;
-  return String(v);
-}
-
-function numOrUndef(v: unknown): number | undefined {
-  if (v === undefined || v === null || v === "") return undefined;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : undefined;
-}
-
 function rowToCron(row: Record<string, unknown>): CronRow {
-  const dstRaw = row.dst_ambiguity;
-  let dstAmbiguity: CronRow["dstAmbiguity"];
-  if (typeof dstRaw === "string" && dstRaw.trim()) {
-    dstAmbiguity = JSON.parse(dstRaw) as CronRow["dstAmbiguity"];
-  }
-  return {
-    name: String(row.name),
-    declaredCron: strOrUndef(row.declared_cron),
-    declaredEvery: strOrUndef(row.declared_every),
-    overrideCron: strOrUndef(row.override_cron),
-    overrideEvery: strOrUndef(row.override_every),
-    effectiveCron: strOrUndef(row.effective_cron),
-    effectiveEvery: strOrUndef(row.effective_every),
-    timezone: String(row.timezone ?? "UTC"),
-    overridable: Boolean(row.overridable),
-    status: String(row.status) as CronStatus,
-    leaderInstanceId: strOrUndef(row.locked_by),
-    leaderLeaseUntil: numOrUndef(row.lease_expires_at),
-    lastRunAt: numOrUndef(row.last_run_at),
-    nextRunAt: numOrUndef(row.next_run_at),
-    dstAmbiguity,
-  };
+  return cronFromStored(storedCronFromSql(row));
 }
 
 function cronToParams(row: CronRow): unknown[] {
+  const stored = cronToStored(row);
   return [
-    row.name,
-    row.declaredCron ?? null,
-    row.declaredEvery ?? null,
-    row.overrideCron ?? null,
-    row.overrideEvery ?? null,
-    row.effectiveCron ?? null,
-    row.effectiveEvery ?? null,
-    row.timezone,
-    row.overridable,
-    row.status,
-    row.leaderInstanceId ?? null,
-    row.leaderLeaseUntil ?? null,
-    row.lastRunAt ?? null,
-    row.nextRunAt ?? null,
-    row.dstAmbiguity ? JSON.stringify(row.dstAmbiguity) : null,
+    stored.name,
+    stored.declaredCron,
+    stored.declaredEvery,
+    stored.overrideCron,
+    stored.overrideEvery,
+    stored.effectiveCron,
+    stored.effectiveEvery,
+    stored.timezone,
+    stored.overridable,
+    stored.status,
+    stored.lockedBy,
+    stored.leaseExpiresAt,
+    stored.lastRunAt,
+    stored.nextRunAt,
+    stored.dstAmbiguity,
   ];
-}
-
-async function ensureSchema(sql: PostgresCronSql): Promise<void> {
-  await sql.begin(async (tx) => {
-    await lockRelation(tx, PG_DDL_LOCK.crons);
-    await tx.exec(`CREATE TABLE IF NOT EXISTS oke_crons (
-    name TEXT PRIMARY KEY,
-    declared_cron TEXT,
-    declared_every TEXT,
-    override_cron TEXT,
-    override_every TEXT,
-    effective_cron TEXT,
-    effective_every TEXT,
-    timezone TEXT NOT NULL,
-    overridable BOOLEAN NOT NULL DEFAULT FALSE,
-    status TEXT NOT NULL,
-    locked_by TEXT,
-    lease_expires_at BIGINT,
-    last_run_at BIGINT,
-    next_run_at BIGINT,
-    dst_ambiguity TEXT
-  )`);
-  });
 }
 
 /**
@@ -211,6 +158,8 @@ export function createPostgresCronFake(): PostgresCronSql & {
     async query(sql, params = []) {
       const text = sql.trim();
       const state = view();
+
+      if (/to_regclass/i.test(text)) return [{ found: "present" }];
 
       const isClaim = /FOR\s+UPDATE\s+SKIP\s+LOCKED/i.test(text) && /oke_crons/i.test(text);
       if (isClaim) {
@@ -261,7 +210,6 @@ export function createPostgresCronFake(): PostgresCronSql & {
       const state = view();
 
       if (/pg_advisory_xact_lock/i.test(text)) return { changes: 0 };
-      if (/^CREATE\s+TABLE/i.test(text)) return { changes: 0 };
 
       const upsert =
         /^INSERT\s+INTO\s+oke_crons\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)\s*ON\s+CONFLICT\s*\(\s*name\s*\)\s*DO\s+UPDATE\s+SET\s+.+$/i.exec(
@@ -379,7 +327,7 @@ export async function createPostgresCronStore(
         sharedPostgresClient(resolvePostgresUrl(options.url))) as PostgresClientLike,
     );
 
-  await ensureSchema(sql);
+  await requireEngineTables(sql, "the postgres clock driver", ["oke_crons"]);
 
   const store: CronStore & { readonly sql: PostgresCronSql; close(): Promise<void> } = {
     kind: "postgres",

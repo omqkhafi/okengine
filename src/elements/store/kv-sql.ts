@@ -4,10 +4,11 @@
  * Not a catalog `drivers.store.kv` id. Cache namespaces stay redis/memory.
  */
 
+import { requireEngineTables } from "../../drivers/pg-ddl.ts";
 import type { KvNamespace, SqlConnection } from "../../drivers/types.ts";
 import { parseTtlMs } from "./cache.ts";
 
-/** Engine-owned durable KV table — boot DDL, excluded from `oke db push`. */
+/** Engine-owned durable KV table, declared in `okeTables` and made by the migration role. */
 export const OKE_KV_TABLE = "oke_kv";
 
 /** Options for {@link openSqlKvNamespace}. */
@@ -31,27 +32,19 @@ export interface SqlKvNamespace extends KvNamespace {
   purgeExpired(): Promise<number>;
 }
 
-const ensured = new WeakSet<SqlConnection>();
+const checked = new WeakSet<SqlConnection>();
 
 /**
- * Create `oke_kv` + the expires partial index (idempotent).
+ * Check `oke_kv` exists (the migration role made it from `okeTables`). Reads the catalog,
+ * never writes.
  *
  * @param conn - Shared SQL connection
+ * @throws OkeError `STORE_ENGINE_TABLES_MISSING` (OKE1115) when the table is missing
  */
-export async function ensureOkeKvSchema(conn: SqlConnection): Promise<void> {
-  if (ensured.has(conn)) return;
-  await conn.exec(`CREATE TABLE IF NOT EXISTS ${OKE_KV_TABLE} (
-    namespace TEXT NOT NULL,
-    key TEXT NOT NULL,
-    value JSONB NOT NULL,
-    expires_at BIGINT,
-    updated_at BIGINT NOT NULL,
-    PRIMARY KEY (namespace, key)
-  )`);
-  await conn.exec(
-    `CREATE INDEX IF NOT EXISTS oke_kv_expires ON ${OKE_KV_TABLE} (expires_at) WHERE expires_at IS NOT NULL`,
-  );
-  ensured.add(conn);
+export async function requireOkeKvTable(conn: SqlConnection): Promise<void> {
+  if (checked.has(conn)) return;
+  await requireEngineTables(conn, "durable KV", [OKE_KV_TABLE]);
+  checked.add(conn);
 }
 
 /**
@@ -61,7 +54,7 @@ export async function ensureOkeKvSchema(conn: SqlConnection): Promise<void> {
  */
 export async function openSqlKvNamespace(options: OpenSqlKvOptions): Promise<SqlKvNamespace> {
   const { conn, namespace, now } = options;
-  await ensureOkeKvSchema(conn);
+  await requireOkeKvTable(conn);
   await purgeExpiredOn(conn, now());
 
   return {

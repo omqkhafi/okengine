@@ -30,7 +30,7 @@ effects in `fx.step`, keep time on `fx.clock`.
 ```typescript title="src/flows/orders/checkout.ts"
 import { on, flow, http } from "okengine";
 import { z } from "zod";
-import { db, charges, orders } from "@/schema";
+import { db } from "@/core/store";
 
 export const checkout = on(
   http.post({
@@ -42,18 +42,15 @@ export const checkout = on(
     do: async ({ userId, sku }, fx) => {
       const charge = await fx.step("charge", async () => {
         const id = fx.id();
-        await fx.store(db).insert(charges).values({ id, userId, amount: 50 });
+        const { charges } = fx.store(db);
+        await charges.insert({ id, userId, amount: 50 });
         return { id };
       });
 
       const orderId = await fx.step("create-order", async () => {
         const id = fx.id();
-        await fx.store(db).insert(orders).values({
-          id,
-          userId,
-          sku,
-          chargeId: charge.id,
-        });
+        const { orders } = fx.store(db);
+        await orders.insert({ id, userId, sku, chargeId: charge.id });
         return id;
       });
 
@@ -108,7 +105,7 @@ Two named steps. `fx.id()` lives **inside** the step so resume reuses the journa
 ```typescript title="src/flows/billing/charge.ts"
 import { on, flow, http } from "okengine";
 import { z } from "zod";
-import { db, payments } from "@/schema";
+import { db } from "@/core/store";
 
 export const charge = on(
   http.post({
@@ -120,7 +117,8 @@ export const charge = on(
     do: async ({ userId, amount }, fx) => {
       const paymentId = await fx.step("create-intent", async () => {
         const id = fx.id();
-        await fx.store(db).insert(payments).values({ id, userId, amount });
+        const { payments } = fx.store(db);
+        await payments.insert({ id, userId, amount });
         return id;
       });
       await fx.step("confirm", async () => {
@@ -142,8 +140,7 @@ undos run last-in first-out; the failed step does **not** undo:
 ```typescript title="src/flows/orders/checkout.ts"
 import { on, flow, http } from "okengine";
 import { z } from "zod";
-import { eq } from "drizzle-orm";
-import { db, charges } from "@/schema";
+import { db } from "@/core/store";
 
 export const checkout = on(
   http.post({ in: z.object({ userId: z.string() }) }),
@@ -154,12 +151,14 @@ export const checkout = on(
         "charge",
         async () => {
           const id = fx.id();
-          await fx.store(db).insert(charges).values({ id, userId, amount: 50 });
+          const { charges } = fx.store(db);
+          await charges.insert({ id, userId, amount: 50 });
           return { id };
         },
         {
           undo: async (res) => {
-            await fx.store(db).delete(charges).where(eq(charges.id, res.id));
+            const { charges } = fx.store(db);
+            await charges.delete({ where: { id: res.id } });
           },
         },
       );
@@ -629,7 +628,7 @@ Resume that loses the race throws `journal: run "{id}" is leased by another inst
   />
   <Card
     title="HTTP"
-    description="Synchronous REST, QUERY, resources, and live SSE."
+    description="Synchronous REST, QUERY, and live SSE."
     href="/docs/elements/flow/http"
   />
   <Card

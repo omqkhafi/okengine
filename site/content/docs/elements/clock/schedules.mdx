@@ -302,19 +302,17 @@ export const cleanupClock = clock.every("metrics.cleanup", "1h");
 
 ```typescript title="src/flows/metrics/cleanup.ts"
 import { on, flow } from "okengine";
-import { lt } from "drizzle-orm";
+import { lt } from "okmodel/pg";
 import { cleanupClock } from "@/clocks/metrics";
-import { db, metricLogs } from "@/schema";
+import { db } from "@/core/store";
 
 export const cleanup = on(
   cleanupClock,
   flow("metrics.cleanup", {
     plane: "operator",
     do: async (_, fx) => {
-      await fx
-        .store(db)
-        .delete(metricLogs)
-        .where(lt(metricLogs.timestamp, fx.clock.ago("7d")));
+      const { metricLogs } = fx.store(db);
+      await metricLogs.delete({ where: { at: lt(new Date(fx.clock.ago("7d")).toISOString()) } });
       return { at: new Date(fx.clock.now()).toISOString() };
     },
   }),
@@ -340,6 +338,7 @@ Shared options on `clock(name, options)` and helpers:
 | `timezone`                              | IANA string | app default / `"UTC"` | Zone for cron math                         |
 | `overridable`                           | `boolean`   | `false`               | Console may override schedule in the Store |
 | `perTenant`                             | `boolean`   | `false`               | Expand `{name}#{tenantId}` rows            |
+| `grants`                                | `string[]`  | `[]`                  | Scopes the job holds as `system:<handler>` |
 | `description`                           | `string`    | the name              | Console / docs blurb                       |
 | `oke({ clock: { timezone } })`          | app option  | —                     | Default zone when `timezone` omitted       |
 | `defineConfig({ clock: { timezone } })` | config      | —                     | Same; overridden by `oke({ clock })`       |
@@ -353,6 +352,19 @@ Shared options on `clock(name, options)` and helpers:
 | `m`  | `"5m"`    | 300_000      |
 | `h`  | `"1h"`    | 3_600_000    |
 | `d`  | `"7d"`    | 604_800_000  |
+
+## Who a Clock job runs as
+
+A Clock job runs as `system:<flow name>` (`fx.identity`, surface `"clock"`). It holds exactly
+the clock's `grants` and nothing else. A `clock.perTenant` row runs inside its tenant. Any
+other clock has no tenant, so with `gate.auth.tenant` on its flow may use the global tables of a
+store and throws **OKE1840** only when it touches a tenant table. The same rule applies to
+[workers](/docs/elements/signal/once). A `durable: true` Clock flow resumed after a crash is the same
+job, with the clock's `grants` read again.
+
+```typescript
+export const digest = clock("digest", { every: "1d", grants: ["mail:send"] });
+```
 
 ## Per-tenant Schedules
 

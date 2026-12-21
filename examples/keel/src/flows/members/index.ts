@@ -1,57 +1,95 @@
 import { on, flow, http, fail } from "okengine";
-import { z } from "zod";
 
-import { db, member, memberAdminWrite } from "@/core";
-import { members, spaces } from "@/db/schema";
-import { membersZod } from "@/db/zod";
-import { IdOut } from "@/lib/shapes";
-import { bindCrud } from "@/lib/resource";
+import { db, member, memberAdminWrite, shapes } from "@/core";
+import { members as memberTable } from "@/db/schema";
+import { listResponse, pageSize } from "@/lib/page";
+import { Ok } from "@/lib/shapes";
 
-const createIn = z.object({
-  email: z.string().min(1),
-  role: z.string().min(1),
-  name: z.string().optional(),
-  spaceId: z.string().optional(),
-});
+const listSpec = {
+  allow: { spaceId: ["eq"], role: ["eq", "in"], name: ["eq", "ilike"] },
+  sort: ["name", "role", "createdAt"],
+} as const;
+const memberFilters = memberTable.filters(listSpec);
 
-export const { list, get, update, remove } = bindCrud({
-  unit: "members",
-  path: "/members",
-  table: members,
-  read: member,
-  write: memberAdminWrite,
-  createIn,
-  out: membersZod.select,
-  skipCreate: true,
-  search: ["name", "email", "role"],
-});
+/** List members. */
+export const list = on(
+  http.get("/members", { in: shapes.members.filters(listSpec) }).gate(member),
+  flow("members.list", {
+    do: async (input, fx) => {
+      const { members } = fx.store(db);
+      const { where, orderBy } = await memberFilters.parse(input);
+      const limit = pageSize(input);
+      const page = await members.page({
+        where,
+        orderBy: orderBy ?? { name: "asc" },
+        limit,
+        ...(input.after ? { after: input.after } : {}),
+      });
+      return fx.json.with(listResponse(page, limit));
+    },
+  }),
+);
 
-const InviteIn = z.object({
-  email: z.string().min(1),
-  role: z.string().min(1),
-  spaceId: z.string().optional(),
-});
+/** Fetch one member. */
+export const get = on(
+  http.get("/members/:id", { in: shapes.members.key(), out: shapes.members.row }).gate(member),
+  flow("members.get", {
+    do: async ({ id }, fx) => {
+      const { members } = fx.store(db);
+      return (await members.one({ where: { id } })) ?? fail.notFound({ id });
+    },
+  }),
+);
+
+/** Patch a member. */
+export const update = on(
+  http
+    .patch("/members/:id", { in: shapes.members.updateBy(), out: shapes.members.row })
+    .gate(memberAdminWrite),
+  flow("members.update", {
+    do: async ({ id, ...set }, fx) => {
+      const { members } = fx.store(db);
+      const row =
+        Object.keys(set).length > 0
+          ? (await members.update({ where: { id }, set }, { returning: true }))[0]
+          : await members.one({ where: { id } });
+      return row ?? fail.notFound({ id });
+    },
+  }),
+);
+
+/** Remove a member. */
+export const remove = on(
+  http.delete("/members/:id", { in: shapes.members.key(), out: Ok }).gate(memberAdminWrite),
+  flow("members.delete", {
+    do: async ({ id }, fx) => {
+      const { members } = fx.store(db);
+      const { count } = await members.delete({ where: { id } });
+      return count === 0 ? fail.notFound({ id }) : { ok: true as const };
+    },
+  }),
+);
 
 /** Invite a member. */
 export const invite = on(
-  http.post("/members/invite", { in: InviteIn, out: IdOut }).gate(memberAdminWrite),
+  http
+    .post("/members/invite", {
+      in: shapes.members.insert.pick("email", "role", "spaceId"),
+      out: shapes.members.row.pick("id"),
+    })
+    .gate(memberAdminWrite),
   flow("members.invite", {
     do: async (input, fx) => {
-      if (input.spaceId) {
-        const space = await fx.store(db).findById(spaces, input.spaceId);
-        if (!space) return fail.notFound({ id: input.spaceId });
+      const { members, spaces } = fx.store(db);
+      if (input.spaceId && !(await spaces.exists({ where: { id: input.spaceId } }))) {
+        return fail.notFound({ id: input.spaceId });
       }
-      const id = fx.id();
-      await fx
-        .store(db)
-        .insert(members)
-        .values({
-          id,
-          spaceId: input.spaceId ?? null,
-          name: input.email.split("@")[0] ?? input.email,
-          email: input.email,
-          role: input.role,
-        });
+      const { id } = await members.insert({
+        spaceId: input.spaceId ?? null,
+        name: input.email.split("@")[0] ?? input.email,
+        email: input.email,
+        role: input.role,
+      });
       return { id };
     },
   }),

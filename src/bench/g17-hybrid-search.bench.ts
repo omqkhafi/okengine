@@ -33,12 +33,11 @@ import {
   lshBucketToSql,
 } from "../elements/store/search-lsh.ts";
 import { runSqlSearch, type SearchColumnMeta } from "../elements/store/search-runtime.ts";
-import { resolveLivePg } from "./lib/infra.ts";
+import { LIVE_PG } from "./lib/infra.ts";
 import { DISCLAIMER, HARDWARE, percentile, writeArtifact } from "./lib/report.ts";
 
 const ENABLED = process.env.OKE_BENCH === "1";
 const CAL = process.env.OKE_BENCH_CAL === "1";
-const LIVE_URL = resolveLivePg();
 
 /** Corpus sizes — full gate requires 1M. */
 const CORPUS_SIZES = CAL ? [1_000, 10_000] : [1_000, 10_000, 100_000, 1_000_000];
@@ -87,10 +86,10 @@ const issues: string[] = [];
 
 beforeAll(async () => {
   if (!ENABLED) return;
-  if (!LIVE_URL) {
+  if (!LIVE_PG) {
     throw new Error("G17 requires OKE_TEST_POSTGRES=1 + DATABASE_URL (or OKE_TEST_POSTGRES_URL)");
   }
-  conn = await connectPostgres({ url: LIVE_URL, pool: { max: 1 } });
+  conn = await connectPostgres({ url: LIVE_PG, pool: { max: 1 } });
 }, 30_000);
 
 afterAll(async () => {
@@ -300,7 +299,7 @@ describe.skipIf(!ENABLED)("G17 hybrid search", () => {
   test(
     "corpus × mode latency, LSH recall vs exact cosine, EXPLAIN, backfill kill/resume",
     async () => {
-      expect(LIVE_URL).toBeTruthy();
+      expect(LIVE_PG).toBeTruthy();
       expect(RRF_DEFAULT_K).toBe(60);
 
       const latency: LatencyPoint[] = [];

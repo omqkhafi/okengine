@@ -42,9 +42,9 @@ Until then it stays in Triage. Backlog means it is accepted and not Ready.
 
 ### Branches
 
-Branch from `dev`. Name the branch `type/short-name`, for example `feat/pluggable-decider` or `chore/github-workflow`.
+Branch from `main`. Name the branch `type/short-name`, for example `feat/pluggable-decider` or `chore/github-workflow`.
 
-`dev` is the integration branch. `main` is the release branch and stays the default branch. It only accepts pull requests from `dev`, and version tags (`v*`) are cut from it. Do not push directly to `dev` or `main`. A feature branch squashes into `dev`. At release, `dev` merges into `main` with a merge commit, which keeps `dev`'s history and its `Closes #N` commit messages. Issues close on that release, not when the feature pull request lands on `dev`.
+`main` is the only long-lived branch and the default branch. Every pull request targets `main`, and version tags (`v*`) are cut from it. Do not push directly to `main`. A feature branch squashes into `main`, and its `Closes #N` closes the issue when it merges.
 
 ### Pull requests
 
@@ -70,7 +70,7 @@ Milestones are the release trains. `0.24` is pluggable deciders. `0.25` is image
 
 `changelog.md` needs an entry under `## Unreleased`, except for `type: chore`, `type: test`, and `type: docs`.
 
-A feature pull request into `dev` is squash. The commit title is the pull request title and the body is the description, and the head branch is deleted. The release pull request from `dev` into `main` is a merge commit. Rebase is off. Do not delete `dev`.
+A pull request into `main` is squash. The commit title is the pull request title and the body is the description, and the head branch is deleted. Rebase and merge commits are off.
 
 ### Board
 
@@ -82,11 +82,11 @@ A feature pull request into `dev` is squash. The commit title is the pull reques
 | Triage          | Status is Triage, or Priority, Size, or a milestone is missing |
 | My work         | Assigned to you, and In progress or In review                  |
 
-A new item starts in Triage. An open pull request moves its issue to In review. Merged means the pull request landed on `dev` and the issue is still open. Done means the issue is closed. Issues close when the release reaches `main`, and that close moves them to Done. Done items are archived after 14 days.
+A new item starts in Triage. An open pull request moves its issue to In review. Done means the issue is closed. Issues close when their pull request merges into `main`, and that close moves them to Done. Done items are archived after 14 days.
 
 ### Release
 
-`bun run bump` promotes `## Unreleased` into `## vX.Y.Z`. The release pull request merges `dev` into `main` with a merge commit. That merge closes the issues whose `Closes #N` messages are on `dev`, including the release issue. Pushing the `v*` tag opens the GitHub Release from that section and closes the matching milestone. npm and JSR publish from the release workflow on that tag, not from a pull request.
+`bun run bump` promotes `## Unreleased` into `## vX.Y.Z`. The release is a normal pull request into `main`. After it merges, tag `main` with `v*`. Pushing the tag opens the GitHub Release from that section and closes the matching milestone. npm and JSR publish from the release workflow on that tag, not from a pull request.
 
 ## Propose a change
 
@@ -101,7 +101,15 @@ A new item starts in Triage. An open pull request moves its issue to In review. 
 
 ## What a PR needs to pass
 
-One local pre-push gate from the repo root (Bun `>=1.4.2`):
+Before opening a pull request, run the quick check. It takes minutes and needs the Bun in `.bun-version` (a cloud session installs it with `.claude/hooks/session-start.sh`):
+
+```bash
+bun run ci:quick
+```
+
+It runs lint, format, `bun run deps:check` (every imported package, adapter drivers included, is in `package.json`), typecheck, and the unit tests next to the files you changed. Timing measurements do not belong in test files CI gates on; put them in a `*.bench.ts` file, which `bun run bench` and the non-gating `bench` job run.
+
+One local pre-push gate from the repo root (Bun `>=1.5.0`):
 
 ```bash
 bun run ci
@@ -109,15 +117,18 @@ bun run ci
 
 | Check     | What it runs                   | Enforces                                                                                             |
 | --------- | ------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| Format    | `bun run fmt:check`            | oxfmt                                                                                                |
-| Lint      | `bun run lint`                 | oxlint                                                                                               |
+| Format    | `bun run fmt:check`            | `bun fmt --check` (Bun built-in, reads `.oxfmtrc.json`)                                              |
+| Lint      | `bun run lint`                 | `bun lint --type-aware` (Bun built-in, reads `.oxlintrc.json`; the gate is errors only)              |
 | Typecheck | `bun run typecheck`            | root + create-oke `tsc --noEmit`                                                                     |
 | Tests     | `bun test`                     | Behaviour + create-oke unit tests                                                                    |
+| Postgres  | `bun run test:postgres`        | Suites that need a server, on `OKE_TEST_POSTGRES_URL` (CI only; not part of `bun run ci`)            |
 | Budgets   | `bun run budgets -- --dry-run` | AGENTS caps + export regressions                                                                     |
 | Gate      | `bun run gate`                 | Doc staleness, removed-driver, error registry, codemods, publish pack/JSR dry-run (`PUBLISH_GATE=1`) |
 | Site      | `bun run site:build`           | Docs site Next build                                                                                 |
 
 Pull requests and tag pushes run these checks as **parallel jobs** (without `budgets`, which stays local-only). A `v*` tag then publishes when the `ci` aggregator succeeds. The pull request checklist is `bun run check`. `pr-meta` checks the title, labels, milestone, linked issue, and changelog. See [Workflow](#workflow).
+
+`bun run test:postgres` runs every test file that reads `OKE_TEST_POSTGRES_URL` (found by `scripts/postgres-suites.ts`; `bun scripts/postgres-suites.ts` lists them) against a server you start, for example `docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16` with `OKE_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres`. Without the variable those cases skip. CI runs the same command as one job per PostgreSQL major (15 to 19), `postgres · <major>`, where `CI` makes a missing, unreachable, or wrong-major server a failure. A suite that leaves tables behind or drops the `public` schema takes its own database with `isolatedPostgres()` from `src/tables/test-helpers.ts`.
 
 ## Writing a driver
 

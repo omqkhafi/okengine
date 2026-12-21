@@ -59,7 +59,7 @@ const T0 = Date.parse("2025-07-31T00:00:00.000Z");
 /** ISO-8601 instant for an epoch-ms seed timestamp. */
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-/** Task row matching `schema/` tasks. */
+/** Task row matching the `tasks` table. */
 export type SeedTaskRow = {
   id: string;
   identifier: string;
@@ -280,7 +280,7 @@ export function generateKeelVolume(): {
     status: pick(["backlog", "started", "completed"]),
     leadEmail: pick(emails),
     startDate: null as string | null,
-    targetDate: `2026-0${(i % 9) + 1}-15`,
+    targetDate: `2026-0${(i % 9) + 1}-15T00:00:00Z`,
     color: null as string | null,
     createdAt: iso(T0),
     updatedAt: iso(T0),
@@ -322,7 +322,9 @@ export function generateKeelVolume(): {
       parentId: isSub ? (tasks[i - 1 - Math.floor(rand() * 4)]?.id ?? null) : null,
       startDate: null,
       dueDate:
-        rand() < 0.35 ? `2026-08-${String(1 + Math.floor(rand() * 28)).padStart(2, "0")}` : null,
+        rand() < 0.35
+          ? `2026-08-${String(1 + Math.floor(rand() * 28)).padStart(2, "0")}T00:00:00Z`
+          : null,
       completedAt: rand() < 0.12 ? "2026-08-01T00:00:00Z" : null,
       archivedAt: rand() < 0.04 ? "2026-08-01T00:00:00Z" : null,
       creatorEmail: pick(emails),

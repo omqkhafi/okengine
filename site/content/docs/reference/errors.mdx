@@ -91,17 +91,17 @@ Optional `{ message }` overrides the catalog: `fx.fail("OutOfStock", data, { mes
 
 ### Helpers
 
-| Call                                | Code                 | Status           | Payload                                                   |
-| ----------------------------------- | -------------------- | ---------------- | --------------------------------------------------------- |
-| `fx.fail.notFound(data?)`           | `NotFound`           | **404**          | `id?`, `key?`, …                                          |
-| `fx.fail.unauthorized(data?)`       | `Unauthorized`       | **401**          | `reason?`                                                 |
-| `fx.fail.forbidden(data?)`          | `Forbidden`          | **403**          | `gate?`, `reason?`                                        |
-| `fx.fail.conflict(data?)`           | `Conflict`           | **409**          | `constraint?`, `table?`, `column?`, `id?`                 |
-| `fx.fail.foreignKey(data?)`         | `ForeignKey`         | **409**          | `constraint?`, `table?`, `column?`                        |
-| `fx.fail.rateLimited(data?)`        | `RateLimited`        | **429**          | `retryAfterMs?`                                           |
-| `fx.fail.serviceUnavailable(data?)` | `ServiceUnavailable` | **503**          | `retryAfter?`                                             |
-| `fx.fail.database(data)`            | `DatabaseError`      | by `data.reason` | `reason`, `sqlstate?`, `constraint?`, `table?`, `column?` |
-| `fx.fail.internal(data?)`           | `InternalError`      | **500**          | `{}` — catalog message only                               |
+| Call                                | Code                 | Status           | Payload                                                                      |
+| ----------------------------------- | -------------------- | ---------------- | ---------------------------------------------------------------------------- |
+| `fx.fail.notFound(data?)`           | `NotFound`           | **404**          | `id?`, `key?`, …                                                             |
+| `fx.fail.unauthorized(data?)`       | `Unauthorized`       | **401**          | `reason?`                                                                    |
+| `fx.fail.forbidden(data?)`          | `Forbidden`          | `403`            | `forbidden` · also a gate denial · also a database refusal (`data.oke` 1116) |
+| `fx.fail.conflict(data?)`           | `Conflict`           | **409**          | `constraint?`, `table?`, `column?`, `id?`                                    |
+| `fx.fail.foreignKey(data?)`         | `ForeignKey`         | **409**          | `constraint?`, `table?`, `column?`                                           |
+| `fx.fail.rateLimited(data?)`        | `RateLimited`        | **429**          | `retryAfterMs?`                                                              |
+| `fx.fail.serviceUnavailable(data?)` | `ServiceUnavailable` | **503**          | `retryAfter?`                                                                |
+| `fx.fail.database(data)`            | `DatabaseError`      | by `data.reason` | `reason`, `sqlstate?`, `constraint?`, `table?`, `column?`                    |
+| `fx.fail.internal(data?)`           | `InternalError`      | **500**          | `{}` — catalog message only                                                  |
 
 `DatabaseError` status: `not_null` / `check` / `invalid` / `too_long` / `out_of_range` → **422**,
 `retryable` → **503**, `unknown` / missing → **500**.
@@ -117,26 +117,28 @@ The typed client always includes built-in codes. A declared key still wins.
 A bare `404` with body `Not Found` means **no route matched**. `fx.fail.notFound` is a JSON envelope
 at **404**. Clients distinguish by envelope, not status. Domain codes stay **400**.
 
-| Code                                             | Status      | Helper                                                                       |
-| ------------------------------------------------ | ----------- | ---------------------------------------------------------------------------- |
-| `ValidationError`                                | `422`       | none — failed `in`, `do` never runs                                          |
-| `IdempotencyKeyMissing`                          | `400`       | none — `idempotency: "required"` and no header                               |
-| `IdempotencyKeyInvalid`                          | `400`       | none — header is not 16–255 printable ASCII                                  |
-| `IdempotencyKeyReused`                           | `422`       | none — same key, different payload                                           |
-| `IdempotencyInProgress`                          | `409`       | none — `Retry-After` until the in-flight call finishes                       |
-| `Unauthorized`                                   | `401`       | `unauthorized` · also a gate denial                                          |
-| `Forbidden`                                      | `403`       | `forbidden` · also a gate denial                                             |
-| `NotFound`                                       | `404`       | `notFound`                                                                   |
-| `Conflict` / `ForeignKey`                        | `409`       | `conflict` / `foreignKey`                                                    |
-| `UnsupportedMediaType`                           | `415`       | none — QUERY, or a JSON-shaped body that is not `application/json` / `+json` |
-| `PayloadTooLarge`                                | `413`       | none — body exceeds `maxRequestBodySize` or the route `maxBodySize`          |
-| `RateLimited` / `AuthRateLimited`                | `429`       | `rateLimited` · `AuthRateLimited` has none                                   |
-| `InvalidQuery`                                   | `400`       | none — QUERY or JSON body that does not parse (`malformed_body`)             |
-| `AuthFailed`                                     | `400`       | none — credentials / policy, not “no session”                                |
-| `DatabaseError`                                  | by `reason` | `database`                                                                   |
-| `ServiceUnavailable`                             | `503`       | `serviceUnavailable`                                                         |
-| `InternalError`                                  | `500`       | `internal` — never copies a thrown `message`                                 |
-| Domain (`OutOfStock`, `FlightFull`, `Duplicate`) | `400`       | `fx.fail("OutOfStock", data)`                                                |
+| Code                                             | Status      | Helper                                                                         |
+| ------------------------------------------------ | ----------- | ------------------------------------------------------------------------------ |
+| `ValidationError`                                | `422`       | none — failed `in`, `do` never runs                                            |
+| `IdempotencyKeyMissing`                          | `400`       | none — `idempotency: "required"` and no header                                 |
+| `IdempotencyKeyInvalid`                          | `400`       | none — header is not 16–255 printable ASCII                                    |
+| `IdempotencyKeyReused`                           | `422`       | none — same key, different payload                                             |
+| `IdempotencyInProgress`                          | `409`       | none — `Retry-After` until the in-flight call finishes                         |
+| `Unauthorized`                                   | `401`       | `unauthorized` · also a gate denial                                            |
+| `Forbidden`                                      | `403`       | `forbidden` · also a gate denial                                               |
+| `NotFound`                                       | `404`       | `notFound`                                                                     |
+| `Conflict` / `ForeignKey`                        | `409`       | `conflict` / `foreignKey`                                                      |
+| `UnsupportedMediaType`                           | `415`       | none — QUERY, or a JSON-shaped body that is not `application/json` / `+json`   |
+| `PayloadTooLarge`                                | `413`       | none — body exceeds `maxRequestBodySize` or the route `maxBodySize`            |
+| `RateLimited` / `AuthRateLimited`                | `429`       | `rateLimited` · `AuthRateLimited` has none                                     |
+| `InvalidQuery`                                   | `400`       | none — QUERY or JSON body that does not parse (`malformed_body`)               |
+| `AuthFailed`                                     | `400`       | none — credentials / policy, not “no session”                                  |
+| `DatabaseError`                                  | by `reason` | `database`                                                                     |
+| `ServiceUnavailable`                             | `503`       | `serviceUnavailable`                                                           |
+| `OutcomeUnknown`                                 | `503`       | none — a write's result is unknown; the request carried an `Idempotency-Key`   |
+| `OutcomeUnknownUnkeyed`                          | `503`       | none — a write's result is unknown; no key, so a retry may run the write twice |
+| `InternalError`                                  | `500`       | `internal` — never copies a thrown `message`                                   |
+| Domain (`OutOfStock`, `FlightFull`, `Duplicate`) | `400`       | `fx.fail("OutOfStock", data)`                                                  |
 
 `UnsupportedMediaType` (415) is this rule, for a non-empty body. Let `mt` be the media type before `;`:
 
@@ -240,36 +242,52 @@ string. Custom app codes stay message-less until registered. Full catalogs:
 
 ## OKE numeric codes
 
-| Code   | Name                   | Cause                                                  | Fix                                                             |
-| ------ | ---------------------- | ------------------------------------------------------ | --------------------------------------------------------------- |
-| `1001` | undeclared read        | Flow reads a resource not in `effects.reads`           | Add it to the flow's `effects.reads`                            |
-| `1002` | undeclared write       | Flow writes a resource not in `effects.writes`         | Add it to the flow's `effects.writes`                           |
-| `1003` | undeclared emit        | Flow emits a signal not in `effects.emits`             | Add it to the flow's `effects.emits`                            |
-| `1004` | undeclared send        | Flow sends a template not in `effects.sends`           | Add it to the flow's `effects.sends`                            |
-| `1005` | undeclared ask         | Flow asks a prompt not in `effects.asks`               | Add it to the flow's `effects.asks`                             |
-| `1006` | undeclared secret      | Flow reads a secret not in `effects.secrets`           | Add it to the flow's `effects.secrets`                          |
-| `1007` | undeclared call        | Flow calls a flow not in `effects.calls`               | Add it to the flow's `effects.calls`                            |
-| `1008` | undeclared fetch       | Flow fetches a host not in `effects.fetches`           | Add the hostname to the flow's `effects.fetches`                |
-| `1009` | undeclared embed       | Flow embeds with a model not in `effects.embeds`       | Add it to the flow's `effects.embeds`                           |
-| `1020` | no effects declared    | Flow has no `effects` and no Manifest to infer from    | Run `oke build` / `oke dev`, or declare effects                 |
-| `1030` | adopt barrel stale     | A `src/flows/<unit>` folder was not adopted            | Run `oke dev` or `oke build` to regenerate `src/flows/index.ts` |
-| `1040` | HTTP path unresolved   | Pathless `http.get()` never received a file-tree stamp | Import `@/flows`, or pass `http.get("/…")`                      |
-| `1041` | HTTP route clash       | Two HTTP flows share the same method + path            | Give each flow a unique method + path                           |
-| `1045` | HTTP flow unnamed      | Adopted HTTP flow still has no `unit.export`           | Export from `flows/<unit>/` or pass a named `flow`              |
-| `1050` | live exposure dup      | Same signal, gates, and match on two GET routes        | Change the gate or path-param filter                            |
-| `1060` | MCP tool duplicate     | Two MCP tool bindings share the same tool name         | Give each MCP tool exposure a unique name                       |
-| `1070` | flow name duplicate    | Two Flows share the same Manifest / `fx.call` name     | Give at least one an explicit `flow("…")` or tree export        |
-| `1071` | once-signal multi-flow | Two different Flows bound to the same `signal.once`    | Use `signal.broadcast`, or bind only one Flow                   |
-| `1072` | flow unnamed           | Signal / Clock consumer still has no `unit.export`     | Export from `flows/<unit>/` or pass a named `flow`              |
-| `1110` | schema missing         | Domain table absent in `prod` — no auto-DDL            | Run `oke db migrate` against this environment                   |
-| `1510` | vault secret missing   | Contract has no value in any resolution layer          | `oke vault set <name>`, `.env.local`, or a `dev:` fallback      |
-| `1210` | live resume gap        | `Last-Event-ID` is not on the retained tape            | Reconnect without the cursor; remaining tape replays            |
-| `1240` | orphan emit            | Emit with zero subscribers and `optional` false        | Add `on(signal, …)` or declare `optional: true`                 |
-| `1250` | signal schema          | Emit payload failed the signal's `schema`              | Pass a payload that matches `schema`, or remove it              |
-| `1605` | channel schema         | Send payload failed the template's `schema`            | Fix template `data` payload or the template `schema`            |
-| `1810` | tenant required        | Tenant-scoped op with no `fx.tenant.id`                | `switchTenant`, signed `tid`, or tenant header                  |
-| `1820` | tenant not member      | Client-supplied tenant id is not a membership          | Pick from `listTenants` or add the user as a member             |
-| `1830` | tenant unknown scope   | Tenant role used an invented or `console:*` scope      | Use a declared application scope                                |
+| Code   | Name                   | Cause                                                                                                                                                                         | Fix                                                                                                                                                                     |
+| ------ | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `1001` | undeclared read        | Flow reads a resource not in `effects.reads`                                                                                                                                  | Add it to the flow's `effects.reads`                                                                                                                                    |
+| `1002` | undeclared write       | Flow writes a resource not in `effects.writes`                                                                                                                                | Add it to the flow's `effects.writes`                                                                                                                                   |
+| `1003` | undeclared emit        | Flow emits a signal not in `effects.emits`                                                                                                                                    | Add it to the flow's `effects.emits`                                                                                                                                    |
+| `1004` | undeclared send        | Flow sends a template not in `effects.sends`                                                                                                                                  | Add it to the flow's `effects.sends`                                                                                                                                    |
+| `1005` | undeclared ask         | Flow asks a prompt not in `effects.asks`                                                                                                                                      | Add it to the flow's `effects.asks`                                                                                                                                     |
+| `1006` | undeclared secret      | Flow reads a secret not in `effects.secrets`                                                                                                                                  | Add it to the flow's `effects.secrets`                                                                                                                                  |
+| `1007` | undeclared call        | Flow calls a flow not in `effects.calls`                                                                                                                                      | Add it to the flow's `effects.calls`                                                                                                                                    |
+| `1008` | undeclared fetch       | Flow fetches a host not in `effects.fetches`                                                                                                                                  | Add the hostname to the flow's `effects.fetches`                                                                                                                        |
+| `1009` | undeclared embed       | Flow embeds with a model not in `effects.embeds`                                                                                                                              | Add it to the flow's `effects.embeds`                                                                                                                                   |
+| `1020` | no effects declared    | Flow has no `effects` and no Manifest to infer from                                                                                                                           | Run `oke build` / `oke dev`, or declare effects                                                                                                                         |
+| `1030` | adopt barrel stale     | A `src/flows/<unit>` folder was not adopted                                                                                                                                   | Run `oke dev` or `oke build` to regenerate `src/flows/index.ts`                                                                                                         |
+| `1040` | HTTP path unresolved   | Pathless `http.get()` never received a file-tree stamp                                                                                                                        | Import `@/flows`, or pass `http.get("/…")`                                                                                                                              |
+| `1041` | HTTP route clash       | Two HTTP flows share the same method + path                                                                                                                                   | Give each flow a unique method + path                                                                                                                                   |
+| `1045` | HTTP flow unnamed      | Adopted HTTP flow still has no `unit.export`                                                                                                                                  | Export from `flows/<unit>/` or pass a named `flow`                                                                                                                      |
+| `1050` | live exposure dup      | Same signal, gates, and match on two GET routes                                                                                                                               | Change the gate or path-param filter                                                                                                                                    |
+| `1060` | MCP tool duplicate     | Two MCP tool bindings share the same tool name                                                                                                                                | Give each MCP tool exposure a unique name                                                                                                                               |
+| `1070` | flow name duplicate    | Two Flows share the same Manifest / `fx.call` name                                                                                                                            | Give at least one an explicit `flow("…")` or tree export                                                                                                                |
+| `1071` | once-signal multi-flow | Two different Flows bound to the same `signal.once`                                                                                                                           | Use `signal.broadcast`, or bind only one Flow                                                                                                                           |
+| `1072` | flow unnamed           | Signal / Clock consumer still has no `unit.export`                                                                                                                            | Export from `flows/<unit>/` or pass a named `flow`                                                                                                                      |
+| `1110` | schema missing         | Domain table absent in `prod` — no auto-DDL                                                                                                                                   | Run `oke db migrate` against this environment                                                                                                                           |
+| `1111` | store client refused   | `fx.store(db)` refused an engine table, a foreign tenant, or a durable call outside `fx.step`                                                                                 | The message names the fix; declaring an effect does not lift it                                                                                                         |
+| `1112` | outcome unknown, keyed | A write's result is unknown (OKM1401 / 1402 / 1403) and the request carried an `Idempotency-Key`                                                                              | Retry with the same key: the claim was released, nothing was cached                                                                                                     |
+| `1113` | outcome unknown        | A write's result is unknown and the request carried no key                                                                                                                    | Check the data first; a retry may run the write twice                                                                                                                   |
+| `1114` | database role refused  | `DATABASE_URL` connects as a superuser, a `BYPASSRLS` role, or the table owner                                                                                                | Set `DATABASE_URL` to the `oke_app` login; see [Database roles](/docs/elements/store/sql#database-roles)                                                                |
+| `1115` | engine tables missing  | An engine table is not in the database: the runtime runs no DDL                                                                                                               | Run `oke migrate` as the migration role; see [Engine tables](/docs/reference/engine-tables#missing-tables-oke1115)                                                      |
+| `1116` | database refused       | The database refused a statement for a missing grant or a row policy (SQLSTATE `42501`): `403 Forbidden`                                                                      | Check the table's `grants` and policies; see [Grants](/docs/reference/engine-tables#grants)                                                                             |
+| `1117` | Console URL missing    | The Console operator store needs `CONSOLE_DATABASE_URL` (the `oke_console` login), and it is not set: the Console does not start                                              | Set `CONSOLE_DATABASE_URL`; `oke dev` writes it, `oke doctor` shows it; see [Console tables](/docs/reference/engine-tables#console-tables)                              |
+| `1510` | vault secret missing   | Contract has no value in any resolution layer                                                                                                                                 | `oke vault set <name>`, `.env.local`, or a `dev:` fallback                                                                                                              |
+| `1210` | live resume gap        | `Last-Event-ID` is not on the retained tape                                                                                                                                   | Reconnect without the cursor; remaining tape replays                                                                                                                    |
+| `1240` | orphan emit            | Emit with zero subscribers and `optional` false                                                                                                                               | Add `on(signal, …)` or declare `optional: true`                                                                                                                         |
+| `1250` | signal schema          | Emit payload failed the signal's `schema`                                                                                                                                     | Pass a payload that matches `schema`, or remove it                                                                                                                      |
+| `1605` | channel schema         | Send payload failed the template's `schema`                                                                                                                                   | Fix template `data` payload or the template `schema`                                                                                                                    |
+| `1400` | scope invalid          | A scope string is not in the grammar (`resource:action`, `:own`, `resource.field:action`, `console:name[:action]`)                                                            | Rewrite it; see [Scopes](/docs/elements/gate/scopes)                                                                                                                    |
+| `1401` | scope unknown          | A declared scope names a resource, field, action, condition, or operator scope the app does not have: boot stops                                                              | Fix the spelling or add the table or flow; see [Scopes](/docs/elements/gate/scopes#what-a-boot-checks)                                                                  |
+| `1402` | scope plane            | An operator scope on the user plane, or a user scope or role on the operator plane                                                                                            | Use a scope or role of the plane the work runs on; see [Scopes](/docs/elements/gate/scopes#plane-rule)                                                                  |
+| `1403` | scope not held         | A role, API key, or invoke-as asks for a scope its grantor does not hold                                                                                                      | Grant only scopes you hold; see [Delegation](/docs/elements/gate/scopes#delegation)                                                                                     |
+| `1810` | tenant required        | Tenant-scoped op with no `fx.tenant.id`                                                                                                                                       | `switchTenant`, signed `tid`, or tenant header                                                                                                                          |
+| `1820` | tenant not member      | Client-supplied tenant id is not a membership                                                                                                                                 | Pick from `listTenants` or add the user as a member                                                                                                                     |
+| `1830` | tenant unknown scope   | Tenant role used an invented or `console:*` scope                                                                                                                             | Use a declared application scope                                                                                                                                        |
+| `1840` | tenant job required    | A Signal worker, Clock, or CDC job with no tenant touched a tenant table                                                                                                      | Emit from a tenant request, use a per-tenant clock, or opt out                                                                                                          |
+| `1850` | unscoped refused       | `unscoped(reason)` in a flow that runs as a user (HTTP route, MCP tool, call-only flow): a compile error, and the same code at run time under a `user` or `service` Principal | Query `fx.store(db)`; move cross-tenant work to a worker, Clock, CDC, or operator flow; see [Cross-tenant work](/docs/elements/gate/tenancy#cross-tenant-work-unscoped) |
+| `1851` | unscoped reason        | `unscoped()` with no reason, an empty one, or one that is not a string literal                                                                                                | Pass a literal: `unscoped("rebuild search index")`                                                                                                                      |
+| `1852` | trusted refused        | `trusted(client, reason)` lifts the tenant check on raw SQL, in code that runs as a user (HTTP, MCP, call-only)                                                               | Use `fx.store(db)`; raw SQL without a tenant predicate goes in a worker, Clock, CDC, or operator flow                                                                   |
+| `1853` | trusted reason         | `trusted()` with no reason, an empty one, or one that is not a string literal                                                                                                 | Pass a literal reason: `trusted(client, "backfill search column")`                                                                                                      |
 
 <Callout title="Effects are usually inferred">
   The 1001–1007 · 1008 · 1009 family exists for flows that declare effects explicitly. Most apps
@@ -327,6 +345,37 @@ Thrown by specific subsystems — each names its own cause:
   and include every effect the walk can see. Extra keys in an `effects` block are allowed.
 </Accordion>
 
+<Accordion title="OKE1902 store client call not placed on a table">
+  Cause: a warning. A call on `fx.store(db)` names no table inference can read (a computed key, an
+  unresolved callee, a destructured `tx`), so it is declared as a read and write of `sql:<store>`.
+  Fix: take tables by name, `const { tasks } = fx.store(db)`, so each call is declared on its table.
+</Accordion>
+
+<Accordion title="OKE1903 route path and its shape disagree">
+  Cause: a route's `:params` and the path fields its `in` shape reads are not the same list, or an
+  OKModel body shape (`insert`, `update`, `filters`) is on a route that has a `:param`. Fix: read
+  every `:param` with a route shape, for example `PATCH /tasks/:taskId` with
+  `shapes.tasks.updateBy({ taskId: "id" })`; use `key(…)` for GET and DELETE, `insertIn(…)` and
+  `scope(…)` for a parent key.
+</Accordion>
+
+<Accordion title="OKE1905 import names no source file (tsconfig alias)">
+  Cause: a warning. The compiler followed an import to read a contract (`shapes` from
+  `validators(app)`), a helper that takes `fx`, or a const, and found no source file for it. The
+  import matches a `paths` entry whose target holds no file, or looks like an alias (`@/…`, `~/…`)
+  that no `paths` entry matches, or is a relative path to a file that is not there. The same code is
+  used when `tsconfig.json` (or a config it `extends`) cannot be read. What depends on the import
+  stays `"…"` in the Manifest. Fix: correct the path, or the `paths` / `baseUrl` entry in
+  `tsconfig.json` (targets are relative to `baseUrl`, else to the config that declares `paths`).
+</Accordion>
+
+<Accordion title="OKE1904 selected db.driver is not installed">
+  Cause: `oke build` read `db.driver` in `oke.config.ts` (or PGlite as the prod SQL driver) and the
+  adapter's package is not in the app's `node_modules`: `postgres` for `postgresjs`, `pg` for `pg`,
+  `@electric-sql/pglite` for `pglite`, `@neondatabase/serverless` for `neon`. Fix: `bun add` the
+  package the message names, or select another `db.driver`. The default `bun` adapter needs nothing.
+</Accordion>
+
 <Accordion title="OKE1040 pathless HTTP never stamped">
   Import `@/flows`, or pass an explicit path: `http.get("/users/:id")`.
 </Accordion>
@@ -350,6 +399,25 @@ Thrown by specific subsystems — each names its own cause:
 <Accordion title="OKE1110 in production">
   Domain tables missing — prod has no auto-DDL. Run `oke db migrate` against that environment
   ([CLI](/docs/reference/cli)).
+</Accordion>
+
+<Accordion title="OKE1112 / OKE1113 — the result of a write is unknown">
+  A connection was lost while a write was in flight and the database could not say whether it
+  landed: OKM1401 (the `COMMIT` reply was lost), OKM1402 (a single statement's reply was lost), or
+  OKM1403 (the check that settles a lost commit could not reach the server). The engine answers
+  `503` and never retries the Flow, in HTTP, a signal consumer, a clock tick, or a durable resume.
+
+- **With an `Idempotency-Key`** (`OutcomeUnknown`, OKE1112): nothing is stored under the key and
+  the claim is released. Retry with the same key and the Flow runs again; make its writes safe to
+  repeat (a unique key, an upsert), because the first run may have committed.
+- **Without a key** (`OutcomeUnknownUnkeyed`, OKE1113): nothing is cached. A retry may run the
+  write twice, so look at the data first.
+
+`fx.store(db).tx(…)` on an OKModel store already asks the database whether a lost `COMMIT` landed
+(`LostCommit.resolve`). Only a commit that cannot be settled reaches this error. A commit found
+rolled back is an ordinary `503 ServiceUnavailable` and the claim is released. The error `data`
+carries `okm`, the OKModel code. See [Idempotency](/docs/reference/idempotency#when-the-result-is-unknown).
+
 </Accordion>
 
 <Accordion title="Unauthorized / Forbidden / RateLimited">

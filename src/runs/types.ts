@@ -77,6 +77,8 @@ export interface WideEvent {
   readonly tenant?: string | null;
   /** Principal — user id or operator id. */
   readonly principal?: string | null;
+  /** Who stands behind the principal (operator view-as, API key creator). */
+  readonly actor?: string | null;
   /** Subject id for crypto-shredding (defaults to principal / tenant). */
   readonly subjectId?: string | null;
   /** Gate names evaluated for this invocation. */

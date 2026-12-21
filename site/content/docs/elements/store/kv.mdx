@@ -436,15 +436,17 @@ export const save = on(
 
 <Accordion title="Storage model">
   Rows live in engine-owned table `oke_kv` (`namespace`, `key`, `value` JSONB,
-  `expires_at`, `updated_at`). Schema is ensured at open — not part of
-  `oke db push` domain migrations.
+  `expires_at`, `updated_at`). The table is declared in `okeTables` and made by your migrations;
+  opening a namespace runs no DDL and stops with OKE1115 when the table is missing. When an
+  OKModel `store.sql` declares the engine tables, the namespace uses that store's client instead;
+  the table comes from your migrations ([Engine tables](/docs/reference/engine-tables#engine-state-runs-on-your-okmodel-store)).
 
-| Fact                     | Detail                                                                                |
-| ------------------------ | ------------------------------------------------------------------------------------- |
-| Connection               | Shared primary SQL URL (`DATABASE_URL` / project SQL)                                 |
-| `driverId` on the handle | `postgres` or `pglite` (the SQL driver), not `redis`                                  |
-| TTL                      | `expires_at` filtered on `get` / `list` / `ttlMs`; expired rows purged on write paths |
-| Distinct from            | Flow `durable: true` (step journaling)                                                |
+| Fact                     | Detail                                                                                                                                                                                                      |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Connection               | Shared primary SQL URL (`DATABASE_URL` / project SQL)                                                                                                                                                       |
+| `driverId` on the handle | `postgres` or `pglite` (the SQL driver), not `redis`                                                                                                                                                        |
+| TTL                      | `expires_at` filtered on `get` / `list` / `ttlMs`; expired rows purged on write paths (on an OKModel store: when the namespace opens, then from the first `set` after each second, and by `purgeExpired()`) |
+| Distinct from            | Flow `durable: true` (step journaling)                                                                                                                                                                      |
 
 </Accordion>
 
@@ -632,7 +634,7 @@ Gate rate strategies inherit `drivers.store.kv` (no separate `drivers.gate`).
   />
   <Card
     title="SQL"
-    description="Relational tables and store.resource."
+    description="OKModel tables and the session handle."
     href="/docs/elements/store/sql"
   />
   <Card

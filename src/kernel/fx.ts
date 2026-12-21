@@ -19,7 +19,6 @@ import {
 import type { Effects, ResourceRef, SignalResourceRef } from "../manifest/types.ts";
 import type { FlowInput, FlowOutput } from "./flow.ts";
 import { isMcpToolRef } from "../manifest/mcp-ref.ts";
-import type { QueryPageSpec } from "./list-page.ts";
 import type {
   FilesStoreDecl,
   FilesStoreFxHandle,
@@ -33,7 +32,15 @@ import type {
   StoreRuntime,
   SqlStoreHandle,
 } from "../elements/store.ts";
-import { rlsIdentityFromAuth } from "../elements/store.ts";
+import { dbContextOf } from "./principal-context.ts";
+import {
+  identityOf,
+  type JobIdentity,
+  type Principal,
+  type PrincipalSurface,
+} from "./principal.ts";
+import type { ModelFxClient } from "../elements/store/okmodel-client.ts";
+import { isOkModelSchema, type OkModelSchemaLike } from "../elements/store/okmodel-schema.ts";
 import type { RlsIdentity } from "../drivers/pg-rls.ts";
 import type { SignalDecl, SignalRuntime } from "../elements/signal.ts";
 import type { DeadLetter, SignalEmitOptions } from "../drivers/signal-types.ts";
@@ -66,7 +73,7 @@ import {
   recordWouldHaveFired,
   touchDryRunStore,
 } from "./dry-run.ts";
-import type { FailFn } from "./errors.ts";
+import { throwOke, type FailFn } from "./errors.ts";
 import { abortError, currentAbortSignal, linkAbort, withAbortSignal } from "./abort-scope.ts";
 import type { FxRetryOptions, FxThunk } from "./concurrency.ts";
 import { maskRedactedDeep, Redacted } from "./redacted.ts";
@@ -103,6 +110,11 @@ function loadRunsWindow(): typeof import("../runs/window.ts") {
 /** Driver-backed SQL query builder — off the edge profile until `fx.store` opens SQL. */
 function loadFxSql(): typeof import("./fx-sql-handle.ts") {
   return lazyRequire(import.meta.dir, ["fx", "sql", "handle"].join("-"));
+}
+
+/** Guard and `tx` wrapper of the OKModel client — off the edge profile until `fx.store` opens one. */
+function loadFxModelClient(): typeof import("./fx-model-client.ts") {
+  return lazyRequire(import.meta.dir, ["fx", "model", "client"].join("-"));
 }
 
 /** `fx.all` / `race` / `retry` / `using` — off the edge profile until called. */
@@ -515,11 +527,6 @@ export interface FxJson {
   /** 200 — body `{ data, meta, error: null }` (paginated lists). */
   with<T>(data: T, meta: Record<string, unknown>): JsonResult<T>;
   /**
-   * 200 — page an in-memory list from `input`. Zero-config: `q` searches
-   * every string field; extra keys auto-eq except `id`.
-   */
-  withQuery<T>(rows: readonly T[], input: unknown, spec?: QueryPageSpec<T>): JsonResult<T[]>;
-  /**
    * 200 — `text/event-stream` of JSON `data:` frames, then `data: [DONE]`.
    * Pass {@link Fx.stream} or any async iterable of chunks.
    */
@@ -554,34 +561,10 @@ function jsonWith<T>(dataOrPage: T | JsonPage<T>, meta?: Record<string, unknown>
 }
 
 /**
- * Sync-load the PostgREST list grammar only when `fx.json.withQuery` runs.
- * A static import would pin ~4 kB gzip on every `createFx` — including the
- * edge profile and Store-only `oke()` graphs that never page a list.
- */
-function loadListPage(): typeof import("./list-page.ts") {
-  return lazyRequire(import.meta.dir, ["list", "page"].join("-"));
-}
-
-/**
  * Sync-load i18n catalogs only when `fx.t` runs.
  */
 function loadMessages(): typeof import("../i18n/messages.ts") {
   return lazyRequire(`${import.meta.dir}/../i18n`, ["mes", "sages"].join(""));
-}
-
-/**
- * Page rows from a list query and wrap them as {@link FxJson.with}.
- *
- * @param rows - Already-loaded items
- * @param input - List query / path fields
- * @param spec - Optional mode, keyset, or column lock
- */
-function jsonWithQuery<T>(
-  rows: readonly T[],
-  input: unknown,
-  spec?: QueryPageSpec<T>,
-): JsonResult<T[]> {
-  return jsonWith(loadListPage().listPage(rows, input, spec));
 }
 
 /** Options for {@link FxVault.set}. */
@@ -713,8 +696,16 @@ export interface Fx {
    * facet declaration, returns the driver-backed handle for that facet.
    * String / `{ ref }` forms return the in-memory stub (tests).
    *
+   * A `store.sql` whose `schema` is an OKModel schema returns the OKModel
+   * client itself (`fx.store(db).tasks.find(…)`, `.tx`, `.page`, `.aggregate`):
+   * inside the caller's tenant, guarded by the flow's effects, derived once per
+   * run. Take the handles once with `const { tasks } = fx.store(db)`.
+   *
    * @param ref - Store resource ref, named handle, or store declaration
    */
+  store<S extends OkModelSchemaLike>(
+    ref: SqlStoreDecl<S> & { readonly schema: S },
+  ): ModelFxClient<S>;
   store(ref: SqlStoreDecl): SqlStoreHandle;
   store(ref: KvStoreDecl): KvStoreFxHandle;
   store(ref: FilesStoreDecl): FilesStoreFxHandle;
@@ -933,6 +924,11 @@ export interface Fx {
    * propagates explicitly — never copied into {@link Fx.auth}.
    */
   readonly principal: FxPrincipal;
+  /**
+   * The {@link Principal} this work runs as: built once per surface, read live
+   * (a tenant switch shows at once). `fx.store(db)` takes its identity from it.
+   */
+  readonly identity: Principal;
   /** Active tenant. */
   readonly tenant: FxTenant;
   /**
@@ -1050,6 +1046,12 @@ export interface CreateFxOptions {
    * When omitted, {@link Fx.principal} tracks live {@link Fx.auth} / {@link Fx.operator}.
    */
   readonly principal?: FxPrincipal;
+  /** Where the work came in. Default `http`. */
+  readonly surface?: PrincipalSurface;
+  /** Correlation id for {@link Fx.identity}. Default the run id. */
+  readonly requestId?: string;
+  /** Worker / Clock registration. Makes {@link Fx.identity} a `system:<handler>` principal. */
+  readonly job?: JobIdentity;
   /** Tenant. */
   readonly tenant?: FxTenant;
   /** Secret name → value map for `fx.vault.get`. */
@@ -1256,18 +1258,31 @@ export function createFxContext(options: CreateFxOptions): FxContext {
     } satisfies FxPrincipal);
   const journal = options.journal;
 
+  /** The Principal, rebuilt from the live bags on each read. */
+  function identity(): Principal {
+    return identityOf(
+      options.surface ?? "http",
+      options.requestId ?? options.runId ?? "",
+      tenant.id,
+      {
+        userId: auth.userId,
+        operatorId: operator.id,
+        apiKeyId: auth.apiKeyId,
+        scopes: auth.scopes,
+      },
+      options.job,
+    );
+  }
+
   function rlsInvokeContext(): { rls?: RlsIdentity } {
     if (options.rlsBypass === true) return {};
     if (options.rls) return { rls: options.rls };
-    const identity = rlsIdentityFromAuth({
-      userId: auth.userId,
-      scopes: auth.scopes,
-      gateNames: options.rlsGateNames ?? [],
-      bypass: false,
-      operator: false,
-      ...(options.tenantEnabled === true ? { tenantId: tenant.id } : {}),
-    });
-    return identity ? { rls: identity } : {};
+    const stamp = dbContextOf(
+      identity(),
+      options.rlsGateNames ?? [],
+      options.tenantEnabled === true,
+    );
+    return stamp ? { rls: stamp } : {};
   }
 
   async function gated<T>(
@@ -1370,12 +1385,117 @@ export function createFxContext(options: CreateFxOptions): FxContext {
     return loadFxTenantStore().path(tenant.id, true, options.vaultRuntime?.contracts, name);
   }
 
+  /**
+   * The OKModel client of a store for this run: derived (scoped, then guarded)
+   * once, and again only when the caller's tenant changes. Building the table
+   * APIs costs about 4 µs a table, so a run that calls `fx.store(db)` ten times
+   * pays for one derivation.
+   */
+  const modelClients = new Map<
+    string,
+    { readonly tenant: string | null; readonly client: object }
+  >();
+  function modelClientFor(runtime: StoreRuntime, decl: SqlStoreDecl): object {
+    const tenantNow = options.tenantEnabled === true ? tenant.id : null;
+    const hit = modelClients.get(decl.name);
+    if (hit !== undefined && hit.tenant === tenantNow) return hit.client;
+    const chunk = loadFxModelClient();
+    const refuse = tenantTableRefuser(decl);
+    const guard = chunk.createModelGuard({
+      flow: options.flow,
+      ...(refuse !== undefined ? { refuseTenantTable: refuse } : {}),
+      storeRef: decl.ref,
+      capability,
+      tenant: () => (options.tenantEnabled === true ? tenant.id : null),
+      principal: identity,
+      ledger,
+      now,
+      journal,
+    });
+    const txOptions = {
+      beginSignal: async () => options.signalRuntime?.bus?.begin(),
+      lostCommit: runtime.lostCommit(),
+    };
+    const client = runtime.modelClient(decl, tenantNow, guard);
+    if (client === undefined) throw new Error(`fx.store("${decl.ref}"): not an OKModel store`);
+    chunk.wrapModelTx(client, txOptions);
+    // `unscoped(reason)`: the explicit way across tenants. One call, a reason, the Principal
+    // checked here and again on every call the returned client makes (the guard).
+    Object.defineProperty(client, "unscoped", {
+      configurable: true,
+      enumerable: false,
+      value: (reason: unknown): object => {
+        const why = chunk.assertUnscopedAllowed(options.flow, identity(), reason);
+        const across = runtime.modelClient(decl, tenantNow, guard, why);
+        if (across === undefined) throw new Error(`fx.store("${decl.ref}"): not an OKModel store`);
+        chunk.wrapModelTx(across, txOptions);
+        return across;
+      },
+    });
+    // A tenant-less job has the global tables only; a tenant table is OKE1840.
+    const served =
+      refuse !== undefined && tenantNow === null
+        ? chunk.refuseTenantTablesOf(client, tenantTablesOf(decl), (table) => refuse(table))
+        : client;
+    modelClients.set(decl.name, { tenant: tenantNow, client: served });
+    return served;
+  }
+
+  function tenantTablesOf(decl: SqlStoreDecl): ReadonlySet<string> {
+    return lazyRequire<typeof import("./principal-tenant.ts")>(
+      import.meta.dir,
+      ["principal", "tenant"].join("-"),
+    ).tenantTableNames(decl);
+  }
+
+  /**
+   * A Signal worker, Clock, or CDC job with no tenant may use the global tables
+   * of a store and is refused (OKE1840) only on a tenant table. The check is
+   * per call and live: a tenant set by `fx.auth.switchTenant` lifts it. Returns
+   * `undefined` when the run can never be such a job, so those pay nothing.
+   *
+   * @param decl - The `store.sql` the table belongs to
+   * @returns Called with the table of each call (`undefined` for a statement with no known table)
+   */
+  function tenantTableRefuser(decl: SqlStoreDecl): ((table: unknown) => void) | undefined {
+    if (options.tenantEnabled !== true || options.flowTenantScoped === false) return undefined;
+    const surface = identity().surface;
+    if (surface !== "worker" && surface !== "clock") return undefined;
+    const chunk = () =>
+      lazyRequire<typeof import("./principal-tenant.ts")>(
+        import.meta.dir,
+        ["principal", "tenant"].join("-"),
+      );
+    const tableLabel = (table: unknown): string | undefined => {
+      if (typeof table === "string") return table;
+      const t = table as { tableName?: unknown; name?: unknown } | null;
+      const named = t?.tableName ?? t?.name;
+      return typeof named === "string" ? named : undefined;
+    };
+    return (table) => {
+      if (tenant.id !== null) return;
+      const touches =
+        table === undefined ? chunk().hasTenantTables(decl) : chunk().isTenantTable(decl, table);
+      if (!touches) return;
+      throwOke("TENANT_JOB_REQUIRED", {
+        surface,
+        handler: options.job?.handler ?? options.flow ?? "",
+        table: tableLabel(table) ?? decl.name,
+      });
+    };
+  }
+
+  function storeHandle<S extends OkModelSchemaLike>(
+    ref: SqlStoreDecl<S> & { readonly schema: S },
+  ): ModelFxClient<S>;
   function storeHandle(ref: SqlStoreDecl): SqlStoreHandle;
   function storeHandle(ref: KvStoreDecl): KvStoreFxHandle;
   function storeHandle(ref: FilesStoreDecl): FilesStoreFxHandle;
   function storeHandle(ref: IndexStoreDecl): IndexStoreFxHandle;
   function storeHandle(ref: NamedRef | { readonly ref: ResourceRef } | StoreDecl): FxStoreHandle;
-  function storeHandle(ref: NamedRef | { readonly ref: ResourceRef } | StoreDecl): FxStoreHandle {
+  function storeHandle(
+    ref: NamedRef | { readonly ref: ResourceRef } | StoreDecl,
+  ): FxStoreHandle | object {
     const runtime = options.storeRuntime;
     if (typeof ref === "object" && ref !== null && "facet" in ref) {
       const decl = ref;
@@ -1388,6 +1508,9 @@ export function createFxContext(options: CreateFxOptions): FxContext {
           );
         }
         return stubStoreHandle(decl.ref);
+      }
+      if (decl.facet === "sql" && isOkModelSchema(decl.schema)) {
+        return modelClientFor(runtime, decl) as unknown as FxStoreHandle;
       }
       const cache: { handle?: StoreHandle } = {};
       const open = async () => {
@@ -1402,11 +1525,13 @@ export function createFxContext(options: CreateFxOptions): FxContext {
       };
 
       if (decl.facet === "sql") {
+        const refuse = tenantTableRefuser(decl);
         return loadFxSql().createGatedSqlHandle({
           decl,
           open: async () => (await open()) as SqlStoreHandle,
           gated,
           capability,
+          ...(refuse !== undefined ? { refuseTenantTable: refuse } : {}),
           ask: (model, input) => fx.ask(model, input),
           beginSignal: async () => {
             const bus = options.signalRuntime?.bus;
@@ -1789,7 +1914,9 @@ export function createFxContext(options: CreateFxOptions): FxContext {
     emit(signal: NamedRef, payload?: unknown, emitOptions?: SignalEmitOptions) {
       const name = resolveName(signal);
       return gated("emit", name, async () => {
+        const who = identity();
         const merged: SignalEmitOptions = {
+          origin: { principal: who.id, tenant: who.tenant, request: who.request },
           ...emitOptions,
           ...(options.runId !== undefined && emitOptions?.parentRunId === undefined
             ? { parentRunId: options.runId }
@@ -2247,6 +2374,9 @@ export function createFxContext(options: CreateFxOptions): FxContext {
     auth,
     operator,
     principal,
+    get identity() {
+      return identity();
+    },
     tenant,
     fail: loadFail(),
     json: {
@@ -2265,7 +2395,6 @@ export function createFxContext(options: CreateFxOptions): FxContext {
         return { [jsonResultBrand]: true, status: 204 } as JsonResult<never>;
       },
       with: jsonWith,
-      withQuery: jsonWithQuery,
       stream(chunks) {
         const carrier = {
           [jsonResultBrand]: true,

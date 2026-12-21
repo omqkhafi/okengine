@@ -25,7 +25,7 @@ function valid(over: Partial<PrSnapshot> = {}): PrSnapshot {
     author: "omqkhafi",
     labels: ["type: feature", "area: ai"],
     milestone: "0.24",
-    baseRef: "dev",
+    baseRef: "main",
     headRef: "feat/pluggable-decider",
     changelogAddedUnderUnreleased: true,
     linkedIssues: [task],
@@ -109,11 +109,6 @@ describe("evaluatePr", () => {
         "changelog",
         { changelogAddedUnderUnreleased: false },
         "changelog.md needs an entry under ## Unreleased",
-      ],
-      [
-        "main from a feature branch",
-        { baseRef: "main", headRef: "feat/pluggable-decider" },
-        "pull requests into main must come from dev",
       ],
     ];
     for (const [name, over, message] of cases) {

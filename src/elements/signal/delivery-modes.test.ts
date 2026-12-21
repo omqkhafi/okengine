@@ -19,6 +19,7 @@ import {
   type SignalBus,
   type SignalDriver,
 } from "../../drivers/index.ts";
+import { modelSignalDrivers } from "../../engine-state/signals-test-helpers.ts";
 import { signal, type SignalDecl } from "./declare.ts";
 import type { LiveEvent } from "../../drivers/signal-types.ts";
 
@@ -52,6 +53,7 @@ const drivers: Array<{
     driver: postgresSignalDriver,
     setup: () => ({ sql: createPostgresSignalFake() }),
   },
+  ...modelSignalDrivers(),
   {
     label: "redis",
     driver: redisSignalDriver,

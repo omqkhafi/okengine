@@ -1,33 +1,35 @@
-import { on, flow, http, isFlowFailure } from "okengine/http";
-import { asc, eq } from "drizzle-orm";
+import { on, flow, http, fail } from "okengine/http";
 
-import { db, member } from "@/core";
-import { daily } from "@/db/schema";
-import { loadOwnedLink } from "../_shared";
-import { Forbidden, LinkCodeIn, LinkReportOut, NotFound } from "../shapes";
+import { db, member, shapes } from "@/core";
+import { Forbidden, LinkReportOut, NotFound } from "../shapes";
 
 /**
- * Daily click rows for a link the caller owns.
- *
- * 1. Owner check on `links` in `do`
- * 2. `daily` is not RLS-gated — ownership already checked
+ * Daily click rows for a link the caller owns — owner check on `links`, then
+ * the `daily` rows for that code, oldest day first.
  */
 export const report = on(
   http
-    .get({ in: LinkCodeIn, out: LinkReportOut, errors: { NotFound, Forbidden } })
+    .get({
+      in: shapes.links.key("code"),
+      out: LinkReportOut,
+      errors: { NotFound, Forbidden },
+    })
     .gate(member),
   flow({
-    do: async (input, fx) => {
-      const row = await loadOwnedLink(fx, input.code);
-      if (isFlowFailure(row)) return row;
+    do: async ({ code }, fx) => {
+      const { links, daily } = fx.store(db);
+      const row = await links.one({ where: { code } });
+      if (!row) return fail.notFound({ code });
+      if (row.userId !== fx.auth.userId) return fail.forbidden({ code });
 
-      const days = await fx
-        .store(db)
-        .select({ day: daily.day, clicks: daily.clicks })
-        .from(daily)
-        .where(eq(daily.code, input.code))
-        .orderBy(asc(daily.day));
-      return { code: input.code, clicks: row.clicks, days };
+      const rows = await daily
+        .find({ where: { code }, orderBy: { day: "asc" } })
+        .all("one row per day the link was clicked");
+      return {
+        code,
+        clicks: Number(row.clicks),
+        days: rows.map(({ day, clicks }) => ({ day, clicks: Number(clicks) })),
+      };
     },
   }),
 );

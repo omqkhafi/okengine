@@ -6,7 +6,7 @@
  */
 
 import type { WideEvent } from "../../runs/types.ts";
-import { projectRun } from "./flows.ts";
+import { projectRun } from "./flows-lazy.ts";
 import { piiFieldNamesFromManifest } from "./runs-pii.ts";
 import { isKeelManifest, refreshSeededIdentities, seedKeelAccessRoles } from "./dev-identities.ts";
 import { publishLive, type ConsoleLiveMessage, type ConsoleState } from "./state.ts";

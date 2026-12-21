@@ -672,11 +672,10 @@ export interface SqlStoreHandle {
   page(table: TableHandle | unknown, options: SqlPageOptions): Promise<SqlRow[]>;
   /**
    * Built-in hybrid search (BM25 ± LSH ± fusion) on `.searchable()` columns.
-   * Reuses {@link parseListQuery} for filters / limit / cursor; `query` is
-   * the relevance string (not list-grammar `?search=` LIKE).
+   * `query` is the relevance string; `limit` sets the window.
    *
    * @param table - Table with searchable columns
-   * @param options - query + list filters + optional fuse / rerank
+   * @param options - query + limit + optional fuse / rerank
    */
   search(
     table: TableHandle | unknown,
@@ -710,7 +709,7 @@ export interface SqlPageOptions {
   readonly offset?: number;
   /**
    * Keyset mode — a Drizzle SQL condition describing "rows strictly after
-   * the cursor" (composed by the caller / `store.resource`); ANDed onto
+   * the cursor" (composed by the caller); ANDed onto
    * `where`. Cannot combine with `offset` or `before`.
    */
   readonly after?: unknown;

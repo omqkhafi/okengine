@@ -207,9 +207,6 @@ export async function scaffold(options: ScaffoldOptions): Promise<ScaffoldResult
       if (!written.includes(rel)) written.push(rel);
     }
 
-    const systemSchema = await writeSystemSchema(targetDir);
-    if (systemSchema && !written.includes(systemSchema)) written.push(systemSchema);
-
     written.sort();
     return {
       targetDir,
@@ -294,34 +291,6 @@ function applyCreateDefaultsTransforms(targetDir: string, defaults: CreateDefaul
   }
   const next = applyCreateAnswers(readFileSync(configPath, "utf8"), defaults);
   writeFileSync(configPath, next, "utf8");
-}
-
-/**
- * Emit `.oke/schema/oke.ts` (system / auth / plugin stubs) when the local
- * okengine source tree is available. Published create-oke regenerates after
- * `bun install` via `oke schema generate`.
- *
- * @param targetDir - Scaffolded project root
- * @returns Relative path written, or `undefined` when skipped
- */
-async function writeSystemSchema(targetDir: string): Promise<string | undefined> {
-  const okengineRoot = resolveLocalOkengineRoot();
-  if (!okengineRoot) return undefined;
-  try {
-    const schemaUrl = pathToFileURL(join(okengineRoot, "src/cli/schema.ts")).href;
-    const mod = (await import(schemaUrl)) as {
-      runSchemaGenerate: (opts: {
-        cwd?: string;
-        write?: (text: string) => void;
-      }) => Promise<number>;
-      SCHEMA_OUT: string;
-    };
-    const code = await mod.runSchemaGenerate({ cwd: targetDir, write: () => {} });
-    if (code !== 0) return undefined;
-    return mod.SCHEMA_OUT;
-  } catch {
-    return undefined;
-  }
 }
 
 /**

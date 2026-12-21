@@ -18,6 +18,7 @@ import { createTestApp } from "../../test/create-test-app.ts";
 import type { Manifest } from "../../manifest/types.ts";
 import { FLOWS_TEST_MANIFEST } from "../ui-next/src/features/flows/fixture.ts";
 import { bindHostInvokeUserFlow } from "./invoke-user-flow.ts";
+import { issueSession } from "../../auth/sessions.ts";
 import { startConsoleApp } from "./serve.ts";
 import { setManifest } from "./state.ts";
 import type { InvokeUserFlowInput } from "./invoke-user-flow.ts";
@@ -123,6 +124,7 @@ async function bootInvokeHost() {
     env: "dev",
     gates: [member, bookingCreate],
     startScheduler: false,
+    runs: { driver: "memory" },
     config: app.$options.config,
   });
   return app;
@@ -792,6 +794,237 @@ describe("console flows invoke", () => {
       expect(revealedBody.data.cache).not.toBe("hit");
     } finally {
       await harness.close();
+      await handle.app.stop();
+    }
+  });
+});
+
+describe("console flows invoke — the view-as ceiling", () => {
+  /** A read flow (`notes.get`) next to the write flow (`bookings.create`). */
+  const manifest: Manifest = {
+    ...BOOKING_INVOKE_MANIFEST,
+    flows: {
+      ...BOOKING_INVOKE_MANIFEST.flows,
+      "notes.get": {
+        trigger: { http: { method: "GET" as const, path: "/notes/:id" } },
+        in: { type: "object", required: ["id"], properties: { id: { type: "string" } } },
+        out: {
+          type: "object",
+          required: ["id", "title"],
+          properties: { id: { type: "string" }, title: { type: "string" } },
+        },
+        effects: { reads: ["sql:notes" as const] },
+        plane: "user" as const,
+      },
+    },
+  };
+
+  /** A Console credential with exactly these operator scopes. */
+  async function credential(handle: Awaited<ReturnType<typeof startConsoleApp>>, scopes: string[]) {
+    // The first caller claims the Console; later ones reuse that operator.
+    if (handle.state.operators.operators.size === 0) await claimOperator(handle);
+    const operatorId = [...handle.state.operators.operators.keys()][0]!;
+    const issued = await issueSession(
+      handle.state.sessions,
+      { secret: handle.state.secret, now: handle.state.now, accessTtlMs: handle.state.accessTtlMs },
+      { id: operatorId, plane: "operator", scopes },
+    );
+    return {
+      operatorId,
+      headers: {
+        authorization: `Bearer ${issued.accessToken}`,
+        "content-type": "application/json",
+      },
+    };
+  }
+
+  async function setup() {
+    const cwd = await mkdtemp(join(tmpdir(), "oke-console-flows-viewas-"));
+    const handle = await startConsoleApp({
+      cwd,
+      secret: "test-secret-flows-viewas",
+      silentClaim: true,
+      production: false,
+      manifest,
+    });
+    const host = await bootInvokeHost();
+    setManifest(handle.state, manifest);
+    const seen: InvokeUserFlowInput[] = [];
+    const bound = bindHostInvokeUserFlow(host);
+    handle.state.invokeUserFlow = async (input) => {
+      seen.push(input);
+      return bound(input);
+    };
+    return { handle, host, seen };
+  }
+
+  const invoke = async (
+    handle: Awaited<ReturnType<typeof startConsoleApp>>,
+    headers: Record<string, string>,
+    body: Record<string, unknown>,
+  ) => {
+    const res = await handle.app.fetch(
+      new Request("http://console.test/console/flows/invoke", {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      }),
+    );
+    return {
+      status: res.status,
+      body: (await res.json()) as {
+        data: { failure?: { code: string }; response?: unknown; status?: number } | null;
+        error: { code: string; data?: { scope?: string; access?: string } } | null;
+      },
+    };
+  };
+
+  const READ = {
+    flowId: "notes.get",
+    body: {},
+    pathParams: { id: "n-1" },
+    asUserId: "user_member",
+  };
+  const WRITE = {
+    flowId: "bookings.create",
+    body: { flightId: "SK1", seats: 1 },
+    asUserId: "user_demo",
+  };
+
+  test("reading as a user needs console:view-as; below it is a typed refusal and the host never runs", async () => {
+    const { handle, host, seen } = await setup();
+    try {
+      for (const scopes of [[], ["console:sql"], ["console:view-as:write"]]) {
+        const who = await credential(handle, scopes);
+        const refused = await invoke(handle, who.headers, READ);
+        expect(refused.status).toBe(400);
+        expect(refused.body.error?.code).toBe("ViewAsDenied");
+        expect(refused.body.error?.data).toMatchObject({
+          scope: "console:view-as",
+          access: "read",
+        });
+        expect(refused.body.data).toBeNull();
+      }
+      expect(seen).toHaveLength(0);
+      const allowed = await credential(handle, ["console:view-as"]);
+      const ok = await invoke(handle, allowed.headers, READ);
+      expect(ok.status).toBe(200);
+      expect(ok.body.data?.status).toBe(200);
+      expect(seen).toHaveLength(1);
+    } finally {
+      await host.stop();
+      await handle.app.stop();
+    }
+  });
+
+  test("writing as a user needs console:view-as:write", async () => {
+    const { handle, host, seen } = await setup();
+    try {
+      for (const scopes of [[], ["console:view-as"], ["console:sql"]]) {
+        const who = await credential(handle, scopes);
+        const refused = await invoke(handle, who.headers, WRITE);
+        expect(refused.body.error?.code).toBe("ViewAsDenied");
+        expect(refused.body.error?.data).toMatchObject({
+          scope: "console:view-as:write",
+          access: "write",
+        });
+      }
+      expect(seen).toHaveLength(0);
+      const allowed = await credential(handle, ["console:view-as:write"]);
+      const ok = await invoke(handle, allowed.headers, WRITE);
+      expect(ok.status).toBe(200);
+      expect(ok.body.data?.status).toBe(200);
+      expect(seen).toHaveLength(1);
+    } finally {
+      await host.stop();
+      await handle.app.stop();
+    }
+  });
+
+  test("an Operator invoke (as no one) is not view-as and needs no view-as scope", async () => {
+    const { handle, host } = await setup();
+    try {
+      const who = await credential(handle, []);
+      const ok = await invoke(handle, who.headers, {
+        flowId: "notes.get",
+        body: {},
+        pathParams: { id: "n-1" },
+      });
+      expect(ok.status).toBe(200);
+      expect(ok.body.error).toBeNull();
+    } finally {
+      await host.stop();
+      await handle.app.stop();
+    }
+  });
+
+  test("the identity runs with its own scopes and tenant, never the operator's", async () => {
+    const { handle, host, seen } = await setup();
+    try {
+      handle.state.identities.push({
+        id: "user_acme",
+        email: "acme@example.com",
+        name: "Acme user",
+        status: "active",
+        scopes: ["member", "booking:create"],
+        tenantId: "acme",
+      });
+      const who = await credential(handle, ["console:*", "console:sql", "console:team"]);
+      const res = await invoke(handle, who.headers, { ...WRITE, asUserId: "user_acme" });
+      expect(res.status).toBe(200);
+      const [call] = seen;
+      expect([...call!.principal.scopes].sort()).toEqual(["booking:create", "member"]);
+      expect([...call!.principal.scopes].some((scope) => scope.startsWith("console:"))).toBe(false);
+      expect(call!.tenantId).toBe("acme");
+      // The handler saw the same: its own scopes and nothing of the operator's.
+      expect((res.body.data?.response as { scopes: string[] }).scopes).toEqual([
+        "booking:create",
+        "member",
+      ]);
+    } finally {
+      await host.stop();
+      await handle.app.stop();
+    }
+  });
+
+  test("an identity with no tenant runs in none, whatever the operator is in", async () => {
+    const { handle, host, seen } = await setup();
+    try {
+      const who = await credential(handle, ["console:view-as:write"]);
+      await invoke(handle, who.headers, WRITE);
+      expect(seen[0]!.tenantId).toBeNull();
+    } finally {
+      await host.stop();
+      await handle.app.stop();
+    }
+  });
+
+  test("the run record names operator and target", async () => {
+    const { handle, host, seen } = await setup();
+    try {
+      const who = await credential(handle, ["console:view-as:write"]);
+      const res = await invoke(handle, who.headers, WRITE);
+      expect(res.status).toBe(200);
+      expect(seen[0]!.viewAs).toEqual({
+        operator: who.operatorId,
+        user: "user_demo",
+        gate: null,
+        access: "write",
+        scope: "console:view-as:write",
+      });
+      const runs = (await host.bootResult?.runs?.all()) ?? [];
+      const run = runs.find((event) => event.flow === "bookings.create");
+      expect(run).toBeDefined();
+      expect(run!.principal).toBe("user_demo");
+      expect(run!.dimensions).toMatchObject({
+        view_as_operator: who.operatorId,
+        view_as_user: "user_demo",
+        view_as_gate: null,
+        view_as_access: "write",
+        view_as_scope: "console:view-as:write",
+      });
+    } finally {
+      await host.stop();
       await handle.app.stop();
     }
   });

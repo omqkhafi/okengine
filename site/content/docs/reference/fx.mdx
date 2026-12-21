@@ -24,18 +24,14 @@ and capability checks.
 
 ```typescript title="src/flows/notes/create.ts"
 import { on, flow, http } from "okengine";
-import { z } from "zod";
-import { db, notes } from "@/schema";
+import { db, shapes } from "@/core/store";
 
 export const create = on(
-  http.post({
-    in: z.object({ title: z.string().min(1) }),
-  }),
+  http.post({ in: shapes.notes.insert.pick("title"), out: shapes.notes.row }),
   flow({
-    do: async ({ title }, fx) => {
-      const id = fx.id();
-      await fx.store(db).insert(notes).values({ id, title });
-      return fx.json.create({ id, title });
+    do: async (input, fx) => {
+      const { notes } = fx.store(db);
+      return fx.json.create(await notes.insert(input));
     },
   }),
 );
@@ -50,13 +46,14 @@ export const create = on(
 import type { Fx } from "okengine";
 
 async function loadNote(id: string, fx: Fx) {
-  return fx.store(db).findById(notes, id);
+  const { notes } = fx.store(db);
+  return notes.one({ where: { id } });
 }
 ```
 
 Name that parameter `fx`. A narrower structural type will not match `store()` overloads. See [Flow](/docs/elements/flow).
 
-Inference follows `fx` in four shapes: a direct `fx.*` call, a chain alias kept in the same function (`const q = fx.store(db)` then `q.select()`), a project helper whose parameter is named `fx`, and two package intrinsics — `liveQuery(fx, table, …)` records `reads: ["sql:<table>"]`, and `applySearchEmbedCdc` records the static `sqlRef` plus each column's embed model.
+Inference follows `fx` in five shapes: a direct `fx.*` call, a chain alias kept in the same function (`const q = fx.store(db)` then `q.select()`), a project helper whose parameter is named `fx`, the OKModel client (`const { tasks } = fx.store(db)` then `tasks.find()`, also through `tx` callbacks and local helpers; a call it cannot place on a table becomes a read and write of `sql:<store>` with an OKE1902 warning), and a package intrinsic — `applySearchEmbedCdc` records the static `sqlRef` plus each column's embed model.
 
 </Step>
 
@@ -74,19 +71,10 @@ Inference follows `fx` in four shapes: a direct `fx.*` call, a chain alias kept 
 
 ## Stores
 
-| Signature                                                           | Records                    | Returns                                                                                     |
-| ------------------------------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------------- |
-| `fx.store(sqlDecl).select().from(t)…`                               | `read`                     | inferred rows (`where` · `orderBy` · `limit` · `offset` chainable)                          |
-| `fx.store(sqlDecl).insert(t).values(v)`                             | `write`                    | `Promise<void>`                                                                             |
-| `fx.store(sqlDecl).update(t).set(v).where(…)`                       | `write`                    | `Promise<void>`                                                                             |
-| `fx.store(sqlDecl).delete(t).where(…)`                              | `write`                    | `Promise<void>`                                                                             |
-| `fx.store(sqlDecl).findById(t, id)`                                 | `read`                     | row \| undefined                                                                            |
-| `fx.store(sqlDecl).search(table, { query, fuse?, rerank?, … })`     | `read` (+ `ask` if rerank) | `{ data, meta }` hybrid BM25 ± LSH — see [Search](/docs/elements/store/search)              |
-| `fx.store(kv).get / set(key, value, ttl?) / delete / list(prefix?)` | read / write               | per op                                                                                      |
-| `fx.store(files).put / get / delete / list(prefix?)`                | read / write               | per op                                                                                      |
-| `fx.store(files).image(key\|bytes).…`                               | read / write               | Bun.Image chain; terminals gate (see [Store](/docs/elements/store#images--image--putimage)) |
-| `fx.store(files).putImage(key, data, opts?)`                        | `write`                    | original + variants (+ optional LQIP)                                                       |
-| `fx.store(index).upsert / search(vector, topK?) / delete`           | read / write               | per op                                                                                      |
+| Signature                                 | Records                    | Returns                                                                                                     |
+| ----------------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `fx.store(modelDecl).<table>.<method>(…)` | `read` / `write` per table | the OKModel client, typed from the schema — see [SQL](/docs/elements/store/sql#fxstore-on-an-okmodel-store) |
+| `fx.store(sqlDecl)` (table-map `schema`)  | `read` / `write` per call  | `select` · `insert` · `update` · `delete` · `findById` handle — see [SQL](/docs/elements/store/sql)         |
 
 See [Store](/docs/elements/store) for the query-builder surface.
 
@@ -95,7 +83,7 @@ See [Store](/docs/elements/store) for the query-builder surface.
 | Signature                             | Records                | Notes                                                                                                                                                                                                                                                                                                                            |
 | ------------------------------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `fx.emit(signal, payload?, { key? })` | `emit`                 | Pass a `SignalDecl<T>` handle to type-check `payload`; a string name stays `unknown` (runtime `schema` still applies). Commits the signal outbox when the call resolves; optional `key` serializes `once` per key; stamps producer run id as `parentRunId` for trace chains; throws **OKE1240** (orphan) or **OKE1250** (schema) |
-| `fx.deadLetters(signal)`              | `read` `signal:<name>` | Dead-lettered messages for that signal. Payload typed from `SignalDecl<T>`. Page with `fx.json.withQuery`. Cross-signal throws **OKE1001**.                                                                                                                                                                                      |
+| `fx.deadLetters(signal)`              | `read` `signal:<name>` | Dead-lettered messages for that signal. Payload typed from `SignalDecl<T>`. Cross-signal throws **OKE1001**.                                                                                                                                                                                                                     |
 | `fx.live(signal, { match? })`         | `read` `signal:<name>` | Live tape as SSE. Returns `JsonStreamResult` (object chunks, `id:` on the wire). Cross-signal throws **OKE1001**. Do not wrap with `fx.json.stream`.                                                                                                                                                                             |
 
 ## Runs (observability read)
@@ -161,11 +149,11 @@ on(
 Read `fx.principal` for audit — it does not copy into `fx.auth`. Passing a Flow handle types
 `input` and the result. A string name stays `Promise<unknown>`.
 
-`fx.store(db).transaction(async (tx) => { … })` pins one SQL connection. `fx.emit` inside the
-callback stages on the signal outbox and publishes after commit. A throw rolls that batch back.
-
-`fx.store(db).run(builder)` runs a Drizzle builder through `toSQL()`. Joins stay on that builder;
-the hand-rolled chain does not grow a join API. Inference still records every joined table.
+<Callout>
+  A transaction pins one SQL connection: `fx.store(db).tx(…)` on an OKModel store, `.transaction(…)`
+  on a table-map store. `fx.emit` inside the callback stages on the signal outbox and publishes
+  after commit. A throw rolls that batch back.
+</Callout>
 
 <Callout>
   Gates never consult `fx.principal`. `return fx.fail(...)` is a `FlowFailure`; an unhandled `throw`
@@ -178,8 +166,8 @@ Pass **thunks** to `all` / `race` — not already-started Promises — so each b
 
 ```typescript
 const [user, stock] = await fx.all([
-  () => fx.store(db).findById(users, input.userId),
-  () => fx.store(db).findById(inventory, input.sku),
+  () => fx.store(db).users.one({ where: { id: input.userId } }),
+  () => fx.store(db).inventory.one({ where: { sku: input.sku } }),
 ]);
 
 const charge = await fx.step("charge", () =>
@@ -201,13 +189,22 @@ const charge = await fx.step("charge", () =>
 | `when`            | thrown  | Predicate; skips `AbortError` and sleep park |
 
 <Callout title="Cooperative cancel">
-  Losing branches see `fx.signal` abort. `fx.fetch`, Meilisearch, remote Vault HTTP, and AI streams
-  cancel in flight. An effect that has not started throws `AbortError`.
+  Losing branches see `fx.signal` abort. `fx.fetch`, Meilisearch, remote Vault HTTP, AI streams, and
+  a statement on the `postgres` driver cancel in flight. An effect that has not started throws
+  `AbortError`.
 </Callout>
 
-SQL (`Bun.sql`), Redis, and a Channel send already on the wire through sently still finish. Those
-clients expose no abort hook, and the shared connection stays open. Prefer `fx.all` over bare
-`Promise.all`.
+On the `postgres` driver a store or SQL statement that is running when `fx.signal` aborts is
+cancelled on the server (`query.cancel()`), and the call throws `AbortError`. That covers a client
+that disconnects, an `fx.race` loser, and an `fx.all` sibling that failed. The statement is atomic,
+so it either committed or it did not. A flow that runs several statements outside one transaction
+can stop between them, as it can on a crash. `BEGIN`, `COMMIT`, and `ROLLBACK` are never cancelled,
+and work run detached (a claimed idempotent `do`) keeps running. Engine state (journal, Clock,
+instances) is not cancelled either.
+
+Redis and a Channel send already on the wire through sently still finish: those clients expose no
+abort hook, and the shared connection stays open. PGlite finishes its statement too. Prefer `fx.all`
+over bare `Promise.all`.
 
 `fx.using(acquire, release, use)` scopes a process-local resource to one attempt: `release` runs
 exactly once when `use` settles **or** when the ambient signal aborts (a sibling `fx.race` winner,
@@ -220,6 +217,14 @@ const rows = await fx.using(
   (conn) => conn.query("select …"),
 );
 ```
+
+**Durable flows and the OKModel client.** In a `durable` flow every call on `fx.store(db)` (an OKModel store's client), reads included, must run inside `fx.step`; a replay returns journaled results and cannot undo a statement, so anything outside a step is refused with OKE1111. The check is per call, not per run: under `fx.all`, a call that sits outside a step is refused even while a sibling branch is inside one. A call made from inside a step stays allowed through helpers and nested `fx.step`s, and a call from another run never borrows a step's scope.
+
+`fx.store(db).tx(…)` asks the database whether a `COMMIT` whose reply was lost landed
+(`LostCommit.resolve`) on every adapter that can answer it, so a committed `tx` returns its value and
+publishes its `fx.emit`s, and a rolled-back one throws and drops them. The one that cannot be settled throws
+an `outcome_unknown` error, which no layer retries; at the request boundary it is `503` OKE1112 / OKE1113
+([Errors](/docs/reference/errors#oke-numeric-codes)). Pass your own `onLostCommit` to `tx` to choose otherwise.
 
 **Consequence:** put `fx.retry` inside `fx.step` on durable flows so a completed charge never re-runs on resume. Coarse whole-body retry is `flow(name, { retry: { … } })` on the same journal session.
 
@@ -311,13 +316,12 @@ Cross-instance invalidation and out-of-band writes are not covered.
 | `fx.json.create(value)`                   | 201    | `{ data, error: null }`                                        |
 | `fx.json.empty()`                         | 204    | no body                                                        |
 | `fx.json.with(page)` / `with(data, meta)` | 200    | `{ data, meta, error: null }` — already-built pager            |
-| `fx.json.withQuery(rows, input, spec?)`   | 200    | In-memory list page — zero-config `q` / auto-eq / PostgREST    |
 | `fx.json.stream(chunks)`                  | 200    | `text/event-stream` — JSON `data:` frames, then `data: [DONE]` |
 | `fx.live(signal)`                         | 200    | Same SSE carrier for a live signal (payload frames + `id:`)    |
 
 Returning a plain value instead answers 200 with `{ data: value, error: null }` — the helpers exist for status and `meta` control. Pass `fx.stream(...)` into `fx.json.stream` to reach the HTTP client token-by-token.
 
-When `out` is set, success values are projected onto it (`fx.json.create(row)`, `return row`, `fx.json.withQuery(rows, input)`). Date timestamps and temporal epoch-ms (`*At` / `*_at` / `at`) become ISO-8601 and extra keys strip. A parse miss is not a client error.
+When `out` is set, success values are projected onto it (`fx.json.create(row)`, `return row`). Date timestamps and temporal epoch-ms (`*At` / `*_at` / `at`) become ISO-8601 and extra keys strip. A parse miss is not a client error.
 
 ## Logging, i18n, ids
 
@@ -388,8 +392,8 @@ to the key — see [Gate](/docs/elements/gate#api-keys).
 </Accordion>
 
 <Accordion title="I mapped Date columns to ISO by hand">
-  Declared `out` projects success values. `fx.json.create(row)`, `return row`, and
-  `fx.json.withQuery(rows, input)` are enough — extra columns strip. A miss is not a client error.
+  Declared `out` projects success values. `fx.json.create(row)` and `return row` are enough — extra
+  columns strip. A miss is not a client error.
 </Accordion>
 
 </Accordions>

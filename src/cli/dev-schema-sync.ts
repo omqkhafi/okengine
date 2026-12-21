@@ -36,6 +36,14 @@ export interface DevSchemaSyncOptions {
    * stack up and prints {@link import("../term.ts").formatStackSummary}.
    */
   readonly quietComposeReady?: boolean;
+  /**
+   * The app is on OKModel: no `drizzle.config.ts` is created and the push is
+   * `okm push` (`./okmodel/dev-push.ts`). Default `false`.
+   */
+  readonly okmodel?: {
+    /** The schema file to name in a failure line. */
+    readonly schemaFile?: () => string | undefined;
+  };
 }
 
 /** Outcome of {@link syncDevSchema}. */
@@ -44,6 +52,8 @@ export interface DevSchemaSyncResult {
   readonly dialect: "postgresql";
   readonly pushed: boolean;
   readonly code: number;
+  /** The status line of an OKModel push (the Drizzle path prints its own). */
+  readonly line?: string;
 }
 
 /**
@@ -128,15 +138,25 @@ export async function syncDevSchema(
   const loaded = await loadOkeConfig(cwd).catch(() => null);
   const config = loaded?.config;
 
-  await ensureDrizzleConfig(cwd);
-
-  const { dialect } = sqlDialectForEnv(config, env);
+  const okmodel = options.okmodel;
+  // An app on OKModel has no drizzle.config.ts to create and no drizzle dialect to resolve.
+  if (okmodel === undefined) await ensureDrizzleConfig(cwd);
+  const dialect = okmodel === undefined ? sqlDialectForEnv(config, env).dialect : "postgresql";
 
   if (env === "dev") {
     if (!config) {
       throw new Error("docker mode: oke.config.ts not found");
     }
     await ensureDockerStack(cwd, config, write, options.quietComposeReady === true);
+  }
+
+  if (okmodel !== undefined && options.pushFn === undefined) {
+    const { createOkModelDevPush } = await import("./okmodel/dev-push.ts");
+    const result = await createOkModelDevPush({
+      cwd,
+      ...(okmodel.schemaFile !== undefined ? { schemaFile: okmodel.schemaFile } : {}),
+    })("okm push (dev)");
+    return { env, dialect, pushed: result.ok, code: result.code, line: result.line };
   }
 
   const push =

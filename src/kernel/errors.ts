@@ -311,6 +311,62 @@ const OKE_ERROR_ROWS = {
   SIGNAL_SCHEMA: { code: 1250, domain: "signal" },
   /** Domain table/column missing under docker/prod (migrations not applied). */
   DOMAIN_SCHEMA_MISSING: { code: 1110, domain: "store" },
+  /**
+   * The OKModel client `fx.store(db)` hands a flow refused a call that
+   * declaring an effect would not allow: an engine table, a tenant other than
+   * the caller's, or a call a durable flow could not replay.
+   */
+  STORE_CLIENT_REFUSED: { code: 1111, domain: "store" },
+  /**
+   * A write may or may not have happened (OKM1401, OKM1402, OKM1403) and the
+   * request carried an `Idempotency-Key`: answered 503 `OutcomeUnknown`, the claim
+   * released so the same key runs the flow again.
+   */
+  STORE_OUTCOME_UNKNOWN: { code: 1112, domain: "store" },
+  /** The same, with no key: answered 503 `OutcomeUnknownUnkeyed`; a retry may run the write twice. */
+  STORE_OUTCOME_UNKNOWN_UNKEYED: { code: 1113, domain: "store" },
+  /**
+   * The runtime's `DATABASE_URL` connects as a superuser, a role with BYPASSRLS, or the
+   * owner of the tables: row-level security would not hold. Refused at boot.
+   */
+  STORE_ROLE_REFUSED: { code: 1114, domain: "store" },
+  /**
+   * An engine table is not in the database. The runtime logs in as `oke_app` and runs no
+   * DDL, so the migration role must have made it (`oke migrate`). Refused at boot.
+   */
+  STORE_ENGINE_TABLES_MISSING: { code: 1115, domain: "store" },
+  /**
+   * The database refused a statement for lack of a privilege or a row policy (SQLSTATE 42501):
+   * a grant the login does not hold, or a row-level-security `WITH CHECK` / `USING` refusal.
+   * Answered 403 `Forbidden`, with no SQL detail.
+   */
+  STORE_FORBIDDEN: { code: 1116, domain: "store" },
+  /**
+   * The Console operator store needs `CONSOLE_DATABASE_URL` (the `oke_console` login), and the
+   * project has a postgres `DATABASE_URL` but no console URL. The Console refuses to start:
+   * operators and sessions are written there, and `oke_app` holds no grant on those tables.
+   */
+  STORE_CONSOLE_URL_MISSING: { code: 1117, domain: "store" },
+  /**
+   * A scope string is not in the scope grammar (`res:act`, `res:act:own`, `res.field:act`,
+   * `console:name[:action]`). Refused at boot, and when a role or key is built from it.
+   */
+  SCOPE_INVALID: { code: 1400, domain: "gate" },
+  /**
+   * A declared scope names a resource, field, action, condition, or operator scope the app
+   * does not have. Refused at boot, with where it was declared.
+   */
+  SCOPE_UNKNOWN: { code: 1401, domain: "gate" },
+  /**
+   * Plane rule: an operator scope on the user plane, or a user scope or role on the operator
+   * plane.
+   */
+  SCOPE_PLANE: { code: 1402, domain: "gate" },
+  /**
+   * Delegation rule: a role, API key, or invoke-as asked for scopes its grantor does not
+   * hold. Nobody grants what they do not have.
+   */
+  SCOPE_NOT_HELD: { code: 1403, domain: "gate" },
 } as const satisfies Record<string, { readonly code: number; readonly domain: OkeErrorDomain }>;
 
 type OkeErrorRowTable = typeof OKE_ERROR_ROWS;
@@ -374,16 +430,29 @@ function attachErrorText(rows: OkeErrorRowTable): OkeErrorTable {
 export const OKE_ERRORS: OkeErrorTable = /* @__PURE__ */ attachErrorText(OKE_ERROR_ROWS);
 
 /** Tenant error keys — definitions live in the lazy `errors-tenant` chunk. */
-export type TenantOkeErrorKey = "TENANT_REQUIRED" | "TENANT_NOT_MEMBER" | "TENANT_UNKNOWN_SCOPE";
+export type TenantOkeErrorKey =
+  | "TENANT_REQUIRED"
+  | "TENANT_NOT_MEMBER"
+  | "TENANT_UNKNOWN_SCOPE"
+  | "TENANT_JOB_REQUIRED"
+  | "TENANT_UNSCOPED_REFUSED"
+  | "TENANT_UNSCOPED_REASON"
+  | "TENANT_TRUSTED_REFUSED"
+  | "TENANT_TRUSTED_REASON";
 
 type TenantErrorChunk = {
   readonly TENANT_REQUIRED: OkeErrorDefinition;
   readonly TENANT_NOT_MEMBER: OkeErrorDefinition;
   readonly TENANT_UNKNOWN_SCOPE: OkeErrorDefinition;
+  readonly TENANT_JOB_REQUIRED: OkeErrorDefinition;
+  readonly TENANT_UNSCOPED_REFUSED: OkeErrorDefinition;
+  readonly TENANT_UNSCOPED_REASON: OkeErrorDefinition;
+  readonly TENANT_TRUSTED_REFUSED: OkeErrorDefinition;
+  readonly TENANT_TRUSTED_REASON: OkeErrorDefinition;
 };
 
 /**
- * Load OKE1810–1830. Computed stem so Bun.build cannot inline the chunk.
+ * Load OKE1810–1853. Computed stem so Bun.build cannot inline the chunk.
  */
 function loadTenantErrors(): TenantErrorChunk {
   return lazyRequire(import.meta.dir, ["errors", "tenant"].join("-"));
@@ -433,6 +502,11 @@ export function lookupOkeError(code: OkeErrorCode): OkeErrorDefinition | undefin
   if (code === 1810) return loadTenantErrors().TENANT_REQUIRED;
   if (code === 1820) return loadTenantErrors().TENANT_NOT_MEMBER;
   if (code === 1830) return loadTenantErrors().TENANT_UNKNOWN_SCOPE;
+  if (code === 1840) return loadTenantErrors().TENANT_JOB_REQUIRED;
+  if (code === 1850) return loadTenantErrors().TENANT_UNSCOPED_REFUSED;
+  if (code === 1851) return loadTenantErrors().TENANT_UNSCOPED_REASON;
+  if (code === 1852) return loadTenantErrors().TENANT_TRUSTED_REFUSED;
+  if (code === 1853) return loadTenantErrors().TENANT_TRUSTED_REASON;
   for (const def of Object.values(OKE_ERRORS)) {
     if (def.code === code) return def;
   }

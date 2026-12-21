@@ -34,7 +34,16 @@ import {
   type JournalWriteFence,
 } from "../kernel/journal.ts";
 import { affectedRows } from "./affected-rows.ts";
-import { lockRelation, PG_DDL_LOCK } from "./pg-ddl.ts";
+import {
+  entryFromRow,
+  entryRowFromSql,
+  entryToRow,
+  runFromRow,
+  runRowFromSql,
+  runToRow,
+  sameEntry,
+} from "./journal-rows.ts";
+import { requireEngineTables } from "./pg-ddl.ts";
 import {
   resolvePostgresUrl,
   sharedPostgresClient,
@@ -61,6 +70,7 @@ interface JournalDbRow {
   tenant: string | null;
   lease_token: number | null;
   code_version: string | null;
+  origin: string | null;
 }
 
 /** One append-only journal entry row. */
@@ -187,49 +197,12 @@ function wrapBunClient(client: PostgresClientLike): PostgresJournalSql {
   return api;
 }
 
-function numOrNull(v: unknown): number | null {
-  if (v === undefined || v === null || v === "") return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
-}
-
 function rowToRun(row: Record<string, unknown>): JournalRun {
-  const r = row as unknown as JournalDbRow;
-  const run: JournalRun = {
-    id: String(r.id),
-    flow: String(r.flow),
-    input: r.input === null ? undefined : (JSON.parse(r.input) as unknown),
-    status: String(r.status) as JournalRun["status"],
-    entries: JSON.parse(r.entries) as JournalEntry[],
-    createdAt: Number(r.created_at),
-    updatedAt: Number(r.updated_at),
-  };
-  const wakeAt = numOrNull(r.wake_at);
-  if (wakeAt !== null) run.wakeAt = wakeAt;
-  if (r.error !== null && r.error !== undefined) run.error = String(r.error);
-  if (r.output !== null && r.output !== undefined) {
-    run.output = JSON.parse(String(r.output)) as unknown;
-  }
-  if (r.locked_by !== null && r.locked_by !== undefined) run.lockedBy = String(r.locked_by);
-  const leaseExpiresAt = numOrNull(r.lease_expires_at);
-  if (leaseExpiresAt !== null) run.leaseExpiresAt = leaseExpiresAt;
-  if (r.tenant !== null && r.tenant !== undefined && String(r.tenant).length > 0) {
-    run.tenant = String(r.tenant);
-  }
-  const leaseToken = numOrNull(r.lease_token);
-  if (leaseToken !== null) run.leaseToken = leaseToken;
-  if (
-    r.code_version !== null &&
-    r.code_version !== undefined &&
-    String(r.code_version).length > 0
-  ) {
-    run.codeVersion = String(r.code_version);
-  }
-  return run;
+  return runFromRow(runRowFromSql(row));
 }
 
-function sameEntry(a: JournalEntry, b: JournalEntry): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+function entryFromSql(row: Record<string, unknown>): JournalEntry {
+  return entryFromRow(entryRowFromSql(row));
 }
 
 function fencedHeaderParams(run: JournalRun, fence: JournalWriteFence): unknown[] {
@@ -277,141 +250,34 @@ function casHeaderParams(run: JournalRun, heldToken: number): unknown[] {
 }
 
 function entryToParams(runId: string, seq: number, entry: JournalEntry): unknown[] {
-  if (entry.kind === "step") {
-    return [runId, seq, "step", entry.name, null, JSON.stringify(entry.value ?? null), entry.at];
-  }
-  if (entry.kind === "sleep") {
-    return [
-      runId,
-      seq,
-      "sleep",
-      entry.label,
-      entry.duration,
-      JSON.stringify(entry.wakeAt),
-      entry.at,
-    ];
-  }
-  return [
-    runId,
-    seq,
-    "effect",
-    entry.effectKind,
-    entry.resource,
-    JSON.stringify(entry.value ?? null),
-    entry.at,
-  ];
-}
-
-function entryFromRow(row: Record<string, unknown>): JournalEntry {
-  const kind = String(row.kind);
-  const at = Number(row.at);
-  const value =
-    row.value === null || row.value === undefined ? null : JSON.parse(String(row.value));
-  if (kind === "step") {
-    return { kind: "step", name: String(row.name ?? ""), value, at };
-  }
-  if (kind === "sleep") {
-    return {
-      kind: "sleep",
-      label: String(row.name ?? ""),
-      duration: String(row.resource ?? ""),
-      wakeAt: Number(value),
-      at,
-    };
-  }
-  return {
-    kind: "effect",
-    effectKind: String(row.name ?? ""),
-    resource: String(row.resource ?? ""),
-    value,
-    at,
-  };
+  const row = entryToRow(runId, seq, entry);
+  return [row.runId, row.seq, row.kind, row.name, row.resource, row.value, row.at];
 }
 
 function runToParams(run: JournalRun): unknown[] {
+  const row = runToRow(run);
   return [
-    run.id,
-    run.flow,
-    run.input === undefined ? null : JSON.stringify(run.input),
-    run.status,
-    JSON.stringify(run.entries),
-    run.wakeAt ?? null,
-    run.error ?? null,
-    run.output === undefined ? null : JSON.stringify(run.output),
-    run.lockedBy ?? null,
-    run.leaseExpiresAt ?? null,
-    run.createdAt,
-    run.updatedAt,
-    run.tenant ?? null,
-    run.leaseToken ?? null,
-    run.codeVersion ?? null,
+    row.id,
+    row.flow,
+    row.input,
+    row.status,
+    row.entries,
+    row.wakeAt,
+    row.error,
+    row.output,
+    row.lockedBy,
+    row.leaseExpiresAt,
+    row.createdAt,
+    row.updatedAt,
+    row.tenant,
+    row.leaseToken,
+    row.codeVersion,
+    row.origin,
   ];
 }
 
-async function ensureSchema(sql: PostgresJournalSql): Promise<void> {
-  await sql.begin(async (tx) => {
-    await lockRelation(tx, PG_DDL_LOCK.journalRuns);
-    await tx.exec(`CREATE TABLE IF NOT EXISTS oke_journal_runs (
-    id TEXT PRIMARY KEY,
-    flow TEXT NOT NULL,
-    input TEXT,
-    status TEXT NOT NULL,
-    entries TEXT NOT NULL,
-    wake_at BIGINT,
-    error TEXT,
-    output TEXT,
-    locked_by TEXT,
-    lease_expires_at BIGINT,
-    created_at BIGINT NOT NULL,
-    updated_at BIGINT NOT NULL,
-    tenant TEXT
-  )`);
-    await tx.exec(`ALTER TABLE oke_journal_runs ADD COLUMN IF NOT EXISTS tenant TEXT`);
-    await tx.exec(`ALTER TABLE oke_journal_runs ADD COLUMN IF NOT EXISTS lease_token BIGINT`);
-    await tx.exec(`ALTER TABLE oke_journal_runs ADD COLUMN IF NOT EXISTS code_version TEXT`);
-    await lockRelation(tx, PG_DDL_LOCK.journalEntries);
-    await tx.exec(`CREATE TABLE IF NOT EXISTS oke_journal_entries (
-    run_id TEXT NOT NULL,
-    seq BIGINT NOT NULL,
-    kind TEXT NOT NULL,
-    name TEXT,
-    resource TEXT,
-    value TEXT,
-    at BIGINT NOT NULL,
-    PRIMARY KEY (run_id, seq)
-  )`);
-    await lockRelation(tx, PG_DDL_LOCK.journalRunsWake);
-    await tx.exec(
-      `CREATE INDEX IF NOT EXISTS oke_journal_runs_wake ON oke_journal_runs (status, wake_at)`,
-    );
-    await lockRelation(tx, PG_DDL_LOCK.journalRunsLease);
-    await tx.exec(
-      `CREATE INDEX IF NOT EXISTS oke_journal_runs_lease ON oke_journal_runs (status, lease_expires_at)`,
-    );
-    await lockRelation(tx, PG_DDL_LOCK.idempotency);
-    await tx.exec(`CREATE TABLE IF NOT EXISTS oke_idempotency (
-    tenant TEXT NOT NULL DEFAULT '',
-    principal TEXT NOT NULL,
-    flow TEXT NOT NULL,
-    key TEXT NOT NULL,
-    fingerprint TEXT NOT NULL,
-    status TEXT NOT NULL,
-    claim_token TEXT NOT NULL,
-    lease_expires_at BIGINT NOT NULL,
-    run_id TEXT,
-    response_status INTEGER,
-    response_headers TEXT,
-    response_body TEXT,
-    created_at BIGINT NOT NULL,
-    expires_at BIGINT NOT NULL,
-    PRIMARY KEY (tenant, principal, flow, key)
-  )`);
-    await lockRelation(tx, PG_DDL_LOCK.idempotencyExpires);
-    await tx.exec(
-      `CREATE INDEX IF NOT EXISTS oke_idempotency_expires ON oke_idempotency (expires_at)`,
-    );
-  });
-}
+/** Tables of `okeTables` the journal, its idempotency records, and agent state use. */
+const JOURNAL_TABLES = ["oke_journal_runs", "oke_journal_entries", "oke_idempotency"] as const;
 
 /**
  * In-memory Postgres-protocol fake with transactions + SKIP LOCKED for tests.
@@ -585,6 +451,8 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
       const text = sql.trim();
       const state = view();
 
+      if (/to_regclass/i.test(text)) return [{ found: "present" }];
+
       const isClaim = /FOR\s+UPDATE\s+SKIP\s+LOCKED/i.test(text) && /oke_journal_runs/i.test(text);
       if (isClaim) {
         const isDue = /status\s*=\s*'sleeping'/i.test(text) && /wake_at\s*<=/i.test(text);
@@ -720,8 +588,6 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
       const state = view();
 
       if (/pg_advisory_xact_lock/i.test(text)) return { changes: 0 };
-      if (/^CREATE\s+(TABLE|INDEX)/i.test(text) || /^ALTER\s+TABLE/i.test(text))
-        return { changes: 0 };
 
       const upsert =
         /^INSERT\s+INTO\s+oke_journal_runs\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)\s*ON\s+CONFLICT\s*\(\s*id\s*\)\s*DO\s+UPDATE\s+SET\s+.+$/i.exec(
@@ -763,6 +629,10 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
             record.code_version === undefined || record.code_version === null
               ? (state.rows.find((r) => r.id === String(record.id))?.code_version ?? null)
               : String(record.code_version),
+          // Written once with the run; a later write keeps what is stored.
+          origin:
+            state.rows.find((r) => r.id === String(record.id))?.origin ??
+            (record.origin === undefined || record.origin === null ? null : String(record.origin)),
         };
         const idx = state.rows.findIndex((r) => r.id === next.id);
         if (idx >= 0) {
@@ -1127,7 +997,7 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
   return api;
 }
 
-const UPSERT_SQL = `INSERT INTO oke_journal_runs (id, flow, input, status, entries, wake_at, error, output, locked_by, lease_expires_at, created_at, updated_at, tenant, lease_token, code_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET flow = EXCLUDED.flow, input = EXCLUDED.input, status = EXCLUDED.status, entries = EXCLUDED.entries, wake_at = EXCLUDED.wake_at, error = EXCLUDED.error, output = EXCLUDED.output, locked_by = EXCLUDED.locked_by, lease_expires_at = EXCLUDED.lease_expires_at, created_at = oke_journal_runs.created_at, updated_at = EXCLUDED.updated_at, tenant = EXCLUDED.tenant, lease_token = GREATEST(COALESCE(oke_journal_runs.lease_token, 0), COALESCE(EXCLUDED.lease_token, 0)), code_version = EXCLUDED.code_version`;
+const UPSERT_SQL = `INSERT INTO oke_journal_runs (id, flow, input, status, entries, wake_at, error, output, locked_by, lease_expires_at, created_at, updated_at, tenant, lease_token, code_version, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET flow = EXCLUDED.flow, input = EXCLUDED.input, status = EXCLUDED.status, entries = EXCLUDED.entries, wake_at = EXCLUDED.wake_at, error = EXCLUDED.error, output = EXCLUDED.output, locked_by = EXCLUDED.locked_by, lease_expires_at = EXCLUDED.lease_expires_at, created_at = oke_journal_runs.created_at, updated_at = EXCLUDED.updated_at, tenant = EXCLUDED.tenant, lease_token = GREATEST(COALESCE(oke_journal_runs.lease_token, 0), COALESCE(EXCLUDED.lease_token, 0)), code_version = EXCLUDED.code_version`;
 
 /** Postgres journal store with run-level lease coordination. */
 export type PostgresJournalStore = JournalStore &
@@ -1208,7 +1078,7 @@ export async function createPostgresJournalStore(
         sharedPostgresClient(resolvePostgresUrl(options.url))) as PostgresClientLike,
     );
 
-  await ensureSchema(sql);
+  await requireEngineTables(sql, "the postgres journal", JOURNAL_TABLES);
 
   let writeBytes = 0;
 
@@ -1216,7 +1086,7 @@ export async function createPostgresJournalStore(
     const run = rowToRun(row);
     const entryRows = await sql.query(SELECT_ENTRIES_SQL, [run.id]);
     if (entryRows.length > 0) {
-      (run as { entries: JournalEntry[] }).entries = entryRows.map((entry) => entryFromRow(entry));
+      (run as { entries: JournalEntry[] }).entries = entryRows.map((entry) => entryFromSql(entry));
       return run;
     }
     if (run.entries.length > 0) {
@@ -1278,7 +1148,7 @@ export async function createPostgresJournalStore(
         [runId, seq],
       );
       const row = stored[0];
-      if (row && sameEntry(entryFromRow(row), entry)) return;
+      if (row && sameEntry(entryFromSql(row), entry)) return;
       throwOke("JOURNAL_STALE_LEASE", { runId });
     },
     async updateEntry(runId, seq, entry, fence) {
@@ -1328,7 +1198,7 @@ export async function createPostgresJournalStore(
         const entryRows = await tx.query(SELECT_ENTRIES_SQL, [runId]);
         if (entryRows.length > 0) {
           (current as { entries: JournalEntry[] }).entries = entryRows.map((entry) =>
-            entryFromRow(entry),
+            entryFromSql(entry),
           );
         }
         const next = update(current) ?? current;

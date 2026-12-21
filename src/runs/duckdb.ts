@@ -30,12 +30,12 @@ export async function openDuckDB(): Promise<DuckSession> {
     conn,
     close() {
       try {
-        (conn as { closeSync?: () => void }).closeSync?.();
+        conn.closeSync();
       } catch {
         /* ignore */
       }
       try {
-        (instance as { closeSync?: () => void }).closeSync?.();
+        instance.closeSync();
       } catch {
         /* ignore */
       }
@@ -82,7 +82,7 @@ export async function duckQueryWithTimeout(
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       try {
-        (conn as { interrupt?: () => void }).interrupt?.();
+        conn.interrupt();
       } catch {
         /* ignore */
       }

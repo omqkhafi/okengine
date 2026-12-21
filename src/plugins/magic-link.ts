@@ -23,28 +23,29 @@ import {
 import { channel } from "../elements/channel.ts";
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
 import {
-  AuthFailed,
-  AuthRateLimited,
-  SessionTokensOut,
   bindPublicAuth,
   createMethodRuntime,
   fail,
   flow,
   resolveSharedIdentities,
+  authSchemas,
   z,
   type AuthMethodOptions,
 } from "./auth/shared.ts";
 import { okid } from "../okid.ts";
+import { lazySchema } from "../shared/zod.ts";
 
 const DEFAULT_TTL_MS = 10 * 60 * 1000;
 const DEFAULT_FROM = "OKE <no-reply@oke.local>";
 const DEFAULT_BASE_URL = "http://127.0.0.1:6530";
 
-const MAGIC_LINK_SCHEMA = z.object({
-  email: z.string(),
-  token: z.string(),
-  link: z.string(),
-});
+const MAGIC_LINK_SCHEMA = lazySchema(() =>
+  z.object({
+    email: z.string(),
+    token: z.string(),
+    link: z.string(),
+  }),
+);
 
 const MAGIC_LINK_BODIES = {
   en: {
@@ -97,6 +98,7 @@ export interface MagicLinkOptions extends AuthMethodOptions {
  * @param opts - TTL / stores / dev token
  */
 export function magicLink(opts: MagicLinkOptions = {}): PluginDef {
+  const { AuthFailed, AuthRateLimited, SessionTokensOut } = authSchemas();
   const runtime = createMethodRuntime(opts);
   const identities = resolveSharedIdentities(opts);
   const verifications = opts.verifications ?? createVerificationStore();

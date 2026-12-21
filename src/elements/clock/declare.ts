@@ -36,6 +36,11 @@ export interface ClockOptions {
    * The bare template name is never ticked.
    */
   readonly perTenant?: boolean;
+  /**
+   * Scopes the job holds when it runs (`system:<handler>`). A Clock job has no
+   * caller, so it holds exactly these and nothing else. Default none.
+   */
+  readonly grants?: readonly string[];
 }
 
 /**
@@ -108,6 +113,8 @@ export interface ClockDecl {
   readonly description?: string;
   /** When true, reconcile expands `{name}#{tenantId}` rows. */
   readonly perTenant?: boolean;
+  /** Declared grants of the job's `system:<handler>` principal. */
+  readonly grants?: readonly string[];
 }
 
 /**
@@ -154,6 +161,7 @@ function declareClock(name: string, options: ClockOptions = {}): ClockDecl {
     overridable: options.overridable ?? false,
     ...(options.description !== undefined ? { description: options.description } : {}),
     ...(options.perTenant === true ? { perTenant: true } : {}),
+    ...(options.grants !== undefined ? { grants: Object.freeze([...options.grants]) } : {}),
   };
   clockRegistry.push(decl);
   return decl;
@@ -184,6 +192,7 @@ export function applyClockTimezoneDefaults(
       overridable: d.overridable,
       ...(d.description !== undefined ? { description: d.description } : {}),
       ...(d.perTenant === true ? { perTenant: true } : {}),
+      ...(d.grants !== undefined ? { grants: d.grants } : {}),
     };
   });
 }

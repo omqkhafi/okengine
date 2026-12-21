@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { createOperator } from "../../auth/operator.ts";
 import { issueSession, verifyAccess } from "../../auth/sessions.ts";
 import { AUTH_TABLES } from "../../auth/tables.ts";
-import { connectPglite } from "../../drivers/pglite.ts";
+import { pgliteWithEngineTables, type EngineTablesPglite } from "../../tables/test-helpers.ts";
 import type { SqlConnection } from "../../drivers/types.ts";
 import { bootConsoleApp, createConsoleApp } from "./app.ts";
 import {
@@ -23,6 +23,7 @@ import {
   consoleTable,
   openConsolePersistence,
   resolveConsoleSecret,
+  resolveConsoleSqlUrl,
 } from "./operator-db.ts";
 
 /** Console operator-plane tables wiped between shared-PGlite tests. */
@@ -37,23 +38,25 @@ const CONSOLE_TABLES = [
 
 describe("console operator persistence", () => {
   const dirs: string[] = [];
+  let sharedDb: EngineTablesPglite;
   let sharedSql: SqlConnection;
 
   // Bun reports beforeAll timeouts as "beforeEach/afterEach hook timed out".
   // Cold WASM under suite contention can exceed the default 5s hook budget.
   beforeAll(async () => {
-    sharedSql = await connectPglite({ url: "memory://console-operator-shared" });
+    sharedDb = await pgliteWithEngineTables({ console: true });
+    sharedSql = sharedDb.conn;
   }, 15_000);
 
   afterAll(async () => {
-    await sharedSql.close();
+    await sharedDb.close();
   });
 
   beforeEach(async () => {
     try {
       await sharedSql.exec(`TRUNCATE ${CONSOLE_TABLES.join(", ")} RESTART IDENTITY CASCADE`);
     } catch {
-      // Schema not migrated yet — first openConsolePersistence creates it.
+      // Nothing to wipe on the first test.
     }
   });
 
@@ -271,5 +274,37 @@ describe("console operator persistence", () => {
     } finally {
       await opened.close();
     }
+  });
+  test("a postgres DATABASE_URL without CONSOLE_DATABASE_URL stops with OKE1117, before any connection", async () => {
+    const cwd = await mkdtemp(join(tmpdir(), "oke-console-nourl-"));
+    dirs.push(cwd);
+    for (const env of [
+      { DATABASE_URL: "postgres://oke_app@127.0.0.1:1/db" },
+      { OKE_STORE_SQL_URL: "postgresql://oke@127.0.0.1:1/db" },
+      { DATABASE_URL: "postgres://oke_app@127.0.0.1:1/db", CONSOLE_DATABASE_URL: "  " },
+    ]) {
+      const error = await openConsolePersistence(cwd, { env, envSecret: "s" }).then(
+        () => undefined,
+        (err: unknown) => err as Error & { code?: number },
+      );
+      expect(error?.code).toBe(1117);
+      expect(error?.message).toContain("CONSOLE_DATABASE_URL");
+      expect(error?.message).toContain("oke_console");
+      expect(error?.message).toMatch(/oke dev|okm roles apply/);
+    }
+  });
+
+  test("the store connects with CONSOLE_DATABASE_URL, never DATABASE_URL", () => {
+    expect(
+      resolveConsoleSqlUrl({
+        DATABASE_URL: "postgres://oke_app@h/db",
+        CONSOLE_DATABASE_URL: "postgres://oke_console@h/db",
+      }),
+    ).toBe("postgres://oke_console@h/db");
+  });
+
+  test("with no postgres URL at all the local PGlite store still opens (no roles exist there)", () => {
+    expect(resolveConsoleSqlUrl({})).toBeUndefined();
+    expect(resolveConsoleSqlUrl({ DATABASE_URL: "memory://console" })).toBe("memory://console");
   });
 });

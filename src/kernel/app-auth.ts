@@ -9,6 +9,8 @@ import type { ResolvedGateAuth } from "../auth/config.ts";
 import { auth as authPlugin } from "../auth/plugin.ts";
 import { createAuthHttpBindings, type AuthHttpMaterialization } from "../auth/bindings.ts";
 import { tokenFromCookieHeader } from "../auth/cookies.ts";
+import { createLiveScopes, onAuthChange } from "../auth/live-scopes.ts";
+import { revokeTenantSessions } from "../auth/sessions.ts";
 import { setActiveGateAuthContext } from "../auth/method-context.ts";
 import { createPendingTwoFactorStore, createStepUpStore } from "../auth/two-factor-challenge.ts";
 import { createVerificationStore } from "../auth/verification.ts";
@@ -49,11 +51,19 @@ export interface WireGateAuthOptions {
 export function wireGateAuth(options: WireGateAuthOptions): WiredGateAuth {
   const { gateConfig } = options;
   const auth = gateConfig.auth;
+  // One resolver for sign-in, refresh, and every request, with one 60 s cache.
+  const liveScopes =
+    auth.scopes !== undefined
+      ? createLiveScopes(auth.scopes, {
+          now: () => (auth.now ?? options.now ?? (() => Date.now()))(),
+        })
+      : undefined;
   let materialization: AuthHttpMaterialization | undefined;
   if (auth.http) {
     materialization = createAuthHttpBindings(auth, {
       rateLimitEnabled: gateConfig.rateLimitEnabled,
       sessions: auth.sessions,
+      ...(liveScopes !== undefined ? { liveScopes } : {}),
     });
   }
 
@@ -77,6 +87,15 @@ export function wireGateAuth(options: WireGateAuthOptions): WiredGateAuth {
     secret: auth.secret,
     sessions: materialization?.ctx.sessions ?? auth.sessions,
     now: auth.now ?? options.now,
+    ...(liveScopes !== undefined ? { liveScopes } : {}),
+    ...(auth.oauthResource !== undefined ? { oauth: auth.oauthResource } : {}),
+  });
+
+  // A member removed from a tenant, or a tenant deleted, ends that tenant's sessions.
+  onAuthChange((change) => {
+    if (change.kind === "membership" && change.removed === true) {
+      revokeTenantSessions(authBinding.sessions, change.tenantId, change.userId, authBinding.now());
+    }
   });
 
   setActiveGateAuthContext({
@@ -104,6 +123,8 @@ export function wireGateAuth(options: WireGateAuthOptions): WiredGateAuth {
         secret: authBinding.secret,
         sessions: authBinding.sessions,
         now,
+        ...(authBinding.liveScopes !== undefined ? { liveScopes: authBinding.liveScopes } : {}),
+        ...(authBinding.oauth !== undefined ? { oauth: authBinding.oauth } : {}),
       });
       return authBinding;
     },

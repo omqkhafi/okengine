@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { createOperator } from "../../auth/operator.ts";
 import { issueSession } from "../../auth/index.ts";
 import { connectPglite } from "../../drivers/pglite.ts";
+import { copyEngineTablesTo } from "../../tables/test-helpers.ts";
 import {
   createBuiltinVaultAdapter,
   sqlConnectionAsExec,
@@ -74,6 +75,9 @@ function authHeaders(token: string): Record<string, string> {
 }
 
 async function seedVault(datadir: string, secretCount: number, batchSize: number): Promise<string> {
+  // The database a migration leaves: the vault tables and the Console operator tables.
+  await rm(datadir, { recursive: true, force: true });
+  await copyEngineTablesTo(datadir, { vault: true, console: true });
   const conn = await connectPglite({ url: datadir });
   try {
     const adapter = createBuiltinVaultAdapter({

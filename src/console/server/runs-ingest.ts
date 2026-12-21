@@ -7,72 +7,78 @@
  * `GET /console/runs` / `/console/live`.
  */
 
-import { z } from "zod";
 import { RUNS_INGEST_SECRET_HEADER } from "../../runs/bridge-to-console.ts";
 import type { WideEvent } from "../../runs/types.ts";
 import type { ConsoleAppHandle } from "./app.ts";
 import { constantTimeEqual } from "./claim.ts";
+import { loadZod, once } from "../../shared/zod.ts";
 
 /** Ingest path under the Console HTTP surface. */
 export const RUNS_INGEST_PATH = "/console/runs/ingest";
 
-const WideEventIngestSchema = z
-  .object({
-    id: z.string().min(1),
-    parentId: z.string().optional(),
-    flow: z.string().min(1),
-    unit: z.string().optional(),
-    trigger: z.string().min(1),
-    plane: z.enum(["user", "operator"]),
-    tenant: z.string().nullable().optional(),
-    principal: z.string().nullable().optional(),
-    subjectId: z.string().nullable().optional(),
-    gates: z.array(z.string()),
-    cache: z.enum(["hit", "miss", "none"]),
-    replica: z.enum(["primary", "replica"]).optional(),
-    replicaLagMs: z.number().optional(),
-    cost: z.number().optional(),
-    inputTokens: z.number().optional(),
-    outputTokens: z.number().optional(),
-    promptVersion: z.number().optional(),
-    buildVersion: z.string().optional(),
-    error: z
-      .object({
-        code: z.string(),
-        message: z.string().optional(),
-      })
-      .nullable()
-      .optional(),
-    input: z.unknown().optional(),
-    output: z.unknown().optional(),
-    http: z
-      .object({
-        request: z.object({
-          method: z.string(),
-          path: z.string(),
-          query: z.record(z.string(), z.string()),
-          headers: z.record(z.string(), z.string()),
-        }),
-        response: z
-          .object({
-            status: z.number(),
+/** Built on the first ingest request, so importing this module needs no Zod install. */
+const ingestBodySchema = once(() => {
+  const { z } = loadZod("The Console runs ingest");
+  const WideEventIngestSchema = z
+    .object({
+      id: z.string().min(1),
+      parentId: z.string().optional(),
+      flow: z.string().min(1),
+      unit: z.string().optional(),
+      trigger: z.string().min(1),
+      plane: z.enum(["user", "operator"]),
+      tenant: z.string().nullable().optional(),
+      principal: z.string().nullable().optional(),
+      subjectId: z.string().nullable().optional(),
+      gates: z.array(z.string()),
+      cache: z.enum(["hit", "miss", "none"]),
+      replica: z.enum(["primary", "replica"]).optional(),
+      replicaLagMs: z.number().optional(),
+      cost: z.number().optional(),
+      inputTokens: z.number().optional(),
+      outputTokens: z.number().optional(),
+      promptVersion: z.number().optional(),
+      buildVersion: z.string().optional(),
+      error: z
+        .object({
+          code: z.string(),
+          message: z.string().optional(),
+        })
+        .nullable()
+        .optional(),
+      input: z.unknown().optional(),
+      output: z.unknown().optional(),
+      http: z
+        .object({
+          request: z.object({
+            method: z.string(),
+            path: z.string(),
+            query: z.record(z.string(), z.string()),
             headers: z.record(z.string(), z.string()),
-          })
-          .optional(),
-      })
-      .optional(),
-    effects: z.array(z.unknown()),
-    logs: z.array(z.unknown()),
-    durationMs: z.number(),
-    startedAt: z.number(),
-    endedAt: z.number(),
-    archived: z.record(z.string(), z.string()).optional(),
-    dimensions: z.record(z.string(), z.unknown()),
-  })
-  .passthrough();
+          }),
+          response: z
+            .object({
+              status: z.number(),
+              headers: z.record(z.string(), z.string()),
+            })
+            .optional(),
+        })
+        .optional(),
+      effects: z.array(z.unknown()),
+      logs: z.array(z.unknown()),
+      durationMs: z.number(),
+      startedAt: z.number(),
+      endedAt: z.number(),
+      archived: z.record(z.string(), z.string()).optional(),
+      dimensions: z.record(z.string(), z.unknown()),
+    })
+    .passthrough();
 
-const IngestBodySchema = z.object({
-  event: WideEventIngestSchema,
+  const IngestBodySchema = z.object({
+    event: WideEventIngestSchema,
+  });
+
+  return IngestBodySchema;
 });
 
 /**
@@ -126,7 +132,7 @@ export async function handleRunsIngest(
     return new Response("Bad Request", { status: 400 });
   }
 
-  const parsed = IngestBodySchema.safeParse(body);
+  const parsed = ingestBodySchema().safeParse(body);
   if (!parsed.success) {
     return new Response("Bad Request", { status: 400 });
   }

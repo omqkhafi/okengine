@@ -15,7 +15,6 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { LIVE_PG } from "./lib/infra.ts";
 import {
   DISCLAIMER,
   HARDWARE,
@@ -159,6 +158,3 @@ describe.skipIf(!process.env.OKE_BENCH)("G11 — cold start cycle", () => {
     expect(metrics.overallP50Ms!).toBeGreaterThan(0);
   }, 300_000);
 });
-
-// G11 is pure subprocess work — live infra import kept only for gate symmetry.
-void LIVE_PG;

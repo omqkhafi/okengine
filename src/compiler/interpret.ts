@@ -6,7 +6,7 @@
  */
 
 import { fail, type FlowFailure } from "../kernel/errors.ts";
-import { validate, type SchemaInput } from "../validation/standard-schema.ts";
+import { validateRequest, type SchemaInput } from "../validation/standard-schema.ts";
 import {
   assembleInput,
   extractParts,
@@ -61,7 +61,7 @@ export function createInterpretedParseValidate(
       return { ok: false, failure: fail("PayloadTooLarge", {}) };
     }
     const raw = assembleInput(parts);
-    const result = await validate(schema, raw);
+    const result = await validateRequest(schema, raw);
     if (!result.ok) return { ok: false, failure: result.failure };
     return { ok: true, input: result.value };
   };

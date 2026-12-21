@@ -821,3 +821,93 @@ describe("diffManifest — line coverage sweep", () => {
     expect(__test__.latencyLoosened({ p99: "nope" }, { p99: "also" })).toBe(false);
   });
 });
+
+describe("diffManifest — OKModel store facts", () => {
+  const withStore = (okmodel: NonNullable<Manifest["stores"]>[string]["okmodel"]): Manifest => ({
+    oke: "1.0",
+    app: "a",
+    stores: { main: { facet: "sql", okmodel } },
+  });
+  const facts = { catalogHash: "aaa", minPostgres: 15, extensions: ["citext"] };
+
+  test("identical facts → no changes", () => {
+    expect(diffManifest(withStore(facts), withStore({ ...facts })).changes).toEqual([]);
+  });
+
+  test("a changed catalog hash is non-breaking", () => {
+    const result = diffManifest(withStore(facts), withStore({ ...facts, catalogHash: "bbb" }));
+    expect(result.changes).toHaveLength(1);
+    expect(result.changes[0]).toMatchObject({
+      path: "/stores/main/okmodel/catalogHash",
+      category: "no-impact",
+      kind: "changed",
+    });
+    expect(result.severity).toBe("no-impact");
+  });
+
+  test("a raised minPostgres is breaking; a lowered one is not", () => {
+    const raised = diffManifest(withStore(facts), withStore({ ...facts, minPostgres: 18 }));
+    expect(raised.changes).toEqual([
+      expect.objectContaining({
+        path: "/stores/main/okmodel/minPostgres",
+        category: "contract-breaking",
+      }),
+    ]);
+    expect(raised.severity).toBe("contract-breaking");
+    const lowered = diffManifest(withStore({ ...facts, minPostgres: 18 }), withStore(facts));
+    expect(lowered.changes[0]).toMatchObject({ category: "no-impact" });
+  });
+
+  test("an added extension is breaking; a removed one is not", () => {
+    const added = diffManifest(
+      withStore(facts),
+      withStore({ ...facts, extensions: ["citext", "vector"] }),
+    );
+    expect(added.changes).toEqual([
+      expect.objectContaining({
+        path: "/stores/main/okmodel/extensions/vector",
+        category: "contract-breaking",
+        kind: "added",
+      }),
+    ]);
+    const removed = diffManifest(withStore(facts), withStore({ ...facts, extensions: [] }));
+    expect(removed.changes).toEqual([
+      expect.objectContaining({
+        path: "/stores/main/okmodel/extensions/citext",
+        category: "no-impact",
+        kind: "removed",
+      }),
+    ]);
+  });
+
+  test("a store gaining or losing the facts is non-breaking", () => {
+    const plain: Manifest = { oke: "1.0", app: "a", stores: { main: { facet: "sql" } } };
+    expect(diffManifest(plain, withStore(facts)).changes).toEqual([
+      expect.objectContaining({
+        path: "/stores/main/okmodel",
+        category: "no-impact",
+        kind: "added",
+      }),
+    ]);
+    expect(diffManifest(withStore(facts), plain).changes[0]).toMatchObject({ kind: "removed" });
+  });
+
+  test("engine tables are diffed as a set", () => {
+    const a: Manifest = {
+      oke: "1.0",
+      app: "a",
+      stores: { main: { facet: "sql", engineTables: ["oke_kv", "oke_runs"] } },
+    };
+    const b: Manifest = {
+      oke: "1.0",
+      app: "a",
+      stores: { main: { facet: "sql", engineTables: ["oke_kv"] } },
+    };
+    expect(diffManifest(a, b).changes).toEqual([
+      expect.objectContaining({
+        path: "/stores/main/engineTables/oke_runs",
+        category: "contract-breaking",
+      }),
+    ]);
+  });
+});

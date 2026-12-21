@@ -41,7 +41,7 @@ export interface LiveSubscription {
   readonly ref: `sql:${string}`;
   /** Physical table name. */
   readonly table: string;
-  /** Primary key column (compiler guardrail requires it for `live: true`). */
+  /** Primary key column. */
   readonly pkColumn: string;
   /**
    * Column type hints (`jsName → primitive kind`) used to restore JSONB

@@ -1,32 +1,99 @@
-import { on, flow } from "okengine";
-import { z } from "zod";
+import { on, flow, http, fail } from "okengine";
 
-import { db, member, projectAdminWrite, rollupGoalsClock, weeklySummaryPrompt } from "@/core";
-import { goals, projects } from "@/db/schema";
-import { goalsZod } from "@/db/zod";
-import { bindCrud } from "@/lib/resource";
+import {
+  db,
+  member,
+  projectAdminWrite,
+  rollupGoalsClock,
+  shapes,
+  weeklySummaryPrompt,
+} from "@/core";
+import { goals as goalTable } from "@/db/schema";
+import { listResponse, pageSize } from "@/lib/page";
+import { Ok } from "@/lib/shapes";
 import { goalAtRisk, goalChanged, goalHealth } from "./signals";
 
 import "./signals";
 
-const createIn = z.object({
-  name: z.string().min(1),
-  status: z.string().optional(),
-  ownerEmail: z.string().optional(),
-  targetDate: z.string().optional(),
-});
+const listSpec = {
+  allow: { name: ["eq", "ilike"], status: ["eq", "in"], ownerEmail: ["eq"] },
+  sort: ["name", "status", "targetDate", "createdAt"],
+} as const;
+const goalFilters = goalTable.filters(listSpec);
 
-export const { list, create, get, update, remove } = bindCrud({
-  unit: "goals",
-  path: "/goals",
-  table: goals,
-  read: member,
-  write: projectAdminWrite,
-  createIn,
-  out: goalsZod.select,
-  defaults: { status: "active" },
-  search: ["name", "status"],
-});
+/** List goals. */
+export const list = on(
+  http.get("/goals", { in: shapes.goals.filters(listSpec) }).gate(member),
+  flow("goals.list", {
+    do: async (input, fx) => {
+      const { goals } = fx.store(db);
+      const { where, orderBy } = await goalFilters.parse(input);
+      const limit = pageSize(input);
+      const page = await goals.page({
+        where,
+        orderBy: orderBy ?? { createdAt: "desc" },
+        limit,
+        ...(input.after ? { after: input.after } : {}),
+      });
+      return fx.json.with(listResponse(page, limit));
+    },
+  }),
+);
+
+/** Create a goal. */
+export const create = on(
+  http
+    .post("/goals", { in: shapes.goals.insert, out: shapes.goals.row.pick("id") })
+    .gate(projectAdminWrite),
+  flow("goals.create", {
+    do: async (input, fx) => {
+      const { goals } = fx.store(db);
+      const { id } = await goals.insert(input);
+      return { id };
+    },
+  }),
+);
+
+/** Fetch one goal. */
+export const get = on(
+  http.get("/goals/:id", { in: shapes.goals.key(), out: shapes.goals.row }).gate(member),
+  flow("goals.get", {
+    do: async ({ id }, fx) => {
+      const { goals } = fx.store(db);
+      return (await goals.one({ where: { id } })) ?? fail.notFound({ id });
+    },
+  }),
+);
+
+/** Patch a goal. */
+export const update = on(
+  http
+    .patch("/goals/:id", { in: shapes.goals.updateBy(), out: shapes.goals.row })
+    .gate(projectAdminWrite),
+  flow("goals.update", {
+    do: async ({ id, ...set }, fx) => {
+      const { goals } = fx.store(db);
+      const updatedAt = new Date(fx.clock.now()).toISOString();
+      const [row] = await goals.update(
+        { where: { id }, set: { ...set, updatedAt } },
+        { returning: true },
+      );
+      return row ?? fail.notFound({ id });
+    },
+  }),
+);
+
+/** Delete a goal. */
+export const remove = on(
+  http.delete("/goals/:id", { in: shapes.goals.key(), out: Ok }).gate(projectAdminWrite),
+  flow("goals.delete", {
+    do: async ({ id }, fx) => {
+      const { goals } = fx.store(db);
+      const { count } = await goals.delete({ where: { id } });
+      return count === 0 ? fail.notFound({ id }) : { ok: true as const };
+    },
+  }),
+);
 
 /** Weekly goal rollup — named clock `rollup-goals`. */
 export const rollup = on(
@@ -34,8 +101,10 @@ export const rollup = on(
   flow("goals.rollup", {
     plane: "operator",
     do: async (_input, fx) => {
-      const rows = await fx.store(db).select().from(goals);
-      const atRisk = rows.filter((r) => String(r.status) === "at_risk");
+      const { goals } = fx.store(db);
+      const atRisk = await goals
+        .find({ where: { status: "at_risk" } })
+        .all("the rollup reads every goal at risk");
       let summary = `${atRisk.length} goals at risk`;
       try {
         const out = await fx.ask(weeklySummaryPrompt, { atRisk: atRisk.length });
@@ -46,12 +115,11 @@ export const rollup = on(
         // mock / missing model
       }
       void summary;
-      await fx.store(db).select().from(projects);
       for (const goal of atRisk) {
         const payload = {
-          goalId: String(goal.id),
-          name: String(goal.name),
-          status: String(goal.status),
+          goalId: goal.id,
+          name: goal.name,
+          status: goal.status,
         };
         await fx.emit(goalAtRisk, payload, { key: payload.goalId });
         await fx.emit(goalChanged, payload);

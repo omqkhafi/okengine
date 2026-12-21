@@ -5,6 +5,7 @@
 
 import type { DeclaredColumn, Manifest } from "../../manifest/types.ts";
 import type { Fx } from "../../kernel/fx.ts";
+import type { SqlStoreDecl } from "./declare.ts";
 import { declaredPkColumn } from "../../kernel/cdc-payload.ts";
 import { LSH_DEFAULT_K, SearchConfigError } from "./search-errors.ts";
 import { embColumn, lshColumn, OKE_SEARCH_PLANES } from "./search-ddl.ts";
@@ -89,7 +90,7 @@ export async function applySearchEmbedCdc(
     name: sqlRef.slice(4),
     ref: sqlRef,
     facet: "sql",
-  } as never);
+  } as unknown as SqlStoreDecl);
 
   if (!payload.after) {
     // Delete — embeddings cleared with the row; nothing to do.

@@ -9,9 +9,13 @@
     "fx",
     "errors",
     "idempotency",
+    "testing",
     "security",
     "i18n",
     "plugins",
-    "okid"
+    "okid",
+    "engine-tables",
+    "schema-facts",
+    "check"
   ]
 }

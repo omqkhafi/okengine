@@ -99,7 +99,7 @@ App \`:6530\` · Console \`:6533\` · App MCP \`:6535\` · Docs MCP \`:6536\`.
 - ❌ Untyped HTTP handlers that skip \`on\` / \`flow\` / contracts
 - ✅ \`on(http.get({ in, out }), flow({ do }))\` — or \`http.get("/…", { in, out })\` / \`call("unit.export", { in, out, do })\` when the folder is not the URL
 - ❌ Returning \`{ items, count }\` from a list \`do\` (nests the pager inside \`data\`)
-- ✅ \`out: z.array(Item)\` + \`fx.json.withQuery(rows, input)\` — or any other \`out\` you declare
+- ✅ \`table.page({ where, orderBy, limit, after })\` → \`fx.json.with({ data, meta })\` — keyset pages, cursor in \`meta.next\`
 - ❌ Rebuilding the HTTP DTO (\`toIso\` / \`toOut(row)\`) when \`out\` already describes the wire
 - ✅ \`out: Item\` + \`fx.json.create(row)\` / \`return row\` — Date timestamps and extra columns project automatically
 

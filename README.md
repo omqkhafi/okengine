@@ -16,7 +16,7 @@
   <a href="https://www.npmjs.com/package/okengine"><img alt="npm" src="https://shieldcn.dev/npm/okengine.svg?size=sm&variant=outline" /></a>
   <a href="https://jsr.io/@omqkhafi/okengine"><img alt="JSR" src="https://shieldcn.dev/jsr/@omqkhafi/okengine.svg?size=sm&variant=outline" /></a>
   <a href="https://www.apache.org/licenses/LICENSE-2.0"><img alt="Apache-2.0" src="https://shieldcn.dev/npm/license/okengine.svg?size=sm&variant=outline" /></a>
-  <a href="https://bun.sh"><img alt="Bun >=1.4.2" src="https://shieldcn.dev/badge/Bun-%3E%3D1.4.2.svg?logo=bun&size=sm&variant=outline" /></a>
+  <a href="https://bun.sh"><img alt="Bun >=1.5.0" src="https://shieldcn.dev/badge/Bun-%3E%3D1.5.0.svg?logo=bun&size=sm&variant=outline" /></a>
   <a href="https://github.com/omqkhafi/okengine/actions"><img alt="CI" src="https://shieldcn.dev/github/ci/omqkhafi/okengine.svg?size=sm&variant=outline" /></a>
   <a href="https://github.com/omqkhafi/okengine/commits"><img alt="last commit" src="https://shieldcn.dev/github/last-commit/omqkhafi/okengine.svg?size=sm&variant=outline" /></a>
 </p>
@@ -39,7 +39,7 @@
 
 ## Install
 
-Requires [Bun](https://bun.sh) `>=1.4.2`.
+Requires [Bun](https://bun.sh) `>=1.5.0`.
 
 ```bash
 bunx create-oke@latest my-app                      # scaffold (recommended)
@@ -130,13 +130,13 @@ Theory: [Introduction](https://oke.omqkhafi.dev/docs/get-started/introduction) Â
 | Wantâ€¦                       | Go to                                                                  |
 | --------------------------- | ---------------------------------------------------------------------- |
 | Scaffold details & modes    | [Installation](https://oke.omqkhafi.dev/docs/get-started/installation) |
-| Declarative CRUD            | [`store.resource`](https://oke.omqkhafi.dev/docs/elements/store)       |
+| Tables & queries            | [Store](https://oke.omqkhafi.dev/docs/elements/store)                  |
 | Auth, rate limits, sessions | [Gate](https://oke.omqkhafi.dev/docs/elements/gate)                    |
 | Queues & live events        | [Signal](https://oke.omqkhafi.dev/docs/elements/signal)                |
 | Email / SMS / push          | [Channel](https://oke.omqkhafi.dev/docs/elements/channel)              |
 | `oke` commands              | [CLI](https://oke.omqkhafi.dev/docs/reference/cli)                     |
 
-Store apps sync schema with `oke db push|generate|migrate` (local `oke dev` auto-pushes). Prefer `store.schema.table` + `field.*`, or keep a hand-written Drizzle `schema.ts`.
+Store apps sync schema with `oke db push|generate|migrate` (local `oke dev` auto-pushes). Tables are [OKModel](https://oke.omqkhafi.dev/docs/elements/store) tables in `src/db/schema.ts`.
 
 ## Documentation
 

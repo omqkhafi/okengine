@@ -18,6 +18,7 @@ import { createPostgresCronStore } from "../../drivers/clock-postgres.ts";
 import { resolveDriverId, type ConfigEnv } from "../../config/index.ts";
 import { CLOCK_DEFAULTS } from "../../config/driver-defaults.ts";
 import type { BootOptions } from "../boot.ts";
+import { engineStateOf, type EngineModelSource } from "./engine-state.ts";
 
 /** Result of binding a clock runtime. */
 export interface BindClockResult {
@@ -51,18 +52,22 @@ function resolveDefaultClockTimezone(options: BootOptions): string | undefined {
 /**
  * Construct / adopt a Clock runtime, register decls, reconcile.
  *
- * Supported ids: `frozen` · `memory` · `file` · `postgres`.
+ * Supported ids: `frozen` · `memory` · `file` · `postgres`. The `postgres` store
+ * is the OKModel one (`oke_crons`) when a `store.sql` schema carries the engine
+ * tables, and needs no URL then.
  *
  * @param options - Boot options
  * @param env - Active environment
  * @param now - Clock
  * @param prebuilt - Optional injected runtime
+ * @param source - Store runtime, asked for the engine's OKModel client
  */
 export async function bindClock(
   options: BootOptions,
   env: ConfigEnv,
   now: () => number,
   prebuilt?: ClockRuntime,
+  source?: EngineModelSource,
 ): Promise<BindClockResult> {
   const clockDriver = resolveClockDriverId(options, env);
 
@@ -91,19 +96,25 @@ export async function bindClock(
       ...(options.tenantIds ? { tenantIds: options.tenantIds } : {}),
     });
   } else if (clockDriver === "postgres") {
-    const url = process.env.DATABASE_URL ?? process.env.OKE_STORE_SQL_URL ?? undefined;
-    if (!url) {
-      throw new Error(
-        env === "dev"
-          ? 'oke boot: clock driver "postgres" needs DATABASE_URL (did `oke dev` write .env.local?)'
-          : 'oke boot: clock driver "postgres" needs DATABASE_URL',
-      );
+    const engine = await engineStateOf(source);
+    let cronStore;
+    if (engine) {
+      cronStore = engine.crons();
+    } else {
+      const url = process.env.DATABASE_URL ?? process.env.OKE_STORE_SQL_URL ?? undefined;
+      if (!url) {
+        throw new Error(
+          env === "dev"
+            ? 'oke boot: clock driver "postgres" needs DATABASE_URL (did `oke dev` write .env.local?)'
+            : 'oke boot: clock driver "postgres" needs DATABASE_URL',
+        );
+      }
+      cronStore = await createPostgresCronStore({ url });
     }
-    const store = await createPostgresCronStore({ url });
     clock = createClockRuntime({
       instanceId: options.instanceId,
       now,
-      store,
+      store: cronStore,
       ...(options.tenantIds ? { tenantIds: options.tenantIds } : {}),
     });
   } else {

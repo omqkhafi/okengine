@@ -1,46 +1,34 @@
 import { on, flow, http } from "okengine";
+import { inList } from "okmodel/pg";
 
-import { db, member, plannerAgent } from "@/core";
-import { taskAssignees, tasks } from "@/db/schema";
-import { listIn, pageOut, queryPage } from "@/lib/http";
-import { TaskOut } from "@/flows/tasks/shapes";
+import { db, member, plannerAgent, shapes } from "@/core";
+import { taskFilters, taskListSpec } from "@/flows/tasks/shapes";
+import { listResponse, pageSize } from "@/lib/page";
 
 /** My Tasks — assigned to the caller, not completed. */
 export const tasksMine = on(
-  http.get("/me/tasks", { in: listIn({ mode: "offset" }), out: pageOut(TaskOut) }).gate(member),
+  http.get("/me/tasks", { in: shapes.tasks.filters(taskListSpec) }).gate(member),
   flow("my.tasks", {
     do: async (input, fx) => {
-      const email = fx.auth.userId ?? "";
-      const assignees = await fx.store(db).select().from(taskAssignees);
-      const mine = new Set(
-        assignees.filter((a) => String(a.assigneeEmail) === email).map((a) => String(a.taskId)),
-      );
-      const rows = await fx.store(db).select().from(tasks);
-      const items = rows
-        .filter((r) => mine.has(String(r.id)) && r.completedAt == null && r.archivedAt == null)
-        .map((r) =>
-          TaskOut.parse({
-            id: String(r.id),
-            identifier: String(r.identifier),
-            title: String(r.title),
-            description: r.description == null ? null : String(r.description),
-            kind: String(r.kind ?? "task"),
-            priority: Number(r.priority),
-            estimate: r.estimate == null ? null : Number(r.estimate),
-            status: String(r.status),
-            spaceId: String(r.spaceId),
-            projectId: r.projectId == null ? null : String(r.projectId),
-            sectionId: r.sectionId == null ? null : String(r.sectionId),
-            parentId: r.parentId == null ? null : String(r.parentId),
-            dueDate: r.dueDate == null ? null : String(r.dueDate),
-            completedAt: r.completedAt == null ? null : String(r.completedAt),
-            archivedAt: r.archivedAt == null ? null : String(r.archivedAt),
-            roleNeeded: r.roleNeeded == null ? null : String(r.roleNeeded),
-          }),
-        );
-      return fx.json.with(
-        queryPage(items, input, { mode: "offset", search: ["title", "identifier"] }),
-      );
+      const { tasks, task_assignees } = fx.store(db);
+      const limit = pageSize(input);
+      const assigned = await task_assignees
+        .find({ where: { assigneeEmail: fx.auth.userId ?? "" }, select: ["taskId"] })
+        .all("a member's assignments are read whole to find their open tasks");
+      if (assigned.length === 0) return fx.json.with(listResponse({ items: [] }, limit));
+      const { where, orderBy } = await taskFilters.parse(input);
+      const page = await tasks.page({
+        where: {
+          ...where,
+          id: inList(assigned.map((a) => a.taskId)),
+          completedAt: null,
+          archivedAt: null,
+        },
+        orderBy: orderBy ?? { createdAt: "desc" },
+        limit,
+        ...(input.after ? { after: input.after } : {}),
+      });
+      return fx.json.with(listResponse(page, limit));
     },
   }),
 );

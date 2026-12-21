@@ -9,6 +9,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { importOptionalPeer } from "../shared/optional-peer.ts";
 import { findFreePort } from "./ports.ts";
 
 /** Preferred Vite HMR port (`dev:console` uses the same). */
@@ -104,7 +105,12 @@ export async function startConsoleVite(
   process.env[CONSOLE_PROXY_ENV] = `http://127.0.0.1:${options.consolePort}`;
 
   try {
-    const { createServer } = await import("vite");
+    // Source-checkout HMR only: published installs serve `ui-next/dist`, so
+    // `vite` stays out of the manifest and a missing install reads as "skipped".
+    const { createServer } = await importOptionalPeer<typeof import("vite")>(
+      "vite",
+      "Console UI hot reload",
+    );
     const server = await createServer({
       configFile,
       clearScreen: false,

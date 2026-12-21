@@ -5,10 +5,14 @@
  */
 
 import { store } from "okengine";
-import * as schema from "@/db/schema";
+import { validators } from "okmodel/validate";
+import { appSchema } from "../db/schema.ts";
 
-/** SQL store for Shorter (`src/db/schema`). Drivers: pglite locally · postgres in docker. */
-export const db = store.sql("app", { schema });
+/** SQL store for Shorter — the OKModel schema in `src/db/schema.ts`. */
+export const db = store.sql("app", { schema: appSchema });
+
+/** Request boundary per table: `insert`, `update`, `row`, `filters(spec)` and the path-key shapes. */
+export const shapes = validators(appSchema);
 
 /** Hot-path redirect cache (`code` → destination). Redis in docker · memory in tests. */
 export const redirects = store.kv("redirects");

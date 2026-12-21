@@ -1,18 +1,18 @@
 ---
 title: "SQL"
-description: "Relational schemas, field classification, store.resource CRUD, RLS policies, and the fx.store session handle."
+description: "Relational tables on OKModel: the schema, the fx.store table client, validated contracts, keyset lists, tenancy, and seeding."
 icon: "Table"
 source: "docs/spec/unified-theory.md"
 ---
 
-The SQL facet is how you declare relational tables and read or write them from Flows. Schemas use `store.schema.table` + `field.*`; I/O goes through `fx.store(db)`.
+The SQL facet holds your relational tables. You declare them with [OKModel](https://www.npmjs.com/package/okmodel), bind them with `store.sql`, and read and write them from Flows with `fx.store(db)`.
 
-For developers modeling domain data on okengine — mark columns, push schema, query with the session handle (or mount `store.resource`).
+For developers modeling domain data on okengine: define tables, take their contracts from the schema, query with the table client.
 
 <Callout title="The one rule">
-  Declare tables with `store.schema.table`. Touch them only via `fx.store(db)` — `select` / `insert`
-  / `update` / `delete` / `page` / `search`. There is no `fx.store(db).query.…` Relational Query
-  Builder on the handle.
+  Declare tables with OKModel's `table()`. Touch them only through `fx.store(db)`, which hands a
+  Flow the OKModel client typed from your schema. Unbounded reads and writes must say so: `find`
+  needs a `limit` or `.all(reason)`.
 </Callout>
 
 ## Smallest Example
@@ -23,36 +23,57 @@ For developers modeling domain data on okengine — mark columns, push schema, q
 ### Define a table and bind the store
 
 ```typescript title="src/db/schema.ts"
-import { store, field } from "okengine";
+import { okeTables } from "okengine/tables";
+import { okid } from "okmodel/ids";
+import { schema, table, t } from "okmodel/pg";
+import { columnTenancy, global } from "okmodel/tenancy";
+import { v } from "okmodel/validate";
 
-export const posts = store.schema.table("posts", {
-  id: field.id().primaryKey(),
-  title: field.text().notNull(),
-  authorId: field.text().notNull(),
-  publishedAt: field.timestamp(),
-  createdAt: field.timestamp().notNull().now(),
+export const posts = table(
+  "posts",
+  {
+    id: t.text().primaryKey().default(okid()),
+    title: t.text().validate([v.min(1, "title_required")]),
+    authorId: t.text(),
+    publishedAt: t.timestamptz().nullable(),
+    createdAt: t.timestamptz().defaultNow(),
+  },
+  { tenancy: global("Posts") },
+);
+
+export const appSchema = schema({
+  casing: "snake",
+  tables: [...okeTables, posts],
+  tenancy: columnTenancy({ key: "tenantId", type: "text" }),
 });
-
-export const db = store.sql("app", { schema: { posts } });
 ```
+
+```typescript title="src/core/store.ts"
+import { store } from "okengine";
+import { validators } from "okmodel/validate";
+import { appSchema } from "@/db/schema";
+
+export const db = store.sql("app", { schema: appSchema });
+export const shapes = validators(appSchema);
+```
+
+Field keys are camelCase; `casing: "snake"` writes the SQL columns as `author_id`. The engine's own tables (`okeTables`) live in the same schema, and your own tables say `global(...)` or carry the tenant key.
 
 </Step>
 
 <Step>
 ### Query in a Flow
 
-```typescript title="src/flows/posts/list.ts"
-import { on, flow, http } from "okengine";
-import { db, posts } from "@/schema";
+```typescript title="src/flows/posts/get.ts"
+import { on, flow, http, fail } from "okengine";
+import { db, shapes } from "@/core";
 
-export const list = on(
-  http.get(),
-  flow({
-    do: async (_, fx) => {
-      return await fx.store(db).page(posts, {
-        orderBy: [posts.createdAt],
-        limit: 20,
-      });
+export const get = on(
+  http.get("/posts/:id", { in: shapes.posts.key(), out: shapes.posts.row }),
+  flow("posts.get", {
+    do: async ({ id }, fx) => {
+      const { posts } = fx.store(db);
+      return (await posts.one({ where: { id } })) ?? fail.notFound({ id });
     },
   }),
 );
@@ -61,381 +82,187 @@ export const list = on(
 </Step>
 
 <Step>
-### Push schema and call
+### Push the schema and call
 
 ```bash
 oke db push
-curl -X GET http://localhost:6530/posts -H "accept: application/json"
+curl http://localhost:6530/posts/abc123 -H "accept: application/json"
 ```
 
-Response:
-
-```json
-{
-  "data": [{ "id": "…", "title": "…", "authorId": "…", "publishedAt": null, "createdAt": "…" }],
-  "error": null
-}
-```
+`oke dev` runs the push for you on boot and when the schema changes. See [`oke dev` on OKModel](/docs/reference/cli#oke-dev-on-okmodel).
 
 </Step>
 
 </Steps>
 
-<Callout title="Two declare layouts">
-  One file (`schema.ts`, blank) or a folder (`schema/`, one table per file — shorter). Both import
-  as `@/db/schema`. Do not keep the file and the folder in the same app.
-</Callout>
-
 ## Progressive Patterns
 
-Explore SQL from a bare table to classified columns, CRUD factory, and RLS:
+From a bare table to a validated, tenant-aware one:
 
-<Tabs items={["Schema", "Classify", "Resource", "RLS"]}>
+<Tabs items={["Table", "Validate", "Classify", "Relations"]}>
 
-<Tab value="Schema">
+<Tab value="Table">
 
-`field.id()` is `text` + auto id on insert. Use `.okid()` on an existing text
-column when you want the same default without the sugar factory:
+`t.text().primaryKey().default(okid())` is a text id minted on insert. Nullable columns say `.nullable()`; a column with a default may be left out of `insert`:
 
-```typescript title="src/db/schema.ts"
-import { store, field } from "okengine";
+```typescript title="src/db/tables/notes.ts"
+import { okid } from "okmodel/ids";
+import { table, t } from "okmodel/pg";
+import { global } from "okmodel/tenancy";
 
-export const notes = store.schema.table("notes", {
-  id: field.id().primaryKey(),
-  title: field.text().notNull(),
-  body: field.text().notNull(),
-  archivedAt: field.timestamp(),
-  createdAt: field.timestamp().notNull().now(),
-});
+export const notes = table(
+  "notes",
+  {
+    id: t.text().primaryKey().default(okid()),
+    title: t.text(),
+    body: t.text(),
+    archivedAt: t.timestamptz().nullable(),
+    createdAt: t.timestamptz().defaultNow(),
+  },
+  { tenancy: global("Notes") },
+);
 ```
+
+</Tab>
+
+<Tab value="Validate">
+
+`.validate([...])` puts rules on the column. They run in the contract `validators(app)` gives the route, before your Flow:
+
+```typescript
+title: t.text().validate([
+  v.trim(),
+  v.min(1, "title_required"),
+  v.rule<string>((title) => title.length <= 500, "title", "title_too_long"),
+]),
+```
+
+**Consequence:** a failed rule is a `ValidationError` (422) whose issue message is the rule key.
 
 </Tab>
 
 <Tab value="Classify">
 
-`.pii()` / `.sensitive()` / `.retain(duration)` tag columns for posture audits
-and AI egress masking:
+`.sensitive()` redacts a column in logs, errors and spans. `.hidden()` leaves it out of ordinary reads. `.guarded()` leaves it out of `insert` and `update`:
 
 ```typescript
-export const users = store.schema.table("users", {
-  id: field.id().primaryKey(),
-  email: field.text().unique().pii().notNull(),
-  passwordHash: field.text().sensitive().notNull(),
-  lastLoginAt: field.timestamp().retain("90d"),
-});
+creatorEmail: t.text().nullable().sensitive(),
+passwordHash: t.text().hidden(),
+role: t.text().guarded(),
 ```
 
-**Consequence:** AI prompts and Console redaction read these tags — they are not
-decorative comments.
+Tags OKModel does not carry can be set on the store: `store.sql("app", { schema: appSchema, classify: { users: { email: { pii: true } } } })`.
 
 </Tab>
 
-<Tab value="Resource">
+<Tab value="Relations">
 
-`store.resource` builds five Flows. Mount with
-[`http.resource`](/docs/elements/flow/http#resources) — the factory registers no routes:
+Foreign keys go in the table's options. A `find` can `include` a declared relation; see OKModel's guide for `one` / `many`:
 
-```typescript title="src/flows/notes/resource.ts"
-import { store } from "okengine";
-import { z } from "zod";
-import { db, notes } from "@/schema";
-
-export const notesResource = store.resource(db, notes, {
-  in: z.object({ title: z.string().min(1), body: z.string() }),
-  out: z.object({
-    id: z.string(),
-    title: z.string(),
-    body: z.string(),
+```typescript
+{
+  tenancy: global("Keel workspace data"),
+  foreignKeys: () => ({
+    tasks_space_id_spaces_id_fkey: {
+      columns: ["spaceId"],
+      references: { table: "spaces", columns: ["id"] },
+    },
   }),
-  list: {
-    search: [notes.title],
-    filter: [notes.archivedAt],
-    cursor: [notes.createdAt, notes.id],
-  },
-});
+}
 ```
-
-```typescript title="src/flows/notes/index.ts"
-import { on, http } from "okengine";
-import { member } from "@/core/gate";
-import { notesResource } from "./resource";
-
-export const notesApi = on(http.resource("/notes", notesResource.all()).gate(member));
-```
-
-</Tab>
-
-<Tab value="RLS">
-
-Pass extras as the **third argument array**. Helpers take SQL/JS column
-**names** (strings) and stamp `oke.gate()` / `oke.user()` / `oke.has_scope()`
-predicates:
-
-```typescript title="src/db/schema.ts"
-import { store, field } from "okengine";
-
-export const tasks = store.schema.table(
-  "tasks",
-  {
-    id: field.id().primaryKey(),
-    owner: field.text().notNull(),
-    title: field.text().notNull(),
-  },
-  [
-    store.schema.policy.gate("member", { for: "select" }),
-    store.schema.policy.owner("owner", { for: "all" }),
-  ],
-);
-```
-
-When `gate.auth.tenant` is on, every table needs
-`store.schema.policy.tenant(…)` or `store.schema.unscoped()` — extract fails
-otherwise.
 
 </Tab>
 
 </Tabs>
-
-## Field Reference
-
-Factories mirror Drizzle pg-core names. Chain modifiers after the factory:
-
-| Factory                                                  | Infers             | Notes                                                                                                                                                                                   |
-| -------------------------------------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `field.id()`                                             | `string`           | `text` + auto id on insert (`≡ field.text().okid()`)                                                                                                                                    |
-| `field.okid()`                                           | `string`           | Pins OK ID on a text column                                                                                                                                                             |
-| `field.text()` / `varchar` / `char`                      | `string`           | Optional `{ length?, enum? }`                                                                                                                                                           |
-| `field.boolean()`                                        | `boolean`          |                                                                                                                                                                                         |
-| `field.smallint()` / `integer()`                         | `number`           |                                                                                                                                                                                         |
-| `field.bigint({ mode? })`                                | `number` (default) | `mode`: `"number"` · `"bigint"` · `"string"`                                                                                                                                            |
-| `field.serial()` / `smallserial()` / `bigserial()`       | `number`           | NOT NULL by SQL physics                                                                                                                                                                 |
-| `field.numeric()` / `decimal()`                          | `string` (default) | Exact decimal; `{ precision?, scale?, mode? }`                                                                                                                                          |
-| `field.real()` / `doublePrecision()`                     | `number`           | Float4 / float8                                                                                                                                                                         |
-| `field.json()` / `jsonb()`                               | generic            | Narrow with `field.json<MyShape>()`                                                                                                                                                     |
-| `field.uuid()`                                           | `string`           |                                                                                                                                                                                         |
-| `field.time()` / `timestamp()` / `date()` / `interval()` | see type           | `timestamp` / `date` default to `Date`; `{ mode: "string" }` for ISO. On write and in WHERE, finite epoch-ms (`fx.clock.now()`) and parseable ISO strings coerce to `Date` for Postgres |
-| `field.point()` / `line()`                               | tuple              | `{ mode: "xy" }` / `"abc"` for objects                                                                                                                                                  |
-| `field.bytea()`                                          | `Buffer`           |                                                                                                                                                                                         |
-| `field.inet()` / `cidr()` / `macaddr()` / `macaddr8()`   | `string`           |                                                                                                                                                                                         |
-
-| Chain                                                    | Meaning                                                                                         |
-| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `.primaryKey()` · `.notNull()` · `.unique()`             | Constraints                                                                                     |
-| `.default(v)` · `.defaultFn(fn)` · `.now()` · `.okid()`  | Defaults                                                                                        |
-| `.pii()` · `.sensitive()` · `.retain(duration)`          | Classification tags                                                                             |
-| `.searchable({ weight? })` · `.embed({ model?, dims? })` | Hybrid search — see [Search](/docs/elements/store/search)                                       |
-| `.as(sqlName)` · `.describe(text)` · `.type<T>()`        | SQL name, docs, TS override                                                                     |
-| `.references(() => col, actions?)`                       | FK (`onDelete` / `onUpdate`: `cascade` · `restrict` · `no action` · `set null` · `set default`) |
 
 ## Declaring Stores
 
-Bind tables once with `store.sql(name, options)`. The name becomes the resource
-suffix (`sql:app`).
+Bind the schema once with `store.sql(name, options)`. The name becomes the resource suffix (`sql:app`).
 
-| Option        | Type                    | Default    | Meaning                                             |
-| ------------- | ----------------------- | ---------- | --------------------------------------------------- |
-| `schema`      | table map or module     | _(omit)_   | Tables for push / migrate / `fx.store`              |
-| `classify`    | `table → column → tags` | `{}`       | Explicit tags; wins over schema-derived on conflict |
-| `description` | `string`                | store name | Console / docs label                                |
+| Option        | Type                    | Default    | Meaning                                                               |
+| ------------- | ----------------------- | ---------- | --------------------------------------------------------------------- |
+| `schema`      | OKModel `schema()`      | _(omit)_   | The tables. An OKModel schema opens one client for the store at start |
+| `classify`    | `table → column → tags` | `{}`       | Explicit tags; wins over schema-derived on conflict                   |
+| `description` | `string`                | store name | Console / docs label                                                  |
 
-Pick **one** layout. `oke db` discovers `schema.ts` first, else `schema/index.ts`.
-`schema.decl.ts` still resolves. `db.declare` overrides.
+`okmodel.config.ts` points `okm` (and `oke db`) at your schema module. Keep the table definitions in one file per table under `src/db/tables/`, and compose them in `src/db/schema.ts`.
 
-<Tabs items={["Single file", "Folder"]}>
-
-<Tab value="Single file">
-
-Blank starter. Add `store.schema.table` exports in one module. When it grows,
-split into the folder and **delete** `schema.ts`.
-
-```typescript title="src/db/schema.ts"
-import { store, field } from "okengine";
-
-export const posts = store.schema.table("posts", {
-  id: field.id().primaryKey(),
-  title: field.text().notNull(),
-});
-```
-
-```typescript title="src/core.ts"
-import { store } from "okengine";
-import * as schema from "@/db/schema";
-
-export const db = store.sql("app", { schema });
-```
-
-</Tab>
-
-<Tab value="Folder">
-
-Shorter and Keel. One file per table; the barrel is the declare module.
-
-```typescript title="src/db/schema/posts.ts"
-import { store, field } from "okengine";
-
-export const posts = store.schema.table("posts", {
-  id: field.id().primaryKey(),
-  title: field.text().notNull(),
-});
-```
-
-```typescript title="src/db/schema/index.ts"
-export * from "./posts.ts";
-```
-
-```typescript title="src/core/store.ts"
-import { store } from "okengine";
-import * as schema from "@/db/schema";
-
-export const db = store.sql("app", { schema });
-```
-
-</Tab>
-
-</Tabs>
-
-**Named keys** — pass only the tables you care about:
-
-```typescript
-export const db = store.sql("app", { schema: { posts, notes } });
-```
-
-`oke db` / `oke dev` emit generated Drizzle under `src/db/drizzle/` (one file
-per table + `index.ts`). `oke dev` watches the declare path you picked.
-
-**Consequence:** every `fx.store(db)` touch stamps `reads` / `writes` as
-`sql:app` on the Flow — Manifest, Console, and least privilege follow from that.
+**Consequence:** every `fx.store(db)` call is recorded as a read or write of `sql:app` (per table, see below) on the Flow. The Manifest, Console and least privilege follow from that.
 
 ## Session Handle
 
-`fx.store(db)` returns a `SqlStoreHandle`. Every method goes through the same
-masking / RLS / CDC boundary.
+`fx.store(db)` returns the OKModel client. Take the tables you use off it and call the table methods:
 
-| Method                                                              | Purpose                                            |
-| ------------------------------------------------------------------- | -------------------------------------------------- |
-| `select()` / `select(cols).from(t).where?.().orderBy?.().limit?.()` | Fluent select                                      |
-| `insert(t).values(row)`                                             | Insert (`returning()` optional)                    |
-| `update(t).set(row).where(cond)`                                    | Update — `where` required                          |
-| `findById(t, id)`                                                   | PK lookup                                          |
-| `delete(t, id)` / `delete(t).where(cond)`                           | Delete by PK or predicate                          |
-| `exists(t, idOrWhere)`                                              | Presence check                                     |
-| `upsert(t, matchOn, values, { onExisting? })`                       | Insert-or-skip; `"update"` opts into overwrite     |
-| `increment(t, id, column, by?)`                                     | Atomic numeric bump (`by` default `1`)             |
-| `count(t, where?)`                                                  | `COUNT(*)`                                         |
-| `page(t, options)`                                                  | Offset or keyset page                              |
-| `search(t, options)`                                                | BM25 ± LSH — [Search](/docs/elements/store/search) |
-| `raw(sql, params?)`                                                 | Parameterized SQL (`?` placeholders)               |
+| Method                                    | Purpose                                                              |
+| ----------------------------------------- | -------------------------------------------------------------------- |
+| `one({ where })`                          | One row or `null`; more than one match throws `not_unique`           |
+| `find({ where, orderBy, limit, select })` | A list. Needs `limit`, or `.all(reason)`                             |
+| `insert(row, options?)`                   | Insert; returns the row. `onConflict` ignores or updates a duplicate |
+| `update({ where, set }, { returning? })`  | Update. An empty `where` is refused                                  |
+| `delete({ where })`                       | Delete. An empty `where` is refused                                  |
+| `count({ where })` · `exists({ where })`  | Presence and size, no rows                                           |
+| `page({ where, orderBy, limit, after })`  | Keyset page: `{ items, next }`                                       |
+| `aggregate({ groupBy, select, limit })`   | Counts and sums by group                                             |
 
-Each verb binds with `await fx.store(db).<method>(…)` inside `do`:
+<Tabs items={["One", "Insert", "Update", "Delete", "Page", "Upsert"]}>
 
-<Tabs items={["Select", "Insert", "Update", "Delete", "Page", "Upsert"]}>
+<Tab value="One">
 
-<Tab value="Select">
-
-Fluent select, or `findById` for a PK:
-
-```typescript title="src/flows/notes/[id]/get.ts"
-import { on, flow, http } from "okengine";
-import { z } from "zod";
-import { eq } from "drizzle-orm";
-import { db, notes } from "@/schema";
-
-export const get = on(
-  http.get({
-    in: z.object({ id: z.string() }),
-    out: z.object({ id: z.string(), title: z.string() }),
-  }),
-  flow({
-    do: async ({ id }, fx) => {
-      const [note] = await fx.store(db).select().from(notes).where(eq(notes.id, id));
-      if (!note) return fx.fail.notFound({ id });
-      return note;
-    },
-  }),
-);
+```typescript title="src/flows/notes/get.ts"
+const { notes } = fx.store(db);
+const note = await notes.one({ where: { id } });
+if (!note) return fail.notFound({ id });
+return note;
 ```
 
-`findById(notes, id)` is the same PK path without a fluent chain. Declared `out` projects the
-row — return it as-is.
+`out: shapes.notes.row` projects the row. Hidden and sensitive columns stay out of it.
 
 </Tab>
 
 <Tab value="Insert">
 
 ```typescript title="src/flows/notes/create.ts"
-import { on, flow, http } from "okengine";
-import { z } from "zod";
-import { db, notes } from "@/schema";
-
 export const create = on(
-  http.post({
-    in: z.object({ title: z.string().min(1) }),
-    out: z.object({ id: z.string(), title: z.string() }),
+  http.post("/notes", {
+    in: shapes.notes.insert.pick("title", "body"),
+    out: shapes.notes.row,
   }),
-  flow({
-    do: async ({ title }, fx) => {
-      const id = fx.id();
-      const [row] = await fx.store(db).insert(notes).values({ id, title }).returning();
-      return fx.json.create(row);
-    },
+  flow("notes.create", {
+    do: async (input, fx) => fx.json.create(await fx.store(db).notes.insert(input)),
   }),
 );
 ```
-
-`out` projects the returned row — Date timestamps become ISO-8601; extra columns strip.
 
 </Tab>
 
 <Tab value="Update">
 
-`where` is required — bare updates throw
-`update().set().where(): condition required`:
+`where` is required; `returning: true` gives the rows back:
 
-```typescript title="src/flows/notes/[id]/update.ts"
-import { on, flow, http } from "okengine";
-import { z } from "zod";
-import { eq } from "drizzle-orm";
-import { db, notes } from "@/schema";
-
+```typescript title="src/flows/notes/update.ts"
 export const update = on(
-  http.patch({
-    in: z.object({
-      id: z.string(),
-      title: z.string().min(1).optional(),
-    }),
-  }),
-  flow({
-    do: async ({ id, title }, fx) => {
-      if (title !== undefined) {
-        await fx.store(db).update(notes).set({ title }).where(eq(notes.id, id));
-      }
-      const row = await fx.store(db).findById(notes, id);
-      if (!row) return fx.fail.notFound({ id });
-      return row;
+  http.patch("/notes/:id", { in: shapes.notes.updateBy(), out: shapes.notes.row }),
+  flow("notes.update", {
+    do: async ({ id, ...set }, fx) => {
+      const [note] = await fx.store(db).notes.update({ where: { id }, set }, { returning: true });
+      return note ?? fail.notFound({ id });
     },
   }),
 );
 ```
 
+Counters use `inc(1)` from `okmodel/pg`: `set: { clicks: inc(1) }`.
+
 </Tab>
 
 <Tab value="Delete">
 
-Two-arg form deletes by PK. Fluent `.where(cond)` also requires a condition
-(`delete().where(): condition required`):
-
-```typescript title="src/flows/notes/[id]/remove.ts"
-import { on, flow, http } from "okengine";
-import { z } from "zod";
-import { db, notes } from "@/schema";
-
+```typescript title="src/flows/notes/remove.ts"
 export const remove = on(
-  http.delete({
-    in: z.object({ id: z.string() }),
-  }),
-  flow({
+  http.delete("/notes/:id", { in: shapes.notes.key() }),
+  flow("notes.remove", {
     do: async ({ id }, fx) => {
-      await fx.store(db).delete(notes, id);
+      await fx.store(db).notes.delete({ where: { id } });
       return fx.json.empty();
     },
   }),
@@ -446,446 +273,284 @@ export const remove = on(
 
 <Tab value="Page">
 
-`page` options: `where` · `orderBy` · `limit` · `offset` · `after` · `before`.
-`after` / `before` cannot combine with each other or with `offset`.
+`page` returns `{ items, next }`. Pass `next` back as `after`, with the same `orderBy`:
+
+```typescript
+const page = await fx.store(db).notes.page({
+  where: { archivedAt: null },
+  orderBy: { createdAt: "desc" },
+  limit: 20,
+  after,
+});
+```
+
+**Consequence:** keyset pages stay stable under inserts. A cursor from a different `orderBy` is refused.
+
+</Tab>
+
+<Tab value="Upsert">
+
+`onConflict` is an option of `insert`. `"ignore"` skips a duplicate; `{ on, update }` updates the named columns:
+
+```typescript title="src/flows/notes/ensure.ts"
+await fx
+  .store(db)
+  .notes.insert(
+    { id: "welcome", title: "Welcome", body: "Your Notes API is ready." },
+    { onConflict: { on: "id", update: ["title", "body"] } },
+  );
+```
+
+</Tab>
+
+</Tabs>
+
+Helpers such as `inc`, `like`, `lte` and `inList` come from `okmodel/pg`. Operators and the full client API are in OKModel's `api.md` and guide.
+
+## Lists
+
+A list route takes its request from `shapes.<table>.filters(spec)`. The spec names the columns and comparisons a caller may use and the keys it may sort by. `table.filters(spec).parse(input)` turns the same request into `where` and `orderBy`:
 
 ```typescript title="src/flows/notes/list.ts"
 import { on, flow, http } from "okengine";
-import { db, notes } from "@/schema";
+import { db, shapes } from "@/core";
+import { notes } from "@/db/schema";
+
+const spec = {
+  allow: { title: ["ilike"], archivedAt: ["eq"] },
+  sort: ["createdAt", "title"],
+} as const;
+const noteFilters = notes.filters(spec);
 
 export const list = on(
-  http.get(),
-  flow({
-    do: async (_, fx) => {
-      return await fx.store(db).page(notes, {
-        where: { archivedAt: null },
-        orderBy: [notes.createdAt],
-        limit: 20,
+  http.get("/notes", { in: shapes.notes.filters(spec) }),
+  flow("notes.list", {
+    do: async (input, fx) => {
+      const { where, orderBy } = await noteFilters.parse(input);
+      const limit = input.limit ?? 25;
+      const page = await fx.store(db).notes.page({
+        where,
+        orderBy: orderBy ?? { createdAt: "desc" },
+        limit,
+        ...(input.after ? { after: input.after } : {}),
+      });
+      return fx.json.with({
+        data: page.items,
+        meta: { mode: "cursor", limit, next: page.next ? { cursor: page.next } : null, prev: null },
       });
     },
   }),
 );
 ```
 
-**Consequence:** keyset pages (`after` / `before`) stay stable under inserts —
-prefer them for live feeds. Offset is fine for admin tables.
+`parse` is asynchronous. A key or operator outside `allow` is a `ValidationError`. The starters wrap the `{ data, meta }` step in a small `listResponse` helper (`src/lib/page.ts` in Keel, `src/flows/links/_shared.ts` in Shorter).
 
-</Tab>
+## OKModel schema
 
-<Tab value="Upsert">
+`store.sql` takes the result of OKModel's `schema()`. The runtime opens one OKModel client for that store at start and closes it at stop. The adapter is `db.driver` in `oke.config.ts` (`bun` by default; `pglite` when the SQL driver is `pglite`).
 
-Default is insert-once. Pass `{ onExisting: "update" }` to overwrite a match:
+| Behavior                      | Result                                                                                                |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------- |
+| Database behind the app       | Start fails with OKM1520 naming the migration; no client stays open                                   |
+| `memory` SQL driver           | Start fails: `declares an OKModel schema and needs a postgres or pglite database (drivers.store.sql)` |
+| Stop while a start is pending | The pending client is closed; no connection stays open                                                |
 
-```typescript title="src/flows/notes/ensure.ts"
-import { call } from "okengine";
-import { z } from "zod";
-import { db, notes } from "@/schema";
+With `pglite`, the OKModel client is a second in-process PGlite, so an in-memory URL gives it a separate database. Use PostgreSQL for production.
 
-export const ensureWelcome = call("notes.ensureWelcome", {
-  in: z.object({ title: z.string() }),
-  do: async ({ title }, fx) => {
-    const result = await fx.store(db).upsert(
-      notes,
-      { id: "welcome" },
-      {
-        id: "welcome",
-        title,
-        body: "Your Notes API is ready.",
-        archivedAt: null,
-        createdAt: new Date("2026-01-15T10:00:00.000Z"),
-      },
-      // { onExisting: "update" },
-    );
-    return result; // { status: "upserted" | "changed" | "already-existed" }
-  },
-});
+The engine's own tables are available as OKModel tables in [`okengine/tables`](/docs/reference/engine-tables). When one OKModel store declares them all, the engine's fleet census, durable KV, channel ledger, decision labels, agent runs, and `oke_runs` use that store's client instead of creating tables themselves. See [Engine state runs on your OKModel store](/docs/reference/engine-tables#engine-state-runs-on-your-okmodel-store).
+
+An OKModel store reaches the Manifest through [schema facts](/docs/reference/schema-facts): `oke build` and `oke dev` run your schema module and write `.oke/schema-facts.json`, and `store.sql` then lists your tables, the engine tables apart from them, and the catalog hash and PostgreSQL floor. [`oke check`](/docs/reference/check) checks them offline.
+
+### Contracts from `validators(app)`
+
+OKModel's `validators(app)` gives each table an `insert`, `update` and `row` validator. Each is a Standard Schema, so a Flow takes it as its contract with nothing in between:
+
+```typescript title="src/core/store.ts"
+import { schema } from "okmodel/pg";
+import { validators } from "okmodel/validate";
+import { tasks } from "./tables";
+
+export const app = schema({ tables: [tasks] });
+export const shapes = validators(app);
 ```
 
-Empty `matchOn` throws `upsert() requires at least one matchOn predicate`.
+```typescript title="src/flows/tasks/create.ts"
+import { on, flow, http } from "okengine";
+import { shapes } from "../../core/store";
 
-</Tab>
-
-</Tabs>
-
-Also on the handle: `exists` · `increment` · `count` · `raw` · `search`. See
-[Search](/docs/elements/store/search) for hybrid ranking.
-
-## Resources
-
-<Callout title="Detailed section">
-  Mount details, live SSE, and verb tables live on [HTTP ·
-  Resources](/docs/elements/flow/http#resources). This section is the factory contract —
-  `store.resource(db, table, options)`.
-</Callout>
-
-`store.resource(db, table, options)` builds five Flows. Pass
-`notesResource.all()` (or any bag with `list` · `create` · `get` · `update` ·
-`remove`) to `on(http.resource(path, ops))`.
-
-<Tabs items={["Define", "Mount"]}>
-
-<Tab value="Define">
-
-The factory registers no routes:
-
-```typescript title="src/flows/notes/resource.ts"
-import { store } from "okengine";
-import { z } from "zod";
-import { db, notes } from "@/schema";
-
-export const notesResource = store.resource(db, notes, {
-  in: z.object({ title: z.string().min(1), body: z.string() }),
-  out: z.object({
-    id: z.string(),
-    title: z.string(),
-    body: z.string(),
+export const create = on(
+  http.post("/tasks", {
+    in: shapes.tasks.insert.pick("title", "dueAt"),
+    out: shapes.tasks.row,
   }),
-  list: {
-    search: [notes.title],
-    filter: [notes.archivedAt],
-    cursor: [notes.createdAt, notes.id],
-  },
-});
-```
-
-</Tab>
-
-<Tab value="Mount">
-
-`.gate(member)` stamps every verb. The client sees `api.notes.list` / `.create` /
-`.get` / `.update` / `.remove` after `oke({ name: "app" }).adopt({ notes })`.
-
-```typescript title="src/flows/notes/index.ts"
-import { on, http } from "okengine";
-import { member } from "@/core/gate";
-import { notesResource } from "./resource";
-
-export const notes = on(http.resource("/notes", notesResource.all()).gate(member));
-```
-
-</Tab>
-
-</Tabs>
-
-The URL id segment is always `:id`. Update is **PATCH**, not PUT.
-
-| Op       | Method   | Path          | Typical status                     |
-| -------- | -------- | ------------- | ---------------------------------- |
-| `list`   | `GET`    | `/notes`      | `200` + `{ data, error, meta }`    |
-| `create` | `POST`   | `/notes`      | `201 Created` (`fx.json.create`)   |
-| `get`    | `GET`    | `/notes/:id`  | `200`, or `NotFound`               |
-| `update` | `PATCH`  | `/notes/:id`  | `200`, or `NotFound`               |
-| `remove` | `DELETE` | `/notes/:id`  | `204 No Content` (`fx.json.empty`) |
-| `live`   | `GET`    | `/notes/live` | SSE — only when live is on         |
-
-<Accordions>
-
-<Accordion title="Resource Options">
-  Third argument to `store.resource(db, table, options)`:
-
-| Option     | Type      | Default                          | Meaning                                                                  |
-| ---------- | --------- | -------------------------------- | ------------------------------------------------------------------------ |
-| `in`       | Schema    | _(required)_                     | Create body (`POST`)                                                     |
-| `out`      | Schema    | _(required)_                     | Item shape (get / list / update return)                                  |
-| `update`   | Schema    | `in`                             | Patch fields. Wire body is `{ id, …patch }`                              |
-| `idSchema` | Schema    | `update`/`in` + `{ id: string }` | Replaces the update Flow `in` when set (include the id key)              |
-| `errors`   | error map | —                                | Extra domain codes. Built-in `NotFound` is always on                     |
-| `id`       | column    | table PK                         | Column bound to `:id`                                                    |
-| `list`     | object    | see List Options                 | List query grammar (`GET /notes`)                                        |
-| `breaking` | `boolean` | `false`                          | Marks the five Flows `breaking: true` (handwritten → resource migration) |
-| `live`     | `boolean` | omitted                          | Live query surface — see Resource Live                                   |
-
-</Accordion>
-
-<Accordion title="List Options">
-  Nested on `store.resource(…, { list: { … } })`. Search / filter / order / select
-  use a column scope: `"all"` · column array · `"none"`.
-
-| Option      | Type                     | Default                                          | Meaning                             |
-| ----------- | ------------------------ | ------------------------------------------------ | ----------------------------------- |
-| `mode`      | `"cursor"` \| `"offset"` | `"cursor"` when `cursor` is set, else `"offset"` | Pagination                          |
-| `cursor`    | columns                  | `[]`                                             | Keyset columns                      |
-| `direction` | `"asc"` \| `"desc"`      | `"desc"`                                         | Default sort when no `?order=`      |
-| `limit`     | `number`                 | `20`                                             | Default page size                   |
-| `maxLimit`  | `number`                 | `100`                                            | Cap on `?limit=`                    |
-| `count`     | `"exact"` \| `"none"`    | `"exact"`                                        | Offset-only `COUNT(*)`              |
-| `search`    | column scope             | `"none"`                                         | `?search=` / `?q=` substring `LIKE` |
-| `filter`    | column scope             | `"none"`                                         | `?col=eq.x` grammar                 |
-| `order`     | column scope             | cursor columns, else `"all"`                     | `?order=`                           |
-| `select`    | column scope             | `"all"`                                          | `?select=` projection               |
-
-</Accordion>
-
-<Accordion title="List URL grammar">
-  Shared by resource lists, `liveQuery`, and handwritten pages that call
-  `parseListQuery`:
-
-| Param                         | Example                 | Meaning                                                                                       |
-| ----------------------------- | ----------------------- | --------------------------------------------------------------------------------------------- |
-| `limit` / `offset` / `cursor` | `?limit=20`             | Pagination                                                                                    |
-| `search` / `q`                | `?search=refund`        | Substring `LIKE` (not BM25)                                                                   |
-| `order`                       | `?order=createdAt.desc` | Sort                                                                                          |
-| `select`                      | `?select=id,title`      | Projection                                                                                    |
-| column filter                 | `?status=eq.active`     | `eq` · `neq` · `gt` · `gte` · `lt` · `lte` · `like` · `ilike` · `in` · `is` (+ `not.` prefix) |
-| `or` / `and`                  | `?or=(…)`               | Nested boolean groups                                                                         |
-
-**Consequence:** list `?search=` is substring filter. Hybrid BM25 ranking is
-`fx.store(db).search(table, { query })` — see [Two Surfaces](/docs/elements/store/search#two-surfaces).
-
-</Accordion>
-
-<Accordion title="Resource Members">
-
-| Member                                          | Kind                | Meaning                                                                                   |
-| ----------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------- |
-| `all()`                                         | method, no args     | Bag for `http.resource(path, notesResource.all())` — five Flows, plus `live` when enabled |
-| `list` · `create` · `get` · `update` · `remove` | Flow                | One verb. Bind with `http.get` / `http.post` / `http.patch` / `http.delete`               |
-| `page(input)`                                   | method              | Compile list-query input for a handwritten `fx.store(db).page`                            |
-| `live`                                          | `{ signal, flow }?` | Live surface when `live: true` (or the project default drained on)                        |
-
-</Accordion>
-
-<Accordion title="Resource Live">
-  A sixth route appears only when the resource is live. It is **not** a signal
-  firehose — each subscriber gets classified row events (RLS + list filters).
-
-| `live` on the resource           | Result                                                                                   |
-| -------------------------------- | ---------------------------------------------------------------------------------------- |
-| `{ live: true }`                 | Mount `GET <path>/live` now                                                              |
-| omitted                          | Mount only if `oke({ store: { live: true } })`                                           |
-| `{ live: false }`                | Never mount live for this resource                                                       |
-| table `store.schema.live(false)` | Opts that table out of the project default. `{ live: true }` on the resource still wins. |
-
-```typescript title="src/flows/notes/resource.ts"
-const notesResource = store.resource(db, notes, {
-  in: z.object({ title: z.string().min(1) }),
-  out: z.object({ id: z.string(), title: z.string() }),
-  live: true,
-});
-
-export const notes = on(http.resource("/notes", notesResource.all()).gate(member));
-```
-
-**Consequence:** `GET /notes/live` rides the same `.gate(...)` chain as list/get.
-
-Wire events (consumed with `useLiveQuery` on the [typed client](/docs/client/react)):
-
-| `kind`    | Meaning                                                     |
-| --------- | ----------------------------------------------------------- |
-| `upsert`  | Row visible under stamp + query — merge by primary key      |
-| `revoked` | Row left visibility (`reason: "rls"` or `"query"`) — remove |
-| `delete`  | Row deleted — remove                                        |
-
-Live queries need an RLS-capable SQL driver (`postgres` / `pglite`) and a gated
-identity on the request. Extract fails without a primary key:
-
-```text
-extract: live: true on table "notes" requires a primary key column (upsert/revoked/delete address rows by PK)
-```
-
-Missing `updatedAt` / `updated_at`, or no RLS policies, warn at extract — they
-do not fail the build. Full mount physics: [HTTP · Resource Live](/docs/elements/flow/http#resources).
-
-</Accordion>
-
-<Accordion title="Subset & Override">
-  `http.resource` always mounts all five CRUD keys. Bind individual Flows for a subset; spread
-  `.all()` and override one key to replace a verb. Collision errors (**OKE1041**): [HTTP ·
-  Resources](/docs/elements/flow/http#resources).
-</Accordion>
-
-</Accordions>
-
-## Schema Extras & RLS
-
-<Callout title="Detailed section">
-  If you only need a gate + owner policy, jump to Progressive Patterns → RLS. Extras are the **third
-  argument array** on `store.schema.table(name, cols, extras)`.
-</Callout>
-
-Pass extras after the column map:
-
-| Extra                              | Meaning                                              |
-| ---------------------------------- | ---------------------------------------------------- |
-| `store.schema.rls()`               | Enable RLS on the table (no policies yet)            |
-| `store.schema.policy(name, opts?)` | Named policy (`for`, `as`, `using`, `withCheck`)     |
-| `store.schema.policy.gate(name)`   | Default `for: "select"` — `oke.gate() = '…'`         |
-| `store.schema.policy.owner(col)`   | Default `for: "all"` — `col = oke.user()`            |
-| `store.schema.policy.scope(scope)` | Default `for: "insert"` — `oke.has_scope('…')`       |
-| `store.schema.policy.tenant(col)`  | Tenant predicate when tenancy is on                  |
-| `store.schema.unscoped()`          | Opt out of tenant requirement                        |
-| `store.schema.live(false)`         | Opt this table out of project live default           |
-| `store.schema.relations(…)`        | Relation metadata for Drizzle emit — not a query API |
-
-<Accordions>
-
-<Accordion title="Policy helpers">
-  Helpers take **string** column / gate / scope names and stamp predicates:
-
-```typescript title="src/db/schema.ts"
-export const bookings = store.schema.table(
-  "bookings",
-  {
-    id: field.id().primaryKey(),
-    owner: field.text().notNull(),
-    tenantId: field.text().notNull(),
-  },
-  [
-    store.schema.policy.gate("member", { for: "select" }),
-    store.schema.policy.owner("owner", { for: "all" }),
-    store.schema.policy.scope("booking:create", { for: "insert" }),
-    store.schema.policy.tenant("tenantId"),
-  ],
+  flow("tasks.create", {
+    do: async (input, fx) => fx.store(db).tasks.insert(input),
+  }),
 );
 ```
 
-`for` accepts SQL commands (`select` · `insert` · `update` · `delete` · `all`).
-Raw `store.schema.policy(name, { using, withCheck })` is available when helpers
-are not enough.
+The body is checked before `do` runs, and `do` gets OKModel's checked value, with its transforms (`v.trim()`, `v.lowercase()`) applied. A failed check is OKE's `ValidationError` (422) and its issues carry OKModel's keys as `message`: `unknown_key`, `guarded`, `tenant_key`, `not_writable`, `required`, `type`, or the key of your own rule (`title_required`).
 
-</Accordion>
-
-<Accordion title="Tenant requirement">
-  When `gate.auth.tenant` is on, every table needs a tenant policy or an
-  explicit opt-out. Extract fails otherwise:
-
-```text
-extract: table "{store}.{table}" needs store.schema.policy.tenant(...) or store.schema.unscoped() when gate.auth.tenant is on
+```json
+{
+  "data": null,
+  "error": {
+    "code": "ValidationError",
+    "data": { "issues": [{ "message": "guarded", "path": ["role"] }] },
+    "message": "The request failed validation."
+  }
+}
 ```
+
+OKModel already leaves guarded and tenant-key columns out of `insert` and `update`, and hidden and sensitive columns out of `row`. A body that names a guarded column fails with `guarded`.
+
+The Manifest and the types `oke client add` writes show the real JSON Schema of the validator, not `"…"`. The compiler does not run your code: it takes the schema OKModel wrote for each table from the [schema facts](/docs/reference/schema-facts#request-boundary-schemas). It reads `shapes.<table>.insert`, `.update` and `.row`, with `.pick(…)`, `.omit(…)` and `.strip()` when their arguments are string literals, through consts, imports (renamed ones too) and re-exports. Anything else stays `"…"`, and `oke build` warns once for it: `filters(spec)`, a `pick` with a computed name, a name the table does not list, a `validators` that is not OKModel's, or a schema that is not the one the facts describe. The compiler follows imports the way TypeScript does for your app: relative paths, `baseUrl`, `paths` (`@/…`) and `extends` in `tsconfig.json`, which may carry comments. An import that names no source file warns once with [OKE1905](/docs/reference/errors), and what depends on it stays `"…"`.
+
+<Callout type="info">
+  A contract that refuses unknown keys (every OKModel body validator) does not receive `headers` or
+  `cookie` unless it lists them, so a handler that passes `input` on still gets only the body. Path
+  parameters and query keys are part of the input: a route such as `PATCH /tasks/:id` needs a
+  contract that lists `id`, which `shapes.tasks.update` does not.
+</Callout>
+
+### fx.store on an OKModel store
+
+In a Flow, `fx.store(db)` on an OKModel store is the OKModel client itself, typed from your schema. Take the tables you use off it:
 
 ```typescript
-export const shared = store.schema.table(
-  "shared_flags",
-  { id: field.id().primaryKey(), key: field.text().notNull() },
-  [store.schema.unscoped()],
+import { on, flow, http, store } from "okengine";
+import { appSchema } from "./schema";
+
+export const db = store.sql("db", { schema: appSchema });
+
+export const open = on(
+  http.get("/tasks/open"),
+  flow("tasks.open", {
+    do: async (_input, fx) => {
+      const { tasks, projects } = fx.store(db);
+      const rows = await tasks.find({ where: { done: false }, limit: 20 });
+      await projects.insert({ name: "Inbox" });
+      return rows;
+    },
+  }),
 );
 ```
 
-</Accordion>
+There is no `.for()` in the Flow: okengine enters the caller's tenant before it hands you the client. The client has no `for`, `unscoped` or `with` to leave that scope, and `tasks` and `projects` stay scoped and guarded after you destructure them.
 
-<Accordion title="Foreign keys & relations">
-  Column FKs use `.references(() => other.col, { onDelete?, onUpdate? })`.
-  `store.schema.relations` records one/many links for Drizzle emit — it does
-  **not** add `fx.store(db).query.…`:
+| Rule                                                                                     | What happens                                                                                |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `find` · `one` · `count` · `exists` · `page` · `aggregate` · `descendants` · `ancestors` | Needs `read` on the table: `sql:<table>`, or `sql:<store>` for every table                  |
+| `insert` · `update` · `delete` · `archive` · `sync` · any other method                   | Needs `write` on the table                                                                  |
+| `find({ lock })`                                                                         | A write: it takes row locks                                                                 |
+| `batch` · `notify` · `advisoryLock` · `procedure`                                        | Need the store-level ref `sql:<store>`                                                      |
+| `raw(client.table, …)`                                                                   | Needs `sql:<store>:raw` in `effects.writes`; a read or write on the store does not cover it |
+| An engine table (`oke_*`)                                                                | Refused with OKE1111 even when declared; app types do not list them                         |
+| A client taken before `fx.auth.switchTenant`                                             | Refused with OKE1111; take `fx.store(db)` again                                             |
 
-```typescript title="src/db/schema.ts"
-export const links = store.schema.table("links", {
-  id: field.id().primaryKey(),
-  code: field.text().notNull().unique(),
-});
+A refused call raises the same OKE1001 / OKE1002 error as any undeclared effect, naming the Flow and the table, not a bare OKM1121. `fx.store(db)` returns one client per run: calling it again, inside a `tx` callback too, returns the same one.
 
-export const daily = store.schema.table("daily", {
-  id: field.id().primaryKey(),
-  code: field
-    .text()
-    .notNull()
-    .references(() => links.code, { onDelete: "cascade" }),
-  day: field.text().notNull(),
-});
+An `fx.emit` made in a `tx` callback stages on the signal outbox and publishes after the SQL commit. A rollback drops it. In a durable Flow every client call, a read too, must sit inside `fx.step`, because a replay returns journaled results and cannot undo a statement. The check is made for each call, so a bare call next to a step under `fx.all` is refused.
 
-export const relations = store.schema.relations({ links, daily }, (r) => ({
-  links: {
-    daily: r.many.daily({ from: r.links.code, to: r.daily.code }),
+A `tx` in a Flow also asks the database what became of a `COMMIT` whose reply was lost (`onLostCommit: LostCommit.resolve`, added for you unless you pass your own). A commit found committed returns the callback's value and publishes the emits; one found rolled back throws and drops them; one that cannot be settled throws OKModel's `outcome_unknown`, never retried, and the request answers `503` OKE1112 / OKE1113 ([Idempotency](/docs/reference/idempotency#when-the-result-is-unknown)). The check costs one extra round trip before `COMMIT` on each `tx`. PGlite is in-process and gets no check, and an adapter that cannot resolve (Neon) runs `tx` as before, with no error at boot or at the call. Engine-state transactions are unchanged.
+
+The Manifest lists each call on its table. Inference follows the client through `const s = fx.store(db)`, destructuring, `tx` callbacks and local helpers. A call it cannot place on a table (a computed key, a client passed to a function it cannot resolve, a destructured `tx`) is declared as a read and a write of `sql:<store>`, and `oke check` and `oke build` warn with OKE1902 and the call site.
+
+## Database roles
+
+Each kind of database work runs as its own login, with only the powers it needs. The three roles are declared once, in `okmodel.config.ts` (`roles`), and `okm roles apply` creates them.
+
+| Role          | URL variable           | What it does                                                                                                                                                    |
+| ------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `oke_migrate` | `MIGRATE_DATABASE_URL` | Owns the schema and runs DDL. `oke migrate` and `okm push` connect as it.                                                                                       |
+| `oke_app`     | `DATABASE_URL`         | The runtime. Reads and writes rows, always under row-level security. No DDL.                                                                                    |
+| `oke_console` | `CONSOLE_DATABASE_URL` | The developer team's data tool: `BYPASSRLS`, member of `oke_app`, no DDL. Not an end-user role. Owns no table; holds the grants on the Console operator tables. |
+
+The runtime runs no DDL. The engine's own tables are made by the migration role from `okeTables` (see [Engine tables](/docs/reference/engine-tables)), and a store whose table is missing stops with `OKE1115`.
+
+```typescript title="okmodel.config.ts"
+export default defineConfig({
+  schema: "./src/db/schema.ts",
+  database: process.env.MIGRATE_DATABASE_URL ?? process.env.DATABASE_URL,
+  roles: {
+    migration: { name: "oke_migrate", env: "MIGRATE_DATABASE_URL" },
+    app: { name: "oke_app", env: "DATABASE_URL" },
+    console: {
+      name: "oke_console",
+      env: "CONSOLE_DATABASE_URL",
+      bypassRls: "Console data admin",
+      memberOf: ["oke_app"],
+    },
   },
-  daily: {
-    link: r.one.links({
-      from: r.daily.code,
-      to: r.links.code,
-      optional: false,
-    }),
-  },
-}));
+});
 ```
 
-Join in Flows with fluent `select` / `where`, or mount related tables as their
-own resources.
+`oke dev` creates the three roles on its local database (fixed dev passwords, safe to run again) and writes the three URLs to `.env.local`; the admin login stays in `OKE_STORE_SQL_URL` and is used for nothing else. For any other database, run `okm roles apply --admin-env <NAME>` once, as an admin login, and put real passwords in the three URLs.
 
-</Accordion>
+The runtime refuses a `DATABASE_URL` that logs in as a superuser, as a role with `BYPASSRLS`, or as the owner of the tables ([OKE1114](/docs/reference/errors)): row-level security would not hold. The message names the URL to set. `oke doctor` reports each URL and the role it connects as, before boot does.
 
-</Accordions>
+The Console needs `CONSOLE_DATABASE_URL`. Its operator and session tables (`okeConsoleTables`, schema `oke_console`) give `oke_app` nothing and `oke_console` what the Console does to them, so with a Postgres `DATABASE_URL` and no console URL the Console stops at start with [OKE1117](/docs/reference/errors) and says to set it. The Console's data connection (`oke_console`) sees every tenant. To see what the app sees it runs one transaction as the app role (`SET LOCAL ROLE oke_app`); the role is back after `COMMIT` and after an error. OKModel's own client refuses a `BYPASSRLS` login (OKM1707), and that refusal stays: the Console uses its own raw connection, never the OKModel client.
+
+## Tenancy and policies
+
+Tenancy is an OKModel strategy chosen on `schema({ tenancy })` (`columnTenancy`, `rlsTenancy`, and others in `okmodel/tenancy`), and each table states its side: a tenant column, or `global("reason")`. okengine enters the caller's tenant before it hands a Flow the client, so `tasks.find(...)` only sees that tenant's rows and an `insert` stamps the tenant key.
+
+Row policies are OKModel's `policies` and `rls` table options, with session values from `okmodel/session`; import `okmodel/policy` in the file that calls `schema()`. They are written and checked in OKModel, so follow its policies guide. okengine does not stamp `oke.user` or scopes on the OKModel client: keep per-user rules in your Flow or in OKModel policies.
 
 ## Seeding
 
 <StoreSeeding />
 
-Seed never runs at boot without confirmation — only via `oke db seed`, or the
-first-boot confirm when a seed module exists and `.oke/state.json` has not
-recorded that identity yet. Categories:
+Seed never runs at boot without confirmation. It runs through `oke db seed`, or the first-boot confirm when a seed module exists and `.oke/state.json` has not recorded that identity yet. Categories:
 
-| Block          | Runs when               |
-| -------------- | ----------------------- |
-| `essential`    | Every env               |
-| `dev`          | `dev` ConfigEnv only    |
-| `prod`         | `prod` only             |
-| _(none extra)_ | `test` — essential only |
+| Block          | Runs when              |
+| -------------- | ---------------------- |
+| `essential`    | Every env              |
+| `dev`          | `dev` ConfigEnv only   |
+| `prod`         | `prod` only            |
+| _(none extra)_ | `test`: essential only |
+
+A seed can run again, so insert with `onConflict`:
 
 ```typescript title="src/db/seed/index.ts"
 import { defineSeed, type Fx } from "okengine";
 import { db } from "@/core";
-import { notes } from "@/db/schema";
 
 async function welcomeNote(fx: Fx) {
-  await fx.store(db).upsert(
-    notes,
-    { id: "welcome" },
-    {
-      id: "welcome",
-      title: "Welcome",
-      body: "Your Notes API is ready.",
-      archivedAt: null,
-      createdAt: new Date("2026-01-15T10:00:00.000Z"),
-    },
+  const { notes } = fx.store(db);
+  await notes.insert(
+    { id: "welcome", title: "Welcome", body: "Your Notes API is ready." },
+    { onConflict: { on: "id", update: ["title", "body"] } },
   );
 }
 
 export default defineSeed({
   name: "notes",
-  description: "Welcome + sample notes",
+  description: "Welcome note",
   essential: welcomeNote,
   // dev: sampleNotes,
   // prod: async (fx) => { /* prod-only rows */ },
 });
 ```
 
-`upsert` returns `{ status: "upserted" | "changed" | "already-existed" }`.
-Default is insert-once; pass `{ onExisting: "update" }` to overwrite.
-
 ## CDC
 
 <Callout title="Detailed section">
   Full consumer patterns live on [Consumers · CDC](/docs/elements/flow/consumers#cdc). Here is the
-  SQL-side trigger: `db.table(handle).changed(column?)`.
+  SQL-side trigger: `db.table(handle).changed(column?, { grants? })`.
 </Callout>
 
-`db.table(orders).changed(column?)` builds a CDC trigger for `on(…)`. Input is
-`{ before, after }` plus `table` / `action` / `id`. `changed("status")` stamps a
-**column** name on the Manifest — it is not an op filter.
+`db.table(notes).changed(column?, { grants? })` builds a CDC trigger for `on(...)`. Input is `{ before, after }` plus `table` / `action` / `id`. `changed("status")` stamps a **column** name on the Manifest. It is not an op filter. `grants` are the scopes the flow holds as `system:<flow>`; `changed({ grants })` takes them without a column.
 
-```typescript title="src/flows/orders/on-status.ts"
-import { on, flow } from "okengine";
-import { db, orders } from "@/schema";
-
-export const onStatus = on(
-  db.table(orders).changed("status"),
-  flow("orders.statusChanged", {
-    do: async ({ before, after }, fx) => {
-      if (before?.status === after?.status) return;
-      /* committed write */
-    },
-  }),
-);
-```
-
-**Consequence:** writes must go through `fx.store`. A raw SQL client bypasses
-the CDC sink, so no consumer runs.
+**Consequence:** CDC is fed by writes made through `fx.store`. A raw SQL client bypasses the sink, so no consumer runs.
 
 ## Drivers
 
-| Driver     | Runs as                   | Best for                       |
-| ---------- | ------------------------- | ------------------------------ |
-| `postgres` | Docker / managed Postgres | Dev + prod default; RLS + live |
-| `pglite`   | In-process WASM           | Test default; RLS-capable      |
-| `memory`   | Process map               | Tiny ephemeral tests           |
+| Driver     | Runs as                   | Best for               |
+| ---------- | ------------------------- | ---------------------- |
+| `postgres` | Docker / managed Postgres | Dev + prod default     |
+| `pglite`   | In-process WASM           | Test default           |
+| `memory`   | Process map               | Not for OKModel stores |
 
 Standard starters inherit `DRIVER_DEFAULTS` (`postgres` / `pglite` /
 `postgres`). Pin only when you diverge; vendor choice lives under `images`, not
@@ -920,54 +585,29 @@ export default defineConfig({
   SQL auto-map](/docs/reference/errors#sql-auto-map).
 </Accordion>
 
-<Accordion title="update().set().where(): condition required">
-  Updates and deletes without a `where` are rejected (`delete().where(): condition required`). Pass
-  a Drizzle condition or equality map — or use `delete(table, id)` for PK deletes.
+<Accordion title="find() needs a limit (OKM1101)">
+  A list read must be bounded. Pass `limit`, or `.all("why every row")` when the whole set is the
+  point. `page` is the paged form.
 </Accordion>
 
-<Accordion title="page(): after and before / offset and keyset cannot combine">
-  Keyset (`after` / `before`) and `offset` are mutually exclusive. Pick one pagination mode per
-  call.
+<Accordion title="update / delete refused: empty where (OKM1102)">
+  A bare `update` or `delete` is refused. Pass a `where`, or `.all(reason)` when you mean every row.
+  A `where` key set to `undefined` is OKM1129: pass a value or leave the key out.
 </Accordion>
 
-<Accordion title="upsert() requires at least one matchOn predicate">
-  Pass a non-empty equality map or Drizzle condition that identifies the row.
+<Accordion title="A cursor from a different orderBy (OKM1130)">
+  A `page` cursor is tied to its `orderBy`. Pass `next` back as `after` with the same `orderBy`, or
+  start again from the first page.
 </Accordion>
 
-<Accordion title="increment(): no row with …">
-  The PK was missing. Insert first, or guard with `exists` / `findById`.
+<Accordion title="A guarded column fails with `guarded`">
+  `.guarded()` columns are out of `insert` and `update`. A body that names one fails validation with
+  `guarded`. The call that may set it passes `{ allow: ["role"] }`.
 </Accordion>
 
-<Accordion title="extract: table needs tenant or unscoped">
-  Cause: `extract: table "{store}.{table}" needs store.schema.policy.tenant(...) or
-  store.schema.unscoped() when gate.auth.tenant is on`. Add a tenant policy or mark the table
-  unscoped.
-</Accordion>
-
-<Accordion title="live: true requires a primary key / RLS driver">
-  Extract: `live: true on table "…" requires a primary key column`. Runtime needs `postgres` /
-  `pglite` and a gated identity on the request.
-</Accordion>
-
-<Accordion title="unknown list param / search is not enabled">
-  Default `filter: "none"` / `search: "none"` rejects extra keys. Whitelist
-  columns on `store.resource(…, { list: { … } })` or your `liveQuery` options.
-</Accordion>
-
-<Accordion title="@/db/schema hits schema.ts, not my schema/ folder">
-  Cause: both `schema.ts` and `schema/` exist — the file wins for the import and for `oke db`
-  discovery. Delete `schema.ts` after you split, or set `db.declare` to `schema/index.ts`.
-</Accordion>
-
-<Accordion title="fx.store(db).query is undefined">
-  There is no Relational Query Builder on the session handle. Use fluent `select` / `insert` /
-  `update` / `page`, or `store.resource` for CRUD. `store.schema.relations` is emit metadata only.
-</Accordion>
-
-<Accordion title="OKE1041 — method + path bound twice">
-  A resource mount plus a handwritten `http.get("/notes")` (or two mounts on the same base path)
-  collide. Drop one binding — see [HTTP ·
-  Troubleshooting](/docs/elements/flow/http#troubleshooting).
+<Accordion title="OKE1001 / OKE1002 on a table call">
+  The Flow touched a table its effects do not declare. See the effect rules in [fx.store on an
+  OKModel store](#fxstore-on-an-okmodel-store).
 </Accordion>
 
 </Accordions>
@@ -975,11 +615,12 @@ export default defineConfig({
 ## Learn more
 
 - [Store](/docs/elements/store) — four facets; driver defaults
-- [Search](/docs/elements/store/search) — `.searchable()` / `.embed()` / `fx.store(db).search`
-- [HTTP · Resources](/docs/elements/flow/http#resources) — mount, live SSE, verb table
-- [Consumers · CDC](/docs/elements/flow/consumers#cdc) — `db.table(…).changed()`
+- [Search](/docs/elements/store/search) — hybrid BM25 ± LSH on searchable columns
+- [Schema facts](/docs/reference/schema-facts) — how an OKModel store reaches the Manifest
+- [HTTP](/docs/elements/flow/http) — routes and contracts
+- [Consumers · CDC](/docs/elements/flow/consumers#cdc) — `db.table(...).changed()`
 - [fx](/docs/reference/fx) — `fx.store` session
-- [Errors](/docs/reference/errors) — OKE1110 · OKE1041 · SQL auto-map
+- [Errors](/docs/reference/errors) — OKE1110 and the SQL auto-map
 
 ## Next
 
@@ -995,8 +636,8 @@ export default defineConfig({
     href="/docs/elements/store/search"
   />
   <Card
-    title="HTTP · Resources"
-    description="Mount store.resource as five CRUD verbs + live."
-    href="/docs/elements/flow/http#resources"
+    title="HTTP"
+    description="Routes with contracts from validators(app)."
+    href="/docs/elements/flow/http"
   />
 </Cards>

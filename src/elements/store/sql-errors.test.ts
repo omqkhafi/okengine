@@ -7,14 +7,9 @@ import { encodeExecuteResult } from "../../compiler/response.ts";
 import { connectPostgres } from "../../drivers/postgres.ts";
 import { isFlowFailure } from "../../kernel/hooks.ts";
 import { isRetryableSqlError, sqlErrorToFailure } from "./sql-errors.ts";
+import { OKE_TEST_POSTGRES_URL } from "../../tables/test-helpers.ts";
 
-const LIVE_POSTGRES_URL =
-  process.env.OKE_TEST_POSTGRES_URL?.trim() ||
-  (process.env.OKE_TEST_POSTGRES === "1"
-    ? (process.env.DATABASE_URL ?? process.env.OKE_STORE_SQL_URL)?.trim()
-    : undefined);
-
-if (!LIVE_POSTGRES_URL) {
+if (!OKE_TEST_POSTGRES_URL) {
   console.log(
     "skip: bun duplicate-key SQLSTATE (set OKE_TEST_POSTGRES_URL or OKE_TEST_POSTGRES=1 + DATABASE_URL/OKE_STORE_SQL_URL)",
   );
@@ -292,9 +287,9 @@ describe("sqlErrorToFailure", () => {
   });
 });
 
-describe.skipIf(!LIVE_POSTGRES_URL)("bun postgres duplicate key", () => {
+describe.skipIf(!OKE_TEST_POSTGRES_URL)("bun postgres duplicate key", () => {
   test("a real duplicate-key error is HTTP 409", async () => {
-    const url = LIVE_POSTGRES_URL;
+    const url = OKE_TEST_POSTGRES_URL;
     if (!url) throw new Error("postgres url missing");
     const conn = await connectPostgres({ url, pool: { max: 1 } });
     const table = `oke_sqlstate_${crypto.randomUUID().replaceAll("-", "")}`;

@@ -15,6 +15,7 @@ import {
   withAbortSignal,
 } from "./abort-scope.ts";
 import { isJournalSuspend } from "./journal-suspend.ts";
+import { isOkmForbidden, isOutcomeUnknown } from "./outcome-unknown.ts";
 
 /** A unit of work started under an abort scope. */
 export type FxThunk<T> = () => T | Promise<T>;
@@ -32,18 +33,25 @@ export interface FxRetryOptions {
   readonly backoff?: number;
   /** Full jitter on delay (default true). */
   readonly jitter?: boolean;
-  /** Predicate; default retries thrown errors except abort / journal suspend. */
+  /**
+   * Predicate; default retries thrown errors except abort / journal suspend.
+   * An unknown outcome (OKM1401 / OKM1402 / OKM1403) is never retried, whatever this says.
+   */
   readonly when?: (err: unknown) => boolean;
 }
 
 /**
- * Default retry filter — skip abort and durable-sleep park.
+ * Default retry filter — skip abort, durable-sleep park, an unknown outcome
+ * (the write may have happened, so running it again may do it twice), and a
+ * database refusal (SQLSTATE 42501: the same grant or policy refuses it again).
  *
  * @param err - Thrown value
  */
 export function defaultRetryWhen(err: unknown): boolean {
   if (isAbortError(err)) return false;
   if (isJournalSuspend(err)) return false;
+  if (isOutcomeUnknown(err)) return false;
+  if (isOkmForbidden(err)) return false;
   return true;
 }
 
@@ -210,7 +218,8 @@ export async function fxRetry<T>(fn: FxThunk<T>, opts: FxRetryOptions = {}): Pro
     try {
       return await fn();
     } catch (err) {
-      if (attempt >= retries || !when(err)) throw err;
+      // A custom `when` cannot opt in: an unknown outcome is never run again.
+      if (attempt >= retries || isOutcomeUnknown(err) || !when(err)) throw err;
       const wait = jitter ? Math.random() * delayMs : delayMs;
       await abortableSleep(wait, currentAbortSignal());
       delayMs *= backoff;

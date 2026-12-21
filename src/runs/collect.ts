@@ -66,9 +66,13 @@ export interface CollectWideEventInput {
  */
 export function collectWideEvent(input: CollectWideEventInput): WideEvent {
   const plane: FlowPlane = input.flow.plane ?? "user";
-  const principal = plane === "operator" ? input.fx.operator.id : input.fx.auth.userId;
+  const identity = input.fx.identity;
+  const principal = identity.id;
+  const actor = identity.actor ?? null;
   const tenant = input.fx.tenant.id;
-  const subjectId = input.telemetry.subjectId ?? principal ?? tenant ?? null;
+  // Shredding keys on the data subject (a person), not the caller: unchanged.
+  const subject = plane === "operator" ? input.fx.operator.id : input.fx.auth.userId;
+  const subjectId = input.telemetry.subjectId ?? subject ?? tenant ?? null;
   const cache = cacheDimensionOf(input.telemetry);
   const gates =
     input.telemetry.gates.length > 0 ? [...input.telemetry.gates] : httpGates(input.trigger);
@@ -85,7 +89,8 @@ export function collectWideEvent(input: CollectWideEventInput): WideEvent {
     trigger: input.trigger.kind,
     plane,
     tenant: tenant ?? null,
-    principal: principal ?? null,
+    principal,
+    actor,
     cache,
     replica: input.telemetry.replica ?? null,
     replica_lag_ms: input.telemetry.replicaLagMs ?? null,
@@ -108,6 +113,7 @@ export function collectWideEvent(input: CollectWideEventInput): WideEvent {
     plane,
     tenant,
     principal,
+    ...(actor !== null ? { actor } : {}),
     subjectId,
     gates,
     cache,

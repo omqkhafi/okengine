@@ -1,6 +1,6 @@
 ---
 title: "Live"
-description: "api.live SSE subscribe, exposure matching, resume gaps, and live resource queries."
+description: "api.live SSE subscribe, exposure matching, and resume gaps for signal tapes."
 icon: "Activity"
 source: "docs/spec/unified-theory.md"
 ---
@@ -60,7 +60,7 @@ stop(); // useEffect cleanup / process exit
 
 ## Progressive Patterns
 
-<Tabs items={["Callback", "Flow-shaped", "autoResubscribe", "Live query"]}>
+<Tabs items={["Callback", "Flow-shaped", "autoResubscribe"]}>
 
 <Tab value="Callback">
 
@@ -113,17 +113,6 @@ Reconnects send `Last-Event-ID` from the last `id:` the client actually received
 
 </Tab>
 
-<Tab value="Live query">
-
-When a resource opts into `live: true`, the compiler mounts `GET <path>/live` next to the CRUD
-verbs. That route streams **classified** row events — not a shared tape — so each subscriber only
-sees rows that still pass their RLS stamp + list filters (e.g. open tickets for this tenant).
-
-Prefer [React · useLiveQuery](/docs/client/react) for UI. Core transport helpers live on
-`okengine/client`.
-
-</Tab>
-
 </Tabs>
 
 ## Live handlers
@@ -164,32 +153,11 @@ dropped, and `autoResubscribe` replays the remaining tape after backoff.
 Server exposure: [Signal · Live](/docs/elements/signal/live) and
 [HTTP · Live Streams](/docs/elements/flow/http#live-streams).
 
-## Live queries (`store.resource({ live: true })`)
+## Live queries
 
-| `kind`    | Meaning                                                        |
-| --------- | -------------------------------------------------------------- |
-| `upsert`  | Row visible under stamp + query — merge/replace by primary key |
-| `revoked` | Row left visibility (`reason: "rls"` \| `"query"`) — remove    |
-| `delete`  | Row deleted in CDC — remove                                    |
-
-Every `mutate` from `useLiveQuery` generates a client UUID sent as the `X-Oke-Mutation-Id`
-header — the server echoes it onto that write's CDC events, so:
-
-- Your own late SSE echoes never double-apply (pending-set dedupe).
-- Reconnects replay-guard by event `seq` (`isReplayedEvent`).
-- Manual `refetch()` re-runs only the HTTP list read; reconnects always do a full
-  subscribe-protocol cycle (new snapshot + replay).
-
-| State            | Meaning                                                             |
-| ---------------- | ------------------------------------------------------------------- |
-| `isLoading`      | Waiting for the first snapshot — no data yet                        |
-| `isConnected`    | SSE stream is open                                                  |
-| `isReconnecting` | Stream dropped after a successful load; reconnect backoff in flight |
-
-**Consequence:** optimistic patches roll back automatically when the Flow returns `error !== null`.
-Server CDC / the successful response clear the override so the next upsert is authoritative.
-
-Full React wiring: [React](/docs/client/react).
+Table live queries are not served at the moment. They return with the OKModel change feed; until
+then `useLiveQuery` has no server route to connect to. Signal tapes (`api.live`, `useLive`) are
+unaffected.
 
 ## Troubleshooting
 
@@ -215,16 +183,15 @@ Full React wiring: [React](/docs/client/react).
 
 ## Learn more
 
-- [React](/docs/client/react) — `useLive`, `useLiveQuery`
+- [React](/docs/client/react) — `useLive`
 - [Calling](/docs/client/calling) — typed proxy and envelopes
 - [Signal · Live](/docs/elements/signal/live) — tape, resume, OKE1210
 - [HTTP · Live Streams](/docs/elements/flow/http#live-streams) — server exposure
-- [Store](/docs/elements/store) — `live: true` on resources
 
 ## Next
 
 <Cards>
-  <Card title="React" description="useLive and useLiveQuery hooks." href="/docs/client/react" />
+  <Card title="React" description="useSession and useLive hooks." href="/docs/client/react" />
   <Card
     title="Signal · Live"
     description="Server tape, Last-Event-ID, resume gaps."

@@ -65,7 +65,7 @@ When PgDog is pinned, `DATABASE_URL` points at `:6432` instead — see
 | `OKE_STORE_SQL_USER`     | `oke docker` → compose | Injected as `POSTGRES_USER`          |
 | `OKE_STORE_SQL_PASSWORD` | `oke docker` → compose | Injected as `POSTGRES_PASSWORD`      |
 | `OKE_STORE_SQL_DB`       | `oke docker` → compose | Injected as `POSTGRES_DB`            |
-| `DATABASE_URL`           | stack env for the app  | What Bun.SQL / Drizzle actually open |
+| `DATABASE_URL`           | stack env for the app  | What Bun.SQL / OKModel actually open |
 | `PGDATA`                 | stack default          | `/var/lib/postgresql/data/pgdata`    |
 | `POSTGRES_INITDB_ARGS`   | stack default          | `--data-checksums`                   |
 

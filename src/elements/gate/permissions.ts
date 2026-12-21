@@ -8,6 +8,7 @@
  */
 
 import type { Manifest } from "../../manifest/types.ts";
+import { scopePlane } from "../../auth/scopes.ts";
 
 /** Built-in pairs that are not flow-derived. */
 const BUILTIN_PAIRS: readonly string[] = [
@@ -37,7 +38,7 @@ export function deriveModuleActions(manifest: Manifest): string[] {
   for (const [flowId, flow] of Object.entries(manifest.flows ?? {})) {
     const action = flowIdToAction(flowId);
     pairs.add(action);
-    if (flow.plane === "operator" && !action.startsWith("console:")) {
+    if (flow.plane === "operator" && scopePlane(action) !== "operator") {
       pairs.add(`console:${action}`);
     }
     for (const gate of flow.gates ?? []) {
@@ -100,7 +101,7 @@ function collectEffects(manifest: Manifest, kind: "reads" | "writes"): string[] 
  * @param action - Module:Action pair
  */
 export function isApplicationScope(action: string): boolean {
-  return !action.startsWith("console:");
+  return scopePlane(action) === "user";
 }
 
 /**

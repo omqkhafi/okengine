@@ -213,15 +213,26 @@ Runs retention and redaction — **not** the same key as `drivers.runs`.
 
 ## db
 
-Domain schema sync for `oke db push | generate | migrate` (Drizzle). Unrelated to `oke schema generate`.
+Domain schema sync for `oke db push | generate | migrate`, run on OKModel (`okm`). Unrelated to `oke schema generate`.
 
-| Option      | Default               | Meaning                                                                          |
-| ----------- | --------------------- | -------------------------------------------------------------------------------- |
-| `autoPush`  | `true`                | Auto-run `db push` on schema change under `oke dev`; forced off in `prod`        |
-| `config`    | `"drizzle.config.ts"` | Path to the drizzle-kit config                                                   |
-| `declare`   | auto                  | `schema.ts` (file) if present, else `schema/index.ts` (folder). Set to override. |
-| `generated` | auto                  | `src/db/drizzle/index.ts`. Set to override.                                      |
-| `entry`     | `src/app.ts`          | App entry for collecting plugin table contributions                              |
+| Option     | Default      | Meaning                                                                            |
+| ---------- | ------------ | ---------------------------------------------------------------------------------- |
+| `autoPush` | `true`       | Auto-run `db push` on schema change under `oke dev`; forced off in `prod`          |
+| `entry`    | `src/app.ts` | App entry for collecting plugin table contributions                                |
+| `driver`   | `"bun"`      | OKModel adapter for a `store.sql`: `bun` · `postgresjs` · `pg` · `pglite` · `neon` |
+| `prepared` | see below    | Named prepared statements for the OKModel clients: `"named"` · `"unnamed"`         |
+
+### db.prepared
+
+Unset, the engine store (the `store.sql` that carries `okeTables`) opens with named statements on `driver: "bun"`, and every other store and adapter opens unnamed. A value you set applies to every OKModel store.
+
+| Adapter                      | Unset       | `"named"`              | `"unnamed"` |
+| ---------------------------- | ----------- | ---------------------- | ----------- |
+| `bun`                        | engine only | every OKModel store    | none        |
+| `postgresjs` · `pg` · `neon` | none        | refused at config load | none        |
+| `pglite`                     | none        | refused at config load | none        |
+
+`"named"` is refused on every adapter but `bun`. Bun.sql names only the statements OKModel proved safe, caps them at 512 shapes, and falls back to unnamed behind a transaction-mode pooler. postgres.js, node-postgres and Neon name every parameterised statement, with no cap and no pooler fallback (server memory, `42P05` / `26000`, the wrong statement). `oke doctor` warns when the database URL looks like it goes through PgBouncer, Supavisor, the Neon pooler or RDS Proxy and the adapter is not `bun`; it stays quiet on `bun`.
 
 ## topology
 
@@ -281,8 +292,9 @@ A write drops the auto-cache on every instance. With Redis configured, the notic
 </Accordion>
 
 <Accordion title="Runs DuckDB / Parquet queries requires @duckdb/node-api">
-  The `files` driver needs `@duckdb/node-api`. create-oke templates add it. Install with `bun add
-  @duckdb/node-api` if an older app is missing the peer.
+  The `files` driver needs `@duckdb/node-api` 2.0.1-r.2 or newer. create-oke templates add it.
+  Install with `bun add @duckdb/node-api` if an older app is missing the peer, or if it is still on
+  version 1.
 </Accordion>
 
 </Accordions>

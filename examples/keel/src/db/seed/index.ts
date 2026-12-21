@@ -18,31 +18,6 @@ import {
   webhooksKv,
 } from "@/core";
 import {
-  activity,
-  comments,
-  customFields,
-  customFieldValues,
-  documents,
-  fileObjects,
-  formSubmissions,
-  forms,
-  goals,
-  inbox,
-  members,
-  projectUpdates,
-  projects,
-  recurrence,
-  sections,
-  spaces,
-  tags,
-  taskAssignees,
-  taskDependencies,
-  taskFollowers,
-  taskTags,
-  tasks,
-  views,
-} from "@/db/schema";
-import {
   FEATURED_ACTIVITY,
   FEATURED_ASSIGNEES,
   FEATURED_COMMENTS,
@@ -79,16 +54,60 @@ import {
   type SeedKvEntry,
 } from "./volume.ts";
 
-const UPSERT = { onExisting: "update" as const };
+/** Rows per insert statement. */
+const CHUNK = 200;
 
+/** Keel's own tables, by name — the engine tables are not seeded. */
+type SeedTable =
+  | "activity"
+  | "comments"
+  | "custom_field_values"
+  | "custom_fields"
+  | "documents"
+  | "file_objects"
+  | "form_submissions"
+  | "forms"
+  | "goals"
+  | "inbox"
+  | "members"
+  | "project_updates"
+  | "projects"
+  | "recurrence"
+  | "sections"
+  | "spaces"
+  | "tags"
+  | "task_assignees"
+  | "task_dependencies"
+  | "task_followers"
+  | "task_tags"
+  | "tasks"
+  | "views";
+
+/** The one call a seed makes on a table handle. */
+type RowWriter = {
+  insert(
+    rows: readonly Record<string, unknown>[],
+    options: { onConflict: { on: string; update: readonly string[] } },
+  ): Promise<unknown>;
+};
+
+/**
+ * Insert rows, replacing a row that already has the id — the seed can run again.
+ *
+ * @param fx - Seed fx
+ * @param table - Table name on the OKModel client
+ * @param rows - Rows keyed by column name, each with an `id`
+ */
 async function upsertRows(
   fx: Fx,
-  table: unknown,
+  table: SeedTable,
   rows: ReadonlyArray<Record<string, unknown>>,
 ): Promise<void> {
-  const sql = fx.store(db);
-  for (const row of rows) {
-    await sql.upsert(table, { id: String(row.id) }, row, UPSERT);
+  const handle = fx.store(db)[table] as unknown as RowWriter;
+  for (let at = 0; at < rows.length; at += CHUNK) {
+    const chunk = rows.slice(at, at + CHUNK);
+    const update = [...new Set(chunk.flatMap((row) => Object.keys(row)))].filter((k) => k !== "id");
+    await handle.insert(chunk, { onConflict: { on: "id", update } });
   }
 }
 
@@ -142,7 +161,7 @@ async function seedFiles(
   }
   await upsertRows(
     fx,
-    fileObjects,
+    "file_objects",
     entries.map((entry) => ({
       id: entry.key,
       objectKey: entry.key,
@@ -190,10 +209,10 @@ async function seedIndex(
 }
 
 /** Spaces, members, tags — every env. */
-async function workspace(fx: Fx) {
-  await upsertRows(fx, spaces, FEATURED_SPACES);
-  await upsertRows(fx, members, FEATURED_MEMBERS);
-  await upsertRows(fx, tags, FEATURED_TAGS);
+export async function workspace(fx: Fx) {
+  await upsertRows(fx, "spaces", FEATURED_SPACES);
+  await upsertRows(fx, "members", FEATURED_MEMBERS);
+  await upsertRows(fx, "tags", FEATURED_TAGS);
 }
 
 /** Built-in vault stubs — `dev` only. Other apps leave Vault empty. */
@@ -201,28 +220,33 @@ async function vault(_fx: Fx) {
   await seedKeelVault({ root: join(import.meta.dir, "../../..") });
 }
 
+/** The featured story and generated volume, as rows in Keel's SQL tables. */
+export async function seedTables(fx: Fx) {
+  await upsertRows(fx, "members", KEEL_VOLUME.members);
+  await upsertRows(fx, "goals", FEATURED_GOALS);
+  await upsertRows(fx, "projects", [...FEATURED_PROJECTS, ...KEEL_VOLUME.projects]);
+  await upsertRows(fx, "sections", [...FEATURED_SECTIONS, ...KEEL_VOLUME.sections]);
+  await upsertRows(fx, "custom_fields", FEATURED_FIELDS);
+  await upsertRows(fx, "tasks", [...FEATURED_TASKS, ...KEEL_VOLUME.tasks]);
+  await upsertRows(fx, "task_assignees", [...FEATURED_ASSIGNEES, ...KEEL_VOLUME.assignees]);
+  await upsertRows(fx, "task_followers", [...FEATURED_FOLLOWERS, ...KEEL_VOLUME.followers]);
+  await upsertRows(fx, "task_dependencies", [...FEATURED_DEPS, ...KEEL_VOLUME.deps]);
+  await upsertRows(fx, "task_tags", [...FEATURED_TASK_TAGS, ...KEEL_VOLUME.taskTags]);
+  await upsertRows(fx, "custom_field_values", FEATURED_FIELD_VALUES);
+  await upsertRows(fx, "comments", [...FEATURED_COMMENTS, ...KEEL_VOLUME.comments]);
+  await upsertRows(fx, "documents", [...FEATURED_DOCUMENTS, ...KEEL_VOLUME.documents]);
+  await upsertRows(fx, "project_updates", FEATURED_UPDATES);
+  await upsertRows(fx, "views", [...FEATURED_VIEWS, ...KEEL_VOLUME.views]);
+  await upsertRows(fx, "forms", FEATURED_FORMS);
+  await upsertRows(fx, "form_submissions", [...FEATURED_SUBMISSIONS, ...KEEL_VOLUME.submissions]);
+  await upsertRows(fx, "inbox", [...FEATURED_INBOX, ...KEEL_VOLUME.inbox]);
+  await upsertRows(fx, "activity", [...FEATURED_ACTIVITY, ...KEEL_VOLUME.activity]);
+  await upsertRows(fx, "recurrence", FEATURED_RECURRENCE);
+}
+
 /** Featured story + generated volume — `dev` only. */
 async function volume(fx: Fx) {
-  await upsertRows(fx, members, KEEL_VOLUME.members);
-  await upsertRows(fx, goals, FEATURED_GOALS);
-  await upsertRows(fx, projects, [...FEATURED_PROJECTS, ...KEEL_VOLUME.projects]);
-  await upsertRows(fx, sections, [...FEATURED_SECTIONS, ...KEEL_VOLUME.sections]);
-  await upsertRows(fx, customFields, FEATURED_FIELDS);
-  await upsertRows(fx, tasks, [...FEATURED_TASKS, ...KEEL_VOLUME.tasks]);
-  await upsertRows(fx, taskAssignees, [...FEATURED_ASSIGNEES, ...KEEL_VOLUME.assignees]);
-  await upsertRows(fx, taskFollowers, [...FEATURED_FOLLOWERS, ...KEEL_VOLUME.followers]);
-  await upsertRows(fx, taskDependencies, [...FEATURED_DEPS, ...KEEL_VOLUME.deps]);
-  await upsertRows(fx, taskTags, [...FEATURED_TASK_TAGS, ...KEEL_VOLUME.taskTags]);
-  await upsertRows(fx, customFieldValues, FEATURED_FIELD_VALUES);
-  await upsertRows(fx, comments, [...FEATURED_COMMENTS, ...KEEL_VOLUME.comments]);
-  await upsertRows(fx, documents, [...FEATURED_DOCUMENTS, ...KEEL_VOLUME.documents]);
-  await upsertRows(fx, projectUpdates, FEATURED_UPDATES);
-  await upsertRows(fx, views, [...FEATURED_VIEWS, ...KEEL_VOLUME.views]);
-  await upsertRows(fx, forms, FEATURED_FORMS);
-  await upsertRows(fx, formSubmissions, [...FEATURED_SUBMISSIONS, ...KEEL_VOLUME.submissions]);
-  await upsertRows(fx, inbox, [...FEATURED_INBOX, ...KEEL_VOLUME.inbox]);
-  await upsertRows(fx, activity, [...FEATURED_ACTIVITY, ...KEEL_VOLUME.activity]);
-  await upsertRows(fx, recurrence, FEATURED_RECURRENCE);
+  await seedTables(fx);
 
   const allFiles: ReadonlyArray<SeedFileEntry | (typeof FEATURED_FILES)[number]> = [
     ...FEATURED_FILES,

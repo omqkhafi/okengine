@@ -108,7 +108,7 @@ House motion rules:
 cd site && bun test lib && bunx fumadocs-mdx
 ```
 
-Fix density (≤3 plain lines) and MDX compile. Format with `bunx oxfmt` on touched TSX.
+Fix density (≤3 plain lines) and MDX compile. Format with `bun fmt <files>` on touched TSX.
 
 ## Multi-facet element pages (Store pattern)
 

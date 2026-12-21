@@ -8,7 +8,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import type { DeclaredColumn } from "../../manifest/types.ts";
-import { pgliteDriver } from "../../drivers/pglite.ts";
+import { pgliteWithEngineTables, type EngineTablesPglite } from "../../tables/test-helpers.ts";
 import type { SqlConnection } from "../../drivers/types.ts";
 import {
   embColumn,
@@ -56,14 +56,17 @@ const SEARCH_COLS: SearchColumnMeta[] = [
   { key: "body", sqlName: "body", weight: 1, embed: { dims: DIMS, model: "mock" } },
 ];
 
+let database: EngineTablesPglite;
 let conn: SqlConnection;
 
 beforeAll(async () => {
-  conn = await pgliteDriver.connect({ url: "memory://lsh-recall-runtime", role: "primary" });
+  // `oke_search_*` are engine tables a migration makes; the app table and its shadow columns are the test's.
+  database = await pgliteWithEngineTables();
+  conn = database.conn;
 }, 20_000);
 
 afterAll(async () => {
-  await conn.close();
+  await database.close();
 });
 
 /**

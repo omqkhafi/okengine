@@ -9,6 +9,7 @@ import {
   type OkeDrizzleKitDialect,
 } from "../drivers/drizzle-dialect.ts";
 import { parseDotenv } from "../drivers/vault-dotenv-parse.ts";
+import { OKE_DB_URL_ENV } from "../drivers/pg-roles.ts";
 import { resolveComposeEnvPath } from "../elements/vault/chain.ts";
 
 /** Resolved drizzle env context for one project env. */
@@ -59,6 +60,59 @@ export async function applyComposeEnvToProcess(cwd: string): Promise<readonly st
 }
 
 /**
+ * The compose env (`.env.local`) for an env: read for `dev` only, empty for
+ * every other env, so a test or prod run never picks up a developer's file.
+ *
+ * @param cwd - Project root
+ * @param env - Active {@link ConfigEnv}
+ */
+export async function composeEnvFor(cwd: string, env: ConfigEnv): Promise<Map<string, string>> {
+  return env === "dev" ? await readComposeEnv(cwd) : new Map<string, string>();
+}
+
+/**
+ * The database URLs for a child process. `DATABASE_URL` (the app login): the process env
+ * first, then the compose file's `DATABASE_URL` or `OKE_STORE_SQL_URL`.
+ * `MIGRATE_DATABASE_URL` and `CONSOLE_DATABASE_URL`: the process env, then the compose
+ * file, and absent when neither has one. Empty when none is set.
+ *
+ * @param compose - Compose env from {@link composeEnvFor}
+ */
+export function databaseUrlOverlay(compose: ReadonlyMap<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  const url =
+    process.env.DATABASE_URL ?? compose.get("DATABASE_URL") ?? compose.get("OKE_STORE_SQL_URL");
+  if (url !== undefined) out.DATABASE_URL = url;
+  for (const name of [OKE_DB_URL_ENV.migrate, OKE_DB_URL_ENV.console]) {
+    const value = process.env[name] ?? compose.get(name);
+    if (value !== undefined) out[name] = value;
+  }
+  return out;
+}
+
+/**
+ * Set env keys on `process.env` for the length of one call, then put every key
+ * back. Tools that read `process.env` directly (drizzle-kit, an `okmodel.config.ts`)
+ * see the overlay.
+ *
+ * @param overlay - Env keys to set
+ * @returns A function that restores the previous values
+ */
+export function applyEnvOverlay(overlay: Readonly<Record<string, string>>): () => void {
+  const previous = new Map<string, string | undefined>();
+  for (const [key, value] of Object.entries(overlay)) {
+    previous.set(key, process.env[key]);
+    process.env[key] = value;
+  }
+  return () => {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+}
+
+/**
  * Resolve the drizzle-kit env context for a project + env.
  *
  * Dialect comes from the configured driver via the exhaustive
@@ -83,7 +137,7 @@ export async function resolveDrizzleKitEnv(
   }
   const dialect = drizzleDialectFromSqlDriver(driverId);
 
-  const compose = env === "dev" ? await readComposeEnv(cwd) : new Map<string, string>();
+  const compose = await composeEnvFor(cwd, env);
 
   const overlay: Record<string, string> = { OKE_DRIZZLE_DIALECT: dialect };
   if (driverId === "pglite") {
@@ -94,13 +148,7 @@ export async function resolveDrizzleKitEnv(
     overlay.OKE_PGLITE_URL = url;
     // drizzle-kit still wants a postgres-shaped URL for dialect postgresql when
     // not using PGlite kit plugins — prefer DATABASE_URL from compose for push.
-    const pgUrl =
-      process.env.DATABASE_URL ?? compose.get("DATABASE_URL") ?? compose.get("OKE_STORE_SQL_URL");
-    if (pgUrl !== undefined) overlay.DATABASE_URL = pgUrl;
-  } else {
-    const url =
-      process.env.DATABASE_URL ?? compose.get("DATABASE_URL") ?? compose.get("OKE_STORE_SQL_URL");
-    if (url !== undefined) overlay.DATABASE_URL = url;
   }
+  Object.assign(overlay, databaseUrlOverlay(compose));
   return { env, dialect, overlay };
 }

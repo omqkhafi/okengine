@@ -33,7 +33,9 @@ function bunDml(mode: Mode, n: number): PostgresQueryResult {
 
 function bunClient(mode: Mode, n: number): PostgresClientLike {
   const client: PostgresClientLike = {
-    async unsafe() {
+    async unsafe(statement: string) {
+      // The table check reads the catalog; the tables are there.
+      if (/to_regclass/i.test(statement)) return [{ found: "oke" }] as PostgresQueryResult;
       return bunDml(mode, n);
     },
     async begin(fn) {

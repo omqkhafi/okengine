@@ -16,7 +16,7 @@
  *   Vault behind envelope sealing
  */
 
-import { z } from "zod";
+import { lazyZ } from "../shared/zod.ts";
 import {
   authPublicGates,
   bindPublicAuth,
@@ -64,39 +64,11 @@ import { createAppleClientSecretJwt } from "../drivers/oauth-oidc.ts";
 import { vault } from "../elements/vault.ts";
 import { plugin } from "../kernel/plugin.ts";
 
+/** `z` that loads Zod on first use, so importing the plugin needs no Zod install. */
+const z = lazyZ("OAuth plugin");
+
 export { OAUTH_PROVIDER_IDS };
 export type { OAuthOptions, OAuthProviderConfig, OAuthProviderId };
-
-const PROVIDER_ENUM = z.enum(OAUTH_PROVIDER_IDS);
-
-/** Output of the start / link-start Flows. */
-const StartOut = z.object({
-  provider: PROVIDER_ENUM,
-  authorizationUrl: z.string(),
-  expiresInMs: z.number(),
-});
-
-/** Session payload issued on a successful callback. */
-const SessionTokensOut = z.object({
-  accessToken: z.string(),
-  refreshToken: z.string(),
-  accessExpiresAt: z.number(),
-  userId: z.string(),
-});
-
-const AuthFailed = z.object({ reason: z.string().optional() });
-const AuthRateLimited = z.object({ reason: z.string() });
-
-const StartIn = z.object({ provider: PROVIDER_ENUM });
-
-const CallbackIn = z.object({
-  provider: PROVIDER_ENUM,
-  code: z.string().optional(),
-  state: z.string().optional(),
-  error: z.string().optional(),
-  /** Apple `response_mode=form_post` delivers urlencoded bodies here. */
-  body: z.unknown().optional(),
-});
 
 /** Resolved per-provider runtime bundle. */
 interface ProviderRuntime {
@@ -112,6 +84,37 @@ interface ProviderRuntime {
  * @param options - Provider configs, base URL, optional shared stores/fetch
  */
 export function oauth(options: OAuthOptions = {}) {
+  const PROVIDER_ENUM = z.enum(OAUTH_PROVIDER_IDS);
+
+  /** Output of the start / link-start Flows. */
+  const StartOut = z.object({
+    provider: PROVIDER_ENUM,
+    authorizationUrl: z.string(),
+    expiresInMs: z.number(),
+  });
+
+  /** Session payload issued on a successful callback. */
+  const SessionTokensOut = z.object({
+    accessToken: z.string(),
+    refreshToken: z.string(),
+    accessExpiresAt: z.number(),
+    userId: z.string(),
+  });
+
+  const AuthFailed = z.object({ reason: z.string().optional() });
+  const AuthRateLimited = z.object({ reason: z.string() });
+
+  const StartIn = z.object({ provider: PROVIDER_ENUM });
+
+  const CallbackIn = z.object({
+    provider: PROVIDER_ENUM,
+    code: z.string().optional(),
+    state: z.string().optional(),
+    error: z.string().optional(),
+    /** Apple `response_mode=form_post` delivers urlencoded bodies here. */
+    body: z.unknown().optional(),
+  });
+
   const runtime = createMethodRuntime(options);
   const identities = resolveSharedIdentities(options);
   const verifications = createOAuthFlowStore(options.verifications);

@@ -252,6 +252,8 @@ export async function serveConsole(
   const server = Bun.serve<ConsoleLiveData>({
     port,
     hostname,
+    // Bun 1.5 serves in production mode unless told otherwise (NODE_ENV is ignored).
+    development: options.env === "dev",
     fetch(req, srv) {
       const url = new URL(req.url);
       if (url.pathname === "/console/live") {

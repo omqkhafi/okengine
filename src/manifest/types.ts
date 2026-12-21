@@ -152,6 +152,8 @@ export interface CdcTrigger {
   table: string;
   column?: string;
   store?: string;
+  /** Scopes the flow holds (`system:<flow>`) when it runs for a change. */
+  grants?: string[];
 }
 
 /**
@@ -241,6 +243,29 @@ export interface Flow {
    * Default `true` when `gate.auth.tenant` is on.
    */
   tenantScoped?: boolean;
+  /**
+   * Scopes this handler holds when a Signal, Clock, or CDC trigger runs it, copied from the
+   * registration it is bound to. Absent for HTTP, MCP, and call-only flows.
+   */
+  grants?: string[];
+  /**
+   * Every `unscoped(reason)` call in the flow body (helpers included): the reason
+   * and the call site. Absent when the flow has none.
+   */
+  unscoped?: FlowUnscopedUse[];
+  /**
+   * Every `trusted(client, reason)` call in the flow body (helpers included): the
+   * reason and the call site. Absent when the flow has none.
+   */
+  trusted?: FlowUnscopedUse[];
+}
+
+/** One `unscoped(reason)` call site of a flow. */
+export interface FlowUnscopedUse {
+  /** The literal reason the call gave. */
+  reason: string;
+  /** `file:line` of the call. */
+  source: string;
 }
 
 /** Live-tape cap. Omit both fields (or omit `retention`) for an unbounded tape. */
@@ -260,6 +285,8 @@ export interface Signal {
   deadLetter?: boolean;
   schema?: JsonSchema;
   optional?: boolean;
+  /** Scopes the handlers hold (`system:<handler>`). */
+  grants?: string[];
   /** Live-tape cap (`delivery: "live"` only). Omitted = unbounded. */
   retention?: SignalRetention;
 }
@@ -367,14 +394,6 @@ export interface Table {
   /** When `false`, skip fail-loud tenant-policy requirement. */
   tenantScoped?: boolean;
   /**
-   * Live-query posture for this table. `false` is the explicit per-table
-   * opt-out taken when the project-wide `store.live` flag is on. Defaults to
-   * `true` for every NEW table under that flag; `undefined` otherwise. Never
-   * changes the underlying CDC / RLS-per-event cost model — only declaration
-   * defaulting.
-   */
-  live?: boolean;
-  /**
    * Derived hybrid-search posture for Console / doctor inspectability.
    * Present when any column has `.searchable()` / `.embed()`.
    */
@@ -385,12 +404,36 @@ export interface Table {
   };
 }
 
+/**
+ * What an OKModel `store.sql` schema asks of its database, read from the
+ * schema facts (see `schema-facts/types.ts`). The catalog itself is not
+ * embedded: a changed `catalogHash` says the schema changed.
+ */
+export interface StoreOkModel {
+  /** SHA-256 (hex) of the schema's catalog document. */
+  catalogHash: string;
+  /** Lowest PostgreSQL major that supports every feature the schema uses. */
+  minPostgres: number;
+  /** Required extension names, sorted. */
+  extensions: string[];
+}
+
 /** One Store declaration. */
 export interface Store {
   facet: StoreFacet;
   /** Optional human description (falls back to the store map key). */
   description?: string;
   tables?: Record<string, Table>;
+  /**
+   * OKModel `store.sql` only — the schema's catalog hash, PostgreSQL floor and
+   * extensions. Absent for every other store, so their Manifest is unchanged.
+   */
+  okmodel?: StoreOkModel;
+  /**
+   * OKModel `store.sql` only — tables of `okengine/tables` the schema carries.
+   * Listed apart from the application's {@link Store.tables}.
+   */
+  engineTables?: string[];
   namespaces?: string[];
   buckets?: string[];
   indexes?: string[];
@@ -417,6 +460,8 @@ export interface Clock {
   description?: string;
   /** Expand one `oke_crons` row per tenant. */
   perTenant?: boolean;
+  /** Scopes the job holds (`system:<handler>`). */
+  grants?: string[];
 }
 
 /** Named gate — policy, rate, or a flattened `gate.all` handle. */
@@ -599,10 +644,8 @@ export interface Plugin {
   tables?: Record<string, PluginTable>;
 }
 
-/** Store-wide live-query / search defaulting configuration. */
-export interface StoreLive {
-  /** `oke({ store: { live: true } })` is on — new tables are live by default. */
-  live?: boolean;
+/** Store-wide search defaulting configuration. */
+export interface StoreDefaults {
   /**
    * Project default for field `.embed()` — `oke({ store: { search: { embed } } })`.
    * Per-field `.embed({ model?, dims? })` overrides these when set.
@@ -657,8 +700,8 @@ export interface Manifest {
   plugins?: Record<string, Plugin>;
   drivers?: Record<string, string[]>;
   tenancy?: Tenancy;
-  /** Store-wide live defaulting — `oke({ store: { live: true } })`. */
-  store?: StoreLive;
+  /** Store-wide defaults — `oke({ store: { search: { embed } } })`. */
+  store?: StoreDefaults;
   i18n?: I18n;
   journeys?: Record<string, Journey>;
   topology?: Topology;

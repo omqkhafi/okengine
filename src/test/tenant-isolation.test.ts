@@ -18,6 +18,7 @@ import { field } from "../elements/store/schema-decl.ts";
 import { store } from "../elements/store.ts";
 import { installOkeRlsHelpers } from "../drivers/pg-rls.ts";
 import type { SqlConnection } from "../drivers/types.ts";
+import { engineTablesDir } from "../tables/test-helpers.ts";
 import { createTestApp } from "./create-test-app.ts";
 
 describe("createTestApp tenancy testing & RLS isolation", () => {
@@ -85,6 +86,10 @@ describe("createTestApp tenancy testing & RLS isolation", () => {
       env: "test",
     });
 
+    // The host API key store finds `oke_api_keys` where a migration made it (no runtime DDL).
+    const engine = await engineTablesDir({ auth: true });
+    const prevPglite = process.env.OKE_PGLITE_URL;
+    process.env.OKE_PGLITE_URL = engine.dir;
     const t = await createTestApp(app, {
       capability: "open",
       gates: [memberGate],
@@ -178,5 +183,8 @@ describe("createTestApp tenancy testing & RLS isolation", () => {
     expect(overrideTitles).toEqual(["Globex Carol", "Globex Secrets"]);
 
     await t.close();
+    if (prevPglite === undefined) delete process.env.OKE_PGLITE_URL;
+    else process.env.OKE_PGLITE_URL = prevPglite;
+    engine.remove();
   });
 });

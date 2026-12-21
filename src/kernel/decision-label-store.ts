@@ -10,7 +10,9 @@
 
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
+import { requireEngineTables } from "../drivers/pg-ddl.ts";
 import type { DecisionCandidate, DecisionLabel } from "../elements/ai/decisions/certificate.ts";
+import { OkeError } from "./errors.ts";
 
 /** SQL surface the postgres journal client already exposes. */
 export interface DecisionLabelSql {
@@ -205,6 +207,13 @@ export function createFileDecisionLabelStore(path: string): DecisionLabelStore {
   };
 }
 
+/** Tables of `okeTables` the decision label store reads and writes. */
+const DECISION_TABLES = [
+  "oke_decision_labels",
+  "oke_decision_candidates",
+  "oke_decision_drift",
+] as const;
+
 /** Decision names an old app-wide drift flag is copied onto. Boot sets this before open. */
 let declaredDriftDecisions: readonly string[] = [];
 
@@ -218,7 +227,8 @@ export function setDeclaredDriftDecisions(names: readonly string[]): void {
 }
 
 /**
- * Postgres label store on the journal connection. Creates the tables.
+ * Postgres label store on the journal connection. The tables (`okeTables`) are made by
+ * the migration role; a missing one stops with OKE1115.
  * A failed init or query throws {@link DecisionLabelStoreError}.
  *
  * @param sql - Journal SQL client
@@ -227,30 +237,11 @@ export async function createPostgresDecisionLabelStore(
   sql: DecisionLabelSql,
 ): Promise<DecisionLabelStore> {
   try {
-    await sql.exec(`CREATE TABLE IF NOT EXISTS oke_decision_labels (
-      decision_id TEXT NOT NULL,
-      question TEXT NOT NULL,
-      value TEXT NOT NULL,
-      propensity DOUBLE PRECISION NOT NULL,
-      reviewer TEXT NOT NULL,
-      locale TEXT,
-      model TEXT,
-      tenant TEXT,
-      score DOUBLE PRECISION,
-      loss INTEGER,
-      raw TEXT,
-      at BIGINT NOT NULL,
-      input TEXT
-    )`);
-    await sql.exec(`ALTER TABLE oke_decision_labels ADD COLUMN IF NOT EXISTS input TEXT`);
-    await sql.exec(`ALTER TABLE oke_decision_labels ADD COLUMN IF NOT EXISTS review_id TEXT`);
-    await migrateDecisionDriftTable(sql, declaredDriftDecisions);
-    await sql.exec(`CREATE TABLE IF NOT EXISTS oke_decision_candidates (
-      decision_id TEXT PRIMARY KEY,
-      body TEXT NOT NULL
-    )`);
+    await requireEngineTables(sql, "the decision label store", DECISION_TABLES);
   } catch (cause) {
-    throw new DecisionLabelStoreError("decision label store failed to open", { cause });
+    // OKE1115 is its own answer (run the migrations); any other failure is the driver's.
+    if (cause instanceof OkeError) throw cause;
+    throw new DecisionLabelStoreError("decision label store init failed", { cause });
   }
   const query = async (
     statement: string,
@@ -394,48 +385,4 @@ function toLabel(row: StoredLabel): DecisionLabel {
     ...(row.reviewId !== undefined ? { reviewId: row.reviewId } : {}),
     at: row.at,
   };
-}
-
-/**
- * Recreate `oke_decision_drift` when it still uses an app-wide `id` row.
- * A suspended flag is copied onto every declared decision.
- *
- * @param sql - Journal SQL client
- * @param names - Declared decision names
- */
-async function migrateDecisionDriftTable(
-  sql: DecisionLabelSql,
-  names: readonly string[],
-): Promise<void> {
-  const create = `CREATE TABLE IF NOT EXISTS oke_decision_drift (
-      decision_id TEXT PRIMARY KEY,
-      suspended INTEGER NOT NULL,
-      certified_at BIGINT NOT NULL
-    )`;
-  let columns: string[] = [];
-  try {
-    const rows = await sql.query(
-      `SELECT column_name FROM information_schema.columns WHERE table_name = 'oke_decision_drift'`,
-    );
-    columns = rows.map((row) => String(row.column_name ?? "").toLowerCase());
-  } catch {
-    columns = [];
-  }
-  if (columns.includes("id") && !columns.includes("decision_id")) {
-    const old = await sql.query(`SELECT * FROM oke_decision_drift`);
-    const flag = old[0];
-    await sql.exec(`DROP TABLE oke_decision_drift`);
-    await sql.exec(create.replace("IF NOT EXISTS ", ""));
-    if (flag && Number(flag.suspended) === 1) {
-      const certifiedAt = Number(flag.certified_at ?? 0);
-      for (const name of names) {
-        await sql.exec(
-          `INSERT INTO oke_decision_drift (decision_id, suspended, certified_at) VALUES (?, ?, ?)`,
-          [name, 1, certifiedAt],
-        );
-      }
-    }
-    return;
-  }
-  await sql.exec(create);
 }

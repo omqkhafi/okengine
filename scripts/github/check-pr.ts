@@ -92,10 +92,6 @@ export function evaluatePr(pr: PrSnapshot): readonly string[] {
     failures.push("pull request milestone is not set");
   }
 
-  if (pr.baseRef === "main" && pr.headRef !== "dev") {
-    failures.push("pull requests into main must come from dev");
-  }
-
   const links = linkedNumbers(pr.body);
   if (!dependabot && links.length === 0) {
     failures.push("body must contain Closes #N or Refs #N");

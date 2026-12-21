@@ -27,6 +27,8 @@ export const BUILTIN_ERROR_STATUS = {
   IdempotencyKeyReused: 422,
   IdempotencyInProgress: 409,
   JournalLeaseBusy: 409,
+  OutcomeUnknown: 503,
+  OutcomeUnknownUnkeyed: 503,
 } as const;
 
 /** Built-in error code (including `DatabaseError`). */
@@ -98,11 +100,25 @@ export type BuiltinErrorMap = {
   readonly IdempotencyKeyReused: Record<string, never>;
   readonly IdempotencyInProgress: { readonly retryAfter?: number };
   readonly JournalLeaseBusy: { readonly retryAfter?: number };
+  /** The write may or may not have happened. Retry with the same `Idempotency-Key`. */
+  readonly OutcomeUnknown: OutcomeUnknownData;
+  /** The write may or may not have happened and there is no key: a retry may run it twice. */
+  readonly OutcomeUnknownUnkeyed: OutcomeUnknownData;
+};
+
+/** `data` of {@link BuiltinErrorMap.OutcomeUnknown} and `OutcomeUnknownUnkeyed`. */
+export type OutcomeUnknownData = {
+  /** The OKE code of this problem type (1112 keyed, 1113 without a key). */
+  readonly oke?: number;
+  /** OKModel's code for what was lost: OKM1401, OKM1402 or OKM1403. */
+  readonly okm?: string;
 };
 
 /**
  * HTTP status for a built-in failure code, or `undefined` for domain codes.
  *
+ * A `ValidationError` with a `path_key` issue (a body value for a column the URL
+ * names, from OKModel's route shapes) is the caller's malformed request: 400.
  * `DatabaseError` uses `data.reason`: `retryable` → 503, `unknown` / missing
  * → 500, any other reason (`not_null`, `check`, `invalid`, …) → 422.
  *
@@ -110,6 +126,7 @@ export type BuiltinErrorMap = {
  * @param data - Failure `error.data` (reason for `DatabaseError`)
  */
 export function statusForBuiltinError(code: string, data?: unknown): number | undefined {
+  if (code === "ValidationError" && hasPathKeyIssue(data)) return 400;
   if (code === "DatabaseError") {
     const reason = databaseErrorReason(data);
     if (reason === "retryable") return 503;
@@ -138,4 +155,18 @@ function databaseErrorReason(data: unknown): string | undefined {
   if (data === null || typeof data !== "object") return undefined;
   const reason = (data as { reason?: unknown }).reason;
   return typeof reason === "string" ? reason : undefined;
+}
+
+function hasPathKeyIssue(data: unknown): boolean {
+  if (data === null || typeof data !== "object") return false;
+  const issues = (data as { issues?: unknown }).issues;
+  return (
+    Array.isArray(issues) &&
+    issues.some(
+      (issue) =>
+        typeof issue === "object" &&
+        issue !== null &&
+        (issue as { message?: unknown }).message === "path_key",
+    )
+  );
 }

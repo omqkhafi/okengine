@@ -93,7 +93,7 @@ Published packages:
 - `okengine` — framework. Subpath exports: `.`, `./client`, `./test`, `./config`, `./auth`, `./plugins`, `./drivers/*`. `"sideEffects": false`. CLI binary: `oke`.
 - `create-oke` — scaffold CLI (`bunx create-oke@latest <name>`). Lives in `packages/create-oke` and ships starters from `packages/create-oke/templates/{blank,shorter}`.
 
-Engine: Bun `>=1.4.2`.
+Engine: Bun `>=1.5.0`.
 
 ## Documentation authority
 
@@ -110,11 +110,13 @@ Engine: Bun `>=1.4.2`.
 
 ## GitHub workflow
 
-Branch from `dev` with `type/short-name`. Never commit on `dev` or `main`, and never merge. A pull request closes a leaf issue (Feature, Bug, or Task), not an Epic. The title is `type(scope): summary`, with one `type:` label, at least one `area:` label, a milestone, and `Closes #N` (or `Refs #N`). The loop, Ready, and the board are in [CONTRIBUTING.md](CONTRIBUTING.md).
+Branch from `main` with `type/short-name`; pull requests target `main`. Never commit on `main`, and never merge. A pull request closes a leaf issue (Feature, Bug, or Task), not an Epic. The title is `type(scope): summary`, with one `type:` label, at least one `area:` label, a milestone, and `Closes #N` (or `Refs #N`). The loop, Ready, and the board are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## After every implementation
 
 Before claiming work done: run [`.agents/skills/oke-ship`](.agents/skills/oke-ship/SKILL.md) — append notes to `changelog.md` under `## Unreleased` (never under a shipped `## v…` section), and update site docs via [`.agents/skills/oke-docs`](.agents/skills/oke-docs/SKILL.md) for any user-facing surface. Version bump is separate: `bun run bump` promotes Unreleased into the next `## vX.Y.Z`. Before that bump, run [`.agents/skills/oke-perf`](.agents/skills/oke-perf/SKILL.md).
+
+Before opening a pull request run `bun run ci:quick` (lint, format, dependency check, typecheck, and the unit tests next to what you changed). It needs the Bun in `.bun-version`; a cloud session installs it from `.claude/hooks/session-start.sh`. Do not put wall-clock ratios or latency limits in a test file that CI gates on: assert a deterministic count, or put the measurement in a `*.bench.ts` file that `bun run bench` runs. A package you import must be in `package.json`; `bun run deps:check` fails when it is not.
 
 Do **NOT** run `bun run ci` automatically after finishing an implementation. Only run `bun run ci` when the user explicitly requests it.
 

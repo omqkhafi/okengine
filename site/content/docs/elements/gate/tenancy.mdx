@@ -55,17 +55,17 @@ tenant: {
 
 ```typescript title="src/flows/invoices/list.ts"
 import { on, flow, http } from "okengine";
-import { eq } from "drizzle-orm";
 import { member } from "@/core/gate";
-import { db, invoices } from "@/schema";
+import { db } from "@/core/store";
 
 export const list = on(
   http.get().gate(member),
   flow({
     do: async (_, fx) => {
-      const tenantId = fx.tenant.id;
-      if (!tenantId) return fx.fail.forbidden({ reason: "tenant_required" });
-      return await fx.store(db).select().from(invoices).where(eq(invoices.tenantId, tenantId));
+      if (!fx.tenant.id) return fx.fail.forbidden({ reason: "tenant_required" });
+      // On an OKModel store the client is already scoped to this tenant.
+      const { invoices } = fx.store(db);
+      return await invoices.find({ limit: 50 });
     },
   }),
 );
@@ -310,6 +310,79 @@ store.schema.table("plans", { id: field.text().primaryKey() }, [store.schema.uns
 
 **Consequence:** Gate resolves identity; your Flow still owns the filter. A missing `where
 tenant_id = …` is a data leak, not a Gate bug.
+
+## Principal
+
+Every piece of work runs as one `Principal` (`fx.identity`): `id`, `kind`
+(`user` · `service` · `system` · `operator`), `tenant`, `scopes`, `surface`
+(`http` · `console` · `worker` · `clock` · `mcp`), `actor` (an operator acting as someone),
+and `request` (the correlation id). Gate builds it for HTTP, the Console builds an operator,
+and workers and Clock jobs build `system:<handler>` with the `grants` their Signal or
+`clock()` declares. The Manifest lists those grants on the Signal, the Clock, and the flow
+that handles it.
+
+Worker, Clock, and CDC jobs do not inherit the emitter's scopes. They carry the emitter's id,
+tenant, and request id, and with no tenant they may use global tables and are refused on a tenant
+table (**OKE1840**, per table). A CDC flow takes the tenant of the changed row when its table is a
+tenant table of an OKModel schema with column or RLS tenancy. A durable job that is resumed after a
+crash keeps the same origin, tenant, and request id, and reads its `grants` again.
+`fx.store(db)` takes its database identity from the Principal; the stamping is unchanged.
+
+## Cross-tenant work: `unscoped`
+
+`fx.store(db)` is already inside the caller's tenant. The one way out is an explicit call with a
+reason:
+
+```typescript
+// A Signal worker, Clock job, CDC flow, or operator flow
+const all = await fx.store(db).unscoped("rebuild search index").tasks.find({ limit: 500 });
+```
+
+| Where the flow runs                                         | `unscoped(reason)` |
+| ----------------------------------------------------------- | ------------------ |
+| Signal worker, Clock (`cron`, `every`), CDC flow            | allowed            |
+| `flow({ plane: "operator" })` (Console)                     | allowed            |
+| HTTP route, MCP tool, call-only flow (a user can reach it)  | **OKE1850**        |
+| Any call with no reason, an empty one, or a non-literal one | **OKE1851**        |
+
+- **Compile time.** `oke build` follows the client into helpers and refuses a flow that cannot run
+  as a worker or operator, naming the flow and the call site. `const { unscoped } = fx.store(db)`
+  hides the reason from the compiler and is OKE1851.
+- **Run time.** The same rule is the second line: calling `unscoped()` under a `user` or `service`
+  Principal throws OKE1850, and so does a call on a client obtained earlier. An operator acting as
+  a user is that user.
+- **Record.** The reason is stamped on each effect the unscoped client makes (`effects[].unscoped`
+  on the run) and the Manifest lists every use as `flows.<name>.unscoped: [{ reason, source }]`. The
+  audit log reads the same field once it lands.
+- Under row-level security an unscoped client is read-only; a write is OKModel's OKM1701.
+
+## Raw SQL: `trusted`
+
+OKModel refuses typed `raw()` on a tenant client (OKM1702), because a raw statement has no tenant
+predicate. `trusted(client, reason)` from `okmodel/pg` lifts that refusal, so it is the same escape
+as `unscoped()` and follows the same rule:
+
+```typescript
+// A Signal worker, Clock job, CDC flow, or operator flow
+import { raw, trusted } from "okmodel/pg";
+await raw(trusted(fx.store(db), "backfill search column"), "update tasks set …", []);
+```
+
+| Where the flow runs                                         | `trusted(client, reason)` |
+| ----------------------------------------------------------- | ------------------------- |
+| Signal worker, Clock (`cron`, `every`), CDC flow            | allowed                   |
+| `flow({ plane: "operator" })` (Console)                     | allowed                   |
+| HTTP route, MCP tool, call-only flow (a user can reach it)  | **OKE1852**               |
+| Any call with no reason, an empty one, or a non-literal one | **OKE1853**               |
+
+- **Compile time.** Same pass and same surfaces as `unscoped()`, including helpers the client is
+  handed to. `raw()` with no `trusted()` is not refused here: on a tenant client OKModel refuses it.
+- **Run time.** The call guard sees OKModel's `scope.trusted` on every typed `raw()` through a
+  trusted client and throws OKE1852 under a `user` or `service` Principal, whatever path the client
+  took. This is the one place the runtime decides.
+- **Record.** The reason is stamped on the raw effect (`effects[].trusted`) and the Manifest lists
+  each use as `flows.<name>.trusted: [{ reason, source }]`.
+- The raw statement still has no tenant predicate; `trusted` is a reason on the record, not a filter.
 
 ## Denial Mapping
 

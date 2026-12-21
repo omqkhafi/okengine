@@ -1,9 +1,9 @@
 /**
- * Vault SQL storage — DDL, audit retention, and chain verification.
+ * Vault SQL storage — table check, audit retention, and chain verification.
  *
  * Statements are raw SQL strings against a minimal {@link SqlExec} surface
- * so the same DDL runs on `postgres.js`, PGlite, or any thin wrapper. All
- * DDL is `IF NOT EXISTS` and therefore safe to run on every boot.
+ * so the same SQL runs on `postgres.js`, PGlite, or any thin wrapper. The
+ * tables are declared in `okeVaultTables` and made by the migration role.
  *
  * Ciphertext columns are `bytea`; nothing in this module ever sees a
  * cleartext value or a key.
@@ -14,7 +14,7 @@ import type { AuditAction, AuditEntry, AuditWriter } from "./audit.ts";
 import { VaultError } from "./errors.ts";
 import type { VaultErrorCode } from "./errors.ts";
 import type { VaultActorType } from "./types.ts";
-import { ensureVaultSecretsTenantRls } from "../../drivers/pg-vault-rls.ts";
+import { requireEngineTables } from "../../drivers/pg-ddl.ts";
 
 /**
  * Minimal SQL surface the Vault needs.
@@ -59,98 +59,6 @@ export async function withSqlTransaction<T>(
   return fn(db);
 }
 
-/** Encrypted secret versions. One row per `(path, version)`. */
-export const CREATE_SECRETS_TABLE = `
-CREATE TABLE IF NOT EXISTS oke_vault_secrets (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  path text NOT NULL,
-  encrypted_value bytea NOT NULL,
-  iv bytea NOT NULL,
-  auth_tag bytea NOT NULL,
-  version integer NOT NULL DEFAULT 1,
-  metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
-  algorithm text NOT NULL DEFAULT 'aes-256-gcm',
-  kek_version integer NOT NULL DEFAULT 1,
-  key_context jsonb NOT NULL DEFAULT '{}'::jsonb,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  expires_at timestamptz,
-  deleted_at timestamptz,
-  tenant_id text,
-  CONSTRAINT oke_vault_secrets_path_version_key UNIQUE (path, version)
-)`;
-
-/** Per-secret wrapped DEKs. One live row per secret version. */
-export const CREATE_KEYS_TABLE = `
-CREATE TABLE IF NOT EXISTS oke_vault_keys (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  secret_id uuid NOT NULL REFERENCES oke_vault_secrets(id) ON DELETE CASCADE,
-  encrypted_dek bytea NOT NULL,
-  dek_iv bytea NOT NULL,
-  dek_auth_tag bytea NOT NULL,
-  dek_salt bytea,
-  algorithm text NOT NULL DEFAULT 'aes-256-gcm',
-  kek_version integer NOT NULL DEFAULT 1,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  rotated_at timestamptz
-)`;
-
-/**
- * Tamper-evident operation log. Never holds a secret value.
- *
- * `seq` — not `created_at` — defines chain order. Two appends inside the
- * same millisecond share a timestamp, and `id` is a random uuid, so any
- * `(created_at, id)` ordering can disagree with insertion order and make an
- * intact chain look broken.
- */
-export const CREATE_AUDIT_TABLE = `
-CREATE TABLE IF NOT EXISTS oke_vault_audit (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  seq bigserial NOT NULL,
-  action text NOT NULL,
-  path text,
-  actor_type text NOT NULL DEFAULT 'unknown',
-  actor_id text,
-  success boolean NOT NULL DEFAULT true,
-  error_code text,
-  error_message text,
-  request_id text,
-  prev_hash text,
-  row_hash text NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now()
-)`;
-
-/** Master-key record. Holds a verification hash, never the key. */
-export const CREATE_MASTER_TABLE = `
-CREATE TABLE IF NOT EXISTS oke_vault_master (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  key_hash text NOT NULL,
-  wrapped_master bytea,
-  kms_key_id text,
-  kek_version integer NOT NULL DEFAULT 1,
-  created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now()
-)`;
-
-/** Singleton operational state (`id = 1`). */
-export const CREATE_STATUS_TABLE = `
-CREATE TABLE IF NOT EXISTS oke_vault_status (
-  id integer PRIMARY KEY DEFAULT 1,
-  sealed boolean NOT NULL DEFAULT true,
-  initialized boolean NOT NULL DEFAULT false,
-  master_key_present boolean NOT NULL DEFAULT false,
-  last_sealed_at timestamptz,
-  last_unsealed_at timestamptz,
-  seal_count integer NOT NULL DEFAULT 0,
-  rewrap_checkpoint text,
-  rewrap_target_kek_version integer,
-  rewrap_key_hash text,
-  rotate_locked_by text,
-  rotate_lease_expires_at bigint,
-  updated_at timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT oke_vault_status_singleton CHECK (id = 1)
-)`;
-
 /**
  * Claim the rotate-master lease — same predicate as Clock/Signal
  * (lease-expiry reclaim). Plain `FOR UPDATE` (no `SKIP LOCKED`): a row busy
@@ -162,54 +70,36 @@ export const CLAIM_ROTATE_LEASE_SQL: string = `SELECT id FROM oke_vault_status W
 /** Default rotate-master lease TTL (ms) — lazy reclaim, no sweeper. */
 export const DEFAULT_ROTATE_LEASE_MS: number = 30_000;
 
-/** Index / seed statements applied after the tables exist. */
-const POST_DDL_STATEMENTS: readonly string[] = [
-  `CREATE INDEX IF NOT EXISTS oke_vault_secrets_path_idx ON oke_vault_secrets (path) WHERE deleted_at IS NULL`,
-  `CREATE INDEX IF NOT EXISTS oke_vault_secrets_expires_idx ON oke_vault_secrets (expires_at) WHERE expires_at IS NOT NULL`,
-  `CREATE INDEX IF NOT EXISTS oke_vault_keys_secret_idx ON oke_vault_keys (secret_id)`,
-  `CREATE INDEX IF NOT EXISTS oke_vault_keys_kek_version_idx ON oke_vault_keys (kek_version)`,
-  `ALTER TABLE oke_vault_audit ADD COLUMN IF NOT EXISTS seq bigserial NOT NULL`,
-  `ALTER TABLE oke_vault_status ADD COLUMN IF NOT EXISTS rewrap_key_hash text`,
-  `ALTER TABLE oke_vault_status ADD COLUMN IF NOT EXISTS rotate_locked_by text`,
-  `ALTER TABLE oke_vault_status ADD COLUMN IF NOT EXISTS rotate_lease_expires_at bigint`,
-  `ALTER TABLE oke_vault_secrets ADD COLUMN IF NOT EXISTS tenant_id text`,
-  `CREATE INDEX IF NOT EXISTS oke_vault_secrets_tenant_idx ON oke_vault_secrets (tenant_id)`,
-  `CREATE INDEX IF NOT EXISTS oke_vault_audit_seq_idx ON oke_vault_audit (seq)`,
-  `CREATE INDEX IF NOT EXISTS oke_vault_audit_created_idx ON oke_vault_audit (created_at, id)`,
-  `CREATE INDEX IF NOT EXISTS oke_vault_audit_path_idx ON oke_vault_audit (path)`,
-  `INSERT INTO oke_vault_status (id) VALUES (1) ON CONFLICT (id) DO NOTHING`,
-];
-
-/** Every Vault table in dependency order. */
-export const VAULT_DDL_STATEMENTS: readonly string[] = [
-  CREATE_SECRETS_TABLE,
-  CREATE_KEYS_TABLE,
-  CREATE_AUDIT_TABLE,
-  CREATE_MASTER_TABLE,
-  CREATE_STATUS_TABLE,
+/** Every Vault table (`okeVaultTables`), made by the migration role. */
+export const VAULT_TABLES: readonly string[] = [
+  "oke_vault_secrets",
+  "oke_vault_keys",
+  "oke_vault_audit",
+  "oke_vault_master",
+  "oke_vault_status",
 ];
 
 /**
- * Create every Vault table, index, and the status singleton.
+ * Check the Vault tables exist and seed the status singleton.
  *
- * Idempotent — safe to call on every boot.
+ * The runtime runs no DDL: the migration role makes the tables from `okeVaultTables`.
+ * The singleton insert is DML and stays here.
  *
  * @param db - SQL surface
- * @throws VaultError `BACKEND_ERROR` when the backend rejects the DDL
+ * @throws OkeError `STORE_ENGINE_TABLES_MISSING` (OKE1115) when a table is missing
+ * @throws VaultError `BACKEND_ERROR` when the backend rejects the seed
  */
-export async function ensureVaultTables(db: SqlExec): Promise<void> {
-  for (const sql of [...VAULT_DDL_STATEMENTS, ...POST_DDL_STATEMENTS]) {
-    try {
-      await db.execute(sql);
-    } catch {
-      // Never surface the driver error verbatim: it can echo row contents.
-      throw new VaultError("BACKEND_ERROR", "vault: failed to ensure vault tables");
-    }
-  }
+export async function requireVaultTables(db: SqlExec): Promise<void> {
+  await requireEngineTables(
+    { query: (sql) => db.query<Record<string, unknown>>(sql) },
+    "the built-in vault",
+    VAULT_TABLES,
+  );
   try {
-    await ensureVaultSecretsTenantRls((sql: string) => db.execute(sql));
+    await db.execute(`INSERT INTO oke_vault_status (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
   } catch {
-    throw new VaultError("BACKEND_ERROR", "vault: failed to ensure vault tables");
+    // Never surface the driver error verbatim: it can echo row contents.
+    throw new VaultError("BACKEND_ERROR", "vault: failed to seed the vault status row");
   }
 }
 

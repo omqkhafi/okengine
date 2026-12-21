@@ -6,6 +6,8 @@
  * pipeline, and wires `fx.call` to untriggered (and triggered) flows.
  */
 
+import { surfaceOf, type JobIdentity, type JobVia, type PrincipalSurface } from "./principal.ts";
+import type { SignalMeta } from "../drivers/signal-types.ts";
 import { bindAgentApprovalFlows } from "../elements/ai/approval-http.ts";
 import { compileRoute } from "../compiler/dynamic.ts";
 import { HttpBodyRejected, parseBody, type ParseBodyOptions } from "../compiler/http-parse.ts";
@@ -47,8 +49,15 @@ import { isFlow, type AnyFlowDef } from "./flow.ts";
 import { failureFromUnknown, runCompensationPhase } from "./compensate.ts";
 import { runDetached, withAbortSignal } from "./abort-scope.ts";
 import { withCdcMutationId } from "../elements/store/sql-session.ts";
+import type { SqlStoreDecl } from "../elements/store/declare.ts";
 import { MUTATION_ID_HEADER } from "./mutation-id.ts";
 import { fxRetry } from "./concurrency.ts";
+import {
+  isOkmForbidden,
+  isOkmUnavailable,
+  isOutcomeUnknown,
+  requestFailureOf,
+} from "./outcome-unknown.ts";
 import { projectFlowOut } from "./project-out.ts";
 import type {
   CreateFxOptions,
@@ -141,7 +150,6 @@ import {
   type SmartRouter,
 } from "./router.ts";
 import { isPendingHttpPath } from "./http-path-pending.ts";
-import { drainPendingResourceLiveMounts } from "./resource-live.ts";
 import type {
   CdcTrigger,
   HttpTrigger,
@@ -351,20 +359,11 @@ export interface OkeOptions {
   /** Store facet declarations to register. */
   readonly stores?: BootOptions["stores"];
   /**
-   * Store-wide behavior options. `{ live: true }` flips NEW
-   * `store.schema.table()` declarations to live-by-default (an automatic
-   * CDC + RLS-per-event live stream, same as `.live(table)` /
-   * `liveQuery()`) unless a table explicitly opts out with
-   * `store.schema.live(false)`. Default `false` — today's explicit-only
-   * behavior, zero change to existing apps. Declaration ergonomics only;
-   * never the runtime cost model.
-   *
-   * `{ search: { embed: { model, dims } } }` sets the project default for
+   * Store-wide options. `{ search: { embed: { model, dims } } }` sets the project default for
    * field `.embed()` so columns can write bare `.embed()` and inherit;
    * per-field `{ model?, dims? }` still overrides.
    */
   readonly store?: {
-    readonly live?: boolean;
     readonly search?: {
       readonly embed?: {
         readonly model: { readonly name: string } | string;
@@ -618,6 +617,18 @@ export interface OkeApp<D extends Record<string, unknown> = {}, R extends AppRou
       readonly revealPii?: boolean;
       /** Forced RLS bag (Console / Call API). Operator omit = no stamp. */
       readonly rls?: import("../drivers/pg-rls.ts").RlsIdentity;
+      /**
+       * Console invoke-as: who looked as whom. Stamped on the run's dimensions
+       * (`view_as_operator`, `view_as_user`, `view_as_gate`, `view_as_access`, `view_as_scope`).
+       * Takes effect only with {@link trustedInvoke}.
+       */
+      readonly viewAs?: {
+        readonly operator: string;
+        readonly user: string | null;
+        readonly gate: string | null;
+        readonly access: "read" | "write";
+        readonly scope: string;
+      };
       /** Parent WideEvent id when this execution was caused by another. */
       readonly parentId?: string;
       /** Explicit run / WideEvent id (defaults to a new UUID). */
@@ -650,11 +661,7 @@ export interface OkeApp<D extends Record<string, unknown> = {}, R extends AppRou
    * @param payload - Payload
    * @param meta - Optional envelope from the bus (producer run id)
    */
-  dispatchSignal(
-    signal: NamedRef,
-    payload?: unknown,
-    meta?: { readonly parentRunId?: string; readonly messageId?: string },
-  ): Promise<ExecuteResult[]>;
+  dispatchSignal(signal: NamedRef, payload?: unknown, meta?: SignalMeta): Promise<ExecuteResult[]>;
   /**
    * Invoke all flows bound to an `every` interval.
    *
@@ -1237,13 +1244,6 @@ export function oke(options: OkeOptions): OkeApp {
     searchEmbedFlowsBound = true;
   }
 
-  // Project-wide `store.live` default — drain deferred resource live mounts
-  // now that the flag is known. Off flag: pending state is discarded and the
-  // behavior is 100% today's explicit-only. On flag: every pending resource
-  // whose table did not opt out with `store.schema.live(false)` adopts its
-  // `GET <path>/live` SSE binding through the normal route path.
-  drainPendingResourceLiveMounts(options.store?.live === true, adoptBinding);
-
   // Phase 1a: mirror tokens into Set-Cookie when gate.auth.cookies.enabled.
   if (gateConfig.auth?.cookies.enabled) {
     const cookieCfg = gateConfig.auth.cookies;
@@ -1378,7 +1378,7 @@ export function oke(options: OkeOptions): OkeApp {
   async function handleSignalFire(
     name: string,
     payload: unknown,
-    meta?: { readonly parentRunId?: string; readonly messageId?: string },
+    meta?: SignalMeta,
   ): Promise<void> {
     await app.dispatchSignal(name, payload, meta);
   }
@@ -1404,6 +1404,25 @@ export function oke(options: OkeOptions): OkeApp {
    */
   /** Runs whose undeclared flow was already logged (sweep ticks must not spam). */
   const warnedOrphanRuns = new Set<string>();
+
+  /**
+   * The grants a job registration holds now. Read on every attempt and every
+   * resume, never stored, so narrowing a registration narrows a run in flight.
+   */
+  function grantsOfJob(
+    flowDef: AnyFlowDef | undefined,
+    via: JobVia | undefined,
+  ): readonly string[] {
+    if (via === undefined) return [];
+    if (via.kind === "signal") return bootResult?.signal?.declarations.get(via.name)?.grants ?? [];
+    for (const t of flowDef?.triggers ?? []) {
+      if (via.kind === "clock" && t.kind === "clock" && t.name === via.name) {
+        return t.clock?.grants ?? [];
+      }
+      if (via.kind === "cdc" && t.kind === "cdc" && t.table === via.name) return t.grants ?? [];
+    }
+    return [];
+  }
 
   async function resumeDurableRun(
     runId: string,
@@ -1440,6 +1459,23 @@ export function oke(options: OkeOptions): OkeApp {
             ...durableResumeFx(),
             ...(gateConfig.auth?.tenant ? (loadAppTenant().w(5, gateConfig.auth) as object) : {}),
             ...(existing?.tenant ? { tenant: { id: existing.tenant } } : {}),
+            // A job run comes back as the same `system:<handler>`: its origin,
+            // tenant, and request id from the run, its scopes from the grants now.
+            ...(existing?.origin !== undefined
+              ? {
+                  surface: existing.origin.surface,
+                  requestId: runId,
+                  flowTenantScoped: flowDef.tenantScoped ?? gateConfig.auth?.tenant !== undefined,
+                  job: {
+                    handler: flowName,
+                    grants: grantsOfJob(flowDef, existing.origin.via),
+                    ...(existing.origin.via !== undefined ? { via: existing.origin.via } : {}),
+                    ...(existing.origin.origin !== undefined
+                      ? { origin: existing.origin.origin }
+                      : {}),
+                  },
+                }
+              : {}),
             callHandler: async (name, callInput) => {
               const target = flowsByName.get(name);
               if (!target) return undefined;
@@ -1680,7 +1716,7 @@ export function oke(options: OkeOptions): OkeApp {
       const { bindRealtimeBridge } = await import("./realtime-bind.ts");
       const primaryConn = await result.store.primarySql();
       if (primaryConn) {
-        bindRealtimeBridge(primaryConn, (tableName, payload) =>
+        await bindRealtimeBridge(primaryConn, (tableName, payload) =>
           app.dispatchCdc(tableName, {
             before: (payload.before ?? null) as Record<string, unknown> | null,
             after: (payload.after ?? null) as Record<string, unknown> | null,
@@ -1794,6 +1830,14 @@ export function oke(options: OkeOptions): OkeApp {
       readonly revealPii?: boolean;
       /** Forced RLS bag (Console / Call API). Operator omit = no stamp. */
       readonly rls?: import("../drivers/pg-rls.ts").RlsIdentity;
+      /** Console invoke-as: who looked as whom. Requires {@link trustedInvoke}. */
+      readonly viewAs?: {
+        readonly operator: string;
+        readonly user: string | null;
+        readonly gate: string | null;
+        readonly access: "read" | "write";
+        readonly scope: string;
+      };
       /** Frozen origin identity for {@link Fx.principal} across `fx.call`. */
       readonly originPrincipal?: FxPrincipal;
       /** Explicit locale override for {@link Fx.t} / channel sends. */
@@ -1804,6 +1848,10 @@ export function oke(options: OkeOptions): OkeApp {
       readonly runId?: string;
       /** Tenant identity for cron / `fx.call` (propagated, unlike auth). */
       readonly tenant?: { readonly id: string | null };
+      /** Worker / Clock registration — the job runs as `system:<handler>`. */
+      readonly job?: JobIdentity;
+      /** Surface of the caller, carried across `fx.call`. */
+      readonly surface?: PrincipalSurface;
     },
   ): Promise<ExecuteResult> {
     registerFlow(flowDef);
@@ -1865,11 +1913,20 @@ export function oke(options: OkeOptions): OkeApp {
       readonly bypassGates?: boolean;
       readonly revealPii?: boolean;
       readonly rls?: import("../drivers/pg-rls.ts").RlsIdentity;
+      readonly viewAs?: {
+        readonly operator: string;
+        readonly user: string | null;
+        readonly gate: string | null;
+        readonly access: "read" | "write";
+        readonly scope: string;
+      };
       readonly originPrincipal?: FxPrincipal;
       readonly locale?: string;
       readonly parentId?: string;
       readonly runId?: string;
       readonly tenant?: { readonly id: string | null };
+      readonly job?: JobIdentity;
+      readonly surface?: PrincipalSurface;
     };
     readonly resolvedLocale: string;
     readonly defaultLocale: string;
@@ -1940,6 +1997,16 @@ export function oke(options: OkeOptions): OkeApp {
       // invoke-as (`extras.trustedInvoke`). Never from public HTTP fetch.
       const testMode = bootEnv === "test";
       const allowInjectedPrincipals = testMode || extras?.trustedInvoke === true;
+      if (extras?.trustedInvoke === true && extras.viewAs !== undefined) {
+        // The run record says who looked as whom, and under which ceiling.
+        Object.assign(telemetry.dimensions, {
+          view_as_operator: extras.viewAs.operator,
+          view_as_user: extras.viewAs.user,
+          view_as_gate: extras.viewAs.gate,
+          view_as_access: extras.viewAs.access,
+          view_as_scope: extras.viewAs.scope,
+        });
+      }
       if (allowInjectedPrincipals) {
         applyPrincipal(principals, extras?.auth as ResolvedPrincipal | undefined);
         applyPrincipal(principals, extras?.principal);
@@ -2050,7 +2117,23 @@ export function oke(options: OkeOptions): OkeApp {
     // A claim starts the journal only after it wins, so a replay or a 409
     // does not open a run. Auto with no header keeps the start here.
     if (booted && flowDef.durable && !claiming) {
-      journalSession = await openJournal().start(flowDef.name, input);
+      const job = extras?.job;
+      // A job run keeps who it ran as, so a resume after a crash is the same job.
+      const surface = extras?.surface ?? surfaceOf(trigger.kind, false);
+      journalSession = await openJournal().start(
+        flowDef.name,
+        input,
+        job !== undefined
+          ? {
+              origin: {
+                surface: surface === "clock" ? "clock" : "worker",
+                ...(job.via !== undefined ? { via: job.via } : {}),
+                ...(job.origin !== undefined ? { origin: job.origin } : {}),
+              },
+              tenant: extras?.tenant?.id ?? job.origin?.tenant ?? null,
+            }
+          : undefined,
+      );
       inflightRuns.add(journalSession.runId);
     }
 
@@ -2099,6 +2182,10 @@ export function oke(options: OkeOptions): OkeApp {
           }) as object)
         : {}),
       ...(extras?.originPrincipal ? { principal: extras.originPrincipal } : {}),
+      surface: extras?.surface ?? surfaceOf(trigger.kind, extras?.trustedInvoke === true),
+      requestId: runId,
+      ...(extras?.job ? { job: extras.job } : {}),
+      flowTenantScoped,
       ...(extras?.trustedInvoke === true && extras.revealPii === true ? { revealPii: true } : {}),
       rlsGateNames: gateNamesOf(trigger),
       rlsBypass: extras?.bypassGates === true || flowDef.plane === "operator",
@@ -2126,6 +2213,8 @@ export function oke(options: OkeOptions): OkeApp {
           { kind: "internal" } satisfies InternalTrigger,
           {
             originPrincipal: loadFx().freezePrincipal(fx.principal),
+            surface: fx.identity.surface,
+            ...(extras?.job ? { job: extras.job } : {}),
             locale: resolvedLocale,
             parentId: runId,
             ...(tenantEnabled ? { tenant: { id: fx.tenant.id } } : {}),
@@ -2141,6 +2230,8 @@ export function oke(options: OkeOptions): OkeApp {
     });
 
     const alreadyValidated = extras?.validated === true;
+    /** True once this request holds a claim on its `Idempotency-Key`. */
+    let claimHeld = false;
 
     const result = await runPipeline(
       ctx,
@@ -2313,14 +2404,21 @@ export function oke(options: OkeOptions): OkeApp {
             };
             const claimToken = crypto.randomUUID();
             const leaseMs = activeJournal().leaseMs;
-            const claimed = await idemStore.claim({
-              scope,
-              fingerprint: policy.idempotencyFingerprint(flowDef.name, validated),
-              claimToken,
-              now: now(),
-              leaseMs,
-              ttlMs: idemAttempt.ttlMs,
-            });
+            const claimed = await idemStore
+              .claim({
+                scope,
+                fingerprint: policy.idempotencyFingerprint(flowDef.name, validated),
+                claimToken,
+                now: now(),
+                leaseMs,
+                ttlMs: idemAttempt.ttlMs,
+              })
+              .catch((err: unknown) => {
+                // The flow has not run: a lost reply here leaves, at most, a claim that
+                // lapses with its lease. It is not an unknown outcome of the request's work.
+                if (isOutcomeUnknown(err)) throw fail("ServiceUnavailable", {});
+                throw err;
+              });
             if (claimed.kind === "mismatch") {
               return policy.idempotencyErrorResponse("IdempotencyKeyReused");
             }
@@ -2331,6 +2429,7 @@ export function oke(options: OkeOptions): OkeApp {
               );
             }
             if (claimed.kind === "replay") return policy.replayResponse(claimed.row);
+            claimHeld = true;
 
             if (booted && flowDef.durable) {
               const journal = openJournal();
@@ -2360,12 +2459,22 @@ export function oke(options: OkeOptions): OkeApp {
 
             const timer = setInterval(
               () => {
-                void idemStore.renew(scope, claimToken, now() + leaseMs);
+                // Advisory: a renewal that fails leaves the lease to the next tick.
+                idemStore.renew(scope, claimToken, now() + leaseMs).catch(() => undefined);
               },
               Math.max(5, Math.floor(leaseMs / 3)),
             );
             if (typeof timer === "object" && timer !== null && "unref" in timer) timer.unref();
 
+            // The flow has already answered. A claim write whose outcome is unknown, even after
+            // the store sent it twice, must not replace that answer: the claim lapses with its lease.
+            const settleClaim = async (work: () => Promise<unknown>): Promise<void> => {
+              try {
+                await work();
+              } catch (err) {
+                if (!isOutcomeUnknown(err)) throw err;
+              }
+            };
             const storeEncoded = async (encoded: {
               readonly status: number;
               readonly headers: { get(name: string): string | null };
@@ -2376,7 +2485,9 @@ export function oke(options: OkeOptions): OkeApp {
                 await idemStore.remove(scope, claimToken);
                 return;
               }
-              await idemStore.complete(scope, claimToken, stored, journalSession?.runId);
+              await settleClaim(() =>
+                idemStore.complete(scope, claimToken, stored, journalSession?.runId),
+              );
             };
             try {
               const output = await runDetached(() => invoke(validated));
@@ -2414,10 +2525,15 @@ export function oke(options: OkeOptions): OkeApp {
                 );
                 throw err;
               }
-              if (policy.attemptedMutation(ledger.entries) || idemAttempt.usesRaw) {
+              if (isOutcomeUnknown(err) || isOkmUnavailable(err) || isOkmForbidden(err)) {
+                // Never stored: an unknown outcome is not an answer, and an
+                // `unavailable` or refused (403) call did not happen. Release the
+                // claim so the same key runs the flow again.
+                await settleClaim(() => idemStore.remove(scope, claimToken));
+              } else if (policy.attemptedMutation(ledger.entries) || idemAttempt.usesRaw) {
                 await storeEncoded(encodeFailure(fail("InternalError", {})));
               } else {
-                await idemStore.remove(scope, claimToken);
+                await settleClaim(() => idemStore.remove(scope, claimToken));
               }
               throw err;
             } finally {
@@ -2445,6 +2561,14 @@ export function oke(options: OkeOptions): OkeApp {
           }
           if (flowDef.durable && journalSession && isLostJournalLease(err)) {
             return fail("JournalLeaseBusy", {});
+          }
+          // A request answers an unknown outcome with a 503 that says so (never a
+          // 500, never cached), and `unavailable` with an ordinary 503. Signals,
+          // clocks and durable resumes keep the thrown error: nothing there has a
+          // client to tell, and none of them runs the flow again for it.
+          if (trigger.kind === "http" || trigger.kind === "mcp") {
+            const boundary = requestFailureOf(err, claimHeld);
+            if (boundary !== undefined) return boundary;
           }
           throw err;
         }
@@ -2938,11 +3062,22 @@ export function oke(options: OkeOptions): OkeApp {
     async dispatchSignal(signal, payload, meta) {
       const name = loadFx().resolveName(signal);
       const results: ExecuteResult[] = [];
+      // Grants are read from the live registration on every attempt, so a
+      // retry after they were narrowed runs with the narrower set.
+      const grants = grantsOfJob(undefined, { kind: "signal", name });
+      const origin = meta?.origin;
       for (const b of adopted) {
         if (b.trigger.kind === "signal" && b.trigger.name === name) {
           results.push(
             await execute(b.flow, payload, b.trigger as SignalAsTrigger, {
               ...(meta?.parentRunId !== undefined ? { parentId: meta.parentRunId } : {}),
+              ...(origin !== undefined ? { tenant: { id: origin.tenant } } : {}),
+              job: {
+                handler: b.flow.name,
+                grants,
+                via: { kind: "signal", name },
+                ...(origin !== undefined ? { origin } : {}),
+              },
             }),
           );
         }
@@ -2956,12 +3091,24 @@ export function oke(options: OkeOptions): OkeApp {
           (b.trigger.kind === "clock" && b.trigger.name === interval) ||
           (b.trigger.kind === "every" && b.trigger.interval === interval)
         ) {
-          results.push(await execute(b.flow, undefined, b.trigger, extras));
+          const via: JobVia | undefined =
+            b.trigger.kind === "clock" ? { kind: "clock", name: b.trigger.name } : undefined;
+          results.push(
+            await execute(b.flow, undefined, b.trigger, {
+              ...extras,
+              job: {
+                handler: b.flow.name,
+                grants: grantsOfJob(b.flow, via),
+                ...(via !== undefined ? { via } : {}),
+              },
+            }),
+          );
         }
       }
       return results;
     },
     async dispatchCdc(tableName, payload, column) {
+      const tenantEnabled = gateConfig.auth?.tenant !== undefined;
       const enriched = enrichCdcPayload(
         tableName,
         payload.before ?? null,
@@ -2976,7 +3123,27 @@ export function oke(options: OkeOptions): OkeApp {
         if (column !== undefined && t.column !== undefined && t.column !== column) {
           continue;
         }
-        results.push(await execute(b.flow, enriched, t));
+        // The job runs as `system:<flow>` with the grants of its registration.
+        // The tenant is the change record's own, where its table has one.
+        const via: JobVia = { kind: "cdc", name: tableName };
+        const store = effectiveStores.find(
+          (s): s is SqlStoreDecl => s.facet === "sql" && s.name === t.store,
+        );
+        const tenant =
+          tenantEnabled && store !== undefined
+            ? (await import("./principal-tenant.ts")).tenantOfRecord(
+                store,
+                tableName,
+                enriched.before,
+                enriched.after,
+              )
+            : null;
+        results.push(
+          await execute(b.flow, enriched, t, {
+            ...(tenant !== null ? { tenant: { id: tenant } } : {}),
+            job: { handler: b.flow.name, grants: grantsOfJob(b.flow, via), via },
+          }),
+        );
       }
       return results;
     },

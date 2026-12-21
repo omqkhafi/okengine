@@ -2,7 +2,7 @@ import { on, flow, http } from "okengine";
 import { z } from "zod";
 
 import { draftsKv, expireDraftsClock, member } from "@/core";
-import { listIn, pageOut } from "@/lib/http";
+import { listIn, pageOut, queryPage } from "@/lib/http";
 import { IdIn, IdOut, Ok } from "@/lib/shapes";
 import { draftExpired } from "./signals";
 
@@ -30,7 +30,7 @@ export const list = on(
         const value = (await fx.store(draftsKv).get(key)) as { title?: string } | null;
         items.push({ id: key, title: value?.title ?? key });
       }
-      return fx.json.withQuery(items, input);
+      return fx.json.with(queryPage(items, input, { mode: "offset", search: ["title"] }));
     },
   }),
 );

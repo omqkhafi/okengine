@@ -35,6 +35,7 @@ import type { ClockDecl, ClockRuntime } from "../elements/clock.ts";
 import type { GateDecl, GateRuntime } from "../elements/gate.ts";
 import type { SignalDecl, SignalRuntime } from "../elements/signal.ts";
 import type { StoreDecl, StoreRuntime } from "../elements/store.ts";
+import { isOkModelSchema } from "../elements/store/okmodel-schema.ts";
 import type {
   CreateVaultRuntimeOptions,
   VaultRuntime,
@@ -108,6 +109,11 @@ export interface BootOptions {
    *   Migrate real apps with per-trigger `.public()`.
    */
   readonly unguardedHttp?: "deny" | "allow";
+  /**
+   * What declared scopes may name: resources, fields, actions, operator scopes.
+   * Default: derived from {@link manifest}; with neither, boot checks grammar and plane only.
+   */
+  readonly scopes?: import("../auth/scopes.ts").ScopeCatalog;
   /** Signal declarations. */
   readonly signals?: readonly SignalDecl[];
   /** Named clock declarations. */
@@ -173,7 +179,7 @@ export interface BootOptions {
   readonly onSignal?: (
     signal: string,
     payload: unknown,
-    meta?: { readonly parentRunId?: string; readonly messageId?: string },
+    meta?: import("../drivers/signal-types.ts").SignalMeta,
   ) => void | Promise<void>;
   /**
    * Resume due durable runs — called on every scheduler tick when any flow
@@ -397,6 +403,13 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
   const now = options.now ?? (() => Date.now());
   const needs = resolveElementNeeds(options);
 
+  // 0. Scopes — a declared scope that is not valid fails before anything opens.
+  const scopeSite = options.gates?.length || options.signals?.length || options.clocks?.length;
+  if (scopeSite || options.manifest) {
+    const href = new URL("../auth/scopes-boot.ts", import.meta.url).href;
+    ((await import(href)) as typeof import("../auth/scopes-boot.ts")).assertBootScopes(options);
+  }
+
   // 1. Vault — module loads only when secrets (or a pre-built vault) exist.
   let vault = pre.vault;
   if (needs.vault) {
@@ -508,11 +521,30 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
     }
   }
 
+  // 2b. OKModel clients — a database that is behind (OKM1520) stops the start here.
+  await store?.startModels?.();
+
+  // 2c. OKModel schemas against the Manifest — warnings only, lazy slot.
+  const modelStores = (options.stores ?? []).filter(
+    (decl) => decl.facet === "sql" && isOkModelSchema(decl.schema),
+  );
+  if (options.manifest !== undefined && modelStores.length > 0) {
+    const { checkSchemaFacts } =
+      await loadBind<typeof import("./boot-bind/schema-facts.ts")>("schema-facts");
+    await checkSchemaFacts({
+      stores: options.stores ?? [],
+      manifest: options.manifest,
+      config,
+      env,
+      vault: needs.vault,
+    });
+  }
+
   // 3. Signals
   let signal = pre.signal;
   if (needs.signal) {
     if (!signal) {
-      signal = await signalBind!.bindSignal(options, env, now, docker);
+      signal = await signalBind!.bindSignal(options, env, now, docker, store);
     } else {
       // Pre-built: still register decls / start if needed.
       for (const decl of options.signals ?? []) {
@@ -527,21 +559,22 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
   // 4. Clocks
   let clock = pre.clock;
   if (needs.clock) {
-    const bound = await clockBind!.bindClock(options, env, now, clock);
+    const bound = await clockBind!.bindClock(options, env, now, clock, store);
     clock = bound.clock;
   }
 
   // 4b. Journal — durable-run store (shared + leased when a driver is bound).
   let journal = pre.journal;
   if (needs.journal && !journal) {
-    journal = (await journalBind!.bindJournal(options, env)).journal;
+    journal = (await journalBind!.bindJournal(options, env, store)).journal;
   }
 
   // 4c. Fleet registry — one row per process (TTL liveness). Off in `test`
   // unless a store is injected. Shares the 1s scheduler timer; writes every 5s.
   let instances = pre.instances;
   if (!instances && instancesBind) {
-    instances = (await instancesBind.bindInstances(options, env, instanceId, now))?.instances;
+    instances = (await instancesBind.bindInstances(options, env, instanceId, now, store))
+      ?.instances;
   }
 
   // 4d. Scheduler — one timer drives clock ticks, durable-run resume, heartbeat.
@@ -608,7 +641,7 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
   // 5. Channel
   let channel = pre.channel;
   if (needs.channel && !channel) {
-    channel = await channelBind!.bindChannel(options, env, now, docker);
+    channel = await channelBind!.bindChannel(options, env, now, docker, store);
     refreshChannel = channel.refresh?.bind(channel);
   }
 
@@ -632,7 +665,7 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
           const m = await loadBind<RunsBind>("runs");
           runsBind = m;
         }
-        runs = await runsBind!.bindRuns(options, env, runsOpts);
+        runs = await runsBind!.bindRuns(options, env, runsOpts, store);
       }
     } else if (!runs.store) {
       await runs.open();
@@ -655,7 +688,7 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
   });
   if (!journal && needsIdempotencyJournal) {
     journalBind ??= await loadBind<JournalBind>("journal");
-    journal = (await journalBind.bindJournal(options, env)).journal;
+    journal = (await journalBind.bindJournal(options, env, store)).journal;
   }
 
   // 9. `.adopt()` barrel freshness — opt-in only (same `rootDir` gate as
@@ -705,6 +738,7 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
       await (
         store as { stopCacheInvalidation?: () => Promise<void> } | undefined
       )?.stopCacheInvalidation?.();
+      await store?.stopModels?.();
     },
   };
 }

@@ -52,13 +52,15 @@ Conventional names win over `OKE_*` aliases, then built-in defaults.
 
 ## SQL store
 
-| Variable            | Used for                                                                                                                                                                                                                                                          | Default when unset                        |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| `DATABASE_URL`      | Postgres connection (`postgres` store / clock / journal / Console operator plane, drizzle-kit). App tables stay in `public`; Console operators/sessions use schema `oke_console` on the same database. When PgDog is pinned, this points at the pooler (`:6432`). | `postgres://localhost:5432/oke`           |
-| `OKE_STORE_SQL_URL` | Direct SQL URL (Postgres host, even when PgDog fronts the app). Also used by Console when `DATABASE_URL` is unset.                                                                                                                                                | —                                         |
-| `OKE_PGDOG_URL`     | PgDog pooler URL (same value as `DATABASE_URL` when both are present)                                                                                                                                                                                             | —                                         |
-| `OKE_PGLITE_URL`    | PGlite data dir or `memory://` (`pglite` driver; required for `store.sql.test`)                                                                                                                                                                                   | `memory://` in `test`; else `.oke/pgdata` |
-| `OKE_SQL_DRIVER`    | Force the sql driver id at boot                                                                                                                                                                                                                                   | config map                                |
+| Variable               | Used for                                                                                                                                                                                                                                                                                                                                                                                             | Default when unset                        |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| `DATABASE_URL`         | Postgres connection for the runtime, as the `oke_app` login (`postgres` store / clock / journal / Console operator plane). The runtime refuses a superuser or table owner here (OKE1114). App tables stay in `public`; Console operators/sessions use schema `oke_console` on the same database, but are read and written as `oke_console` (`CONSOLE_DATABASE_URL`): `oke_app` has no grant on them. | `postgres://localhost:5432/oke`           |
+| `MIGRATE_DATABASE_URL` | Login `oke_migrate`: owns the schema, runs DDL. `oke migrate`, `okm push` and `okm migrate apply` use it (`okmodel.config.ts` reads it).                                                                                                                                                                                                                                                             | —                                         |
+| `CONSOLE_DATABASE_URL` | Login `oke_console`: the Console data tool and its operator store (schema `oke_console`). Sees every tenant, no DDL. Required with a Postgres `DATABASE_URL`: unset, the Console stops with OKE1117. `oke dev` writes it to `.env.local`.                                                                                                                                                            | —                                         |
+| `OKE_STORE_SQL_URL`    | Direct SQL URL (Postgres host, even when PgDog fronts the app). Also used by Console when `DATABASE_URL` is unset.                                                                                                                                                                                                                                                                                   | —                                         |
+| `OKE_PGDOG_URL`        | PgDog pooler URL (same value as `DATABASE_URL` when both are present)                                                                                                                                                                                                                                                                                                                                | —                                         |
+| `OKE_PGLITE_URL`       | PGlite data dir or `memory://` (`pglite` driver; required for `store.sql.test`)                                                                                                                                                                                                                                                                                                                      | `memory://` in `test`; else `.oke/pgdata` |
+| `OKE_SQL_DRIVER`       | Force the sql driver id at boot                                                                                                                                                                                                                                                                                                                                                                      | config map                                |
 
 `oke test` sets `OKE_PGLITE_URL=memory://` when unset. The `sqlite` driver and `OKE_SQLITE_URL` are removed.
 
@@ -171,7 +173,6 @@ send. App projects can ignore these.
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------- |
 | `OKE_DOCKER`             | `"1"` marks Compose / `oke dev` posture (set by the CLI)                                                              |
 | `OKE_DB_AUTO_PUSH`       | Overrides `db.autoPush` at boot                                                                                       |
-| `OKE_DRIZZLE_DIALECT`    | `"postgresql"` for drizzle-kit overlays (templates hardcode it)                                                       |
 | `OKE_DEV_REQUEST_LOG`    | `"1"` logs requests during `oke dev` (set by the CLI) — surface, flow, status, timestamp, run id                      |
 | `OKE_CONSOLE_SECRET`     | Console operator-session signing secret (HMAC) — set in production; else `.oke/console.secret`. Not a Vault contract. |
 | `OKE_CONSOLE_AUTH_STORE` | `"1"` lists the operator-plane `oke_console` schema in Store browse (read-only). Hidden by default.                   |
@@ -180,9 +181,11 @@ send. App projects can ignore these.
 | `PORT`                   | App port in production containers (default `6530`)                                                                    |
 | `NODE_ENV`               | `"production"` switches the Console to its production posture                                                         |
 
-Console operator rows are **not** stored in `.oke/console.sqlite`. With `DATABASE_URL` (or
-`OKE_STORE_SQL_URL`) they live in Postgres schema `oke_console`. Without a Postgres URL,
-Console uses PGlite under `.oke/console-pg` for local reopen durability.
+Console operator rows are **not** stored in `.oke/console.sqlite`. With a Postgres
+`DATABASE_URL` (or `OKE_STORE_SQL_URL`) they live in Postgres schema `oke_console` and the
+Console connects with `CONSOLE_DATABASE_URL` (login `oke_console`); without it the Console
+stops with OKE1117. Without any Postgres URL, Console uses PGlite under `.oke/console-pg`
+for local reopen durability.
 
 ## Troubleshooting
 
@@ -199,8 +202,9 @@ Console uses PGlite under `.oke/console-pg` for local reopen durability.
 </Accordion>
 
 <Accordion title="Console operator store missing">
-  Operator rows need `DATABASE_URL` or `OKE_STORE_SQL_URL` (schema `oke_console`). Without Postgres,
-  Console uses PGlite under `.oke/console-pg`.
+  With a Postgres `DATABASE_URL`, operator rows live in schema `oke_console` and the Console needs
+  `CONSOLE_DATABASE_URL` (OKE1117 otherwise; `oke dev` writes it). Without Postgres, Console uses
+  PGlite under `.oke/console-pg`.
 </Accordion>
 
 </Accordions>

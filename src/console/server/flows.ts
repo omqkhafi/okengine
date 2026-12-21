@@ -35,7 +35,7 @@ import type { ConsoleState } from "./state.ts";
 import { consoleFailureMessage } from "./i18n.ts";
 import { CONSOLE_PASSWORD_POLICY } from "../password-policy.ts";
 import { PUBLIC_CONSOLE_FLOWS } from "./public-flows.ts";
-import { resolveInvokeAs } from "./invoke-user-flow.ts";
+import { resolveInvokeAs, viewAsAccessOf } from "./invoke-user-flow.ts";
 import { resolveRlsIdentity } from "../../elements/store.ts";
 import type { RlsIdentity } from "../../drivers/pg-rls.ts";
 import { accessUserCeiling } from "./access.ts";
@@ -422,6 +422,12 @@ const QueryFailed = z.object({ reason: z.string() });
 const AuthRateLimited = z.object({ reason: z.string() });
 const NotFound = z.object({ flowId: z.string() });
 const InvokeDenied = z.object({ reason: z.string() });
+/** The operator is below the view-as ceiling: `scope` is what reading or writing as someone needs. */
+const ViewAsDenied = z.object({
+  scope: z.string(),
+  access: z.enum(["read", "write"]),
+  reason: z.string(),
+});
 const ConfirmRequired = z.object({
   phrase: z.enum([
     "INVOKE",
@@ -584,7 +590,10 @@ const VaultNotFound = z.object({
 const VaultSealed = z.object({ reason: z.string() });
 const VaultRotateBusy = z.object({ reason: z.string() });
 const VaultUnsupported = z.object({ reason: z.string() });
-const ClockNotFound = z.object({ kind: z.enum(["cron", "run"]), id: z.string() });
+const ClockNotFound = z.object({
+  kind: z.enum(["cron", "run"]),
+  id: z.string(),
+});
 const ScheduleNotOverridable = z.object({ name: z.string() });
 
 const CronHealthOut = z.object({
@@ -1816,12 +1825,8 @@ const StorePreviewOut = z.object({
   at: z.string(),
 });
 
-/**
- * Build all Console HTTP bindings against shared state.
- *
- * @param state - Console state
- */
-export function createConsoleBindings(state: ConsoleState): {
+/** What {@link createConsoleBindings} returns: the bindings and the route handles by area. */
+export type ConsoleBindings = {
   readonly bindings: Binding[];
   readonly routes: {
     readonly setup: {
@@ -1917,7 +1922,14 @@ export function createConsoleBindings(state: ConsoleState): {
       readonly sendTest: AnyFlowDef;
     };
   };
-} {
+};
+
+/**
+ * Build all Console HTTP bindings against shared state.
+ *
+ * @param state - Console state
+ */
+export function createConsoleBindings(state: ConsoleState): ConsoleBindings {
   const setupStatus = createSetupStatus(state);
   const setupClaim = createSetupClaim(state);
   const sessionLogin = createSessionLogin(state);
@@ -2000,11 +2012,16 @@ export function createConsoleBindings(state: ConsoleState): {
     ),
     bindHttp(http.get("/console/session/me", { out: MeOut, errors: { AuthFailed } }), sessionMe),
     bindHttp(
-      http.post("/console/session/logout", { out: z.object({ ok: z.literal(true) }) }),
+      http.post("/console/session/logout", {
+        out: z.object({ ok: z.literal(true) }),
+      }),
       sessionLogout,
     ),
     bindHttp(
-      http.get("/console/manifest", { out: ManifestOut, errors: { AuthFailed } }),
+      http.get("/console/manifest", {
+        out: ManifestOut,
+        errors: { AuthFailed },
+      }),
       manifestGet,
     ),
     bindHttp(http.get("/console/runs", { out: RunsListOut, errors: { AuthFailed } }), runsList),
@@ -2033,14 +2050,17 @@ export function createConsoleBindings(state: ConsoleState): {
       structuralPropose,
     ),
     bindHttp(
-      http.get("/console/flows/identities", { out: IdentitiesOut, errors: { AuthFailed } }),
+      http.get("/console/flows/identities", {
+        out: IdentitiesOut,
+        errors: { AuthFailed },
+      }),
       flowsIdentities,
     ),
     bindHttp(
       http.post("/console/flows/invoke", {
         in: InvokeIn,
         out: InvokeOut,
-        errors: { AuthFailed, NotFound, InvokeDenied, ConfirmRequired },
+        errors: { AuthFailed, NotFound, InvokeDenied, ViewAsDenied, ConfirmRequired },
       }),
       flowsInvoke,
     ),
@@ -2053,7 +2073,10 @@ export function createConsoleBindings(state: ConsoleState): {
       tracesReplay,
     ),
     bindHttp(
-      http.get("/console/signals", { out: SignalsListOut, errors: { AuthFailed } }),
+      http.get("/console/signals", {
+        out: SignalsListOut,
+        errors: { AuthFailed },
+      }),
       signalsList,
     ),
     bindHttp(
@@ -2179,7 +2202,12 @@ export function createConsoleBindings(state: ConsoleState): {
       http.query("/console/store/kv/stats", {
         in: StoreKvStatsIn,
         out: StoreKvStatsOut,
-        errors: { AuthFailed, TenantRequired, StoreNotFound, KvStatsUnsupported },
+        errors: {
+          AuthFailed,
+          TenantRequired,
+          StoreNotFound,
+          KvStatsUnsupported,
+        },
       }),
       storeKvStats,
     ),
@@ -2227,7 +2255,13 @@ export function createConsoleBindings(state: ConsoleState): {
       http.post("/console/vault/rotate-master", {
         in: VaultRotateMasterIn,
         out: VaultRotateMasterOut,
-        errors: { AuthFailed, ConfirmRequired, VaultSealed, VaultRotateBusy, VaultUnsupported },
+        errors: {
+          AuthFailed,
+          ConfirmRequired,
+          VaultSealed,
+          VaultRotateBusy,
+          VaultUnsupported,
+        },
       }),
       vaultRotateMaster,
     ),
@@ -2257,7 +2291,10 @@ export function createConsoleBindings(state: ConsoleState): {
       gatesPowers,
     ),
     bindHttp(
-      http.get("/console/access", { out: AccessListOut, errors: { AuthFailed } }),
+      http.get("/console/access", {
+        out: AccessListOut,
+        errors: { AuthFailed },
+      }),
       accessList,
     ),
     bindHttp(
@@ -2318,12 +2355,18 @@ export function createConsoleBindings(state: ConsoleState): {
     ),
     bindHttp(http.get("/console/diff", { out: DiffListOut, errors: { AuthFailed } }), diffList),
     bindHttp(
-      http.get("/console/plugins", { out: PluginsListOut, errors: { AuthFailed } }),
+      http.get("/console/plugins", {
+        out: PluginsListOut,
+        errors: { AuthFailed },
+      }),
       pluginsList,
     ),
     bindHttp(http.get("/console/clock", { out: ClockListOut, errors: { AuthFailed } }), clockList),
     bindHttp(
-      http.get("/console/instances", { out: InstancesListOut, errors: { AuthFailed } }),
+      http.get("/console/instances", {
+        out: InstancesListOut,
+        errors: { AuthFailed },
+      }),
       instancesList,
     ),
     bindHttp(
@@ -2359,7 +2402,10 @@ export function createConsoleBindings(state: ConsoleState): {
       clockWakeEarly,
     ),
     bindHttp(
-      http.get("/console/channels", { out: ChannelsListOut, errors: { AuthFailed } }),
+      http.get("/console/channels", {
+        out: ChannelsListOut,
+        errors: { AuthFailed },
+      }),
       channelsList,
     ),
     bindHttp(
@@ -2497,12 +2543,16 @@ function createSetupClaim(state: ConsoleState) {
     do: async (input: z.infer<typeof ClaimIn>, fx) => {
       if (state.setupClosed) {
         const data = { reason: "first_operator_exists" };
-        return fail("SetupClosed", data, { message: consoleFailureMessage("SetupClosed", data) });
+        return fail("SetupClosed", data, {
+          message: consoleFailureMessage("SetupClosed", data),
+        });
       }
       const verified = verifyClaimCode(state.claim, input.claimCode, state.now);
       if (!verified.ok) {
         const data = { reason: verified.reason };
-        return fail("ClaimFailed", data, { message: consoleFailureMessage("ClaimFailed", data) });
+        return fail("ClaimFailed", data, {
+          message: consoleFailureMessage("ClaimFailed", data),
+        });
       }
       let op: Awaited<ReturnType<typeof createOperator>>;
       try {
@@ -2632,7 +2682,9 @@ function createRunsQuery(state: ConsoleState) {
           }
           return fail(err.code, { reason: err.reason });
         }
-        return fail("QueryFailed", { reason: err instanceof Error ? err.message : String(err) });
+        return fail("QueryFailed", {
+          reason: err instanceof Error ? err.message : String(err),
+        });
       }
     },
   });
@@ -3023,8 +3075,29 @@ function createFlowsInvoke(state: ConsoleState) {
         },
         state.identities,
         manifest ?? null,
+        {
+          id: fx.operator.id,
+          // What this operator's own credential holds: a session, or a key with fewer scopes.
+          scopes: fx.auth.scopes,
+          access: viewAsAccessOf(declared.effects),
+        },
       );
       if (!assumed.ok) {
+        if (assumed.code === "ViewAsDenied") {
+          fx.log.warn("console.flows.invoke.view-as-denied", {
+            operatorId: fx.operator.id,
+            flowId: input.flowId,
+            asUserId: input.asUserId,
+            asGate: input.asGate,
+            scope: assumed.scope,
+            access: assumed.access,
+          });
+          return fail("ViewAsDenied", {
+            scope: assumed.scope!,
+            access: assumed.access!,
+            reason: assumed.reason,
+          });
+        }
         return fail("InvokeDenied", { reason: assumed.reason });
       }
 
@@ -3054,6 +3127,10 @@ function createFlowsInvoke(state: ConsoleState) {
         ...(input.reason !== undefined ? { reason: input.reason } : {}),
         ...(input.revealPii === true ? { revealPii: true } : {}),
         ...(assumed.rls ? { rls: assumed.rls } : {}),
+        ...(assumed.tenantId !== undefined ? { tenantId: assumed.tenantId } : {}),
+        ...(assumed.viewAs !== undefined
+          ? { viewAs: { operator: fx.operator.id, ...assumed.viewAs } }
+          : {}),
       });
 
       const reveal = input.revealPii === true;
@@ -3083,6 +3160,10 @@ function createFlowsInvoke(state: ConsoleState) {
         asUserId: assumed.asUserId,
         asGate: assumed.asGate,
         scopes: [...assumed.principal.scopes],
+        ...(assumed.tenantId !== undefined ? { asTenant: assumed.tenantId } : {}),
+        ...(assumed.viewAs !== undefined
+          ? { viewAsAccess: assumed.viewAs.access, viewAsScope: assumed.viewAs.scope }
+          : {}),
         peakTier,
         reason: input.reason,
         status: host.status,
@@ -4131,12 +4212,18 @@ function actorScopesOf(state: ConsoleState, operatorId: string): string[] {
 export function resolveAccessKeyIssuer(
   state: ConsoleState,
   operatorId: string,
-  input: { readonly plane: "user" | "operator"; readonly creatorUserId?: string },
+  input: {
+    readonly plane: "user" | "operator";
+    readonly creatorUserId?: string;
+  },
 ):
   | { readonly creatorId: string; readonly creatorScopes: readonly string[] }
   | { readonly error: string } {
   if (input.plane === "operator") {
-    return { creatorId: operatorId, creatorScopes: actorScopesOf(state, operatorId) };
+    return {
+      creatorId: operatorId,
+      creatorScopes: actorScopesOf(state, operatorId),
+    };
   }
   const userId = input.creatorUserId;
   if (!userId) {
@@ -4303,7 +4390,10 @@ function createAccessUpdateKey(state: ConsoleState) {
     do: async (input: z.infer<typeof AccessUpdateKeyIn>, fx) => {
       if (!fx.operator.id) return fail("AuthFailed", {});
       try {
-        const key = await state.accessUpdateKey(input);
+        const key = await state.accessUpdateKey({
+          ...input,
+          actorScopes: actorScopesOf(state, fx.operator.id),
+        });
         if (!key) {
           return fail("AccessKeyNotFound", { keyId: input.keyId });
         }

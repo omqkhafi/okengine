@@ -2,37 +2,18 @@
  * Shared lookups for the links unit.
  *
  * `_` prefix is skipped by `oke build` — this is not a route.
- * SELECT on `links` is open (public 302); owner checks live here.
+ * Pure helpers and the redirect cache; the flows own the store calls.
  */
 
 import type { Fx } from "okengine";
-import { fail, type FlowFailure } from "okengine/http";
-import { okid } from "okengine/okid";
-import { and, eq, gt, isNull, or } from "drizzle-orm";
 
 import { db, redirects } from "@/core";
-import { links } from "@/db/schema";
 import { RESERVED_CODES } from "./shapes";
-
-/** `{ code }` failure — NotFound / Forbidden / Conflict. */
-export type LinkCodeFailure = FlowFailure<{ readonly code: string }>;
 
 /** Cached redirect payload in `store.kv("redirects")`. */
 export type RedirectCache = {
   readonly url: string;
   readonly expiresAt: string | null;
-};
-
-/** One `links` row as store helpers return it. */
-export type LinkRow = {
-  readonly id: string;
-  readonly userId: string;
-  readonly code: string;
-  readonly url: string;
-  readonly clicks: number;
-  readonly expiresAt: Date | string | null;
-  readonly archivedAt: Date | string | null;
-  readonly createdAt: Date | string;
 };
 
 /**
@@ -42,20 +23,6 @@ export type LinkRow = {
  */
 export function isReservedCode(raw: string): boolean {
   return (RESERVED_CODES as readonly string[]).includes(raw.toLowerCase());
-}
-
-/**
- * Whether `raw` is an http(s) URL the redirector will follow.
- *
- * @param raw - Candidate destination
- */
-export function isHttpUrl(raw: string): boolean {
-  try {
-    const parsed = new URL(raw);
-    return parsed.protocol === "http:" || parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
 }
 
 /**
@@ -107,55 +74,6 @@ export function asRedirectCache(value: unknown): RedirectCache | null {
 }
 
 /**
- * Load a link by code and require the caller to own it.
- *
- * SELECT RLS is open so public `GET /:code` works. Owner checks for get /
- * archive / report live in Flow `do` via this helper.
- *
- * @param fx - Flow effects
- * @param code - Short code from the path
- */
-export async function loadOwnedLink(
-  fx: Fx,
-  code: string,
-): Promise<LinkRow | LinkCodeFailure> {
-  const [row] = await fx.store(db).select().from(links).where(eq(links.code, code));
-  if (!row) return fail.notFound({ code });
-  if (String(row.userId) !== fx.auth.userId) return fail.forbidden({ code });
-  return row as LinkRow;
-}
-
-/**
- * Custom alias if the caller sent one; otherwise mint an 8-char `okid`
- * (no look-alikes / symbols). Four mint attempts; `"retry"` if all collide.
- *
- * Reserved path segments (`health` / `links` / `auth`) and unique-index
- * hits are `Conflict`.
- *
- * @param fx - Flow effects (SQL uniqueness check)
- * @param requested - Optional `code` from the create body
- */
-export async function resolveShortCode(
-  fx: Fx,
-  requested: string | undefined,
-): Promise<string | LinkCodeFailure> {
-  const code = requested?.trim() ?? "";
-  if (code) {
-    if (isReservedCode(code)) return fail.conflict({ code });
-    const existing = await fx.store(db).select().from(links).where(eq(links.code, code));
-    if (existing[0]) return fail.conflict({ code });
-    return code;
-  }
-  for (let i = 0; i < 4; i++) {
-    const candidate = okid({ length: 8, lookAlikes: false, symbols: false });
-    if (isReservedCode(candidate)) continue;
-    const existing = await fx.store(db).select().from(links).where(eq(links.code, candidate));
-    if (!existing[0]) return candidate;
-  }
-  return fail.conflict({ code: "retry" });
-}
-
-/**
  * Public 302 — raw `Response` is the envelope exception for `Location`.
  *
  * @param url - Destination the redirector will follow
@@ -188,26 +106,49 @@ export async function warmRedirectCache(
 /**
  * SQL fallback when KV is cold — live row, then warm the cache.
  *
- * Archived or past `expiresAt` is `NotFound`. Does not fall back further.
+ * Archived or past `expiresAt` is `null` (the caller answers `NotFound`).
  *
  * @param fx - Flow effects
  * @param code - Path `:code`
  */
-export async function loadLiveUrl(fx: Fx, code: string): Promise<string | LinkCodeFailure> {
-  const now = fx.clock.now();
-  const [row] = await fx
-    .store(db)
-    .select({ url: links.url, expiresAt: links.expiresAt })
-    .from(links)
-    .where(
-      and(
-        eq(links.code, code),
-        isNull(links.archivedAt),
-        or(isNull(links.expiresAt), gt(links.expiresAt, now)),
-      ),
-    );
-  if (!row) return fail.notFound({ code });
-  const url = String(row.url);
-  await warmRedirectCache(fx, code, url, row.expiresAt);
-  return url;
+export async function loadLiveUrl(fx: Fx, code: string): Promise<string | null> {
+  const { links } = fx.store(db);
+  const row = await links.one({ where: { code, archivedAt: null } });
+  if (!row || isExpired(row.expiresAt, fx.clock.now())) return null;
+  await warmRedirectCache(fx, code, row.url, row.expiresAt);
+  return row.url;
+}
+
+/** Default page size when the request names none. */
+const DEFAULT_PAGE_SIZE = 25;
+
+/**
+ * The page size for a list request.
+ *
+ * @param input - Parsed `filters(spec)` request
+ */
+export function pageSize(input: { readonly limit?: number | undefined }): number {
+  return input.limit ?? DEFAULT_PAGE_SIZE;
+}
+
+/**
+ * One keyset page as `{ data, meta }` for `fx.json.with`.
+ *
+ * @param page - What `table.page(...)` resolved
+ * @param limit - The page size the call used
+ */
+export function listResponse<Row>(
+  page: { readonly items: readonly Row[]; readonly next?: string | null | undefined },
+  limit: number,
+) {
+  const next = page.next ?? null;
+  return {
+    data: [...page.items],
+    meta: {
+      mode: "cursor" as const,
+      limit,
+      next: next === null ? null : { cursor: next },
+      prev: null,
+    },
+  };
 }

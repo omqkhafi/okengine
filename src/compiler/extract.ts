@@ -68,7 +68,19 @@ import {
   type InferBinding,
   type Literal,
 } from "./effects-infer.ts";
-import { buildFxIndex, readTsconfigPaths, type FxIndex } from "./fx-index.ts";
+import type { ModelScanWarning, TrustedUse, UnscopedUse } from "./effects-infer-model.ts";
+import {
+  trustedCompileMessage,
+  unscopedCompileMessage,
+  userFacingSurface,
+} from "../kernel/unscoped.ts";
+import { readSchemaFacts } from "../schema-facts/read.ts";
+import type { SchemaFactsInput } from "../schema-facts/types.ts";
+import { buildFxIndex, type FxIndex, type UnresolvedImport } from "./fx-index.ts";
+import { readTsconfig } from "./module-resolver.ts";
+import { applySchemaFacts, isModelStore, type ModelSchemaRef } from "./okmodel-store.ts";
+import { checkRoutePath, type RouteShapeKind } from "./route-shape.ts";
+import { createValidatorResolver, factsLookup } from "./validators-schema.ts";
 import {
   isFlowsTreeFile,
   isSkippedExtractSource,
@@ -100,6 +112,13 @@ export interface ExtractManifestOptions {
   readonly glob?: string;
   /** Override app name when `oke({ name })` is absent. */
   readonly app?: string;
+  /**
+   * OKModel schema facts (see `schema-facts/`). Given: used as is, nothing is
+   * read. Omitted: with a `rootDir`, `.oke/schema-facts.json` is read when the
+   * sources declare a store whose `schema` is an identifier. Apps without an
+   * OKModel store never read it.
+   */
+  readonly schemaFacts?: SchemaFactsInput;
 }
 
 /** Internal project scope accumulated across files. */
@@ -109,8 +128,6 @@ type DeclaredSchemaTable = {
   readonly rls?: boolean;
   readonly policies?: Record<string, TablePolicy>;
   readonly tenantScoped?: boolean;
-  /** `false` when `store.schema.live(false)` opted out (project flag on). */
-  readonly live?: boolean;
 };
 
 interface ProjectScope {
@@ -120,6 +137,14 @@ interface ProjectScope {
   stores: Record<string, Store>;
   /** Binding or table name → declared columns from `store.schema.table`. */
   schemaTables: Map<string, DeclaredSchemaTable>;
+  /** `store.sql(name, { schema: <identifier> })` declarations — candidates for OKModel facts. */
+  modelRefs: ModelSchemaRef[];
+  /** OKModel facts, once read; flows are collected after it so `validators(app)` contracts resolve. */
+  schemaFacts?: SchemaFactsInput;
+  /** Reads `validators(app)` chains from `schemaFacts`. */
+  validators?: ReturnType<typeof createValidatorResolver>;
+  /** Warnings already printed, by file and offset. */
+  validatorWarned: Set<string>;
   /** `const Name = <init>` per file — used to expand flow `in` / `out`. */
   constInitsByFile: Map<string, Map<string, AstNode>>;
   /** Unique project-wide const names (ambiguous names omitted). */
@@ -141,32 +166,15 @@ interface ProjectScope {
   i18n?: Manifest["i18n"];
   topology?: Manifest["topology"];
   images?: Record<string, string>;
-  /** Store-wide live defaulting — `oke({ store: { live: true } })`. */
+  /** Store-wide defaults — `oke({ store: { search: { embed } } })`. */
   store?: Manifest["store"];
   flows: Record<string, Flow>;
   /** Project functions that can receive `fx`, built once per extract. */
   fxIndex: FxIndex;
+  /** Source text by path, for a `file:line` in a diagnostic about another file. */
+  sources: Map<string, string>;
   /** Export name → flow id (for agent tools). */
   flowExports: Map<string, string>;
-  /** Local binding name → store.resource declaration (for on(http.resource)). */
-  resources: Map<
-    string,
-    {
-      storeName: string;
-      storeRef: string;
-      breaking?: boolean;
-      /** Physical table name (second argument or schema-table binding ref). */
-      tableName?: string;
-      /**
-       * Raw `live` option on `store.resource(…, { live })` — `undefined`
-       * when omitted. Resolved against the project-wide `store.live` flag
-       * and the table's `live: false` opt-out in pass 2.
-       */
-      liveOpt?: boolean;
-      /** `true` when the resource carries a live query surface. */
-      live?: boolean;
-    }
-  >;
   /** Local binding name → medium, for `const x = channel.email(…)` binders. */
   channelMediumBindings: Map<string, ChannelMedium>;
 }
@@ -188,6 +196,8 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
     signals: {},
     stores: {},
     schemaTables: new Map(),
+    modelRefs: [],
+    validatorWarned: new Set(),
     constInitsByFile: new Map(),
     uniqueConstInits: new Map(),
     clocks: {},
@@ -201,8 +211,8 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
     journeys: {},
     drivers: {},
     flows: {},
+    sources: new Map(files.map((file) => [file.path, file.source])),
     flowExports: new Map(),
-    resources: new Map(),
     channelMediumBindings: new Map(),
   };
 
@@ -214,15 +224,42 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
     return { file, program: result.program as unknown as AstNode };
   });
 
-  const tsPaths = options.rootDir ? await readTsconfigPaths(options.rootDir) : [];
+  const tsconfig = options.rootDir ? await readTsconfig(options.rootDir) : undefined;
+  for (const problem of tsconfig?.problems ?? []) {
+    console.warn(
+      `[oke extract] warn: OKE1905 tsconfig: ${problem}. Its \`baseUrl\` and \`paths\` are not applied, so imports through them are not followed.`,
+    );
+  }
   scope.fxIndex = buildFxIndex(
     parsed.map(({ file, program }) => ({ path: file.path, program })),
-    tsPaths,
+    { tsconfig, onUnresolved: warnUnresolvedImport },
   );
 
   // Pass 1 — declarations (elements, config, named bindings).
   for (const { file, program } of parsed) {
     collectDeclarations(file.path, program, scope);
+  }
+
+  // OKModel facts — tables and request-boundary schemas come from the CLI step's
+  // file or from a schema value the caller holds, never from executing the schema
+  // here. Read before the flows, so a flow's `in` / `out` built from
+  // `validators(app)` can take its JSON Schema from them.
+  const usesValidators = files.some((file) => file.source.includes("okmodel/validate"));
+  const schemaFacts =
+    options.schemaFacts ??
+    (options.rootDir !== undefined && (scope.modelRefs.length > 0 || usesValidators)
+      ? { file: await readSchemaFacts(options.rootDir) }
+      : undefined);
+  if (schemaFacts !== undefined) {
+    scope.schemaFacts = schemaFacts;
+    scope.validators = createValidatorResolver({
+      definition: (file, name) => scope.fxIndex.definition(file, name),
+      importOf: (file, name) => scope.fxIndex.importOf(file, name),
+      constInit: (file, name) => scope.constInitsByFile.get(file)?.get(name),
+      factsOf: factsLookup(schemaFacts, scope.modelRefs, (file, name) =>
+        scope.fxIndex.definition(file, name),
+      ),
+    });
   }
 
   // Pass 2 — flows / on() bindings.
@@ -232,6 +269,13 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
 
   // Pass 3 — resolve deferred refs (agent tools, journey paths).
   finalizeRefs(scope);
+
+  // OKModel stores — tables from the same facts.
+  if (schemaFacts !== undefined) {
+    applySchemaFacts(scope.stores, scope.modelRefs, schemaFacts, (file, identifier) =>
+      scope.fxIndex.definition(file, identifier),
+    );
+  }
 
   // Pass 4 — once-signal uniqueness (every flow.trigger.signal + delivery
   // is known). HTTP / live uniqueness is construction-time in `oke()`.
@@ -282,7 +326,6 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
   if (scope.tenancy) manifest.tenancy = scope.tenancy;
   if (scope.store) {
     const storeManifest: NonNullable<Manifest["store"]> = {};
-    if (scope.store.live === true) storeManifest.live = true;
     if (scope.store.search?.embed) {
       storeManifest.search = {
         embed: {
@@ -291,7 +334,7 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
         },
       };
     }
-    if (storeManifest.live === true || storeManifest.search?.embed) {
+    if (storeManifest.search?.embed) {
       manifest.store = storeManifest;
     }
   }
@@ -300,8 +343,8 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
   if (scope.images) manifest.images = scope.images;
 
   applyTenancyDefaults(manifest);
+  applyHandlerGrants(manifest);
   assertTenantSafeSchema(manifest);
-  applyLiveDefaults(manifest, scope);
   resolveSearchEmbedDefaults(manifest);
   assertSearchConfig(manifest);
 
@@ -335,7 +378,10 @@ async function readSources(rootDir: string, pattern: string): Promise<SourceFile
     for await (const path of glob.scan({ cwd: rootDir, onlyFiles: true })) {
       if (isSkippedExtractSource(path)) continue;
       const abs = join(rootDir, path);
-      files.push({ path: toPosixPath(path), source: await Bun.file(abs).text() });
+      files.push({
+        path: toPosixPath(path),
+        source: await Bun.file(abs).text(),
+      });
     }
   }
   files.sort((a, b) => a.path.localeCompare(b.path));
@@ -370,10 +416,29 @@ async function walkSources(rootDir: string, dir: string, files: SourceFile[]): P
   }
 }
 
+/**
+ * One warning for an import the compiler followed and could not place: the
+ * names behind it are unknown, so a contract that needs them stays `"…"`.
+ *
+ * @param found - Importing file and what the resolver tried
+ */
+function warnUnresolvedImport(found: UnresolvedImport): void {
+  const { file, resolution } = found;
+  const where = resolution.tried.length > 0 ? ` Looked for: ${resolution.tried.join(", ")}.` : "";
+  const why = resolution.alias
+    ? `matches tsconfig \`paths\` "${resolution.alias.pattern}" → ${resolution.alias.written.map((t) => `"${t}"`).join(", ")}, but no source file is there`
+    : /^[@~]\//.test(resolution.spec)
+      ? "looks like a tsconfig alias, but no `paths` entry matches it (is there a tsconfig.json with `paths` next to your app?)"
+      : "names no source file";
+  console.warn(
+    `[oke extract] warn: OKE1905 ${file}: import "${resolution.spec}" ${why}.${where} Whatever is read through it (a \`shapes\` contract, a helper that takes \`fx\`) is not followed and stays "…". Fix the path, or the \`paths\` entry in tsconfig.json.`,
+  );
+}
+
 function collectDeclarations(filePath: string, program: AstNode, scope: ProjectScope): void {
   walk(program, (node) => {
     if (node.type === "CallExpression") {
-      visitDeclarationCall(node as CallExpression, program, scope);
+      visitDeclarationCall(node as CallExpression, program, scope, filePath);
     }
     if (node.type === "VariableDeclarator") {
       visitDeclarator(node as AstNode, filePath, scope);
@@ -389,7 +454,6 @@ function collectDeclarations(filePath: string, program: AstNode, scope: ProjectS
     const name = stringProp(opts, "name");
     if (name) scope.app = name;
     applyOkeTenantConfig(opts, scope);
-    applyOkeStoreLiveConfig(opts, scope);
     applyOkeStoreSearchConfig(opts, scope);
   });
 }
@@ -519,10 +583,37 @@ function collectSchemaTable(call: CallExpression, program: AstNode, scope: Proje
   }
 }
 
+/**
+ * True when a `store.sql` options object gives `schema` as anything but an
+ * inline table record: an identifier or a call, which may be an OKModel `schema()`.
+ *
+ * @param optsNode - Second argument of `store.sql`
+ */
+function isModelSchemaOption(optsNode: AstNode | undefined): boolean {
+  const schemaNode = objectProp(objectArg(optsNode), "schema");
+  return schemaNode !== undefined && schemaNode.type !== "ObjectExpression";
+}
+
+/**
+ * ` (path:line)` of a call inference warned about. The line is known when the
+ * call is in the flow's own file; a helper in another file is named by path.
+ *
+ * @param file - File the flow is declared in
+ * @param warning - What inference saw, and where
+ */
+function locationOf(file: SourceFile, warning: ModelScanWarning): string {
+  if (warning.file === "") return "";
+  if (warning.file !== file.path || warning.start === undefined) return ` (${warning.file})`;
+  const line = file.source.slice(0, warning.start).split("\n").length;
+  return ` (${file.path}:${String(line)})`;
+}
+
 function attachSchemaOption(
   optsNode: AstNode | undefined,
   store: Store,
   scope: ProjectScope,
+  storeName: string,
+  filePath: string,
 ): void {
   const opts = objectArg(optsNode);
   if (!opts) return;
@@ -559,9 +650,15 @@ function attachSchemaOption(
     return;
   }
 
-  // schema: notesModule (identifier — unknown shape; skip columns)
+  // schema: appSchema (identifier). Its shape is unknown here: an OKModel
+  // schema takes its tables from schema facts (see applySchemaFacts); a
+  // namespace import of Drizzle tables keeps none, as before.
   if (schemaNode.type === "Identifier") {
-    // Namespace import — table names unknown at extract time.
+    scope.modelRefs.push({
+      store: storeName,
+      identifier: (schemaNode as Identifier).name,
+      file: filePath,
+    });
   }
 }
 
@@ -571,7 +668,10 @@ function parseInlineSchemaTable(call: CallExpression): DeclaredSchemaTable | und
   const member = callee as AstNode & { object: AstNode; property: AstNode };
   if (identifierName(member.property) !== "table") return undefined;
   if (member.object.type !== "MemberExpression") return undefined;
-  const inner = member.object as AstNode & { object: AstNode; property: AstNode };
+  const inner = member.object as AstNode & {
+    object: AstNode;
+    property: AstNode;
+  };
   if (identifierName(inner.object) !== "store" || identifierName(inner.property) !== "schema") {
     return undefined;
   }
@@ -590,7 +690,6 @@ function tableFromDeclared(t: DeclaredSchemaTable): {
   rls?: boolean;
   policies?: Record<string, TablePolicy>;
   tenantScoped?: boolean;
-  live?: boolean;
   search?: { engines: Array<"bm25" | "lsh"> };
 } {
   const engines = searchEnginesFromColumns(t.columns);
@@ -599,7 +698,6 @@ function tableFromDeclared(t: DeclaredSchemaTable): {
     ...(t.rls ? { rls: true } : {}),
     ...(t.policies ? { policies: t.policies } : {}),
     ...(t.tenantScoped === false ? { tenantScoped: false } : {}),
-    ...(t.live === false ? { live: false } : {}),
     ...(engines ? { search: { engines } } : {}),
   };
 }
@@ -622,13 +720,12 @@ function searchEnginesFromColumns(
 
 function parseSchemaTableExtras(
   node: AstNode | undefined,
-): Pick<DeclaredSchemaTable, "rls" | "policies" | "tenantScoped" | "live"> {
+): Pick<DeclaredSchemaTable, "rls" | "policies" | "tenantScoped"> {
   if (!node || node.type !== "ArrayExpression") return {};
   const els = (node as AstNode & { elements?: AstNode[] }).elements ?? [];
   const policies: Record<string, TablePolicy> = {};
   let rls = false;
   let tenantScoped: boolean | undefined;
-  let live: boolean | undefined;
   for (const el of els) {
     if (!el || el.type !== "CallExpression") continue;
     const extra = parseSchemaTableExtra(el as CallExpression);
@@ -641,10 +738,6 @@ function parseSchemaTableExtras(
       tenantScoped = false;
       continue;
     }
-    if (extra.kind === "live") {
-      live = false;
-      continue;
-    }
     policies[extra.name] = extra.policy;
     rls = true;
   }
@@ -652,7 +745,6 @@ function parseSchemaTableExtras(
     ...(rls ? { rls: true } : {}),
     ...(Object.keys(policies).length > 0 ? { policies } : {}),
     ...(tenantScoped === false ? { tenantScoped: false } : {}),
-    ...(live === false ? { live: false } : {}),
   };
 }
 
@@ -661,7 +753,6 @@ function parseSchemaTableExtra(
 ):
   | { kind: "rls" }
   | { kind: "unscoped" }
-  | { kind: "live" }
   | { kind: "policy"; name: string; policy: TablePolicy }
   | undefined {
   const callee = call.callee;
@@ -674,13 +765,14 @@ function parseSchemaTableExtra(
   if (method === "unscoped" && isStoreSchemaCallee(member.object)) {
     return { kind: "unscoped" };
   }
-  if (method === "live" && isStoreSchemaCallee(member.object)) {
-    return { kind: "live" };
-  }
   if (method === "policy" && isStoreSchemaCallee(member.object)) {
     const name = stringArg(call.arguments[0]);
     if (!name) return undefined;
-    return { kind: "policy", name, policy: parseTablePolicyOptions(objectArg(call.arguments[1])) };
+    return {
+      kind: "policy",
+      name,
+      policy: parseTablePolicyOptions(objectArg(call.arguments[1])),
+    };
   }
   if (
     (method === "gate" || method === "owner" || method === "scope" || method === "tenant") &&
@@ -895,7 +987,10 @@ function parseFieldChain(node: AstNode, key: string): DeclaredColumn | undefined
       const call = probe as CallExpression;
       const callee = call.callee;
       if (callee.type === "MemberExpression") {
-        const member = callee as AstNode & { object: AstNode; property: AstNode };
+        const member = callee as AstNode & {
+          object: AstNode;
+          property: AstNode;
+        };
         const head = identifierName(member.property);
         if (identifierName(member.object) === "field" && head && FIELD_SQL_TYPES.has(head)) {
           sqlType = manifestFieldType(head);
@@ -936,7 +1031,10 @@ function parseFieldChain(node: AstNode, key: string): DeclaredColumn | undefined
       const call = probe as CallExpression;
       const callee = call.callee;
       if (callee.type === "MemberExpression") {
-        const member = callee as AstNode & { object: AstNode; property: AstNode };
+        const member = callee as AstNode & {
+          object: AstNode;
+          property: AstNode;
+        };
         if (identifierName(member.property) === "searchable") {
           const arg0 = call.arguments[0];
           if (arg0?.type === "ObjectExpression") {
@@ -965,7 +1063,10 @@ function parseFieldChain(node: AstNode, key: string): DeclaredColumn | undefined
       const call = probe as CallExpression;
       const callee = call.callee;
       if (callee.type === "MemberExpression") {
-        const member = callee as AstNode & { object: AstNode; property: AstNode };
+        const member = callee as AstNode & {
+          object: AstNode;
+          property: AstNode;
+        };
         if (identifierName(member.property) === "embed") {
           const arg0 = call.arguments[0];
           if (arg0?.type === "ObjectExpression") {
@@ -1016,7 +1117,10 @@ function parseFieldChain(node: AstNode, key: string): DeclaredColumn | undefined
       const call = probe as CallExpression;
       const callee = call.callee;
       if (callee.type === "MemberExpression") {
-        const member = callee as AstNode & { object: AstNode; property: AstNode };
+        const member = callee as AstNode & {
+          object: AstNode;
+          property: AstNode;
+        };
         if (identifierName(member.property) === "retain") {
           const dur = stringArg(call.arguments[0]);
           if (dur) col.retain = dur;
@@ -1035,7 +1139,10 @@ function parseFieldChain(node: AstNode, key: string): DeclaredColumn | undefined
       const call = probe as CallExpression;
       const callee = call.callee;
       if (callee.type === "MemberExpression") {
-        const member = callee as AstNode & { object: AstNode; property: AstNode };
+        const member = callee as AstNode & {
+          object: AstNode;
+          property: AstNode;
+        };
         if (identifierName(member.property) === "references") {
           const ref = parseReferencesArg(call.arguments[0]);
           if (ref) col.references = ref;
@@ -1125,7 +1232,12 @@ function camelToSnakeKey(key: string): string {
 
 const CHANNEL_MEDIUM_METHODS = new Set(["email", "sms", "whatsapp", "push"]);
 
-function visitDeclarationCall(call: CallExpression, program: AstNode, scope: ProjectScope): void {
+function visitDeclarationCall(
+  call: CallExpression,
+  program: AstNode,
+  scope: ProjectScope,
+  filePath: string,
+): void {
   const callee = call.callee;
 
   // store.sql("name") / store.kv(...) / …
@@ -1152,7 +1264,7 @@ function visitDeclarationCall(call: CallExpression, program: AstNode, scope: Pro
           storeEntry.description = description;
         }
         if (facet === "sql") {
-          attachSchemaOption(call.arguments[1], storeEntry, scope);
+          attachSchemaOption(call.arguments[1], storeEntry, scope, storeName, filePath);
         } else if (facet === "kv") {
           const namespaces = new Set(storeEntry.namespaces ?? []);
           namespaces.add(storeName);
@@ -1174,41 +1286,9 @@ function visitDeclarationCall(call: CallExpression, program: AstNode, scope: Pro
             kind: "store",
             ref,
             facet,
-          });
-        }
-      }
-
-      // store.resource(db, table, { … }) — remember for on(http.resource(…))
-      if (prop === "resource") {
-        const bindingName = enclosingConstName(call, program);
-        const dbName = identifierName(call.arguments[0]);
-        const storeBinding = dbName ? scope.bindings.get(dbName) : undefined;
-        const ref =
-          storeBinding?.kind === "store" ? storeBinding.ref : (`sql:${dbName ?? "store"}` as const);
-        const storeName = ref.split(":")[1] ?? dbName ?? "store";
-        const opts = objectArg(call.arguments[2]);
-        const breaking = opts ? boolProp(opts, "breaking") === true : false;
-        // Table name: the second argument may be a schema-table binding
-        // (resolve to its declared name) or a bare string literal.
-        const tableArgName = identifierName(call.arguments[1]);
-        const tableName =
-          (tableArgName
-            ? scope.bindings.get(tableArgName)?.kind === "table"
-              ? scope.bindings.get(tableArgName)?.ref
-              : undefined
-            : undefined) ?? stringArg(call.arguments[1]);
-        if (bindingName) {
-          // Raw declaration: `{ live: true }` opts in, `{ live: false }`
-          // opts out of the project-wide default, omitted defers to the
-          // project flag resolved in pass 2 (scope/store live stamp complete
-          // and `schemaTables` populated regardless of file order).
-          const liveOpt = opts ? boolProp(opts, "live") : undefined;
-          scope.resources.set(bindingName, {
-            storeName,
-            storeRef: ref,
-            ...(breaking ? { breaking: true } : {}),
-            ...(tableName !== undefined ? { tableName } : {}),
-            ...(liveOpt !== undefined ? { liveOpt } : {}),
+            ...(facet === "sql" && isModelSchemaOption(call.arguments[1])
+              ? { model: true as const }
+              : {}),
           });
         }
       }
@@ -1216,7 +1296,10 @@ function visitDeclarationCall(call: CallExpression, program: AstNode, scope: Pro
 
     // store.schema.table("notes", { … })
     if (prop === "table" && member.object.type === "MemberExpression") {
-      const inner = member.object as AstNode & { object: AstNode; property: AstNode };
+      const inner = member.object as AstNode & {
+        object: AstNode;
+        property: AstNode;
+      };
       if (identifierName(inner.object) === "store" && identifierName(inner.property) === "schema") {
         collectSchemaTable(call, program, scope);
       }
@@ -1580,6 +1663,9 @@ function visitDeclarationCall(call: CallExpression, program: AstNode, scope: Pro
             ? { deadLetter: boolProp(opts, "deadLetter") }
             : {}),
           ...(retention !== undefined ? { retention } : {}),
+          ...(stringArrayProp(opts, "grants") !== undefined
+            ? { grants: stringArrayProp(opts, "grants") }
+            : {}),
         };
         scope.signals[signalName] = signal;
         const bindingName = enclosingConstName(call, program);
@@ -1608,6 +1694,9 @@ function visitDeclarationCall(call: CallExpression, program: AstNode, scope: Pro
           ? { description: stringProp(opts, "description") }
           : {}),
         ...(boolProp(opts, "perTenant") === true ? { perTenant: true } : {}),
+        ...(stringArrayProp(opts, "grants") !== undefined
+          ? { grants: stringArrayProp(opts, "grants") }
+          : {}),
       });
     }
   }
@@ -1682,7 +1771,10 @@ function agentToolEntry(
     if (!raw) return undefined;
     const name = scope.flowExports.get(raw) ?? scope.bindings.get(raw)?.ref ?? raw;
     const approvalNode = objectProp(el, "approval");
-    return { name, approval: approvalNode !== undefined && boolProp(el, "approval") !== false };
+    return {
+      name,
+      approval: approvalNode !== undefined && boolProp(el, "approval") !== false,
+    };
   }
   const resolved = resolveCallTarget(el, scope.bindings);
   const raw = resolved ?? identifierName(el) ?? stringArg(el);
@@ -2289,10 +2381,9 @@ function collectFlows(file: SourceFile, program: AstNode, scope: ProjectScope): 
       const flowNode = call.arguments[1];
       if (!triggerNode) return;
 
-      // on(http.resource(...)) or on(http.get(...).live(signal))
+      // on(http.get(...).live(signal)) — one argument, synthesized stream flow
       if (!flowNode) {
-        if (registerLiveHttpMount(call, triggerNode, file, program, scope)) return;
-        registerResourceMount(call, triggerNode, file, program, scope);
+        registerLiveHttpMount(call, triggerNode, file, program, scope);
         return;
       }
 
@@ -2323,7 +2414,7 @@ function collectFlows(file: SourceFile, program: AstNode, scope: ProjectScope): 
       return;
     }
 
-    // bindNamedTableCrud / bindCrud({ unit, path, table }) — expand like http.resource.
+    // bindNamedTableCrud / bindCrud({ unit, path, table }) — expand the five CRUD flows.
     if (callee === "bindNamedTableCrud" || callee === "bindCrud") {
       registerNamedTableCrud(call, file, scope);
     }
@@ -2352,6 +2443,69 @@ function unwrapFlowCall(node: AstNode): CallExpression | undefined {
   const name = identifierName((node as CallExpression).callee);
   if (name === "flow" || name === "call") return node as CallExpression;
   return undefined;
+}
+
+/**
+ * `unscoped(reason)` in a flow: refused in a user-facing flow (OKE1850) and without a
+ * literal reason (OKE1851); otherwise listed on the flow for the Manifest.
+ *
+ * @param name - Flow id
+ * @param flow - The flow as extracted (trigger and plane are read)
+ * @param uses - Calls inference found
+ * @param scope - Project scope (file sources, for the line numbers)
+ * @returns The reason and call site of each call
+ * @throws OKE1850 or OKE1851, naming the flow and the call site
+ */
+function checkUnscopedUses(
+  name: string,
+  flow: Flow,
+  uses: readonly UnscopedUse[],
+  scope: ProjectScope,
+): { reason: string; source: string }[] {
+  const surface = uses.length > 0 ? userFacingSurface(flow) : null;
+  const out: { reason: string; source: string }[] = [];
+  for (const use of uses) {
+    const text = scope.sources.get(use.file);
+    const line = use.start !== undefined && text !== undefined ? `:${lineAt(text, use.start)}` : "";
+    const source = `${use.file}${line}`;
+    const where = `Flow "${name}" (${source})`;
+    if (surface !== null) throw new Error(unscopedCompileMessage(1850, where, surface));
+    if (use.reason === null) throw new Error(unscopedCompileMessage(1851, where, ""));
+    out.push({ reason: use.reason, source });
+  }
+  return out.sort((a, b) => a.source.localeCompare(b.source));
+}
+
+/**
+ * `trusted(client, reason)` in a flow: it lifts the tenant check on raw SQL, so the rule is
+ * the one of `unscoped()`. Refused in a user-facing flow (OKE1852) and without a literal
+ * reason (OKE1853); otherwise listed on the flow for the Manifest.
+ *
+ * @param name - Flow id
+ * @param flow - The flow as extracted (trigger and plane are read)
+ * @param uses - Calls inference found
+ * @param scope - Project scope (file sources, for the line numbers)
+ * @returns The reason and call site of each call
+ * @throws OKE1852 or OKE1853, naming the flow and the call site
+ */
+function checkTrustedUses(
+  name: string,
+  flow: Flow,
+  uses: readonly TrustedUse[],
+  scope: ProjectScope,
+): { reason: string; source: string }[] {
+  const surface = uses.length > 0 ? userFacingSurface(flow) : null;
+  const out: { reason: string; source: string }[] = [];
+  for (const use of uses) {
+    const text = scope.sources.get(use.file);
+    const line = use.start !== undefined && text !== undefined ? `:${lineAt(text, use.start)}` : "";
+    const source = `${use.file}${line}`;
+    const where = `Flow "${name}" (${source})`;
+    if (surface !== null) throw new Error(trustedCompileMessage(1852, where, surface));
+    if (use.reason === null) throw new Error(trustedCompileMessage(1853, where, ""));
+    out.push({ reason: use.reason, source });
+  }
+  return out.sort((a, b) => a.source.localeCompare(b.source));
 }
 
 function registerFlow(args: {
@@ -2415,7 +2569,15 @@ function registerFlow(args: {
         nondeterministic: false,
         readsUserId: false,
         bareIrreversible: [] as ("fetch" | "send")[],
+        modelWarnings: [] as ModelScanWarning[],
+        unscoped: [] as UnscopedUse[],
+        trusted: [] as TrustedUse[],
       };
+  for (const warning of inferredRaw.modelWarnings) {
+    console.warn(
+      `[oke extract] warn: OKE1902 flow "${name}" ${warning.detail}${locationOf(args.file, warning)}. Inference treats it as a read and write of "${warning.store}"; call tables as fx.store(db).<table>.<method>(…) so each call names its table.`,
+    );
+  }
   const inferred = {
     ...inferredRaw,
     effects: withDecisionSecrets(inferredRaw.effects, args.scope),
@@ -2465,6 +2627,13 @@ function registerFlow(args: {
     schemaProp(opts, "in", args.scope, args.file.path) ??
     exposureSchemaProp(trigger?.contract, "in", args.scope, args.file.path);
   if (inSchema !== undefined) flow.in = inSchema;
+  assertRouteShapePath(
+    name,
+    flow.trigger,
+    objectProp(opts, "in") ?? objectProp(trigger?.contract, "in"),
+    args.scope,
+    args.file.path,
+  );
   const outSchema =
     schemaProp(opts, "out", args.scope, args.file.path) ??
     exposureSchemaProp(trigger?.contract, "out", args.scope, args.file.path);
@@ -2491,18 +2660,6 @@ function registerFlow(args: {
   assertDecisionPlacement(name, flow, args.scope);
   if (typeof liveFromTrigger === "string") {
     flow.live = liveFromTrigger;
-    // Manual live surface — `.live(tableBinding)` on the trigger. Synthesize
-    // the internal signal exactly like `store.resource({ live: true })` so
-    // the Manifest stays a faithful mirror of what booted, and enforce the
-    // same guardrails (PK required; updatedAt / RLS warnings).
-    const liveTable = trigger?.liveTable;
-    if (liveTable !== undefined) {
-      assertLiveGuardrails(args.scope, liveTable, `sql:${liveTable}`);
-      args.scope.signals[`oke/live/sql:${liveTable}`] = {
-        delivery: "live",
-        description: `Live query CDC fan-out for ${liveTable} (synthesized by .live(table))`,
-      };
-    }
   }
   if (boolProp(opts, "breaking") || boolProp(trigger?.contract, "breaking")) flow.breaking = true;
 
@@ -2553,6 +2710,10 @@ function registerFlow(args: {
 
   const plane = stringProp(opts, "plane");
   if (plane === "user" || plane === "operator") flow.plane = plane;
+  const unscopedUses = checkUnscopedUses(name, flow, inferred.unscoped, args.scope);
+  if (unscopedUses.length > 0) flow.unscoped = unscopedUses;
+  const trustedUses = checkTrustedUses(name, flow, inferred.trusted, args.scope);
+  if (trustedUses.length > 0) flow.trusted = trustedUses;
   if (boolProp(opts, "tenantScoped") === false) flow.tenantScoped = false;
   else if (boolProp(opts, "tenantScoped") === true) flow.tenantScoped = true;
 
@@ -2640,177 +2801,6 @@ function registerLiveHttpMount(
   if (parsed.gates && parsed.gates.length > 0) flow.gates = parsed.gates;
   putFlow(scope, name, flow);
   return true;
-}
-
-/**
- * `http.resource(path, bag).gate(...).public()` — find the resource call
- * and collect the same chain {@link parseHttpTrigger} reads on a single verb.
- *
- * @param node - First argument to `on(…)`
- * @param scope - Project scope (gate name expansion)
- */
-function unwrapResourceMount(
-  node: AstNode,
-  scope: ProjectScope,
-): { httpCall: CallExpression; gates?: string[] } | undefined {
-  const chain = flattenMemberCallChain(node);
-  let httpCall: CallExpression | undefined;
-  const gateNames: string[] = [];
-  for (const item of chain) {
-    if (item.type === "CallExpression") {
-      const c = item as CallExpression;
-      const callee = c.callee;
-      if (callee.type !== "MemberExpression") continue;
-      const member = callee as AstNode & { object: AstNode; property: AstNode };
-      const prop = identifierName(member.property);
-      const obj = member.object;
-      if (obj.type === "Identifier" && identifierName(obj) === "http" && prop === "resource") {
-        httpCall = c;
-        continue;
-      }
-      if (prop === "gate") {
-        for (const arg of c.arguments) {
-          gateNames.push(...gateNamesFromArg(arg, scope));
-        }
-        continue;
-      }
-      if (prop === "public") gateNames.push("public");
-    }
-  }
-  if (!httpCall) return undefined;
-  return {
-    httpCall,
-    gates: gateNames.length > 0 ? gateNames : undefined,
-  };
-}
-
-/**
- * Expand `on(http.resource(path, bag))` into the five CRUD flows.
- *
- * The flows are synthesized at runtime by `store.resource(…)`; statically we
- * register list/create/get/update/remove with their HTTP triggers and the
- * resource's store effects so the Manifest stays complete.
- *
- * @param onCall - The outer `on(…)` call
- * @param triggerNode - `http.resource(…)` expression
- * @param file - Source file
- * @param program - Program root (for export-name lookup)
- * @param scope - Project scope
- */
-function registerResourceMount(
-  onCall: CallExpression,
-  triggerNode: AstNode,
-  file: SourceFile,
-  program: AstNode,
-  scope: ProjectScope,
-): void {
-  const parsed = unwrapResourceMount(triggerNode, scope);
-  if (!parsed) return;
-  const { httpCall, gates } = parsed;
-
-  const path = stringArg(httpCall.arguments[0]);
-  if (!path) return;
-
-  // bag: `notesR.all()` → resolve `notesR` to its store.resource declaration.
-  const bagNode = httpCall.arguments[1];
-  let baseName: string | undefined;
-  if (bagNode?.type === "CallExpression") {
-    const bagCallee = (bagNode as CallExpression).callee;
-    if (bagCallee.type === "MemberExpression") {
-      baseName = identifierName((bagCallee as AstNode & { object: AstNode }).object);
-    }
-  } else if (bagNode?.type === "Identifier") {
-    baseName = identifierName(bagNode);
-  }
-  const resource = baseName ? scope.resources.get(baseName) : undefined;
-
-  // Resolve the table's live posture once: an explicit `{ live: false }`
-  // opts out, an explicit `{ live: true }` opts in, and an omitted `live`
-  // defers to the project-wide `store.live` flag unless the table itself
-  // declared `store.schema.live(false)`. The raw option stays on the
-  // resource; this pass-2 resolution relies on the fully-populated scope
-  // (project flag stamped in pass 1, `schemaTables` regardless of file order).
-  const resourceLive =
-    resource?.liveOpt !== undefined
-      ? resource.liveOpt
-      : resource?.tableName !== undefined &&
-        scope.store?.live === true &&
-        scope.schemaTables.get(resource.tableName)?.live !== false;
-
-  const storeRef: ResourceRef | undefined =
-    resource?.storeRef !== undefined ? (resource.storeRef as ResourceRef) : undefined;
-  const effects: Effects | undefined = storeRef
-    ? { reads: [storeRef], writes: [storeRef] }
-    : undefined;
-  const idPath = `${path}/:id`;
-  const line = lineAt(file.source, onCall.start ?? 0);
-
-  const verbs = [
-    { op: "list", method: "GET", p: path, eff: storeRef ? { reads: [storeRef] } : undefined },
-    { op: "create", method: "POST", p: path, eff: storeRef ? { writes: [storeRef] } : undefined },
-    { op: "get", method: "GET", p: idPath, eff: storeRef ? { reads: [storeRef] } : undefined },
-    { op: "update", method: "PATCH", p: idPath, eff: effects },
-    {
-      op: "remove",
-      method: "DELETE",
-      p: idPath,
-      eff: storeRef ? { writes: [storeRef] } : undefined,
-    },
-  ] as const;
-
-  for (const v of verbs) {
-    // Short op names match `export const list = mounted.list` so Manifest Diff
-    // keeps flow identity across a handwritten → store.resource migration.
-    const name = v.op;
-    const flow: Flow = {
-      trigger: { http: { method: v.method as never, path: v.p } },
-      ...(v.eff ? { effects: v.eff as Effects } : {}),
-      ...(gates && gates.length > 0 ? { gates } : {}),
-      ...(resource?.breaking ? { breaking: true } : {}),
-      source: `${file.path}:${line}`,
-    };
-    scope.flows[name] = flow;
-    scope.bindings.set(name, { kind: "flow", ref: name });
-  }
-
-  // Live query surface — synthesize GET <path>/live + the internal signal
-  // exactly like `store.resource({ live: true })` does at runtime so the
-  // Manifest stays a faithful mirror of what booted. Gate is the resolved
-  // `resourceLive` (explicit opt-in/opt-out, else the project-wide
-  // `store.live` flag minus the table's `live: false` opt-out). Requires a
-  // statically known table name; runtime `resolveTableName` throws for
-  // anything else, so an unresolvable table never boots a live surface either.
-  if (resourceLive === true && resource !== undefined) {
-    const tableName = resource.tableName;
-    if (tableName !== undefined) {
-      const resourceStoreRef = resource.storeRef;
-      assertLiveGuardrails(scope, tableName, resourceStoreRef);
-      const signalName = `oke/live/sql:${tableName}`;
-      scope.signals[signalName] = {
-        delivery: "live",
-        description: `Live query CDC fan-out for ${tableName} (synthesized by store.resource live)`,
-      };
-      const flowName = `_live_${tableName}`;
-      scope.flows[flowName] = {
-        trigger: { http: { method: "GET", path: `${path}/live` } },
-        effects: {
-          reads: [
-            (resourceStoreRef ?? sqlTableRef(tableName)) as ResourceRef,
-            `signal:${signalName}` as ResourceRef,
-          ],
-        },
-        ...(gates && gates.length > 0 ? { gates } : {}),
-        ...(resource.breaking ? { breaking: true } : {}),
-        source: `${file.path}:${line}`,
-      };
-      scope.bindings.set(flowName, { kind: "flow", ref: flowName });
-    }
-  }
-
-  const exportName = enclosingConstName(onCall, program);
-  if (exportName) {
-    scope.bindings.set(exportName, { kind: "flow", ref: baseName ?? exportName });
-  }
 }
 
 /**
@@ -2926,10 +2916,8 @@ function registerNamedTableCrud(call: CallExpression, file: SourceFile, scope: P
 interface ParsedTrigger {
   trigger: Trigger;
   gates?: string[];
-  /** Live signal name from `.live(signal)` / `http.live(signal)` / `.live(table)`. */
+  /** Live signal name from `.live(signal)` / `http.live(signal)`. */
   live?: string;
-  /** Physical table name when `.live(tableBinding)` — manual live surface. */
-  liveTable?: string;
   /** Invoke contract bag authored on `http.*` / `mcp.tool`. */
   contract?: AstNode;
 }
@@ -3175,19 +3163,6 @@ function resolveSignalName(node: AstNode | undefined, scope: ProjectScope): stri
   return id;
 }
 
-/**
- * Resolve a `.live(tableBinding)` argument — a `store.schema.table(...)`
- * (or `table(...)`) binding — to the internal live-signal name
- * `oke/live/sql:<table>`. Returns `undefined` for anything that is not a
- * table binding (signal handles resolve through {@link resolveSignalName}).
- */
-function resolveLiveTableName(node: AstNode | undefined, scope: ProjectScope): string | undefined {
-  const id = identifierName(node);
-  if (!id) return undefined;
-  const binding = scope.bindings.get(id);
-  return binding?.kind === "table" ? binding.ref : undefined;
-}
-
 function parseHttpTrigger(
   leaf: AstNode,
   scope: ProjectScope,
@@ -3198,8 +3173,6 @@ function parseHttpTrigger(
   let method: string | undefined;
   let path: string | undefined;
   let live: string | undefined;
-  /** Table name when `.live(tableBinding)` — a manual live query surface. */
-  let liveTable: string | undefined;
   let contract: AstNode | undefined;
   const gateNames: string[] = [];
 
@@ -3215,16 +3188,11 @@ function parseHttpTrigger(
       if (obj.type === "Identifier" && (obj as Identifier).name === "http" && prop) {
         if (prop === "live") {
           method = "GET";
-          const tableName = resolveLiveTableName(c.arguments[0], scope);
-          const signalName =
-            tableName !== undefined
-              ? `oke/live/sql:${tableName}`
-              : resolveSignalName(c.arguments[0], scope);
+          const signalName = resolveSignalName(c.arguments[0], scope);
           if (signalName) {
             live = signalName;
-            if (tableName !== undefined) liveTable = tableName;
             // Keep any explicit GET path chained so far (e.g.
-            // `http.get("/tasks/live").live(tasks)`); only synthesize the
+            // `http.get("/tasks/live").live(feed)`); only synthesize the
             // firehose path for the bare `http.live(signal)` form.
             if (path === undefined) {
               path = `/_oke/live/${encodeURIComponent(signalName)}`;
@@ -3253,15 +3221,8 @@ function parseHttpTrigger(
 
       if (prop === "public") gateNames.push("public");
       if (prop === "live") {
-        const tableName = resolveLiveTableName(c.arguments[0], scope);
-        const signalName =
-          tableName !== undefined
-            ? `oke/live/sql:${tableName}`
-            : resolveSignalName(c.arguments[0], scope);
-        if (signalName) {
-          live = signalName;
-          if (tableName !== undefined) liveTable = tableName;
-        }
+        const signalName = resolveSignalName(c.arguments[0], scope);
+        if (signalName) live = signalName;
       }
     }
   }
@@ -3293,7 +3254,6 @@ function parseHttpTrigger(
     },
     gates: gateNames.length > 0 ? gateNames : undefined,
     ...(live !== undefined ? { live } : {}),
-    ...(liveTable !== undefined ? { liveTable } : {}),
     ...(contract !== undefined ? { contract } : {}),
   };
 }
@@ -3306,6 +3266,11 @@ function parseCdcTrigger(call: CallExpression, scope?: ProjectScope): Trigger["c
   if (identifierName(member.property) !== "changed") return undefined;
 
   const column = stringArg(call.arguments[0]);
+  // `changed({ grants })` or `changed("col", { grants })`
+  const grants = stringArrayProp(
+    column === undefined ? call.arguments[0] : call.arguments[1],
+    "grants",
+  );
   // object is db.table(orders) or <storeName>.table(orders)
   const obj = member.object;
   if (obj.type === "CallExpression") {
@@ -3323,7 +3288,11 @@ function parseCdcTrigger(call: CallExpression, scope?: ProjectScope): Trigger["c
         : undefined;
       const tableName = stringArg(inner.arguments[0]) ?? resolvedName;
       if (!tableName) return undefined;
-      return column ? { table: tableName, column } : { table: tableName };
+      return {
+        table: tableName,
+        ...(column ? { column } : {}),
+        ...(grants !== undefined ? { grants } : {}),
+      };
     }
   }
   return undefined;
@@ -3458,13 +3427,77 @@ function schemaExpandContext(scope: ProjectScope, filePath: string): SchemaExpan
   return {
     filePath,
     resolveConst: (name, fromFile) => {
+      // The binding the file's own imports lead to, through the tsconfig aliases.
+      const where = scope.fxIndex.definition(fromFile, name);
+      const defined = where && scope.constInitsByFile.get(where.file)?.get(where.name);
+      if (defined && where) return { node: defined, file: where.file };
       const local = scope.constInitsByFile.get(fromFile)?.get(name);
       if (local) return { node: local, file: fromFile };
       return scope.uniqueConstInits.get(name);
     },
     bindings: scope.bindings,
     tableColumns: (name) => scope.schemaTables.get(name)?.columns,
+    ...(scope.validators
+      ? {
+          validators: (node, file) => {
+            const hit = scope.validators!.resolve(node, file);
+            if (hit?.kind === "unresolved") warnValidator(scope, file, node, hit.reason);
+            return hit;
+          },
+        }
+      : {}),
   };
+}
+
+/** One warning per expression: `in` / `out` from `validators(app)` the Manifest cannot read. */
+function warnValidator(scope: ProjectScope, file: string, node: AstNode, reason: string): void {
+  const key = `${file}:${String(node.start ?? "")}`;
+  if (scope.validatorWarned.has(key)) return;
+  scope.validatorWarned.add(key);
+  console.warn(
+    `[oke extract] warn: ${file}: a contract built from validators(app) stays "…" in the Manifest: ${reason}.`,
+  );
+}
+
+/**
+ * `oke build` check: an HTTP route's `:params` and the path fields its `in` route
+ * shape reads agree (OKE1903). Needs only the source of the shape call, so a route
+ * whose Manifest `in` stays `"…"` is checked all the same.
+ */
+function assertRouteShapePath(
+  flowName: string,
+  trigger: Flow["trigger"],
+  inNode: AstNode | undefined,
+  scope: ProjectScope,
+  filePath: string,
+): void {
+  const http = trigger !== undefined && "http" in trigger ? trigger.http : undefined;
+  if (http === undefined || inNode === undefined || scope.validators === undefined) return;
+  const hit = scope.validators.resolve(inNode, filePath);
+  if (hit === undefined) return;
+  const route = hit.kind === "schema" || hit.kind === "unresolved" ? hit.route : undefined;
+  const shape: RouteShapeKind | undefined =
+    route !== undefined
+      ? route.path === undefined
+        ? undefined
+        : { kind: "route", path: route.path }
+      : hit.kind === "schema" && hit.shape !== "route"
+        ? { kind: "body" }
+        : undefined;
+  if (shape === undefined) return;
+  const message = checkRoutePath(
+    {
+      method: http.method,
+      path: http.path,
+      ...(route
+        ? { table: route.receiver, form: route.form }
+        : hit.kind === "schema" && hit.receiver !== undefined
+          ? { table: hit.receiver }
+          : {}),
+    },
+    shape,
+  );
+  if (message !== undefined) throw new Error(`${message} (flow "${flowName}")`);
 }
 
 function mergeIdIntoSchema(schema: JsonSchema): JsonSchema {
@@ -3603,7 +3636,10 @@ function gateNamesFromArg(arg: AstNode, scope: ProjectScope): string[] {
     return expandGateNames(arrayMemberNames(unwrapped), scope, new Set());
   }
   if (unwrapped.type === "MemberExpression") {
-    const member = unwrapped as AstNode & { object: AstNode; property: AstNode };
+    const member = unwrapped as AstNode & {
+      object: AstNode;
+      property: AstNode;
+    };
     if (identifierName(member.object) === "gate" && identifierName(member.property) === "public") {
       return ["public"];
     }
@@ -3655,6 +3691,7 @@ function clockHelperOptsFromAst(opts: AstNode | undefined): {
   readonly overridable?: boolean;
   readonly description?: string;
   readonly perTenant?: boolean;
+  readonly grants?: string[];
 } {
   return {
     ...(boolProp(opts, "overridable") !== undefined
@@ -3662,6 +3699,9 @@ function clockHelperOptsFromAst(opts: AstNode | undefined): {
       : {}),
     ...(stringProp(opts, "description") ? { description: stringProp(opts, "description") } : {}),
     ...(boolProp(opts, "perTenant") === true ? { perTenant: true } : {}),
+    ...(stringArrayProp(opts, "grants") !== undefined
+      ? { grants: stringArrayProp(opts, "grants") }
+      : {}),
   };
 }
 
@@ -3937,20 +3977,6 @@ function applyTenancyDefaults(manifest: Manifest): void {
 }
 
 /**
- * Stamp the project-wide store-live default from `oke({ store: { live: true } })`.
- *
- * Mirrors {@link applyOkeTenantConfig} — the proven "opt-in flag flips the
- * default posture for NEW declarations" pattern. Only `live: true` flips the
- * default; `false` / omitted leaves today's explicit-only behavior untouched.
- */
-function applyOkeStoreLiveConfig(opts: AstNode | undefined, scope: ProjectScope): void {
-  const store = objectProp(opts, "store");
-  const live = boolProp(store, "live");
-  if (live !== true) return;
-  scope.store = { ...scope.store, live: true };
-}
-
-/**
  * Stamp project default for field `.embed()` from
  * `oke({ store: { search: { embed: { model, dims } } } })`.
  *
@@ -3999,82 +4025,35 @@ function applyOkeStoreSearchConfig(opts: AstNode | undefined, scope: ProjectScop
 }
 
 /**
- * Default every SQL table to live when `oke({ store: { live: true } })` is
- * on, unless the table explicitly opted out with `store.schema.live(false)`.
- *
- * The default flip is declaration ergonomics only: each live table is
- * recorded in the Manifest and its DX Pack A guardrails run through the exact
- * same {@link assertLiveGuardrails} path as an explicit `live: true` — no
- * separate, weaker code path. RLS-per-event fan-out cost is unchanged.
+ * Copy a Signal's or Clock's declared grants onto the flows that handle it.
+ * A flow's Manifest trigger holds a clock's schedule, not its name, so clocks
+ * on the same schedule are matched together (their grants are listed once).
  */
-function applyLiveDefaults(manifest: Manifest, scope: ProjectScope): void {
-  if (manifest.store?.live !== true) return;
-  for (const [storeName, store] of Object.entries(manifest.stores ?? {})) {
-    if (store.facet !== "sql" || !store.tables) continue;
-    for (const [tableName, table] of Object.entries(store.tables)) {
-      if (table.live === false) continue;
-      table.live = true;
-      const signalName = `oke/live/sql:${tableName}`;
-      if (manifest.signals?.[signalName] === undefined) {
-        manifest.signals = manifest.signals ?? {};
-        manifest.signals[signalName] = {
-          delivery: "live",
-          description: `Live query CDC fan-out for ${tableName} (synthesized by store.live project default)`,
-        };
-      }
-      assertLiveGuardrails(scope, tableName, `sql:${storeName}`);
+function applyHandlerGrants(manifest: Manifest): void {
+  const clocks = Object.values(manifest.clocks ?? {});
+  for (const flow of Object.values(manifest.flows ?? {})) {
+    const t = flow.trigger;
+    if (!t) continue;
+    let grants: readonly string[] | undefined;
+    if (t.signal !== undefined) grants = manifest.signals?.[t.signal]?.grants;
+    else if (t.cdc !== undefined) grants = t.cdc.grants;
+    else if (t.cron !== undefined || t.every !== undefined) {
+      const matched = clocks.filter((c) =>
+        t.cron !== undefined ? c.cron === t.cron : c.every === t.every,
+      );
+      const all = [...new Set(matched.flatMap((c) => c.grants ?? []))];
+      if (all.length > 0) grants = all;
     }
-  }
-}
-
-/**
- * DX Pack A guardrails for live query surfaces (Realtime Hardening plan) —
- * enforced identically for `store.resource({ live: true })` and manual
- * `.live(table)` flows:
- *
- * - **error** — table has no primary key column (upsert/revoked/delete are
- *   PK-addressed; without one classification cannot address rows).
- * - **warn** — no `updatedAt`/`updated_at` timestamp column (`rowVersion`
- *   LWW guard unavailable; optimistic races rely on `mutationId` only).
- * - **warn** — table carries no RLS policies (live without RLS is
- *   operator-bypass territory — confirm intent).
- *
- * Column information lives on the declared schema table; when the compiler
- * could not resolve columns statically (bare string table), checks skip.
- *
- * @param scope - Project scope (declared tables + resolved drivers)
- * @param tableName - Physical SQL table name
- * @param storeRef - ResourceRef of the owning store (`sql:<name>`)
- */
-function assertLiveGuardrails(scope: ProjectScope, tableName: string, storeRef: string): void {
-  const declared = scope.schemaTables.get(tableName);
-  if (!declared) return;
-  const columns = Object.values(declared.columns);
-  if (columns.length > 0 && !columns.some((c) => c.primaryKey === true)) {
-    throw new Error(
-      `extract: live: true on table "${tableName}" requires a primary key column (upsert/revoked/delete address rows by PK)`,
-    );
-  }
-  const hasUpdatedAt = columns.some((c) => c.sqlName === "updated_at" || c.sqlName === "updatedAt");
-  if (columns.length > 0 && !hasUpdatedAt) {
-    console.warn(
-      `[oke extract] warn: live: true on "${tableName}" has no updatedAt/updated_at column — rowVersion LWW guard unavailable; optimistic races rely on mutationId`,
-    );
-  }
-  if (
-    (declared.rls !== true || Object.keys(declared.policies ?? {}).length === 0) &&
-    storeRef.startsWith("sql:")
-  ) {
-    console.warn(
-      `[oke extract] warn: live: true on "${tableName}" without RLS policies — every gated subscriber sees every row; confirm this is intended`,
-    );
+    if (grants !== undefined) flow.grants = [...grants];
   }
 }
 
 function assertTenantSafeSchema(manifest: Manifest): void {
   if (manifest.tenancy?.enabled !== true) return;
   for (const [storeName, store] of Object.entries(manifest.stores ?? {})) {
-    if (store.facet !== "sql" || !store.tables) continue;
+    // OKModel stores are skipped on purpose: tenancy is declared on the schema and
+    // enforced when it is built, so the Manifest holds no RLS policies to read.
+    if (store.facet !== "sql" || !store.tables || isModelStore(store)) continue;
     for (const [tableName, table] of Object.entries(store.tables)) {
       if (table.tenantScoped === false) continue;
       const policies = Object.values(table.policies ?? {});
@@ -4100,7 +4079,8 @@ function assertTenantSafeSchema(manifest: Manifest): void {
 function resolveSearchEmbedDefaults(manifest: Manifest): void {
   const project = manifest.store?.search?.embed;
   for (const store of Object.values(manifest.stores ?? {})) {
-    if (store.facet !== "sql" || !store.tables) continue;
+    // OKModel stores are skipped on purpose: facts carry no search declarations.
+    if (store.facet !== "sql" || !store.tables || isModelStore(store)) continue;
     for (const [tableName, table] of Object.entries(store.tables)) {
       for (const [colName, col] of Object.entries(table.columns ?? {})) {
         if (!col || typeof col !== "object") continue;
@@ -4134,7 +4114,8 @@ function assertSearchConfig(manifest: Manifest): void {
       Object.keys(manifest.ai.prompts ?? {}).length > 0 ||
       Object.keys(manifest.ai.agents ?? {}).length > 0);
   for (const store of Object.values(manifest.stores ?? {})) {
-    if (store.facet !== "sql" || !store.tables) continue;
+    // OKModel stores are skipped on purpose: facts carry no search declarations.
+    if (store.facet !== "sql" || !store.tables || isModelStore(store)) continue;
     for (const [tableName, table] of Object.entries(store.tables)) {
       for (const [colName, col] of Object.entries(table.columns ?? {})) {
         if (!col || typeof col !== "object") continue;

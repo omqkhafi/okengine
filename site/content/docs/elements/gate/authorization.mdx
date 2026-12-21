@@ -208,26 +208,15 @@ the scope is recorded on the declaration for Manifest / Console.
 Tenant roles may grant **application** scopes only (`notes:write`), not `console:*`. See
 [Tenancy](/docs/elements/gate/tenancy).
 
-## Attaching on Resources & Live
+## Attaching on Live
 
-Chain once on the mount — every verb (and live, when present) inherits the same gates:
-
-```typescript title="src/flows/notes/index.ts"
-import { on, http } from "okengine";
-import { member, notesWrite } from "@/core/gate";
-import { notesResource } from "./resource";
-
-export const notes = on(http.resource("/notes", notesResource.all()).gate(member, notesWrite));
-```
-
-Live firehoses use the same `.gate(...)` fluent:
+Live firehoses use the same `.gate(...)` fluent as any GET:
 
 ```typescript
 on(http.live(orderStatus).gate(member));
 ```
 
-See [HTTP · Resources](/docs/elements/flow/http#resources) and
-[HTTP · Live Streams](/docs/elements/flow/http#live-streams).
+See [HTTP · Live Streams](/docs/elements/flow/http#live-streams).
 
 ## Denial Mapping
 

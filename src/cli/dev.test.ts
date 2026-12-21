@@ -999,6 +999,76 @@ describe("oke dev Docker-first", () => {
     }
   });
 
+  test("oke dev provisions the three database roles and runs the app on the app login", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "oke-dev-roles-"));
+    await Bun.write(join(dir, "src/app.ts"), "export {}\n");
+    const env = process.env as Record<string, string | undefined>;
+    const saved = {
+      docker: env["OKE_DOCKER"],
+      kv: env["OKE_KV_DRIVER"],
+      db: env["DATABASE_URL"],
+      migrate: env["MIGRATE_DATABASE_URL"],
+      console: env["CONSOLE_DATABASE_URL"],
+    };
+    delete env["OKE_DOCKER"];
+    delete env["OKE_KV_DRIVER"];
+    const seen: { cwd: string; adminUrl: string | undefined }[] = [];
+    let consoleSawUrl: string | undefined;
+    try {
+      const result = await runDev({
+        cwd: dir,
+        stdinIsTTY: false,
+        ...stubCompose(),
+        provisionRoles: async ({ cwd, stackEnv }) => {
+          seen.push({ cwd, adminUrl: stackEnv.OKE_STORE_SQL_URL });
+          const admin = new URL(stackEnv.OKE_STORE_SQL_URL!);
+          const as = (user: string) => {
+            const u = new URL(admin);
+            u.username = user;
+            u.password = "dev-password-0123456789";
+            return u.toString();
+          };
+          const urls = {
+            DATABASE_URL: as("oke_app"),
+            MIGRATE_DATABASE_URL: as("oke_migrate"),
+            CONSOLE_DATABASE_URL: as("oke_console"),
+          };
+          Object.assign(stackEnv, urls);
+          return { ok: true, env: urls, text: "created" };
+        },
+        startApp: async () => ({ stop() {} }),
+        serveConsole: async () => {
+          // The Console store reads `CONSOLE_DATABASE_URL` from the process env at start.
+          consoleSawUrl = env["CONSOLE_DATABASE_URL"];
+          return { stop() {} };
+        },
+        regenClient: async () => {},
+        write: () => {},
+        keepAlive: false,
+      });
+      expect(result.code).toBe(0);
+      expect(new URL(consoleSawUrl!).username).toBe("oke_console");
+      expect(seen).toHaveLength(1);
+      // The admin URL is the one compose derived; the runtime does not get it.
+      expect(new URL(seen[0]!.adminUrl!).username).toBe("oke");
+      expect(new URL(env["DATABASE_URL"]!).username).toBe("oke_app");
+      expect(new URL(env["MIGRATE_DATABASE_URL"]!).username).toBe("oke_migrate");
+      expect(new URL(env["CONSOLE_DATABASE_URL"]!).username).toBe("oke_console");
+      result.session!.stop();
+    } finally {
+      for (const [key, value] of [
+        ["OKE_DOCKER", saved.docker],
+        ["OKE_KV_DRIVER", saved.kv],
+        ["DATABASE_URL", saved.db],
+        ["MIGRATE_DATABASE_URL", saved.migrate],
+        ["CONSOLE_DATABASE_URL", saved.console],
+      ] as const) {
+        if (value === undefined) delete env[key];
+        else env[key] = value;
+      }
+    }
+  });
+
   test("compose failure exits loudly (no silent downgrade)", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oke-dev-compose-fail-"));
     await Bun.write(join(dir, "src/app.ts"), "export {}\n");

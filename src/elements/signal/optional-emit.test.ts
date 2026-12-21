@@ -11,6 +11,7 @@ import {
   type SignalBus,
   type SignalDriver,
 } from "../../drivers/index.ts";
+import { modelSignalDrivers } from "../../engine-state/signals-test-helpers.ts";
 import { OkeError } from "../../kernel/errors.ts";
 import { signal, type SignalDecl } from "./declare.ts";
 
@@ -42,6 +43,7 @@ for (const { label, driver, setup } of [
     driver: postgresSignalDriver,
     setup: () => ({ sql: createPostgresSignalFake() }),
   },
+  ...modelSignalDrivers(),
 ] as const) {
   describe(`signal optional emit · ${label}`, () => {
     test("optional unset/false: emit with zero subscribers throws OKE1240", async () => {

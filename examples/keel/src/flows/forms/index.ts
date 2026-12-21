@@ -1,60 +1,92 @@
 import { on, flow, http, fail } from "okengine";
 import { z } from "zod";
 
-import { db, formClassifyPrompt, member, openaiKey, projectAdminWrite } from "@/core";
-import { formSubmissions, forms, projects, spaces } from "@/db/schema";
-import { formsZod } from "@/db/zod";
-import { IdOut, Unavailable } from "@/lib/shapes";
-import { bindCrud } from "@/lib/resource";
+import { db, formClassifyPrompt, member, openaiKey, projectAdminWrite, shapes } from "@/core";
+import { forms as formTable } from "@/db/schema";
 import { create as createTask } from "@/flows/tasks";
+import { listResponse, pageSize } from "@/lib/page";
+import { Ok, Unavailable } from "@/lib/shapes";
 import { formChanged, formIntake, formSubmitted } from "./signals";
 
 import "./signals";
 
-const createIn = z.object({
-  projectId: z.string().min(1),
-  name: z.string().min(1),
-  schemaJson: z.string().optional(),
-});
+const listSpec = {
+  allow: { projectId: ["eq"], name: ["eq", "ilike"] },
+  sort: ["name", "createdAt"],
+} as const;
+const formFilters = formTable.filters(listSpec);
 
-export const { list, get, update, remove } = bindCrud({
-  unit: "forms",
-  path: "/forms",
-  table: forms,
-  read: member,
-  write: projectAdminWrite,
-  createIn,
-  out: formsZod.select,
-  search: ["name"],
-  skipCreate: true,
-});
+/** List forms. */
+export const list = on(
+  http.get("/forms", { in: shapes.forms.filters(listSpec) }).gate(member),
+  flow("forms.list", {
+    do: async (input, fx) => {
+      const { forms } = fx.store(db);
+      const { where, orderBy } = await formFilters.parse(input);
+      const limit = pageSize(input);
+      const page = await forms.page({
+        where,
+        orderBy: orderBy ?? { createdAt: "desc" },
+        limit,
+        ...(input.after ? { after: input.after } : {}),
+      });
+      return fx.json.with(listResponse(page, limit));
+    },
+  }),
+);
+
+/** Fetch one form. */
+export const get = on(
+  http.get("/forms/:id", { in: shapes.forms.key(), out: shapes.forms.row }).gate(member),
+  flow("forms.get", {
+    do: async ({ id }, fx) => {
+      const { forms } = fx.store(db);
+      return (await forms.one({ where: { id } })) ?? fail.notFound({ id });
+    },
+  }),
+);
+
+/** Patch a form. */
+export const update = on(
+  http
+    .patch("/forms/:id", { in: shapes.forms.updateBy(), out: shapes.forms.row })
+    .gate(projectAdminWrite),
+  flow("forms.update", {
+    do: async ({ id, ...set }, fx) => {
+      const { forms } = fx.store(db);
+      const row =
+        Object.keys(set).length > 0
+          ? (await forms.update({ where: { id }, set }, { returning: true }))[0]
+          : await forms.one({ where: { id } });
+      return row ?? fail.notFound({ id });
+    },
+  }),
+);
+
+/** Delete a form. */
+export const remove = on(
+  http.delete("/forms/:id", { in: shapes.forms.key(), out: Ok }).gate(projectAdminWrite),
+  flow("forms.delete", {
+    do: async ({ id }, fx) => {
+      const { forms } = fx.store(db);
+      const { count } = await forms.delete({ where: { id } });
+      return count === 0 ? fail.notFound({ id }) : { ok: true as const };
+    },
+  }),
+);
 
 /** Create a form. */
 export const create = on(
   http
-    .post("/forms", {
-      in: z.object({
-        projectId: z.string().min(1),
-        name: z.string().min(1),
-        schemaJson: z.string().optional(),
-      }),
-      out: IdOut,
-    })
+    .post("/forms", { in: shapes.forms.insert, out: shapes.forms.row.pick("id") })
     .gate(projectAdminWrite),
   flow("forms.create", {
     do: async (input, fx) => {
-      const project = await fx.store(db).findById(projects, input.projectId);
-      if (!project) return fail.notFound({ id: input.projectId });
-      const id = fx.id();
-      await fx
-        .store(db)
-        .insert(forms)
-        .values({
-          id,
-          projectId: input.projectId,
-          name: input.name,
-          schemaJson: input.schemaJson ?? "{}",
-        });
+      const { forms, projects } = fx.store(db);
+      if (!(await projects.exists({ where: { id: input.projectId } }))) {
+        return fail.notFound({ id: input.projectId });
+      }
+      const { id } = await forms.insert(input);
       return { id };
     },
   }),
@@ -78,13 +110,17 @@ export const submit = on(
     plane: "user",
     durable: true,
     do: async (input, fx) => {
-      const form = await fx.store(db).findById(forms, input.id);
-      if (!form) return fail.notFound({ id: input.id });
-      const project = await fx.store(db).findById(projects, String(form.projectId));
-      const spaceRows = await fx.store(db).select().from(spaces);
-      const space = project
-        ? spaceRows.find((s) => String(s.id) === String(project.spaceId))
-        : spaceRows[0];
+      const { forms, projects, spaces, form_submissions } = fx.store(db);
+      const context = await fx.step("load", async () => {
+        const form = await forms.one({ where: { id: input.id } });
+        if (!form) return null;
+        const project = await projects.one({ where: { id: form.projectId } });
+        const space = project
+          ? await spaces.one({ where: { id: project.spaceId } })
+          : (await spaces.find({ orderBy: { createdAt: "asc" }, limit: 1 }))[0];
+        return { projectId: project?.id, spaceKey: space?.key };
+      });
+      if (!context) return fail.notFound({ id: input.id });
       await fx.vault.get(openaiKey);
       let title = input.title ?? input.body?.slice(0, 80) ?? "Form request";
       let roleNeeded = "developer";
@@ -105,23 +141,21 @@ export const submit = on(
       }
       const created = await fx.call(createTask, {
         title,
-        spaceKey: space ? String(space.key) : "ENG",
+        spaceKey: context.spaceKey ?? "ENG",
         description: input.body,
-        projectId: project ? String(project.id) : undefined,
+        projectId: context.projectId,
         roleNeeded,
         priority,
       });
-      const submissionId = fx.id();
-      await fx
-        .store(db)
-        .insert(formSubmissions)
-        .values({
-          id: submissionId,
+      const submissionId = await fx.step("record", async () => {
+        const { id } = await form_submissions.insert({
           formId: input.id,
           taskId: created.id,
           payloadJson: JSON.stringify({ title, body: input.body ?? "" }),
           customerName: input.customerName,
         });
+        return id;
+      });
       const payload = {
         formId: input.id,
         taskId: created.id,

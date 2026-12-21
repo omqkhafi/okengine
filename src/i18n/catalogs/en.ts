@@ -64,9 +64,47 @@ export const builtinEn = {
       cause: 'Tenant role scope "{scope}" is not a declared application scope.',
       fix: "Use a name from this app's Manifest catalog (never console:*).",
     },
+    "1840": {
+      cause: 'The {surface} job "{handler}" has no tenant and touched the tenant table "{table}".',
+      fix: "Emit from a tenant request, use a per-tenant clock, or touch only global tables. Set flow({ tenantScoped: false }) for work that is global on purpose.",
+    },
+    "1850": {
+      cause: "{where} calls unscoped() in code that runs as a user ({surface}).",
+      fix: 'Query fx.store(db), which is already inside the caller\'s tenant. Cross-tenant work goes in a Signal worker, a Clock job, a CDC flow, or a flow({ plane: "operator" }), with unscoped("reason").',
+    },
+    "1851": {
+      cause: "{where} calls unscoped() without a reason.",
+      fix: 'Pass a literal reason: unscoped("rebuild search index"). It goes to the run record and the Manifest.',
+    },
+    "1852": {
+      cause: "{where} calls trusted() in code that runs as a user ({surface}).",
+      fix: 'trusted() lifts the tenant check on raw SQL. Use the typed client fx.store(db), which is already inside the caller\'s tenant. Raw SQL without a tenant predicate goes in a Signal worker, a Clock job, a CDC flow, or a flow({ plane: "operator" }), with trusted(client, "reason").',
+    },
+    "1853": {
+      cause: "{where} calls trusted() without a literal reason.",
+      fix: 'Pass a literal reason: trusted(client, "backfill search column"). It goes to the run record and the Manifest.',
+    },
     "1110": {
       cause: "domain table not found — migrations have not been applied.",
       fix: "run `oke db migrate` against this environment.",
+    },
+    "1111": {
+      cause: 'Flow "{flow}" cannot {action} "{resource}" through fx.store: {reason}.',
+      fix: "{fix}",
+    },
+    "1112": {
+      cause:
+        'Flow "{flow}" lost the reply of a write ({okm}); it may or may not have been applied.',
+      fix: "Retry with the same Idempotency-Key: the claim was released, so the flow runs again under it.",
+    },
+    "1113": {
+      cause:
+        'Flow "{flow}" lost the reply of a write ({okm}); it may or may not have been applied, and the request had no Idempotency-Key.',
+      fix: "Check whether the write landed before retrying: a retry may run it twice. Send an Idempotency-Key to make the retry safe.",
+    },
+    "1114": {
+      cause: "{url} connects as {login}, which is {reason}: row-level security would not hold.",
+      fix: "Set {url} to the {app} login (not the owner, a superuser, or BYPASSRLS). Migrations use {migrate}; the Console data tool uses {console}. Create the roles with `okm roles apply`.",
     },
     "1510": {
       cause: "{count} secrets have no value in any resolution layer.",
@@ -95,6 +133,10 @@ export const builtinEn = {
     IdempotencyKeyReused: "This Idempotency-Key was already used with a different request.",
     IdempotencyInProgress: "This Idempotency-Key is still running. Retry after the given delay.",
     JournalLeaseBusy: "This run is locked by another worker. Retry after the given delay.",
+    OutcomeUnknown:
+      "The result of this request is unknown: the write may or may not have been applied. Retry with the same Idempotency-Key.",
+    OutcomeUnknownUnkeyed:
+      "The result of this request is unknown: the write may or may not have been applied. Retrying may run the write twice.",
     InvalidQuery: "The query is not valid.",
     UnsupportedMediaType: "That content type is not supported.",
     AuthFailed: "Authentication failed.",

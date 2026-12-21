@@ -149,6 +149,7 @@ export function serveBunHttp(options: {
   readonly fetch: (request: Request) => Response | Promise<Response>;
   readonly routes?: Record<string, MethodHandlers>;
   readonly id?: string;
+  readonly development?: boolean;
   readonly maxRequestBodySize?: number;
 }): ReturnType<typeof Bun.serve> {
   const fetch = holdSseIdle(
@@ -162,6 +163,7 @@ export function serveBunHttp(options: {
     maxRequestBodySize: options.maxRequestBodySize ?? 1_048_576,
     fetch,
     ...(options.id !== undefined ? { id: options.id } : {}),
+    ...(options.development !== undefined ? { development: options.development } : {}),
   };
   const table = options.routes;
   if (table === undefined || Object.keys(table).length === 0) {
@@ -187,6 +189,7 @@ function listenBun(app: FetchApp, options?: ServeOptions): ServerHandle {
     fetch: fetchHandler,
     routes,
     ...(options?.id !== undefined ? { id: options.id } : {}),
+    ...(options?.development !== undefined ? { development: options.development } : {}),
     ...(options?.maxRequestBodySize !== undefined
       ? { maxRequestBodySize: options.maxRequestBodySize }
       : {}),

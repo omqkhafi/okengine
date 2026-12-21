@@ -122,20 +122,14 @@ Declare domain errors on the exposure bag. Built-in codes (`NotFound`, `Forbidde
 
 ```typescript title="src/flows/orders/[id]/get.ts"
 import { on, flow, http } from "okengine";
-import { z } from "zod";
-import { eq } from "drizzle-orm";
-import { db, orders } from "@/schema";
+import { db, shapes } from "@/core/store";
 
 export const get = on(
-  http.get({
-    in: z.object({ id: z.string() }),
-    out: z.object({ id: z.string(), sku: z.string(), qty: z.number() }),
-  }),
+  http.get({ in: shapes.orders.key(), out: shapes.orders.row }),
   flow({
     do: async ({ id }, fx) => {
-      const [order] = await fx.store(db).select().from(orders).where(eq(orders.id, id));
-      if (!order) return fx.fail.notFound({ id });
-      return order;
+      const { orders } = fx.store(db);
+      return (await orders.one({ where: { id } })) ?? fx.fail.notFound({ id });
     },
   }),
 );
@@ -151,14 +145,15 @@ Use `call(name, { … })` — contract and `do` on one bag. The parent records `
 ```typescript title="src/flows/payments/charge.ts"
 import { call } from "okengine";
 import { z } from "zod";
-import { db, charges } from "@/schema";
+import { db } from "@/core/store";
 
 export const chargeCard = call("payments.charge", {
   in: z.object({ amount: z.number() }),
   out: z.object({ chargeId: z.string() }),
   do: async ({ amount }, fx) => {
     const chargeId = fx.id();
-    await fx.store(db).insert(charges).values({ id: chargeId, amount });
+    const { charges } = fx.store(db);
+    await charges.insert({ id: chargeId, amount });
     return { chargeId };
   },
 });
@@ -286,7 +281,8 @@ call("orders.create", {
     OutOfStock: z.object({ available: z.number() }),
   },
   do: async (input, fx) => {
-    const [row] = await fx.store(db).select().from(stock).where(eq(stock.sku, input.sku));
+    const { stock } = fx.store(db);
+    const row = await stock.one({ where: { sku: input.sku } });
     if (!row || row.available < input.qty) {
       return fx.fail("OutOfStock", { available: row?.available ?? 0 });
     }
@@ -339,13 +335,6 @@ distinguish router miss (plain text) from domain miss (JSON envelope).
 </Tabs>
 
 <Accordions>
-
-<Accordion title="store.resource schemas">
-  `store.resource(db, table, { in, out })` requires `in` (create body) and `out` (item
-  shape). List / get / update / remove Flows are built for you — contracts are stamped
-  from the resource factory. Handwritten invoke contracts go on `http.*` / `call` /
-  `mcp.tool` — see [HTTP · Resources](/docs/elements/flow/http#resources).
-</Accordion>
 
 <Accordion title="ValidationError payload">
   Failed `in` (or `out`) is `ValidationError` with `error.data.issues` — each issue has `message`
@@ -445,8 +434,8 @@ user, the tenant, the locale, and the caller's scopes and membership roles.
 ```typescript
 flow("catalog.get", {
   do: async ({ id }, fx) => {
-    const [row] = await fx.store(db).select().from(products).where(eq(products.id, id));
-    return row;
+    const { products } = fx.store(db);
+    return await products.one({ where: { id } });
   },
 });
 ```
@@ -491,7 +480,8 @@ flow({
 flow("ops.allOrders", {
   plane: "operator",
   do: async (_, fx) => {
-    return await fx.store(db).select().from(orders);
+    const { orders } = fx.store(db);
+    return await orders.find({}).all("the operator console lists every order");
   },
 });
 ```
@@ -545,8 +535,7 @@ Default is `true` once `gate.auth.tenant` is on.
 
 <Accordion title="TypeError: on() expected a flow() definition as the second argument">
   Second argument must be the object `flow()` returned. Passing a plain function or
-  forgetting `flow({ do })` fails here. Resource mounts take **no** second argument —
-  see [HTTP · Resources](/docs/elements/flow/http#resources).
+  forgetting `flow({ do })` fails here.
 </Accordion>
 
 <Accordion title="Direct Date.now, fetch, or node: import inside do">
@@ -595,7 +584,7 @@ Default is `true` once `gate.auth.tenant` is on.
 ## Learn more
 
 - [The Architecture](/docs/understand/the-architecture) — `on`, trigger, `flow`, `do`, `fx`
-- [HTTP](/docs/elements/flow/http) — verbs, envelopes, resources, live SSE
+- [HTTP](/docs/elements/flow/http) — verbs, envelopes, live SSE
 - [Routing](/docs/understand/routing) — file-tree stamps, barrels, OKE1030 · OKE1040–1045
 - [Consumers](/docs/elements/flow/consumers) — Signal / Clock / CDC
 - [Workflows](/docs/elements/flow/workflows) — `durable: true` + `fx.step`
@@ -609,7 +598,7 @@ Default is `true` once `gate.auth.tenant` is on.
 <Cards>
   <Card
     title="HTTP"
-    description="Synchronous REST, QUERY, resources, and live SSE."
+    description="Synchronous REST, QUERY, and live SSE."
     href="/docs/elements/flow/http"
   />
   <Card

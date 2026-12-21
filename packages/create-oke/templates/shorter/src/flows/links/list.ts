@@ -1,28 +1,33 @@
 import { on, flow, http } from "okengine/http";
-import { and, desc, eq, isNull } from "drizzle-orm";
 
-import { db, member } from "@/core";
-import { links } from "@/db/schema";
-import { LinkListOut } from "./shapes";
+import { db, member, shapes } from "@/core";
+import { links as linkTable } from "@/db/schema";
+import { listResponse, pageSize } from "./_shared";
+import { linkListSpec } from "./shapes";
+
+const linkFilters = linkTable.filters(linkListSpec);
 
 /**
  * List the caller's active (non-archived) links, newest first.
  *
- * Owner filter lives in `do` — SELECT RLS is open for public redirect.
- * Pagination `meta` comes from the HTTP query via `fx.json.withQuery`.
+ * `filters(linkListSpec)` reads the query (`code`, `url`, `sort`, `limit`,
+ * `after`); the owner and `archivedAt` conditions are added here. Pages are
+ * keyset: pass `meta.next.cursor` back as `after`.
  */
 export const list = on(
-  http.get({ out: LinkListOut }).gate(member),
+  http.get({ in: shapes.links.filters(linkListSpec) }).gate(member),
   flow({
     do: async (input, fx) => {
-      const userId = fx.auth.userId ?? "";
-      const rows = await fx
-        .store(db)
-        .select()
-        .from(links)
-        .where(and(eq(links.userId, userId), isNull(links.archivedAt)))
-        .orderBy(desc(links.createdAt));
-      return fx.json.withQuery(rows, input);
+      const { links } = fx.store(db);
+      const { where, orderBy } = await linkFilters.parse(input);
+      const limit = pageSize(input);
+      const page = await links.page({
+        where: { ...where, userId: fx.auth.userId ?? "", archivedAt: null },
+        orderBy: orderBy ?? { createdAt: "desc" },
+        limit,
+        ...(input.after ? { after: input.after } : {}),
+      });
+      return fx.json.with(listResponse(page, limit));
     },
   }),
 );

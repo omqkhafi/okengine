@@ -1,68 +1,19 @@
 /**
  * HTTP contracts for the links unit.
  *
- * Wire-honest Zod: ISO-8601 timestamps, not drizzle-zod `Date` columns.
- * Store insert/update coerces ISO / epoch-ms onto `timestamp` binds.
+ * The row, insert and path-key shapes come from `shapes.links` (OKModel);
+ * what is left here is the list spec, the report and the failure payloads.
  */
 import { z } from "zod";
-
-/** Instant on the HTTP wire — ISO-8601 UTC. */
-export const IsoInstant = z.iso.datetime();
 
 /** Custom aliases that collide with static routes (`GET /:code` is last). */
 export const RESERVED_CODES = ["health", "links", "auth"] as const;
 
-/** Create body — destination, optional alias, optional expiry. */
-export const LinkCreateIn = z.object({
-  url: z.string().min(8).max(2048),
-  code: z
-    .string()
-    .min(2)
-    .max(32)
-    .regex(/^[a-zA-Z0-9_-]+$/)
-    .optional(),
-  expiresAt: IsoInstant.optional(),
-});
-
-/** One link row on the wire — ISO timestamps. */
-export const LinkOut = z.object({
-  id: z.string(),
-  userId: z.string(),
-  code: z.string(),
-  url: z.string(),
-  clicks: z.number(),
-  expiresAt: IsoInstant.nullable(),
-  archivedAt: IsoInstant.nullable(),
-  createdAt: IsoInstant,
-});
-
-/** List `data` is the item array. Pagination lives in HTTP `meta`. */
-export const LinkListOut = z.array(LinkOut);
-
-/** Path / query `{ code }` for get, archive, report, and public redirect. */
-export const LinkCodeIn = z.object({
-  code: z.string().min(1),
-});
-
-/** Missing code — get / archive / report / public redirect. */
-export const NotFound = z.object({
-  code: z.string(),
-});
-
-/** Caller does not own the row. */
-export const Forbidden = z.object({
-  code: z.string(),
-});
-
-/** Alias taken or reserved (`health` / `links` / `auth`). */
-export const Conflict = z.object({
-  code: z.string(),
-});
-
-/** Destination is not http(s). */
-export const InvalidUrl = z.object({
-  url: z.string(),
-});
+/** `GET /links` — filterable columns and sortable keys. */
+export const linkListSpec = {
+  allow: { code: ["eq"], url: ["eq", "ilike"] },
+  sort: ["createdAt", "clicks", "code"],
+} as const;
 
 /** One UTC day in the Reach report. */
 export const DailyOut = z.object({
@@ -77,5 +28,16 @@ export const LinkReportOut = z.object({
   days: z.array(DailyOut),
 });
 
-/** Wire DTO for one link row. */
-export type LinkOut = z.infer<typeof LinkOut>;
+/** `{ code }` failure payload — missing, not yours, or taken. */
+export const CodeFailure = z.object({
+  code: z.string(),
+});
+
+/** Missing code — get / archive / report / public redirect. */
+export const NotFound = CodeFailure;
+
+/** Caller does not own the row. */
+export const Forbidden = CodeFailure;
+
+/** Alias taken or reserved (`health` / `links` / `auth`). */
+export const Conflict = CodeFailure;

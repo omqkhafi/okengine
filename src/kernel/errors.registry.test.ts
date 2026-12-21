@@ -19,7 +19,12 @@ import { LIVE_RESUME_GAP } from "./errors-live-resume.ts";
 import { CHANNEL_SCHEMA } from "./errors-channel.ts";
 import { FLOW_NAME_DUPLICATE, FLOW_UNNAMED } from "./errors-flow-name.ts";
 import { ONCE_SIGNAL_MULTI_FLOW } from "./errors-once-signal.ts";
-import { TENANT_NOT_MEMBER, TENANT_REQUIRED, TENANT_UNKNOWN_SCOPE } from "./errors-tenant.ts";
+import {
+  TENANT_JOB_REQUIRED,
+  TENANT_NOT_MEMBER,
+  TENANT_REQUIRED,
+  TENANT_UNKNOWN_SCOPE,
+} from "./errors-tenant.ts";
 import { VAULT_SECRET_MISSING } from "./errors-vault.ts";
 import {
   assertCodesInDomainRanges,
@@ -74,6 +79,11 @@ describe("OKE error-code registry", () => {
     expect(codes).toContain(1810);
     expect(codes).toContain(1820);
     expect(codes).toContain(1830);
+    expect(codes).toContain(1840);
+    expect(codes).toContain(1850);
+    expect(codes).toContain(1851);
+    expect(codes).toContain(1852);
+    expect(codes).toContain(1853);
   });
 
   test("adversarial: out-of-range synthetic def fails range check", () => {
@@ -171,6 +181,7 @@ describe("OKE error-code registry", () => {
     expect(lookupOkeError(1810)).toEqual(TENANT_REQUIRED);
     expect(lookupOkeError(1820)).toEqual(TENANT_NOT_MEMBER);
     expect(lookupOkeError(1830)).toEqual(TENANT_UNKNOWN_SCOPE);
+    expect(lookupOkeError(1840)).toEqual(TENANT_JOB_REQUIRED);
   });
 
   test("lazy discovery finds FLOW_NAME_DUPLICATE at 1070 and FLOW_UNNAMED at 1072", async () => {

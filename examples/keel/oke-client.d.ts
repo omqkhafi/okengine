@@ -18,8 +18,8 @@ declare module "okengine/client" {
           gates: ["member"];
         };
         "list": {
-          in: { "q"?: string; "search"?: string; "limit"?: number; "order"?: string; "orderBy"?: string; "select"?: string; "or"?: string; "and"?: string; "offset"?: number; "cursor"?: string; "id": string };
-          out: readonly { "id": string; "objectKey": string }[];
+          in: { "id": string };
+          out: unknown;
           errors: {};
           method: "GET";
           path: "/tasks/:id/attachments";
@@ -44,27 +44,27 @@ declare module "okengine/client" {
       };
       "comments": {
         "create": {
-          in: { "id": string; "body": string };
-          out: { "id": string; "taskId": string; "authorEmail": unknown; "body": string };
+          in: { "taskId": string; "id"?: string; "authorEmail"?: string | null; "body": string; "resolvedAt"?: string | null; "createdAt"?: string };
+          out: { "id": string; "taskId": string; "body": string };
           errors: {};
           method: "POST";
-          path: "/tasks/:id/comments";
+          path: "/tasks/:taskId/comments";
           gates: ["member","task:write","rate:sliding-window-counter:60/1m"];
         };
         "get": {
           in: { "id": string };
-          out: { "id": string; "taskId": string; "authorEmail": unknown; "body": string };
+          out: { "id": string; "taskId": string; "body": string };
           errors: {};
           method: "GET";
           path: "/comments/:id";
           gates: ["member"];
         };
         "list": {
-          in: { "q"?: string; "search"?: string; "limit"?: number; "order"?: string; "orderBy"?: string; "select"?: string; "or"?: string; "and"?: string; "offset"?: number; "cursor"?: string; "id": string };
-          out: readonly { "id": string; "taskId": string; "authorEmail": unknown; "body": string }[];
+          in: { "taskId": string };
+          out: unknown;
           errors: {};
           method: "GET";
-          path: "/tasks/:id/comments";
+          path: "/tasks/:taskId/comments";
           gates: ["member"];
         };
         "remove": {
@@ -85,7 +85,7 @@ declare module "okengine/client" {
         };
         "update": {
           in: { "id": string; "body": string };
-          out: { "id": string; "taskId": string; "authorEmail": unknown; "body": string };
+          out: { "id": string; "taskId": string; "body": string };
           errors: {};
           method: "PATCH";
           path: "/comments/:id";
@@ -102,15 +102,15 @@ declare module "okengine/client" {
       "documents": {
         "get": {
           in: { "id": string };
-          out: {  };
+          out: { "id": string; "title": string; "body": string; "parentKind": string; "parentId": string; "createdAt": string };
           errors: {};
           method: "GET";
           path: "/documents/:id";
           gates: ["member"];
         };
         "list": {
-          in: { "q"?: string; "search"?: string; "limit"?: number; "order"?: string; "orderBy"?: string; "select"?: string; "or"?: string; "and"?: string; "offset"?: number; "cursor"?: string };
-          out: readonly unknown[];
+          in: { "parentKind"?: string | null | { "eq"?: string | null }; "parentId"?: string | null | { "eq"?: string | null }; "title"?: string | null | { "eq"?: string | null; "ilike"?: string }; "sort"?: "title" | "createdAt"; "limit"?: number; "after"?: string | null };
+          out: unknown;
           errors: {};
           method: "GET";
           path: "/documents";
@@ -135,15 +135,15 @@ declare module "okengine/client" {
           gates: ["member"];
         };
         "update": {
-          in: { "id": string; "title": string; "body": string; "parentKind": string; "parentId": string };
-          out: { "id": string };
+          in: { "id": string; "title"?: string; "body"?: string; "parentKind"?: string; "parentId"?: string; "createdAt"?: string };
+          out: { "id": string; "title": string; "body": string; "parentKind": string; "parentId": string; "createdAt": string };
           errors: {};
           method: "PATCH";
           path: "/documents/:id";
           gates: ["member"];
         };
         "upsert": {
-          in: { "title": string; "body": string; "parentKind": string; "parentId": string; "id"?: string };
+          in: { "id"?: string; "title": string; "body": string; "parentKind": string; "parentId": string; "createdAt"?: string };
           out: { "id": string };
           errors: {};
           method: "POST";
@@ -184,7 +184,7 @@ declare module "okengine/client" {
       };
       "forms": {
         "create": {
-          in: { "projectId": string; "name": string; "schemaJson"?: string };
+          in: { "id"?: string; "projectId": string; "name": string; "schemaJson"?: string; "createdAt"?: string };
           out: { "id": string };
           errors: {};
           method: "POST";
@@ -193,15 +193,15 @@ declare module "okengine/client" {
         };
         "get": {
           in: { "id": string };
-          out: {  };
+          out: { "id": string; "projectId": string; "name": string; "schemaJson": string; "createdAt": string };
           errors: {};
           method: "GET";
           path: "/forms/:id";
           gates: ["member"];
         };
         "list": {
-          in: { "q"?: string; "search"?: string; "limit"?: number; "order"?: string; "orderBy"?: string; "select"?: string; "or"?: string; "and"?: string; "offset"?: number; "cursor"?: string };
-          out: readonly unknown[];
+          in: { "projectId"?: string | null | { "eq"?: string | null }; "name"?: string | null | { "eq"?: string | null; "ilike"?: string }; "sort"?: "name" | "createdAt"; "limit"?: number; "after"?: string | null };
+          out: unknown;
           errors: {};
           method: "GET";
           path: "/forms";
@@ -226,8 +226,8 @@ declare module "okengine/client" {
           gates: ["member"];
         };
         "update": {
-          in: { "id": string; "projectId": string; "name": string; "schemaJson"?: string };
-          out: { "id": string };
+          in: { "id": string; "projectId"?: string; "name"?: string; "schemaJson"?: string; "createdAt"?: string };
+          out: { "id": string; "projectId": string; "name": string; "schemaJson": string; "createdAt": string };
           errors: {};
           method: "PATCH";
           path: "/forms/:id";
@@ -262,7 +262,7 @@ declare module "okengine/client" {
       };
       "goals": {
         "create": {
-          in: { "name": string; "status"?: string; "ownerEmail"?: string; "targetDate"?: string };
+          in: { "id"?: string; "name": string; "status"?: string; "ownerEmail"?: string | null; "targetDate"?: string | null; "createdAt"?: string; "updatedAt"?: string };
           out: { "id": string };
           errors: {};
           method: "POST";
@@ -271,15 +271,15 @@ declare module "okengine/client" {
         };
         "get": {
           in: { "id": string };
-          out: {  };
+          out: { "id": string; "name": string; "status": string; "targetDate": string | null; "createdAt": string; "updatedAt": string };
           errors: {};
           method: "GET";
           path: "/goals/:id";
           gates: ["member"];
         };
         "list": {
-          in: { "q"?: string; "search"?: string; "limit"?: number; "order"?: string; "orderBy"?: string; "select"?: string; "or"?: string; "and"?: string; "offset"?: number; "cursor"?: string };
-          out: readonly unknown[];
+          in: { "name"?: string | null | { "eq"?: string | null; "ilike"?: string }; "status"?: string | null | { "eq"?: string | null; "in"?: readonly string[]; "inList"?: readonly string[] }; "ownerEmail"?: string | null | { "eq"?: string | null }; "sort"?: "name" | "status" | "targetDate" | "createdAt"; "limit"?: number; "after"?: string | null };
+          out: unknown;
           errors: {};
           method: "GET";
           path: "/goals";
@@ -299,8 +299,8 @@ declare module "okengine/client" {
           errors: {};
         };
         "update": {
-          in: { "id": string; "name": string; "status"?: string; "ownerEmail"?: string; "targetDate"?: string };
-          out: { "id": string };
+          in: { "id": string; "name"?: string; "status"?: string; "ownerEmail"?: string | null; "targetDate"?: string | null; "createdAt"?: string; "updatedAt"?: string };
+          out: { "id": string; "name": string; "status": string; "targetDate": string | null; "createdAt": string; "updatedAt": string };
           errors: {};
           method: "PATCH";
           path: "/goals/:id";
@@ -308,6 +308,14 @@ declare module "okengine/client" {
         };
       };
       "inbox": {
+        "list": {
+          in: { "kind"?: string | null | { "eq"?: string | null; "in"?: readonly string[]; "inList"?: readonly string[] }; "readAt"?: string | null | { "eq"?: string | null }; "sort"?: "createdAt" | "kind"; "limit"?: number; "after"?: string | null };
+          out: unknown;
+          errors: {};
+          method: "GET";
+          path: "/inbox";
+          gates: ["member"];
+        };
         "read": {
           in: { "id": string };
           out: { "ok": true };
@@ -338,14 +346,14 @@ declare module "okengine/client" {
       "members": {
         "get": {
           in: { "id": string };
-          out: {  };
+          out: { "id": string; "spaceId": string | null; "name": string; "role": string; "createdAt": string };
           errors: {};
           method: "GET";
           path: "/members/:id";
           gates: ["member"];
         };
         "invite": {
-          in: { "email": string; "role": string; "spaceId"?: string };
+          in: { "spaceId"?: string | null; "email": string; "role": string };
           out: { "id": string };
           errors: {};
           method: "POST";
@@ -353,8 +361,8 @@ declare module "okengine/client" {
           gates: ["member","member:admin"];
         };
         "list": {
-          in: { "q"?: string; "search"?: string; "limit"?: number; "order"?: string; "orderBy"?: string; "select"?: string; "or"?: string; "and"?: string; "offset"?: number; "cursor"?: string };
-          out: readonly unknown[];
+          in: { "spaceId"?: string | null | { "eq"?: string | null }; "role"?: string | null | { "eq"?: string | null; "in"?: readonly string[]; "inList"?: readonly string[] }; "name"?: string | null | { "eq"?: string | null; "ilike"?: string }; "sort"?: "name" | "role" | "createdAt"; "limit"?: number; "after"?: string | null };
+          out: unknown;
           errors: {};
           method: "GET";
           path: "/members";
@@ -369,8 +377,8 @@ declare module "okengine/client" {
           gates: ["member","member:admin"];
         };
         "update": {
-          in: { "id": string; "email": string; "role": string; "name"?: string; "spaceId"?: string };
-          out: { "id": string };
+          in: { "id": string; "spaceId"?: string | null; "name"?: string; "email"?: string; "role"?: string; "createdAt"?: string };
+          out: { "id": string; "spaceId": string | null; "name": string; "role": string; "createdAt": string };
           errors: {};
           method: "PATCH";
           path: "/members/:id";
@@ -427,12 +435,12 @@ declare module "okengine/client" {
           errors: {};
         };
         "onProject": {
-          in: { "projectId": string; "name": string; "health"?: string; "actorEmail"?: unknown };
+          in: { "projectId": string; "name": string; "health"?: string; "actorEmail"?: string | null };
           out: unknown;
           errors: {};
         };
         "onTask": {
-          in: { "id": string; "identifier": string; "title": string; "assigneeEmail"?: unknown };
+          in: { "id": string; "identifier": string; "title": string; "assigneeEmail"?: string | null };
           out: unknown;
           errors: {};
         };
@@ -446,11 +454,11 @@ declare module "okengine/client" {
       };
       "projects": {
         "addSection": {
-          in: { "id": string; "name": string };
+          in: { "projectId": string; "id"?: string; "name": string; "sortOrder"?: string };
           out: { "id": string };
           errors: {};
           method: "POST";
-          path: "/projects/:id/sections";
+          path: "/projects/:projectId/sections";
           gates: ["member","project:admin","rate:token-bucket:40/1m"];
         };
         "archive": {
@@ -462,7 +470,7 @@ declare module "okengine/client" {
           gates: ["member","project:admin","rate:token-bucket:40/1m"];
         };
         "create": {
-          in: { "spaceId": string; "goalId"?: string; "name": string; "status"?: string; "leadEmail"?: string; "startDate"?: string; "targetDate"?: string; "color"?: string };
+          in: { "id"?: string; "spaceId": string; "goalId"?: string | null; "name": string; "status"?: string; "leadEmail"?: string | null; "startDate"?: string | null; "targetDate"?: string | null; "color"?: string | null; "createdAt"?: string; "updatedAt"?: string };
           out: { "id": string };
           errors: {};
           method: "POST";
@@ -471,42 +479,42 @@ declare module "okengine/client" {
         };
         "get": {
           in: { "id": string };
-          out: {  };
+          out: { "id": string; "spaceId": string; "goalId": string | null; "name": string; "status": string; "startDate": string | null; "targetDate": string | null; "color": string | null; "createdAt": string; "updatedAt": string };
           errors: {};
           method: "GET";
           path: "/projects/:id";
           gates: ["member"];
         };
         "list": {
-          in: { "q"?: string; "search"?: string; "limit"?: number; "order"?: string; "orderBy"?: string; "select"?: string; "or"?: string; "and"?: string; "offset"?: number; "cursor"?: string };
-          out: readonly unknown[];
+          in: { "spaceId"?: string | null | { "eq"?: string | null }; "goalId"?: string | null | { "eq"?: string | null }; "status"?: string | null | { "eq"?: string | null; "in"?: readonly string[]; "inList"?: readonly string[] }; "name"?: string | null | { "eq"?: string | null; "ilike"?: string }; "sort"?: "name" | "status" | "targetDate" | "createdAt"; "limit"?: number; "after"?: string | null };
+          out: unknown;
           errors: {};
           method: "GET";
           path: "/projects";
           gates: ["member"];
         };
         "listSections": {
-          in: { "q"?: string; "search"?: string; "limit"?: number; "order"?: string; "orderBy"?: string; "select"?: string; "or"?: string; "and"?: string; "offset"?: number; "cursor"?: string; "id": string };
-          out: readonly { "id": string; "name": string; "sortOrder": number }[];
+          in: { "projectId": string };
+          out: unknown;
           errors: {};
           method: "GET";
-          path: "/projects/:id/sections";
+          path: "/projects/:projectId/sections";
           gates: ["member"];
         };
         "listUpdates": {
-          in: { "q"?: string; "search"?: string; "limit"?: number; "order"?: string; "orderBy"?: string; "select"?: string; "or"?: string; "and"?: string; "offset"?: number; "cursor"?: string; "id": string };
-          out: readonly { "id": string; "body": string; "health": string }[];
+          in: { "projectId": string };
+          out: unknown;
           errors: {};
           method: "GET";
-          path: "/projects/:id/updates";
+          path: "/projects/:projectId/updates";
           gates: ["member"];
         };
         "postUpdate": {
-          in: { "body": string; "health"?: string; "id": string };
+          in: { "projectId": string; "id"?: string; "health"?: string; "body": string; "authorEmail"?: string | null; "createdAt"?: string };
           out: { "id": string };
           errors: {};
           method: "POST";
-          path: "/projects/:id/updates";
+          path: "/projects/:projectId/updates";
           gates: ["member","project:admin","rate:token-bucket:40/1m"];
         };
         "remove": {
@@ -518,8 +526,8 @@ declare module "okengine/client" {
           gates: ["member","project:admin","rate:token-bucket:40/1m"];
         };
         "update": {
-          in: { "id": string; "spaceId": string; "goalId"?: string; "name": string; "status"?: string; "leadEmail"?: string; "startDate"?: string; "targetDate"?: string; "color"?: string };
-          out: { "id": string };
+          in: { "id": string; "spaceId"?: string; "goalId"?: string | null; "name"?: string; "status"?: string; "leadEmail"?: string | null; "startDate"?: string | null; "targetDate"?: string | null; "color"?: string | null; "createdAt"?: string; "updatedAt"?: string };
+          out: { "id": string; "spaceId": string; "goalId": string | null; "name": string; "status": string; "startDate": string | null; "targetDate": string | null; "color": string | null; "createdAt": string; "updatedAt": string };
           errors: {};
           method: "PATCH";
           path: "/projects/:id";
@@ -560,7 +568,7 @@ declare module "okengine/client" {
           errors: {};
         };
         "onProject": {
-          in: { "projectId": string; "name": string; "health"?: string; "actorEmail"?: unknown };
+          in: { "projectId": string; "name": string; "health"?: string; "actorEmail"?: string | null };
           out: unknown;
           errors: {};
         };
@@ -601,7 +609,7 @@ declare module "okengine/client" {
       };
       "spaces": {
         "create": {
-          in: { "key": string; "name": string; "color"?: string };
+          in: { "id"?: string; "key": string; "name": string; "color"?: string | null; "createdAt"?: string };
           out: { "id": string };
           errors: {};
           method: "POST";
@@ -610,15 +618,15 @@ declare module "okengine/client" {
         };
         "get": {
           in: { "id": string };
-          out: {  };
+          out: { "id": string; "key": string; "name": string; "color": string | null; "createdAt": string };
           errors: {};
           method: "GET";
           path: "/spaces/:id";
           gates: ["member"];
         };
         "list": {
-          in: { "q"?: string; "search"?: string; "limit"?: number; "order"?: string; "orderBy"?: string; "select"?: string; "or"?: string; "and"?: string; "offset"?: number; "cursor"?: string };
-          out: readonly unknown[];
+          in: { "key"?: string | null | { "eq"?: string | null }; "name"?: string | null | { "eq"?: string | null; "ilike"?: string }; "sort"?: "key" | "name" | "createdAt"; "limit"?: number; "after"?: string | null };
+          out: unknown;
           errors: {};
           method: "GET";
           path: "/spaces";
@@ -633,8 +641,8 @@ declare module "okengine/client" {
           gates: ["member","project:admin","rate:token-bucket:40/1m"];
         };
         "update": {
-          in: { "id": string; "key": string; "name": string; "color"?: string };
-          out: { "id": string };
+          in: { "id": string; "key"?: string; "name"?: string; "color"?: string | null; "createdAt"?: string };
+          out: { "id": string; "key": string; "name": string; "color": string | null; "createdAt": string };
           errors: {};
           method: "PATCH";
           path: "/spaces/:id";
@@ -643,7 +651,7 @@ declare module "okengine/client" {
       };
       "tags": {
         "create": {
-          in: { "name": string; "groupName"?: string };
+          in: { "id"?: string; "name": string; "groupName"?: string | null };
           out: { "id": string };
           errors: {};
           method: "POST";
@@ -652,15 +660,15 @@ declare module "okengine/client" {
         };
         "get": {
           in: { "id": string };
-          out: { "id": string; "name": string; "groupName": unknown };
+          out: { "id": string; "name": string; "groupName": string | null };
           errors: {};
           method: "GET";
           path: "/tags/:id";
           gates: ["member"];
         };
         "list": {
-          in: { "q"?: string; "search"?: string; "limit"?: number; "order"?: string; "orderBy"?: string; "select"?: string; "or"?: string; "and"?: string; "offset"?: number; "cursor"?: string };
-          out: readonly { "id": string; "name": string; "groupName": unknown }[];
+          in: { "name"?: string | null | { "eq"?: string | null; "ilike"?: string }; "groupName"?: string | null | { "eq"?: string | null }; "sort"?: "name" | "groupName"; "limit"?: number; "after"?: string | null };
+          out: unknown;
           errors: {};
           method: "GET";
           path: "/tags";
@@ -675,8 +683,8 @@ declare module "okengine/client" {
           gates: ["member","project:admin","rate:token-bucket:40/1m"];
         };
         "update": {
-          in: { "id": string; "name": string; "groupName"?: string };
-          out: { "id": string };
+          in: { "id": string; "name"?: string; "groupName"?: string | null };
+          out: { "id": string; "name": string; "groupName": string | null };
           errors: {};
           method: "PATCH";
           path: "/tags/:id";
@@ -702,7 +710,7 @@ declare module "okengine/client" {
         };
         "assign": {
           in: { "id": string; "assigneeEmail": string };
-          out: { "id": string; "identifier": string; "userId": unknown };
+          out: { "id": string; "identifier": string; "userId": string | null };
           errors: {};
           method: "POST";
           path: "/tasks/:id/assign";
@@ -718,7 +726,7 @@ declare module "okengine/client" {
         };
         "create": {
           in: { "title": string; "spaceKey": string; "description"?: string; "priority"?: number; "projectId"?: string; "sectionId"?: string; "parentId"?: string; "dueDate"?: string; "startDate"?: string; "roleNeeded"?: string; "kind"?: string; "assigneeEmail"?: string };
-          out: { "id": string; "identifier": string; "userId": unknown };
+          out: { "id": string; "identifier": string; "userId": string | null };
           errors: {
             "Duplicate": { "id"?: string; "identifier"?: string };
           };
@@ -738,7 +746,7 @@ declare module "okengine/client" {
         };
         "duplicate": {
           in: { "id": string };
-          out: { "id": string; "identifier": string; "userId": unknown };
+          out: { "id": string; "identifier": string; "userId": string | null };
           errors: {};
           method: "POST";
           path: "/tasks/:id/duplicate";
@@ -754,43 +762,27 @@ declare module "okengine/client" {
         };
         "get": {
           in: { "id": string };
-          out: { "id": string; "identifier": string; "title": string; "description": unknown; "kind": string; "priority": number; "estimate": unknown; "status": string; "spaceId": string; "projectId": unknown; "sectionId": unknown; "parentId": unknown; "dueDate": unknown; "completedAt": unknown; "archivedAt": unknown; "roleNeeded": unknown };
+          out: { "id": string; "identifier": string; "title": string; "description": string | null; "kind": string; "priority": string; "estimate": string | null; "status": string; "spaceId": string; "projectId": string | null; "sectionId": string | null; "parentId": string | null; "startDate": string | null; "dueDate": string | null; "completedAt": string | null; "archivedAt": string | null; "roleNeeded": string | null; "createdAt": string; "updatedAt": string };
           errors: {};
           method: "GET";
           path: "/tasks/:id";
           gates: ["member"];
         };
         "list": {
-          in: { "q"?: string; "search"?: string; "limit"?: number; "order"?: string; "orderBy"?: string; "select"?: string; "or"?: string; "and"?: string; "offset"?: number; "cursor"?: string; "spaceKey"?: string; "projectId"?: string; "status"?: string };
-          out: readonly { "id": string; "identifier": string; "title": string; "description": unknown; "kind": string; "priority": number; "estimate": unknown; "status": string; "spaceId": string; "projectId": unknown; "sectionId": unknown; "parentId": unknown; "dueDate": unknown; "completedAt": unknown; "archivedAt": unknown; "roleNeeded": unknown }[];
+          in: { "status"?: string | null | { "eq"?: string | null; "in"?: readonly string[]; "inList"?: readonly string[] }; "projectId"?: string | null | { "eq"?: string | null }; "spaceId"?: string | null | { "eq"?: string | null }; "sectionId"?: string | null | { "eq"?: string | null }; "priority"?: string | null | { "eq"?: string | null; "lte"?: string; "gte"?: string }; "dueDate"?: { "lt"?: string; "lte"?: string; "gt"?: string; "gte"?: string }; "title"?: { "ilike"?: string }; "identifier"?: string | null | { "eq"?: string | null; "startsWith"?: string }; "sort"?: "createdAt" | "dueDate" | "priority" | "identifier" | "title"; "limit"?: number; "after"?: string | null };
+          out: unknown;
           errors: {};
           method: "GET";
           path: "/tasks";
           gates: ["member"];
         };
-        "live": {
-          in: unknown;
-          out: unknown;
-          errors: {};
-          method: "GET";
-          path: "/tasks/live";
-          live: "tasks";
-          stream: true;
-          matchKey: [];
-          gates: ["member"];
-        };
         "move": {
           in: { "id": string; "projectId"?: string; "sectionId"?: string; "spaceKey"?: string };
-          out: { "id": string; "identifier": string; "userId": unknown };
+          out: { "id": string; "identifier": string; "userId": string | null };
           errors: {};
           method: "POST";
           path: "/tasks/:id/move";
           gates: ["member","task:write","rate:sliding-window-counter:60/1m"];
-        };
-        "onStatus": {
-          in: unknown;
-          out: unknown;
-          errors: {};
         };
         "remove": {
           in: unknown;
@@ -809,8 +801,8 @@ declare module "okengine/client" {
           gates: ["member"];
         };
         "update": {
-          in: { "id": string; "title"?: string; "description"?: string; "priority"?: number; "estimate"?: number | null; "status"?: string; "dueDate"?: unknown; "roleNeeded"?: unknown };
-          out: { "id": string; "identifier": string; "title": string; "description": unknown; "kind": string; "priority": number; "estimate": unknown; "status": string; "spaceId": string; "projectId": unknown; "sectionId": unknown; "parentId": unknown; "dueDate": unknown; "completedAt": unknown; "archivedAt": unknown; "roleNeeded": unknown };
+          in: { "id": string; "identifier"?: string; "title"?: string; "description"?: string | null; "kind"?: string; "priority"?: string; "estimate"?: string | null; "status"?: string; "spaceId"?: string; "projectId"?: string | null; "sectionId"?: string | null; "parentId"?: string | null; "startDate"?: string | null; "dueDate"?: string | null; "completedAt"?: string | null; "archivedAt"?: string | null; "creatorEmail"?: string | null; "roleNeeded"?: string | null; "createdAt"?: string; "updatedAt"?: string };
+          out: { "id": string; "identifier": string; "title": string; "description": string | null; "kind": string; "priority": string; "estimate": string | null; "status": string; "spaceId": string; "projectId": string | null; "sectionId": string | null; "parentId": string | null; "startDate": string | null; "dueDate": string | null; "completedAt": string | null; "archivedAt": string | null; "roleNeeded": string | null; "createdAt": string; "updatedAt": string };
           errors: {};
           method: "PATCH";
           path: "/tasks/:id";
@@ -819,7 +811,7 @@ declare module "okengine/client" {
       };
       "views": {
         "board": {
-          in: { "q"?: string; "search"?: string; "limit"?: number; "order"?: string; "orderBy"?: string; "select"?: string; "or"?: string; "and"?: string; "offset"?: number; "cursor"?: string; "id": string };
+          in: { "id": string };
           out: readonly { "sectionId": string; "name": string; "tasks": readonly { "id": string; "title": string; "identifier": string }[] }[];
           errors: {};
           method: "GET";
@@ -827,7 +819,7 @@ declare module "okengine/client" {
           gates: ["member"];
         };
         "create": {
-          in: { "projectId": string; "name": string; "kind": "list" | "board" | "timeline" | "calendar"; "filtersJson"?: string; "ownerEmail"?: string };
+          in: { "id"?: string; "projectId": string; "name": string; "kind": "list" | "board" | "timeline" | "calendar"; "filtersJson"?: string | null; "ownerEmail"?: string | null; "createdAt"?: string };
           out: { "id": string };
           errors: {};
           method: "POST";
@@ -836,15 +828,15 @@ declare module "okengine/client" {
         };
         "get": {
           in: { "id": string };
-          out: {  };
+          out: { "id": string; "projectId": string; "name": string; "kind": string; "filtersJson": string | null; "createdAt": string };
           errors: {};
           method: "GET";
           path: "/views/:id";
           gates: ["member"];
         };
         "list": {
-          in: { "q"?: string; "search"?: string; "limit"?: number; "order"?: string; "orderBy"?: string; "select"?: string; "or"?: string; "and"?: string; "offset"?: number; "cursor"?: string };
-          out: readonly unknown[];
+          in: { "projectId"?: string | null | { "eq"?: string | null }; "kind"?: string | null | { "eq"?: string | null; "in"?: readonly string[]; "inList"?: readonly string[] }; "name"?: string | null | { "eq"?: string | null; "ilike"?: string }; "sort"?: "name" | "kind" | "createdAt"; "limit"?: number; "after"?: string | null };
+          out: unknown;
           errors: {};
           method: "GET";
           path: "/views";
@@ -859,8 +851,8 @@ declare module "okengine/client" {
           gates: ["member","project:admin","rate:token-bucket:40/1m"];
         };
         "update": {
-          in: { "id": string; "projectId": string; "name": string; "kind": "list" | "board" | "timeline" | "calendar"; "filtersJson"?: string; "ownerEmail"?: string };
-          out: { "id": string };
+          in: { "id": string; "projectId"?: string; "name"?: string; "kind"?: "list" | "board" | "timeline" | "calendar"; "filtersJson"?: string | null; "ownerEmail"?: string | null; "createdAt"?: string };
+          out: { "id": string; "projectId": string; "name": string; "kind": string; "filtersJson": string | null; "createdAt": string };
           errors: {};
           method: "PATCH";
           path: "/views/:id";

@@ -187,11 +187,42 @@ export {
 export {
   attenuateScopes,
   assertAttenuated,
+  assertCanGrant,
   expandHeldScopes,
   grantableScopes,
   AttenuationError,
   type AttenuationResult,
 } from "./attenuation.ts";
+
+export {
+  assertDeclaredScopes,
+  assertRolePlane,
+  assertScopePlane,
+  canGrant,
+  checkScopes,
+  covers,
+  formatScope,
+  OPERATOR_SCOPES,
+  parseScope,
+  SCOPE_CONDITIONS,
+  scopeCatalogOf,
+  scopePlane,
+  STANDARD_ACTIONS,
+  tryParseScope,
+  ungrantable,
+  type AppScope,
+  type DeclaredScope,
+  type OperatorScope,
+  type Scope,
+  type ScopeCatalog,
+  type ScopeCondition,
+  type ScopeInvalidReason,
+  type ScopeParse,
+  type ScopePlane,
+  type ScopeProblem,
+  type ScopeResource,
+  type ScopeString,
+} from "./scopes.ts";
 
 export {
   AUTH_API_KEYS_RESOURCE,
@@ -222,7 +253,7 @@ export {
   bindApiKeySqlPersist,
   bindHostApiKeySql,
   bindHostApiKeySqlFromStore,
-  ensureApiKeyTable,
+  requireApiKeyTable,
   hydrateApiKeyStore,
   persistApiKeyRow,
   type ApiKeySqlExec,
@@ -234,7 +265,7 @@ export {
   bindIdentitySqlPersist,
   bindHostIdentitySql,
   bindHostIdentitySqlFromStore,
-  ensureIdentityTables,
+  requireIdentityTables,
   hydrateIdentityStore,
   persistIdentityUserRow,
   persistIdentityAccountRow,
@@ -259,6 +290,7 @@ export {
   verifyAccess,
   revokeFamily,
   revokePrincipalSessions,
+  revokeTenantSessions,
   bindSessionScopes,
   bindSessionAudience,
   ACCESS_TTL_MS,
@@ -274,6 +306,7 @@ export {
 export {
   createOperatorStore,
   createOperator,
+  assignOperatorRoles,
   removeOperatorCredential,
   linkOperatorSso,
   authenticateOperator,
@@ -285,6 +318,7 @@ export {
 export {
   createRoleStore,
   upsertRole,
+  assertRolesOnPlane,
   setRoleGrants,
   scopesForRoles,
   listRoleGrants,
@@ -335,6 +369,19 @@ export {
   type TenantStoreHooks,
   type UpsertTenantRoleOptions,
 } from "./tenants.ts";
+
+export {
+  createLiveScopes,
+  createScopeCache,
+  emitAuthChange,
+  narrowTo,
+  onAuthChange,
+  SCOPE_CACHE_TTL_MS,
+  type AuthChange,
+  type LiveScopes,
+  type ScopeCache,
+  type UserScopeSource,
+} from "./live-scopes.ts";
 
 export {
   resolveTenantAuth,

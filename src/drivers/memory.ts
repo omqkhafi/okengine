@@ -2,6 +2,7 @@
  * `memory` driver — in-process backends for sql · kv · files · index (test/dev).
  */
 
+import { okeAuthTables, okeTables, okeVaultTables } from "../tables/index.ts";
 import { LuaKvStore } from "./kv-lua.ts";
 import {
   findPgExtension,
@@ -230,6 +231,17 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
   }
   syncRlsCatalog();
 
+  // The engine catalog, as a migration of `okeTables` (+ auth, vault) leaves it: the runtime
+  // runs no DDL and stops with OKE1115 on a database without these tables.
+  for (const def of [...okeTables, ...okeAuthTables, ...okeVaultTables]) {
+    tables.set(def.name, {
+      columns: Object.keys(def.columns).map((c) =>
+        c.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`),
+      ),
+      rows: [],
+    });
+  }
+
   function getTable(name: string): MemTable {
     const t = tables.get(name);
     if (!t) throw new Error(`no such table: ${name}`);
@@ -244,6 +256,16 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
     driverId: "memory",
     role,
     async query(sql, params = []) {
+      // `SELECT to_regclass('name') AS found`: the table check every engine driver starts with.
+      // Read before `prepareSql`, which would turn the name literal into a `?` param.
+      const regclass = /^SELECT\s+to_regclass\('([^']*)'\)\s+AS\s+found\s*$/i.exec(
+        stripTrailingSemicolons(sql),
+      );
+      if (regclass) {
+        const name = parseIdent(regclass[1]!.split(".").pop()!);
+        return [{ found: tables.has(name) ? name : null }];
+      }
+
       const prepared = prepareSql(sql, params);
       const text = prepared.text;
       params = [...prepared.params];

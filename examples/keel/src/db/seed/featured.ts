@@ -1,6 +1,6 @@
 /**
  * Featured Harbor GA story — ENG / DES / GTM, Aria–Eli, ENG-12 intake chain.
- * Column names match `schema/` (camelCase).
+ * Row keys are the OKModel field names (camelCase).
  */
 
 /** Seed origin — 2025-07-31T00:00:00.000Z (readable calendar anchor). */
@@ -110,7 +110,7 @@ export const FEATURED_GOALS = [
     name: "Harbor GA",
     status: "at_risk",
     ownerEmail: "aria@keel.dev",
-    targetDate: "2026-09-30",
+    targetDate: "2026-09-30T00:00:00Z",
     createdAt: iso(T0),
     updatedAt: iso(T0),
   },
@@ -125,8 +125,8 @@ export const FEATURED_PROJECTS = [
     name: "Harbor API",
     status: "started",
     leadEmail: "ben@keel.dev",
-    startDate: "2026-07-01",
-    targetDate: "2026-08-29",
+    startDate: "2026-07-01T00:00:00Z",
+    targetDate: "2026-08-29T00:00:00Z",
     color: "#2563eb",
     createdAt: iso(T0),
     updatedAt: iso(T0),
@@ -138,8 +138,8 @@ export const FEATURED_PROJECTS = [
     name: "Harbor Web",
     status: "started",
     leadEmail: "eli@keel.dev",
-    startDate: "2026-07-08",
-    targetDate: "2026-09-12",
+    startDate: "2026-07-08T00:00:00Z",
+    targetDate: "2026-09-12T00:00:00Z",
     color: "#7c3aed",
     createdAt: iso(T0),
     updatedAt: iso(T0),
@@ -151,8 +151,8 @@ export const FEATURED_PROJECTS = [
     name: "Launch checklist",
     status: "planned",
     leadEmail: "aria@keel.dev",
-    startDate: "2026-08-01",
-    targetDate: "2026-09-30",
+    startDate: "2026-08-01T00:00:00Z",
+    targetDate: "2026-09-30T00:00:00Z",
     color: "#059669",
     createdAt: iso(T0),
     updatedAt: iso(T0),
@@ -238,7 +238,7 @@ export const FEATURED_TASKS = [
     spaceId: "space_eng",
     projectId: "proj_api",
     sectionId: "sec_api_2",
-    dueDate: "2026-08-08",
+    dueDate: "2026-08-08T00:00:00Z",
     creatorEmail: "aria@keel.dev",
     roleNeeded: "developer",
   }),
@@ -281,7 +281,7 @@ export const FEATURED_TASKS = [
     spaceId: "space_eng",
     projectId: "proj_api",
     sectionId: "sec_api_1",
-    dueDate: "2026-08-20",
+    dueDate: "2026-08-20T00:00:00Z",
     creatorEmail: "aria@keel.dev",
     roleNeeded: "project_manager",
   }),
@@ -309,7 +309,7 @@ export const FEATURED_TASKS = [
     spaceId: "space_des",
     projectId: "proj_web",
     sectionId: "sec_web_1",
-    dueDate: "2026-08-10",
+    dueDate: "2026-08-10T00:00:00Z",
     creatorEmail: "cai@keel.dev",
   }),
   task({
@@ -323,7 +323,7 @@ export const FEATURED_TASKS = [
     spaceId: "space_eng",
     projectId: "proj_web",
     sectionId: "sec_web_0",
-    dueDate: "2026-08-01",
+    dueDate: "2026-08-01T00:00:00Z",
     creatorEmail: "eli@keel.dev",
     roleNeeded: "developer",
   }),

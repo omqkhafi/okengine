@@ -10,12 +10,11 @@ import {
   type AstNode,
   type FxCalleeResolution,
 } from "./effects-infer.ts";
-
-/** One `tsconfig` `paths` entry (`@/*` → `./src/*`). */
-export interface TsconfigPath {
-  readonly pattern: string;
-  readonly targets: readonly string[];
-}
+import {
+  createModuleResolver,
+  type ModuleResolution,
+  type TsconfigResolution,
+} from "./module-resolver.ts";
 
 /** Resolve a callee in one indexed file. */
 export interface FxIndex {
@@ -34,6 +33,28 @@ export interface FxIndex {
    * @param localName - Local binding (`createTask`)
    */
   flowRef(file: string, localName: string): string | undefined;
+  /**
+   * Module and export that define a binding, following named imports and
+   * re-exports (`export { x } from`, `export * from`) to the module that
+   * declares it. A name declared in `file` itself is its own definition.
+   * Absent for a namespace import or a module outside the indexed sources.
+   *
+   * @param file - File that uses the binding
+   * @param localName - Local binding (`appSchema`)
+   */
+  definition(file: string, localName: string): { file: string; name: string } | undefined;
+  /**
+   * The module a binding is imported from, as written (`okmodel/validate`), and
+   * the name it has there. `imported` is absent for a namespace import
+   * (`import * as ov from "…"`). Absent when `localName` is not imported.
+   *
+   * @param file - File that uses the binding
+   * @param localName - Local binding (`vs` in `import { validators as vs }`)
+   */
+  importOf(
+    file: string,
+    localName: string,
+  ): { readonly from: string; readonly imported?: string } | undefined;
 }
 
 interface NamedImport {
@@ -49,7 +70,7 @@ interface NamespaceImport {
 
 interface IntrinsicImport {
   readonly kind: "intrinsic";
-  readonly name: "liveQuery" | "applySearchEmbedCdc";
+  readonly name: "applySearchEmbedCdc";
 }
 
 type ImportBinding = NamedImport | NamespaceImport | IntrinsicImport;
@@ -71,81 +92,61 @@ interface FileFx {
   readonly exports: Map<string, LocalExport | Reexport>;
   /** Local binding → `flow("name")` / `on(…, flow("name"))` literal. */
   readonly flowNames: Map<string, string>;
+  /** Sources of `export * from "…"`. */
+  readonly stars: string[];
 }
 
-const INTRINSIC_SOURCES: Readonly<
-  Record<string, Readonly<Record<string, "liveQuery" | "applySearchEmbedCdc">>>
-> = {
-  okengine: { liveQuery: "liveQuery" },
-  "okengine/store": { liveQuery: "liveQuery", applySearchEmbedCdc: "applySearchEmbedCdc" },
-};
+const INTRINSIC_SOURCES: Readonly<Record<string, Readonly<Record<string, "applySearchEmbedCdc">>>> =
+  {
+    "okengine/store": { applySearchEmbedCdc: "applySearchEmbedCdc" },
+  };
 
-/**
- * Read `compilerOptions.paths` from `tsconfig.json` when `rootDir` is set.
- *
- * @param rootDir - App root
- */
-export async function readTsconfigPaths(rootDir: string): Promise<readonly TsconfigPath[]> {
-  const file = Bun.file(`${rootDir}/tsconfig.json`);
-  if (!(await file.exists())) return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(await file.text()) as unknown;
-  } catch {
-    return [];
-  }
-  if (typeof parsed !== "object" || parsed === null) return [];
-  const options = (parsed as { compilerOptions?: unknown }).compilerOptions;
-  if (typeof options !== "object" || options === null) return [];
-  const paths = (options as { paths?: unknown }).paths;
-  if (typeof paths !== "object" || paths === null) return [];
-  const out: TsconfigPath[] = [];
-  for (const [pattern, target] of Object.entries(paths)) {
-    if (!Array.isArray(target)) continue;
-    const targets = target.filter((item): item is string => typeof item === "string");
-    if (targets.length > 0) out.push({ pattern, targets });
-  }
-  return out;
+/** An import the index could not follow, reported once per file and specifier. */
+export interface UnresolvedImport {
+  /** Importing file. */
+  readonly file: string;
+  /** The result of the resolver, `kind: "unresolved"`. */
+  readonly resolution: Extract<ModuleResolution, { kind: "unresolved" }>;
+}
+
+/** What {@link buildFxIndex} reads besides the sources. */
+export interface FxIndexOptions {
+  /** `baseUrl` / `paths` of the app's tsconfig; relative imports only when absent. */
+  readonly tsconfig?: TsconfigResolution;
+  /** Called once for each import that names no source file while the index follows it. */
+  readonly onUnresolved?: (found: UnresolvedImport) => void;
 }
 
 /**
  * Index top-level functions and import/export bindings for `fx` following.
  *
+ * Every import is followed through one {@link ModuleResolver}, so `baseUrl`,
+ * `paths` and `extends` of the app's tsconfig apply to inference, the
+ * `validators(app)` reader and the const lookup alike.
+ *
  * @param files - Parsed sources (path → program)
- * @param paths - `tsconfig` paths, empty when there is no root
+ * @param options - tsconfig resolution and the unresolved-import callback
  */
 export function buildFxIndex(
   files: readonly { readonly path: string; readonly program: AstNode }[],
-  paths: readonly TsconfigPath[] = [],
+  options: FxIndexOptions = {},
 ): FxIndex {
   const known = new Set(files.map((file) => normalizePosix(file.path)));
+  const resolver = createModuleResolver(known, options.tsconfig);
+  const reported = new Set<string>();
   const byFile = new Map<string, FileFx>();
   for (const file of files) {
     byFile.set(normalizePosix(file.path), indexFile(file.program));
   }
 
   function resolveModule(fromFile: string, spec: string): string | undefined {
-    if (spec.startsWith(".")) {
-      const dir = posixDir(fromFile);
-      return matchFile(normalizePosix(dir.length > 0 ? `${dir}/${spec}` : spec), known);
-    }
-    for (const entry of paths) {
-      const star = entry.pattern.indexOf("*");
-      if (star < 0) {
-        if (spec !== entry.pattern) continue;
-        for (const target of entry.targets) {
-          const hit = matchFile(normalizePosix(target), known);
-          if (hit) return hit;
-        }
-        continue;
-      }
-      const prefix = entry.pattern.slice(0, star);
-      const suffix = entry.pattern.slice(star + 1);
-      if (!spec.startsWith(prefix) || !spec.endsWith(suffix)) continue;
-      const mid = spec.slice(prefix.length, spec.length - suffix.length);
-      for (const target of entry.targets) {
-        const hit = matchFile(normalizePosix(target.replace("*", mid)), known);
-        if (hit) return hit;
+    const hit = resolver.resolve(fromFile, spec);
+    if (hit.kind === "file") return hit.file;
+    if (hit.kind === "unresolved" && options.onUnresolved) {
+      const key = `${fromFile}\0${spec}`;
+      if (!reported.has(key)) {
+        reported.add(key);
+        options.onUnresolved({ file: fromFile, resolution: hit });
       }
     }
     return undefined;
@@ -200,7 +201,49 @@ export function buildFxIndex(
     return flowExportName(target, exported.imported, seen);
   }
 
+  /** Where `name`, exported by `file`, is declared. */
+  function definitionOf(
+    file: string,
+    name: string,
+    seen: Set<string>,
+  ): { file: string; name: string } | undefined {
+    const key = `${file}#${name}`;
+    if (seen.has(key)) return undefined;
+    seen.add(key);
+    const indexed = byFile.get(file);
+    if (!indexed) return undefined;
+    const exported = indexed.exports.get(name);
+    if (exported?.kind === "local") return { file, name };
+    if (exported?.kind === "reexport") {
+      const target = resolveModule(file, exported.from);
+      return target ? definitionOf(target, exported.imported, seen) : undefined;
+    }
+    for (const star of indexed.stars) {
+      const target = resolveModule(file, star);
+      const hit = target ? definitionOf(target, name, seen) : undefined;
+      if (hit) return hit;
+    }
+    return undefined;
+  }
+
   return {
+    definition(file, localName) {
+      const from = normalizePosix(file);
+      const indexed = byFile.get(from);
+      if (!indexed) return undefined;
+      const imported = indexed.imports.get(localName);
+      if (!imported) return { file: from, name: localName };
+      if (imported.kind !== "named") return undefined;
+      const target = resolveModule(from, imported.from);
+      return target ? definitionOf(target, imported.imported, new Set()) : undefined;
+    },
+    importOf(file, localName) {
+      const imported = byFile.get(normalizePosix(file))?.imports.get(localName);
+      if (!imported || imported.kind === "intrinsic") return undefined;
+      return imported.kind === "named"
+        ? { from: imported.from, imported: imported.imported }
+        : { from: imported.from };
+    },
     flowRef(file, localName) {
       const from = normalizePosix(file);
       const imported = byFile.get(from)?.imports.get(localName);
@@ -245,9 +288,18 @@ function indexFile(program: AstNode): FileFx {
   const imports = new Map<string, ImportBinding>();
   const exports = new Map<string, LocalExport | Reexport>();
   const flowNames = new Map<string, string>();
+  const stars: string[] = [];
   const body = (program as AstNode & { body?: AstNode[] }).body ?? [];
-  for (const stmt of body) indexStmt(stmt, functions, imports, exports, flowNames);
-  return { functions, imports, exports, flowNames };
+  for (const stmt of body) {
+    if (stmt.type === "ExportAllDeclaration") {
+      const source = stringArg((stmt as AstNode & { source?: AstNode }).source);
+      const alias = (stmt as AstNode & { exported?: AstNode | null }).exported;
+      if (source && !alias) stars.push(source);
+      continue;
+    }
+    indexStmt(stmt, functions, imports, exports, flowNames);
+  }
+  return { functions, imports, exports, flowNames, stars };
 }
 
 function indexStmt(
@@ -420,23 +472,6 @@ function unwrapValue(node: AstNode): AstNode {
   return current;
 }
 
-function matchFile(path: string, known: ReadonlySet<string>): string | undefined {
-  const stripped = path.replace(/\.(ts|tsx|mts|cts)$/, "");
-  const candidates = [
-    path,
-    stripped,
-    `${stripped}.ts`,
-    `${stripped}.tsx`,
-    `${stripped}.mts`,
-    `${stripped}/index.ts`,
-    `${stripped}/index.tsx`,
-  ];
-  for (const candidate of candidates) {
-    if (known.has(candidate)) return candidate;
-  }
-  return undefined;
-}
-
 function normalizePosix(path: string): string {
   const parts: string[] = [];
   for (const part of path.replaceAll("\\", "/").split("/")) {
@@ -445,9 +480,4 @@ function normalizePosix(path: string): string {
     else parts.push(part);
   }
   return parts.join("/");
-}
-
-function posixDir(file: string): string {
-  const slash = file.lastIndexOf("/");
-  return slash < 0 ? "" : file.slice(0, slash);
 }

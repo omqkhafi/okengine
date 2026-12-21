@@ -72,6 +72,14 @@ const ENTRY: CliFlag = {
   summary: "App entry module",
 };
 
+const TARGET: CliFlag = {
+  long: "--target",
+  short: "-t",
+  takesValue: true,
+  valueName: "name",
+  summary: "OKModel database target (okmodel.config.ts)",
+};
+
 const JSON_FLAG: CliFlag = {
   long: "--json",
   short: "-j",
@@ -162,10 +170,11 @@ export const OKE_COMMANDS: readonly CliCommand[] = [
   },
   {
     name: "doctor",
-    summary: "secrets · ports · stub/domain schema drift",
+    summary: "secrets · ports · stub/domain schema drift · OKModel database",
     leaf: true,
     flags: [
       MANIFEST,
+      TARGET,
       {
         long: "--diff",
         short: "-d",
@@ -192,6 +201,27 @@ export const OKE_COMMANDS: readonly CliCommand[] = [
         valueName: "branch",
         summary: "Git base branch for --diff",
       },
+      JSON_FLAG,
+      HELP,
+    ],
+  },
+  {
+    name: "check",
+    summary: "offline OKModel schema checks (hash · table lists · engine store)",
+    leaf: true,
+    flags: [
+      MANIFEST,
+      {
+        long: "--env",
+        takesValue: true,
+        valueName: "env",
+        summary: "Config env for enabled elements (dev · test · prod)",
+      },
+      {
+        long: "--database",
+        summary: "Also run okm check against the database (needs one)",
+      },
+      TARGET,
       JSON_FLAG,
       HELP,
     ],
@@ -224,7 +254,8 @@ export const OKE_COMMANDS: readonly CliCommand[] = [
   },
   {
     name: "db",
-    summary: "domain schema — push · generate · migrate · seed · studio · search-backfill",
+    summary:
+      "domain schema — push · generate · migrate · status · check · seed · studio · search-backfill",
     subcommands: [
       {
         name: "push",
@@ -242,6 +273,12 @@ export const OKE_COMMANDS: readonly CliCommand[] = [
             takesValue: true,
             valueName: "name",
             summary: "Config env (dev|test|prod)",
+          },
+          TARGET,
+          JSON_FLAG,
+          {
+            long: "--allow-data-loss",
+            summary: "OKModel: drop columns and tables that hold rows",
           },
           HELP,
         ],
@@ -263,6 +300,8 @@ export const OKE_COMMANDS: readonly CliCommand[] = [
             valueName: "name",
             summary: "Config env (dev|test|prod)",
           },
+          TARGET,
+          JSON_FLAG,
           HELP,
         ],
       },
@@ -283,6 +322,38 @@ export const OKE_COMMANDS: readonly CliCommand[] = [
             valueName: "name",
             summary: "Config env (dev|test|prod)",
           },
+          TARGET,
+          JSON_FLAG,
+          HELP,
+        ],
+      },
+      {
+        name: "status",
+        summary: "OKModel: pending migrations, PostgreSQL floor, extensions",
+        flags: [
+          {
+            long: "--env",
+            takesValue: true,
+            valueName: "name",
+            summary: "Config env (dev|test|prod)",
+          },
+          TARGET,
+          JSON_FLAG,
+          HELP,
+        ],
+      },
+      {
+        name: "check",
+        summary: "OKModel: lint the schema and compare it with the database (okm check)",
+        flags: [
+          {
+            long: "--env",
+            takesValue: true,
+            valueName: "name",
+            summary: "Config env (dev|test|prod)",
+          },
+          TARGET,
+          JSON_FLAG,
           HELP,
         ],
       },

@@ -107,6 +107,8 @@ export interface ConsoleIdentity {
   readonly name: string;
   readonly status: "active" | "disabled";
   readonly scopes: readonly string[];
+  /** The identity's own tenant, when the app is multi-tenant. Invoke-as runs in it, or in none. */
+  readonly tenantId?: string | null;
 }
 
 /** Mutable Console runtime state for one process. */
@@ -175,6 +177,8 @@ export interface ConsoleState {
     readonly expiresAt?: number | null;
     readonly rateLimit?: { max: number; per: string } | null;
     readonly ipAllowlist?: readonly string[];
+    /** The editing operator's scopes: an operator-plane key gains only what they hold. */
+    readonly actorScopes?: Iterable<string>;
   }) => Promise<AccessKeyRow | null>;
   /** Replace role grants (grantable scopes only). */
   accessSetRoleGrants: (input: {
@@ -183,10 +187,11 @@ export interface ConsoleState {
     readonly actorScopes: Iterable<string>;
   }) => Promise<void>;
   /** Invite an operator. */
-  accessCreateInvite: (input: {
+  accessCreateInvite: (input: { readonly email: string; readonly invitedBy: string }) => Promise<{
+    readonly id: string;
     readonly email: string;
-    readonly invitedBy: string;
-  }) => Promise<{ readonly id: string; readonly email: string; readonly expiresAt: number }>;
+    readonly expiresAt: number;
+  }>;
   /**
    * Live GateRuntime from host boot (A). Bound after boot; Manifest
    * reconstruction is the Console-only fallback.
@@ -664,8 +669,10 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
 
   // The Vault panel polls; probing the built-in backend opens a SQL
   // connection, so hold the answer for a beat rather than per refresh.
-  let backendMemo: { readonly at: number; readonly value: ConsoleVaultBackend | null } | null =
-    null;
+  let backendMemo: {
+    readonly at: number;
+    readonly value: ConsoleVaultBackend | null;
+  } | null = null;
   const vaultBackend = async (
     vault: typeof import("./vault.ts"),
   ): Promise<ConsoleVaultBackend | null> => {
@@ -767,7 +774,10 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
     },
     accessUpdateKey: async (input) => {
       const access = await markPanel<typeof import("./access.ts")>("access");
-      return access.accessUpdateKey(state.apiKeys, input);
+      return access.accessUpdateKey(state.apiKeys, {
+        ...input,
+        catalog: accessCatalog(state),
+      });
     },
     accessSetRoleGrants: async (input) => {
       const access = await markPanel<typeof import("./access.ts")>("access");
@@ -919,7 +929,11 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
       }
       const store = await markPanel<typeof import("./store.ts")>("store");
       if (!state.storeRuntime) {
-        return { facet: input.ref.split(":")[0] as "sql", rows: [], masked: true };
+        return {
+          facet: input.ref.split(":")[0] as "sql",
+          rows: [],
+          masked: true,
+        };
       }
       return store.queryStore(state.storeRuntime, state.manifest, input);
     },

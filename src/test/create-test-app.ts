@@ -3,6 +3,12 @@
  *
  * Memory drivers, frozen clock, console channel inbox, mock AI.
  *
+ * An app whose `store.sql` is an OKModel schema runs that store, the engine state
+ * (journal, signals, durable KV, runs) and `fx.store(db)` on one PGlite that the
+ * harness starts once per test process. Each `createTestApp` gets the schema
+ * applied and empty; `t.close()` gives the database back to the next one. An app
+ * with no OKModel store keeps the in-process memory SQL driver.
+ *
  * @example
  * ```ts
  * const t = await createTestApp(app);
@@ -37,6 +43,8 @@ import { flattenGatePolicies } from "../elements/gate/config.ts";
 import type { SignalDecl } from "../elements/signal.ts";
 import type { VaultSecretDecl } from "../elements/vault.ts";
 import { extractManifest } from "../compiler/extract.ts";
+import { carriesEngineTables } from "../elements/store/engine-model.ts";
+import { isOkModelSchema } from "../elements/store/okmodel-schema.ts";
 import type { OkeApp } from "../kernel/app.ts";
 import type { BootOptions } from "../kernel/boot.ts";
 import type { EffectEntry } from "../kernel/effects.ts";
@@ -255,6 +263,14 @@ async function isTestAppRoot(dir: string): Promise<boolean> {
 /**
  * Boot `app` with memory / frozen / console / mock drivers.
  *
+ * When a `store.sql` of the app (or of `options.boot.stores`) is an OKModel schema,
+ * that store, the engine state (journal, signals, durable KV, runs) and `fx.store(db)`
+ * run on the PGlite the harness shares across the test process, with the schema
+ * applied and empty. Spread `okeTables` into the schema to put the engine state
+ * there too. One OKModel app holds the database at a time: `await t.close()` (or
+ * `app.stop()`) hands it to the next `createTestApp`, which waits for it. An
+ * explicit `boot.config.drivers.store.sql` boots as named, with no shared database.
+ *
  * @param app - Application from {@link oke}
  * @param options - Extra declarations / boot knobs
  */
@@ -296,14 +312,32 @@ export async function createTestApp<App extends OkeApp>(
   // that here, or every insert pays cold WASM+pgvector init (~seconds). Dialects
   // that need PGLite pass `boot.config.drivers.store.sql` explicitly.
   const bootConfig = options.boot?.config;
+  const stores = options.boot?.stores ?? appOpts.stores;
+  const modelSchemas = (stores ?? []).flatMap((decl) =>
+    decl.facet === "sql" && isOkModelSchema(decl.schema) ? [decl.schema] : [],
+  );
+  // An OKModel store runs on the process-wide PGlite unless the config names a
+  // SQL driver (an explicit `drivers.store.sql` wins and boots as it says).
+  const sharedModel = modelSchemas.length > 0 && bootConfig?.drivers?.store?.sql === undefined;
+  const engineOnModel = sharedModel && modelSchemas.some(carriesEngineTables);
   const config = {
     ...(bootConfig ?? {}),
+    ...(sharedModel ? { db: { ...(bootConfig?.db ?? {}), driver: "pglite" as const } } : {}),
     drivers: {
       ...(bootConfig?.drivers ?? {}),
       store: {
         ...(bootConfig?.drivers?.store ?? {}),
         sql: bootConfig?.drivers?.store?.sql ?? { test: "memory" },
       },
+      // Engine state in the app's own store: durable flows, queued signals and
+      // runs go through its OKModel client, the way a `postgres` boot does.
+      ...(engineOnModel
+        ? {
+            journal: bootConfig?.drivers?.journal ?? "postgres",
+            signal: bootConfig?.drivers?.signal ?? "postgres",
+            runs: bootConfig?.drivers?.runs ?? "postgres",
+          }
+        : {}),
     },
   };
   const rawGates = options.gates ?? options.boot?.gates ?? appOpts.gate?.policies;
@@ -321,10 +355,22 @@ export async function createTestApp<App extends OkeApp>(
       );
     }
     rootDir = discovered;
-    manifest = await extractManifest({ rootDir: discovered });
+    // The schema values are already loaded: facts come from them in this process,
+    // memoized by schema, with no child process and no facts file.
+    const schemaFacts =
+      modelSchemas.length > 0
+        ? await (await import("../schema-facts/describe.ts")).schemaFactsOfStores(stores ?? [])
+        : undefined;
+    manifest = await extractManifest({
+      rootDir: discovered,
+      ...(schemaFacts !== undefined ? { schemaFacts: { stores: schemaFacts } } : {}),
+    });
   }
 
-  await app.boot({
+  const lease = sharedModel
+    ? await (await import("./shared-model-db.ts")).leaseSharedModelDb(modelSchemas)
+    : undefined;
+  const bootOptions: BootOptions = {
     ...(options.boot ?? {}),
     ...(capability === "manifest" && rootDir !== undefined ? { rootDir } : {}),
     ...(capability === "manifest" && manifest !== undefined ? { manifest } : {}),
@@ -339,7 +385,7 @@ export async function createTestApp<App extends OkeApp>(
     signals: options.signals ?? options.boot?.signals ?? appOpts.signals,
     stores: options.boot?.stores ?? appOpts.stores,
     // Harness surfaces `t.runs()` / evaluated gates — always open a runs store.
-    runs: options.boot?.runs ?? appOpts.runs ?? { driver: "memory" },
+    runs: options.boot?.runs ?? appOpts.runs ?? { driver: engineOnModel ? "postgres" : "memory" },
     vault: {
       allowDevFallbacks: true,
       chain: [
@@ -357,7 +403,30 @@ export async function createTestApp<App extends OkeApp>(
       ai: options.boot?.elements?.ai ?? ai,
     },
     now: () => clock.now(),
-  });
+  };
+  try {
+    if (lease !== undefined) {
+      // The store runtime is built here so it can be handed the shared database's
+      // client; boot registers the declarations on a pre-built runtime as usual.
+      const { bindStore } = await import("../kernel/boot-bind/store.ts");
+      const store = bindStore(bootOptions, "test", () => clock.now(), false, {
+        modelConnect: async () => lease.connect,
+      });
+      await app.boot({
+        ...bootOptions,
+        elements: { ...(bootOptions.elements ?? {}), store: bootOptions.elements?.store ?? store },
+      });
+    } else {
+      await app.boot(bootOptions);
+    }
+  } catch (error) {
+    // A failed boot must not keep the shared database for the rest of the process.
+    if (lease !== undefined) {
+      await app.stop().catch(() => undefined);
+      lease.release();
+    }
+    throw error;
+  }
 
   const auth: TestAuth = {
     async loginAs(opts = {}) {
@@ -501,7 +570,11 @@ export async function createTestApp<App extends OkeApp>(
       // Prefer `app.stop()` so the process-wide realtime bridge unbinds with
       // the SQL connections — bare `bootResult.close()` left CDC classifying
       // against a dead PGLite instance for later tests in the same process.
-      await app.stop();
+      try {
+        await app.stop();
+      } finally {
+        lease?.release();
+      }
     },
   };
 

@@ -29,7 +29,7 @@ import type {
   Signal,
   Slo,
   Store,
-  StoreLive,
+  StoreOkModel,
   Table,
   Tenancy,
   Trigger,
@@ -114,7 +114,6 @@ export function diffManifest(before: Manifest, after: Manifest): ManifestDiffRes
   diffAi(before.ai, after.ai, changes);
   diffDrivers(before.drivers, after.drivers, changes);
   diffTenancy(before.tenancy, after.tenancy, changes);
-  diffStoreLive(before.store, after.store, changes);
   diffI18n(before.i18n, after.i18n, changes);
   diffTopology(before.topology, after.topology, changes);
   diffImages(before.images, after.images, changes);
@@ -801,6 +800,8 @@ function diffStore(before: Store, after: Store, path: string, out: ManifestChang
     );
   }
   diffRecord(before.tables, after.tables, `${path}/tables`, diffTable, out);
+  diffOkModel(before.okmodel, after.okmodel, `${path}/okmodel`, out);
+  diffStringSet(before.engineTables, after.engineTables, `${path}/engineTables`, out);
   diffStringSet(before.namespaces, after.namespaces, `${path}/namespaces`, out);
   diffStringSet(before.buckets, after.buckets, `${path}/buckets`, out);
   diffStringSet(before.indexes, after.indexes, `${path}/indexes`, out);
@@ -835,6 +836,82 @@ function diffStore(before: Store, after: Store, path: string, out: ManifestChang
   }
 }
 
+/**
+ * OKModel store facts. A changed catalog hash is `no-impact` (the table and
+ * column changes beside it carry the class). A raised PostgreSQL floor or an
+ * added extension needs a newer or different database, so it is
+ * `contract-breaking`; a lowered floor or a removed extension is `no-impact`.
+ */
+function diffOkModel(
+  before: StoreOkModel | undefined,
+  after: StoreOkModel | undefined,
+  path: string,
+  out: ManifestChange[],
+): void {
+  if (before === undefined && after === undefined) return;
+  if (before === undefined || after === undefined) {
+    out.push(
+      change(
+        path,
+        "no-impact",
+        before === undefined ? "added" : "removed",
+        before,
+        after,
+        `${before === undefined ? "added" : "removed"} ${path}`,
+      ),
+    );
+    return;
+  }
+  if (before.catalogHash !== after.catalogHash) {
+    out.push(
+      change(
+        `${path}/catalogHash`,
+        "no-impact",
+        "changed",
+        before.catalogHash,
+        after.catalogHash,
+        "OKModel catalog changed",
+      ),
+    );
+  }
+  if (before.minPostgres !== after.minPostgres) {
+    out.push(
+      change(
+        `${path}/minPostgres`,
+        after.minPostgres > before.minPostgres ? "contract-breaking" : "no-impact",
+        "changed",
+        before.minPostgres,
+        after.minPostgres,
+        `minimum PostgreSQL ${String(before.minPostgres)} → ${String(after.minPostgres)}`,
+      ),
+    );
+  }
+  for (const name of setDiff(before.extensions, after.extensions)) {
+    out.push(
+      change(
+        `${path}/extensions/${escape(name)}`,
+        "no-impact",
+        "removed",
+        name,
+        undefined,
+        `extension ${name} no longer required`,
+      ),
+    );
+  }
+  for (const name of setDiff(after.extensions, before.extensions)) {
+    out.push(
+      change(
+        `${path}/extensions/${escape(name)}`,
+        "contract-breaking",
+        "added",
+        undefined,
+        name,
+        `extension ${name} now required`,
+      ),
+    );
+  }
+}
+
 function diffTable(before: Table, after: Table, path: string, out: ManifestChange[]): void {
   if (!deepEqual(before.columns, after.columns)) {
     out.push(
@@ -859,18 +936,6 @@ function diffTable(before: Table, after: Table, path: string, out: ManifestChang
         before.classifications,
         after.classifications,
         "table classifications changed",
-      ),
-    );
-  }
-  if (before.live !== after.live && (before.live !== undefined || after.live !== undefined)) {
-    out.push(
-      change(
-        `${path}/live`,
-        "effect-widening",
-        kindOf(before.live, after.live),
-        before.live,
-        after.live,
-        `live ${String(before.live)} → ${String(after.live)}`,
       ),
     );
   }
@@ -1314,29 +1379,6 @@ function diffTenancy(
   }
 }
 
-function diffStoreLive(
-  before: StoreLive | undefined,
-  after: StoreLive | undefined,
-  out: ManifestChange[],
-): void {
-  if (deepEqual(before, after)) return;
-  const beforeEnabled = before?.live === true;
-  const afterEnabled = after?.live === true;
-  if (!beforeEnabled && afterEnabled) {
-    // New default live surfaces under the flag are synthesized /live routes
-    // over SQL tables — effect-widening (behavioral, but not a contract break).
-    out.push(
-      change("/store/live", "effect-widening", "changed", undefined, true, "store.live enabled"),
-    );
-    return;
-  }
-  if (beforeEnabled && !afterEnabled) {
-    out.push(
-      change("/store/live", "effect-widening", "changed", true, undefined, "store.live disabled"),
-    );
-  }
-}
-
 function diffI18n(before: I18n | undefined, after: I18n | undefined, out: ManifestChange[]): void {
   if (deepEqual(before, after)) return;
   if (before === undefined && after !== undefined) {
@@ -1476,7 +1518,11 @@ function schemaBreaksClients(
   after: Record<string, unknown>,
   role: "in" | "out",
 ): boolean {
-  if (before.type !== undefined && after.type !== undefined && before.type !== after.type) {
+  if (
+    before.type !== undefined &&
+    after.type !== undefined &&
+    !deepEqual(before.type, after.type)
+  ) {
     return true;
   }
 
@@ -1489,28 +1535,76 @@ function schemaBreaksClients(
     for (const key of aReq) {
       if (!bReq.has(key)) return true;
     }
+    // A closed body refuses the keys it does not list: a client that still sends
+    // one fails, and a body that was open and is now closed fails the same way.
+    if (after.additionalProperties === false) {
+      if (before.additionalProperties !== false) return true;
+      for (const key of Object.keys(bProps)) {
+        if (!(key in aProps)) return true;
+      }
+    }
     for (const key of Object.keys(bProps)) {
       if (!(key in aProps)) continue;
       if (!deepEqual(bProps[key], aProps[key])) {
         const bt = (bProps[key] as { type?: unknown } | undefined)?.type;
         const at = (aProps[key] as { type?: unknown } | undefined)?.type;
-        if (bt !== undefined && at !== undefined && bt !== at) return true;
+        if (bt !== undefined && at !== undefined && !deepEqual(bt, at)) return true;
         const bEnum = asUnknownArray((bProps[key] as { enum?: unknown })?.enum);
         const aEnum = asUnknownArray((aProps[key] as { enum?: unknown })?.enum);
         if (bEnum && aEnum && setDiff(bEnum.map(String), aEnum.map(String)).length > 0) {
           return true;
         }
+        if (ruleTightened(bProps[key], aProps[key])) return true;
       }
     }
     return false;
   }
 
-  // out: removing a property or changing its type breaks clients
+  // out: removing a property or changing its type breaks clients, and so does a
+  // field that was always there and may now be missing.
   for (const key of Object.keys(bProps)) {
     if (!(key in aProps)) return true;
     const bt = (bProps[key] as { type?: unknown } | undefined)?.type;
     const at = (aProps[key] as { type?: unknown } | undefined)?.type;
-    if (bt !== undefined && at !== undefined && bt !== at) return true;
+    if (bt !== undefined && at !== undefined && !deepEqual(bt, at)) return true;
+    if (bReq.has(key) && !aReq.has(key)) return true;
+  }
+  return false;
+}
+
+/** Limits a request property can state: `[keyword, direction]` — `1` raises it, `-1` lowers it. */
+const RULE_BOUNDS: readonly (readonly [string, 1 | -1])[] = [
+  ["minLength", 1],
+  ["maxLength", -1],
+  ["minimum", 1],
+  ["maximum", -1],
+  ["exclusiveMinimum", 1],
+  ["exclusiveMaximum", -1],
+  ["minItems", 1],
+  ["maxItems", -1],
+];
+
+/**
+ * Whether a request property accepts less than it did: a limit moved inward,
+ * or a `pattern` or `format` added or changed.
+ *
+ * @param before - Property schema before
+ * @param after - Property schema after
+ */
+function ruleTightened(before: unknown, after: unknown): boolean {
+  if (typeof before !== "object" || before === null) return false;
+  if (typeof after !== "object" || after === null) return false;
+  const b = before as Record<string, unknown>;
+  const a = after as Record<string, unknown>;
+  for (const [keyword, direction] of RULE_BOUNDS) {
+    const bv = b[keyword];
+    const av = a[keyword];
+    if (typeof av !== "number") continue;
+    if (typeof bv !== "number") return true;
+    if ((av - bv) * direction > 0) return true;
+  }
+  for (const keyword of ["pattern", "format", "const"]) {
+    if (a[keyword] !== undefined && !deepEqual(a[keyword], b[keyword])) return true;
   }
   return false;
 }

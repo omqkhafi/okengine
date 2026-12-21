@@ -9,7 +9,7 @@
  * bounded by the cache TTL.
  */
 
-import { execIfNotExists } from "../../drivers/pg-ddl.ts";
+import { requireEngineTables } from "../../drivers/pg-ddl.ts";
 import type { ResourceRef } from "../../manifest/types.ts";
 import type { StoreCache } from "./cache.ts";
 
@@ -299,8 +299,8 @@ function openPostgres(
 }
 
 async function ensure(conn: CacheBusSql): Promise<void> {
-  await execIfNotExists(conn, CREATE_SQL);
-  await execIfNotExists(conn, INDEX_SQL);
+  // Made by the migration role (`okeTables`): the runtime login runs no DDL.
+  await requireEngineTables(conn, "the cache bus", [CACHE_INVALIDATIONS_TABLE]);
 }
 
 async function insert(
@@ -363,15 +363,6 @@ function asNumber(value: unknown): number {
   }
   return 0;
 }
-
-const CREATE_SQL = `CREATE TABLE IF NOT EXISTS ${CACHE_INVALIDATIONS_TABLE} (
-  id TEXT PRIMARY KEY,
-  resource TEXT NOT NULL,
-  origin TEXT NOT NULL,
-  created_at BIGINT NOT NULL DEFAULT ((extract(epoch from clock_timestamp()) * 1000)::bigint)
-)`;
-
-const INDEX_SQL = `CREATE INDEX IF NOT EXISTS ${CACHE_INVALIDATIONS_TABLE}_created_at ON ${CACHE_INVALIDATIONS_TABLE} (created_at)`;
 
 const DB_NOW_EXPR = "(extract(epoch from clock_timestamp()) * 1000)::bigint";
 
