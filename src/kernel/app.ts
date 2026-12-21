@@ -1737,13 +1737,6 @@ export function oke(options: OkeOptions): OkeApp {
       const { bindHostIdentitySqlFromStore } = await import("../auth/identity-sql.ts");
       await bindHostIdentitySqlFromStore(result.store, gateConfig.auth.identities);
     }
-    // Realtime bridge — LiveQuery runtime + outbox poller when a
-    // Postgres-capable primary SQL connection exists. No-op otherwise.
-    if (result.store) {
-      const { bindRealtimeBridge } = await import("./realtime-bind.ts");
-      const primaryConn = await result.store.primarySql();
-      if (primaryConn) await bindRealtimeBridge(primaryConn);
-    }
     // `changed()` flows follow the OKModel change feed, so they run for every write.
     if (cdcDecls.length > 0) {
       const store = result.store;
@@ -2779,11 +2772,6 @@ export function oke(options: OkeOptions): OkeApp {
       }
       // Open live reads end before the store closes under their watches.
       (await import("./live-read.ts")).closeLiveReads(liveLimits);
-      // Realtime bridge down before connections close.
-      {
-        const { unbindRealtimeBridge } = await import("./realtime-bind.ts");
-        unbindRealtimeBridge();
-      }
       // Proactive lease release so survivors need not wait for TTL reclaim.
       await releaseInstanceLeases({
         bootResult: {

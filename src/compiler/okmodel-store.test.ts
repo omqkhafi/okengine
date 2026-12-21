@@ -39,10 +39,10 @@ describe("OKModel store — Manifest from real describe()", () => {
     const store = (await extractManifest({ rootDir: fixtureRoot, schemaFacts: { file: facts } }))
       .stores!["main"]!;
     expect(Object.keys(store.tables!)).toEqual(["notes", "tags"]);
-    expect(store.engineTables).toHaveLength(21 + 5);
+    expect(store.engineTables).toHaveLength(20 + 5);
     expect(store.engineTables).toContain("oke_vault_secrets");
     expect(store.engineTables).toContain("oke_journal_runs");
-    expect(facts.tables.filter((t) => t.engine)).toHaveLength(26);
+    expect(facts.tables.filter((t) => t.engine)).toHaveLength(25);
     expect(store.okmodel).toEqual({
       catalogHash: facts.catalogHash,
       minPostgres: facts.minPostgres,

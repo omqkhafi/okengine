@@ -129,21 +129,16 @@ export function createSignalRuntime(options: CreateSignalRuntimeOptions): Signal
     live(name, opts) {
       return {
         [Symbol.asyncIterator]() {
-          let inner: AsyncIterator<LiveEvent> | undefined;
+          // One subscription, also when `return` arrives while `next` is opening it.
+          let inner: Promise<AsyncIterator<LiveEvent>> | undefined;
+          const open = (): Promise<AsyncIterator<LiveEvent>> =>
+            (inner ??= runtime.start().then((b) => b.live(name, opts)[Symbol.asyncIterator]()));
           return {
             async next() {
-              if (!inner) {
-                const b = await runtime.start();
-                inner = b.live(name, opts)[Symbol.asyncIterator]();
-              }
-              return inner.next();
+              return (await open()).next();
             },
             async return() {
-              if (!inner) {
-                const b = await runtime.start();
-                inner = b.live(name, opts)[Symbol.asyncIterator]();
-              }
-              return inner.return?.() ?? { done: true, value: undefined };
+              return (await open()).return?.() ?? { done: true, value: undefined };
             },
           };
         },

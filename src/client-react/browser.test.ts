@@ -18,6 +18,5 @@ describe("client-react browser graph", () => {
     expect(result.success).toBe(true);
     const text = (await Promise.all(result.outputs.map((output) => output.text()))).join("\n");
     expect(text).not.toContain("node:async_hooks");
-    expect(text).not.toContain("realtime-bind");
   });
 });

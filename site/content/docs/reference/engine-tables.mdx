@@ -48,12 +48,12 @@ export default schema({
 
 ## Groups
 
-| Export             | Tables | Holds                                                                                              |
-| ------------------ | ------ | -------------------------------------------------------------------------------------------------- |
-| `okeTables`        | 21     | Journal, idempotency, signals, clock, instances, kv, runs, channel, decisions, agents, CDC, search |
-| `okeAuthTables`    | 3      | API keys, identities, credentials                                                                  |
-| `okeVaultTables`   | 5      | Secrets, keys, audit, master, status                                                               |
-| `okeConsoleTables` | 6      | Console operators and their sessions                                                               |
+| Export             | Tables | Holds                                                                                         |
+| ------------------ | ------ | --------------------------------------------------------------------------------------------- |
+| `okeTables`        | 20     | Journal, idempotency, signals, clock, instances, kv, runs, channel, decisions, agents, search |
+| `okeAuthTables`    | 3      | API keys, identities, credentials                                                             |
+| `okeVaultTables`   | 5      | Secrets, keys, audit, master, status                                                          |
+| `okeConsoleTables` | 6      | Console operators and their sessions                                                          |
 
 Every table is `global("engine state")`, and tenant ids are `text`.
 
@@ -150,7 +150,6 @@ The Console data login (`oke_console`) is a member of `oke_app` (`memberOf: ["ok
 | `oke_decision_drift`      | select, insert, update, delete | Drift state is upserted and cleared                              |
 | `oke_agent_run`           | select, insert, update, delete | Headers are inserted, claimed by the sweep, removed              |
 | `oke_agent_event`         | select, insert, delete         | Events are appended and removed with their run                   |
-| `oke_cdc_outbox`          | select, insert, update, delete | Inserted, claimed, marked delivered, purged                      |
 | `oke_search_stats`        | select                         | Read by search; `oke db search-backfill` writes it               |
 | `oke_search_df`           | select                         | Read by search; `oke db search-backfill` writes it               |
 | `oke_search_planes`       | select                         | Read by search; `oke db search-backfill` writes it               |
@@ -190,14 +189,13 @@ The Console tables live in the `oke_console` Postgres schema. OKModel sets a sch
 
 ## What does not match 0.24.1
 
-Compared against a database the 0.24.1 engine created, two details cannot be written in OKModel:
+Compared against a database the 0.24.1 engine created, one detail cannot be written in OKModel:
 
-| Table              | Difference                                                                                                                                            |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `oke_vault_status` | The one-row check is named `oke_vault_status_singleton`; OKModel names it `oke_vault_status_singleton_check`                                          |
-| `oke_cdc_outbox`   | `seq` is `generated always as identity` in 0.24.1; OKModel allows identity on a primary key only (OKM1020), so it is declared with a sequence default |
+| Table              | Difference                                                                                                   |
+| ------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `oke_vault_status` | The one-row check is named `oke_vault_status_singleton`; OKModel names it `oke_vault_status_singleton_check` |
 
-`okm migrate baseline` on an existing database reports both. Rename the check or alter the default in a migration you review.
+`okm migrate baseline` on an existing database reports it. Rename the check in a migration you review.
 
 ## Next
 

@@ -76,60 +76,6 @@ export type SqlPredicate<TRow> =
 const rlsStampTails = new WeakMap<SqlConnection, Promise<unknown>>();
 
 /**
- * Runtime CDC sink — set once by the store runtime at boot. Write hooks call
- * {@link notifySqlCdc} after committed DML; the sink feeds LiveQueryRuntime
- * and (when a driver owns an outbox) durable multi-host delivery.
- */
-export interface SqlCdcSink {
-  /** Deliver one captured change. */
-  (event: {
-    readonly tableName: string;
-    readonly op: "insert" | "update" | "delete";
-    readonly before: Record<string, unknown> | null;
-    readonly after: Record<string, unknown> | null;
-  }): void | Promise<void>;
-}
-
-let sqlCdcSink: SqlCdcSink | null = null;
-
-/**
- * Install the process-wide CDC sink. Idempotent — last install wins.
- *
- * @param sink - Store-runtime-owned delivery target
- */
-export function setSqlCdcSink(sink: SqlCdcSink | null): void {
-  sqlCdcSink = sink;
-}
-
-/**
- * True when `sql` starts with INSERT/UPDATE/DELETE on a domain table
- * (excludes stamp preludes, txn control, DDL — see {@link isRlsStampExemptSql}).
- *
- * @param sql - Statement text with any placeholder style
- */
-export function isCdcCandidateSql(sql: string): boolean {
-  return (
-    /^(insert|update|delete)\b/i.test(sql.trim()) && !/^(delete\s+from\s+oke_)/i.test(sql.trim())
-  );
-}
-
-/** Fire-and-forget CDC notification (never blocks or fails the write path). */
-function notifySqlCdc(event: {
-  readonly tableName: string;
-  readonly op: "insert" | "update" | "delete";
-  readonly before: Record<string, unknown> | null;
-  readonly after: Record<string, unknown> | null;
-}): void {
-  if (!sqlCdcSink) return;
-  try {
-    const result = sqlCdcSink(event);
-    if (result instanceof Promise) void result.catch(() => undefined);
-  } catch {
-    // Telemetry must never break writes.
-  }
-}
-
-/**
  * One frame of {@link SqlStoreHandle.transaction}.
  * Depth 0 is the driver `BEGIN`. Deeper frames are savepoints on that pin.
  */
@@ -950,8 +896,8 @@ export function createSqlStoreHandle(
   /**
    * One round trip: `INSERT … ON CONFLICT (pk)`.
    *
-   * `DO NOTHING` when the existing row must stay. `DO UPDATE` captures the
-   * pre-image in a CTE so CDC still sees before and after.
+   * `DO NOTHING` when the existing row must stay. `DO UPDATE` reads the old row
+   * in a CTE to tell an insert from an update.
    *
    * @param table - Table
    * @param name - SQL table name
@@ -989,20 +935,14 @@ export function createSqlStoreHandle(
       if (rows.length === 0) {
         return { status: onExisting === "update" ? "changed" : "already-existed" };
       }
-      notifySqlCdc({
-        tableName: name,
-        op: "insert",
-        before: null,
-        after: toJs(table, rows)[0] ?? null,
-      });
       return { status: "upserted" };
     }
     const setSql = setEntries
       .map(([col]) => `${quoteIdent(col)} = EXCLUDED.${quoteIdent(col)}`)
       .join(", ");
     // The old row is a CTE, then read from an outer SELECT. INSERT …
-    // RETURNING cannot see that CTE on PGlite, so the before image would
-    // be null and an update would look like an insert.
+    // RETURNING cannot see that CTE on PGlite, so an update would look like
+    // an insert.
     const result = await query(
       `WITH __oke_old AS (` +
         `SELECT * FROM ${quotedName} WHERE ${quotedPk} = ? FOR UPDATE` +
@@ -1010,44 +950,10 @@ export function createSqlStoreHandle(
         `INSERT INTO ${quotedName} (${colList}) VALUES (${placeholders})` +
         ` ON CONFLICT (${quotedPk}) DO UPDATE SET ${setSql}` +
         ` RETURNING *` +
-        `) SELECT (SELECT row_to_json(__oke_old) FROM __oke_old) AS __oke_before_data,` +
-        ` (SELECT row_to_json(__oke_new) FROM __oke_new) AS __oke_after_data`,
+        `) SELECT EXISTS (SELECT 1 FROM __oke_old) AS __oke_existed`,
       [pkValue, ...params],
     );
-    const raw = result[0];
-    const before = raw ? jsonImageToJs(table, raw.__oke_before_data) : null;
-    const after = raw ? jsonImageToJs(table, raw.__oke_after_data) : null;
-    notifySqlCdc({
-      tableName: name,
-      op: before ? "update" : "insert",
-      before,
-      after,
-    });
-    return { status: before ? "changed" : "upserted" };
-  }
-
-  /**
-   * Postgres `row_to_json` images come back as JSON strings on pglite and
-   * objects on Bun.SQL — normalize to the JS row mapping (snake→camel).
-   *
-   * @param table - Table handle for column remapping
-   * @param image - Raw RETURNING cell
-   */
-  function jsonImageToJs(table: TableHandle | unknown, image: unknown): SqlRow | null {
-    if (image === null || image === undefined) return null;
-    let obj: Record<string, unknown>;
-    if (typeof image === "string") {
-      try {
-        obj = JSON.parse(image) as Record<string, unknown>;
-      } catch {
-        return null;
-      }
-    } else if (typeof image === "object") {
-      obj = image as Record<string, unknown>;
-    } else {
-      return null;
-    }
-    return toJs(table, [obj])[0] ?? null;
+    return { status: result[0]?.__oke_existed === true ? "changed" : "upserted" };
   }
 
   /** Accumulated select state across the fluent chain. */
@@ -1227,13 +1133,7 @@ export function createSqlStoreHandle(
             const colList = cols.map(quoteIdent).join(", ");
             const params = cols.map((c) => prepared[c]);
             const sql = `INSERT INTO ${quoteIdent(name)} (${colList}) VALUES (${placeholders}) RETURNING *`;
-            const inserted = await query(sql, params);
-            notifySqlCdc({
-              tableName: name,
-              op: "insert",
-              before: null,
-              after: toJs(table, inserted)[0] ?? null,
-            });
+            await query(sql, params);
           };
           return {
             async returning() {
@@ -1245,12 +1145,6 @@ export function createSqlStoreHandle(
               const params = cols.map((c) => prepared[c]);
               const sql = `INSERT INTO ${quoteIdent(name)} (${colList}) VALUES (${placeholders}) RETURNING *`;
               const rows = await query(sql, params);
-              notifySqlCdc({
-                tableName: name,
-                op: "insert",
-                before: null,
-                after: (toJs(table, rows)[0] as Record<string, unknown>) ?? null,
-              });
               return mask(toJs(table, rows), name);
             },
             execute: runExecute,
@@ -1277,53 +1171,11 @@ export function createSqlStoreHandle(
               if (!compiled.clause) {
                 throw new Error("update().set().where(): condition required");
               }
-              const pk = resolvePkColumn(table);
               const setParams = setEntries.map(([, v]) => v);
-
-              // Single-statement before capture (postgres / pglite): the
-              // `__oke_old` CTE snapshots matched pre-images FOR UPDATE,
-              // joins the UPDATE, and RETURNING emits both JSON images in
-              // one round-trip. Binding order follows marker appearance:
-              // CTE(where) params first, then SET values.
-              if (RLS_CONTEXT_DRIVERS.has(connection.driverId)) {
-                const sql =
-                  `WITH __oke_old AS (` +
-                  `SELECT * FROM ${quoteIdent(name)} WHERE ${compiled.clause} FOR UPDATE` +
-                  `)` +
-                  ` UPDATE ${quoteIdent(name)} SET ${setSql}` +
-                  ` FROM __oke_old` +
-                  ` WHERE ${quoteIdent(name)}.${quoteIdent(pk)} = __oke_old.${quoteIdent(pk)}` +
-                  ` RETURNING row_to_json(__oke_old) AS __oke_before_data, row_to_json(${quoteIdent(name)}) AS __oke_after_data`;
-                const result = await query(sql, [...compiled.params, ...setParams]);
-                for (const rawRow of result) {
-                  notifySqlCdc({
-                    tableName: name,
-                    op: "update",
-                    before: jsonImageToJs(table, rawRow.__oke_before_data),
-                    after: jsonImageToJs(table, rawRow.__oke_after_data),
-                  });
-                }
-                return result.length;
-              }
-
-              // Fallback (memory): explicit pre-read then plain DML — the
-              // hook still emits true before-images, just via two statements.
-              const prior = await query(
-                `SELECT * FROM ${quoteIdent(name)} WHERE ${compiled.clause}`,
-                compiled.params,
-              );
               const result = await exec(
                 `UPDATE ${quoteIdent(name)} SET ${setSql} WHERE ${compiled.clause}`,
                 [...setParams, ...compiled.params],
               );
-              for (const beforeRow of toJs(table, prior)) {
-                notifySqlCdc({
-                  tableName: name,
-                  op: "update",
-                  before: beforeRow,
-                  after: { ...beforeRow },
-                });
-              }
               return result.changes;
             },
           };
@@ -1348,19 +1200,11 @@ export function createSqlStoreHandle(
           await ensureFromMeta(table);
           const name = resolveTableName(table);
           const pk = resolvePkColumn(table);
-          // DELETE ... RETURNING * gives the full last image in one statement.
           const rows = await query(
             `DELETE FROM ${quoteIdent(name)} WHERE ${quoteIdent(pk)} = ? RETURNING *`,
             [idValue],
           );
-          if (rows.length === 0) return false;
-          notifySqlCdc({
-            tableName: name,
-            op: "delete",
-            before: toJs(table, rows)[0] ?? null,
-            after: null,
-          });
-          return true;
+          return rows.length > 0;
         })();
       }
       const builder: DeleteBuilder = {
@@ -1375,9 +1219,6 @@ export function createSqlStoreHandle(
             `DELETE FROM ${quoteIdent(name)} WHERE ${compiled.clause} RETURNING *`,
             compiled.params,
           );
-          for (const beforeRow of toJs(table, rows)) {
-            notifySqlCdc({ tableName: name, op: "delete", before: beforeRow, after: null });
-          }
           return rows.length;
         },
       };
@@ -1437,16 +1278,10 @@ export function createSqlStoreHandle(
         const placeholders = cols.map(() => "?").join(", ");
         const colList = cols.map(quoteIdent).join(", ");
         const params = cols.map((c) => prepared[c]);
-        const rows = await query(
+        await query(
           `INSERT INTO ${quoteIdent(name)} (${colList}) VALUES (${placeholders}) RETURNING *`,
           params,
         );
-        notifySqlCdc({
-          tableName: name,
-          op: "insert",
-          before: null,
-          after: toJs(table, rows)[0] ?? null,
-        });
         return { status: "upserted" as const };
       }
       if (upsertOptions?.onExisting !== "update") {
@@ -1455,47 +1290,13 @@ export function createSqlStoreHandle(
       const prepared = prepareUpdateRow(table, values);
       const setEntries = Object.entries(prepared);
       if (setEntries.length === 0) return { status: "changed" as const };
-      const setSql = setEntries.map(([col]) => `${quoteIdent(col)} = ?`).join(", ");
-      const params = [...setEntries.map(([, v]) => v), ...compiled.params];
-      if (RLS_CONTEXT_DRIVERS.has(connection.driverId)) {
-        // Single-statement before/after capture — same shape as update().
-        // SET may include the PK (upsert keys) — exclude it from the UPDATE
-        // list to keep param order and row identity stable.
-        const pkCol = resolvePkColumn(table);
-        const setEntriesNoPk = setEntries.filter(([col]) => col !== pkCol);
-        const setSqlNoPk = setEntriesNoPk.map(([col]) => `${quoteIdent(col)} = ?`).join(", ");
-        const sql =
-          `WITH __oke_old AS (` +
-          `SELECT * FROM ${quoteIdent(name)} WHERE ${compiled.clause} FOR UPDATE` +
-          `)` +
-          ` UPDATE ${quoteIdent(name)} SET ${setSqlNoPk}` +
-          ` FROM __oke_old` +
-          ` WHERE ${quoteIdent(name)}.${quoteIdent(pkCol)} = __oke_old.${quoteIdent(pkCol)}` +
-          ` RETURNING row_to_json(__oke_old) AS __oke_before_data, row_to_json(${quoteIdent(name)}) AS __oke_after_data`;
-        const result = await query(sql, [...compiled.params, ...setEntriesNoPk.map(([, v]) => v)]);
-        for (const rawRow of result) {
-          notifySqlCdc({
-            tableName: name,
-            op: "update",
-            before: jsonImageToJs(table, rawRow.__oke_before_data),
-            after: jsonImageToJs(table, rawRow.__oke_after_data),
-          });
-        }
-        return { status: "changed" as const };
-      }
-      const prior = await query(
-        `SELECT * FROM ${quoteIdent(name)} WHERE ${compiled.clause}`,
-        compiled.params,
-      );
-      await exec(`UPDATE ${quoteIdent(name)} SET ${setSql} WHERE ${compiled.clause}`, params);
-      for (const beforeRow of toJs(table, prior)) {
-        notifySqlCdc({
-          tableName: name,
-          op: "update",
-          before: beforeRow,
-          after: { ...beforeRow, ...values },
-        });
-      }
+      // SET may include the PK (upsert keys) — leave it out to keep row identity.
+      const assigned = setEntries.filter(([col]) => col !== pkCol);
+      const setSql = assigned.map(([col]) => `${quoteIdent(col)} = ?`).join(", ");
+      await exec(`UPDATE ${quoteIdent(name)} SET ${setSql} WHERE ${compiled.clause}`, [
+        ...assigned.map(([, v]) => v),
+        ...compiled.params,
+      ]);
       return { status: "changed" as const };
     },
 
@@ -1507,38 +1308,6 @@ export function createSqlStoreHandle(
       const colMeta = cols.find((c) => c.key === column || c.sqlName === column);
       const sqlCol = colMeta?.sqlName ?? column;
       const col = quoteIdent(sqlCol);
-      if (RLS_CONTEXT_DRIVERS.has(connection.driverId)) {
-        // Single statement: the CTE locks the row and carries only the PK
-        // (projecting more would make the bare SET target ambiguous against
-        // __oke_old's columns), UPDATE returns the after-image and new value
-        // in one round-trip.
-        const sql =
-          `WITH __oke_old AS (` +
-          `SELECT ${quoteIdent(pk)} FROM ${quoteIdent(name)} WHERE ${quoteIdent(pk)} = ? FOR UPDATE` +
-          `)` +
-          ` UPDATE ${quoteIdent(name)} SET ${col} = ${col} + ?` +
-          ` FROM __oke_old` +
-          ` WHERE ${quoteIdent(name)}.${quoteIdent(pk)} = __oke_old.${quoteIdent(pk)}` +
-          ` RETURNING row_to_json(${quoteIdent(name)}) AS __oke_after_data, ${col}`;
-        const result = await query(sql, [idValue, by]);
-        const row = result[0];
-        if (!row) {
-          throw new Error(`increment(): no row with ${pk} ${JSON.stringify(idValue)} in ${name}`);
-        }
-        notifySqlCdc({
-          tableName: name,
-          op: "update",
-          // No full pre-image in this single statement — the CTE projects
-          // just the PK. The runtime classifies a numeric-only mutation as
-          // an upsert event; revocation never needs this before-image.
-          before: null,
-          after: jsonImageToJs(table, row.__oke_after_data),
-        });
-        return asNumber(row[sqlCol], sqlCol);
-      }
-      const prior = await query(`SELECT * FROM ${quoteIdent(name)} WHERE ${quoteIdent(pk)} = ?`, [
-        idValue,
-      ]);
       const rows = await query(
         `UPDATE ${quoteIdent(name)} SET ${col} = ${col} + ? WHERE ${quoteIdent(pk)} = ? RETURNING ${col}`,
         [by, idValue],
@@ -1547,12 +1316,6 @@ export function createSqlStoreHandle(
       if (!row) {
         throw new Error(`increment(): no row with ${pk} ${JSON.stringify(idValue)} in ${name}`);
       }
-      notifySqlCdc({
-        tableName: name,
-        op: "update",
-        before: toJs(table, prior)[0] ?? null,
-        after: null,
-      });
       return asNumber(row[sqlCol], sqlCol);
     },
 

@@ -11,7 +11,7 @@ import type { OkModelSchemaLike } from "./okmodel-schema.ts";
  * Every table of `okeTables`: the engine's state stores use the fleet census,
  * durable KV, the channel ledger, decision labels, agent runs, the runs driver,
  * the durable-run journal, idempotency, the clock's cron leases, and the signal
- * queue; the CDC outbox and search statistics ride in the same group.
+ * queue; search statistics ride in the same group.
  * A schema that declares all of them carries the engine; one that declares only
  * some does not, so a store never has half of the engine's tables.
  */
@@ -33,7 +33,6 @@ export const ENGINE_STATE_TABLES = [
   "oke_decision_drift",
   "oke_agent_run",
   "oke_agent_event",
-  "oke_cdc_outbox",
   "oke_search_stats",
   "oke_search_df",
   "oke_search_planes",

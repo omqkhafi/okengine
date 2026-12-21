@@ -119,7 +119,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 #### Client
 
 - `useLiveQuery` takes live-read frames. It reads a route that returns `fx.live(table, { query })`, and each frame replaces the rows: `useLiveQuery({ api, path: "/tasks/live", query })`. `listFlow`, `listPath`, `live`, `idOf`, `versionOf`, `pkOf` and `pkFromResult` are gone, and no list request is made. An optimistic patch is a pure function over the rows, shown until the first frame that arrives after the mutation's response, and removed when the mutation fails. Migration: serve the list as a live read, pass its path, and drop the PK and version options.
-- Removed: `subscribeLiveResource` and `client-react/live-resource.ts`; the per-row event reducer and its helpers (`reduceLiveQueryRows`, `applyOptimisticPatch`, `clearOptimisticPatch`, `isStaleUpsert`, `LiveQueryEvent`) from `okengine/client`, which now exports `createLiveQuery`; and the `X-Oke-Mutation-Id` request header, which the server no longer reads. The `mutation_id` column of `oke_cdc_outbox` stays and is no longer written.
+- Removed: `subscribeLiveResource` and `client-react/live-resource.ts`; the per-row event reducer and its helpers (`reduceLiveQueryRows`, `applyOptimisticPatch`, `clearOptimisticPatch`, `isStaleUpsert`, `LiveQueryEvent`) from `okengine/client`, which now exports `createLiveQuery`; and the `X-Oke-Mutation-Id` request header, which the server no longer reads.
 - A 401 or 403 ends a live subscription (`api.live`, `useLive`, `useLiveQuery`), also with `autoResubscribe: true`.
 
 #### Live reads
@@ -133,7 +133,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - The CDC payload is `{ table, op, key }` (`op` is `insert` · `update` · `delete` · `truncate`). `before`, `after`, `action`, and `id` are gone; the Flow reads the row itself. `CdcAction` and `CdcPayloadInput` are removed from the exports (`CdcOp` is new).
 - `changed("column")` is removed: `changed()` takes only `{ grants }`. `trigger.cdc.column` is gone from the Manifest and its schema.
 - A `changed()` flow that cannot run stops the boot, naming the table and the fix: a table with no `watch({ feed })`, a table that is not in an OKModel `store.sql`, a tenant table (refused until tenant CDC lands), a transaction pooler (OKM1936: use a direct or session URL), and a one-connection pool such as PGlite (OKM1120: a named feed needs PostgreSQL). Search `.embed()` flows follow the same rule, so a legacy table with `.embed()` no longer embeds and stops the boot.
-- The realtime dispatch of CDC to flows is removed from `kernel/app.ts` (`bindRealtimeBridge` no longer takes a dispatcher). `oke_cdc_outbox` stays, written by the table-map store only.
+- The CDC outbox and the SQL CDC sink are removed: the engine table `oke_cdc_outbox` (20 tables in `okeTables` now, so the catalog hash of the engine tables changes), `okengine/drivers/cdc-outbox`, `kernel/realtime-bind.ts`, `setSqlCdcSink`, `withCdcMutationId`, `isCdcCandidateSql`, and the `oke doctor` findings `cdc_outbox_backlog` and `cdc_outbox_retention`. Migration: run `okm generate` and acknowledge the drop (`--ack OKM1511="CDC outbox removed"`), then `oke migrate`. Drop the import of any removed symbol; `changed()` flows and live reads replace it.
 
 #### Store cache
 
@@ -290,6 +290,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### Live reads
 
+- A signal stream (`fx.live(signal)`, `on(http.live(signal))`) now ends with its credential too, the same way as a live read below. Before, it kept sending events after the session expired or was revoked.
 - An open live read ends when its credential does: at access-token, API-key or OAuth-token expiry, and on sign-out, session or key revocation, a lost scope, or a membership change of the user. The stream sends `: oke:auth` and closes. A change made in another process is seen within 60 seconds. The client refreshes once and reopens, or stops with `error.kind: "auth"`. Before, the stream kept sending rows until the client disconnected.
 
 ## v0.24.1 — 2026-10-10

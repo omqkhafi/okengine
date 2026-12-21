@@ -2018,6 +2018,7 @@ export function createFxContext(options: CreateFxOptions): FxContext {
         match: opts?.match,
         gated,
         signalRuntime: options.signalRuntime,
+        watchPrincipal: options.watchPrincipal,
       }) as JsonStreamResult;
     },
     call<F extends NamedRef>(flow: F, input?: FxCallInput<F>): FxCallResult<F> {

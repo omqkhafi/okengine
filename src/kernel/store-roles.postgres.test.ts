@@ -493,7 +493,7 @@ describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
     const declared = (grant: unknown): readonly string[] =>
       typeof grant === "string" ? preset[grant as keyof typeof preset] : (grant as string[]);
     const all = [...okeTables, ...okeAuthTables, ...okeVaultTables, ...okeConsoleTables];
-    expect(all).toHaveLength(35);
+    expect(all).toHaveLength(34);
     const consoleNames = new Set<string>(okeConsoleTables.map((tbl) => tbl.name));
     // Read through the migration login: the app login cannot even name a Console table.
     await as(ENGINE_MIGRATE(), async (sql) => {

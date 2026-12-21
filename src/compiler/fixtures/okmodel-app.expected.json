@@ -59,7 +59,6 @@
       "engineTables": [
         "oke_agent_event",
         "oke_agent_run",
-        "oke_cdc_outbox",
         "oke_channel_bounce",
         "oke_channel_consent",
         "oke_channel_receipt",
@@ -85,7 +84,7 @@
         "oke_vault_status"
       ],
       "okmodel": {
-        "catalogHash": "b7ff483d231f9b6281dbce9ecce542d765fcd214787253871694b3f93ea8c5be",
+        "catalogHash": "651fad555d511b21d30033f6d4ba1fdc8a8567f141fc2bc3e7ff6b731b610a5c",
         "minPostgres": 15,
         "extensions": []
       }

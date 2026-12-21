@@ -647,18 +647,6 @@
       "modules": 2
     },
     {
-      "id": "export:./drivers/cdc-outbox",
-      "label": "cdc-outbox",
-      "value": 3730,
-      "limit": 2675,
-      "unit": "bytes",
-      "gate": "regression",
-      "group": "drivers",
-      "ok": true,
-      "flagged": true,
-      "modules": 10
-    },
-    {
       "id": "export:./drivers/channel-console",
       "label": "channel-console",
       "value": 669,
