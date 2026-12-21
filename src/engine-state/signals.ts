@@ -32,6 +32,7 @@ import type { SignalBus, SignalOpenOptions } from "../drivers/signal-types.ts";
 import {
   ALL_ROWS,
   isOutcomeUnknown,
+  isUniqueViolation,
   mapped,
   type EngineDb,
   type EngineTables,
@@ -170,14 +171,23 @@ export function createModelSignalTable(
       // One statement. A key with a row in flight under a live lease holds back
       // the rest of its keyed rows (unkeyed rows are never held back), and a row
       // another consumer is claiming is skipped, so one row reaches one consumer.
-      const [hit] = await mapped(() =>
+      //
+      // The `NOT EXISTS` is a hint, not the guard: under READ COMMITTED it cannot see another
+      // consumer's uncommitted claim. `oke_signal_messages_key_inflight` (one `inflight` row per
+      // signal and key) is the guard. The consumer that loses that race gets a unique violation:
+      // there is nothing to claim for it right now, and the next wake or poll tries again.
+      const claimed = await mapped(() =>
         raw(
           readHandle,
           MessageRow,
           "write",
           fragment`UPDATE oke_signal_messages SET status = 'inflight', locked_by = ${subscriberId}, attempts = COALESCE(attempts, 0) + 1, lease_expires_at = ${now + leaseMs}::bigint WHERE id = (SELECT m.id FROM oke_signal_messages m WHERE m.signal = ${signal} AND m.delivery = 'once' AND m.available_at <= ${now}::bigint AND ((m.status = 'pending' AND m.locked_by IS NULL) OR (m.status = 'inflight' AND m.lease_expires_at IS NOT NULL AND m.lease_expires_at <= ${now}::bigint)) AND (m.ordering_key IS NULL OR NOT EXISTS (SELECT 1 FROM oke_signal_messages h WHERE h.signal = m.signal AND h.ordering_key = m.ordering_key AND h.id <> m.id AND h.status = 'inflight' AND h.lease_expires_at IS NOT NULL AND h.lease_expires_at > ${now}::bigint)) ORDER BY m.created_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING id, signal, payload, ordering_key AS "orderingKey", delivery, attempts, failures, created_at AS "createdAt", available_at AS "availableAt", status, locked_by AS "lockedBy", lease_expires_at AS "leaseExpiresAt", delivered_to AS "deliveredTo", parent_run_id AS "parentRunId", origin, db_at AS "dbAt"`,
-        ),
+        ).catch((error: unknown) => {
+          if (isUniqueViolation(error)) return [];
+          throw error;
+        }),
       );
+      const [hit] = claimed;
       return hit === undefined ? undefined : signalRowFromStored(hit);
     },
     async commit(writes, newMessages) {
