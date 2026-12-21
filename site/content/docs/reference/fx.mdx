@@ -64,7 +64,7 @@ Inference follows `fx` in five shapes: a direct `fx.*` call, a chain alias kept 
 | Derived behavior       | From                                   |
 | ---------------------- | -------------------------------------- |
 | Cache invalidation     | Inferred / ledgered `reads` · `writes` |
-| Live queries / CDC     | Store `writes` observed as row events  |
+| Live reads / CDC       | The database's own change wakes/feed   |
 | Least-privilege tokens | Effect matrices on Flows               |
 | Deterministic tests    | Injectable clock · store · channel     |
 | Runs observability     | Wide events per invocation (`fx.runs`) |
@@ -75,6 +75,7 @@ Inference follows `fx` in five shapes: a direct `fx.*` call, a chain alias kept 
 | ----------------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | `fx.store(modelDecl).<table>.<method>(…)` | `read` / `write` per table | the OKModel client, typed from the schema — see [SQL](/docs/elements/store/sql#fxstore-on-an-okmodel-store) |
 | `fx.store(sqlDecl)` (table-map `schema`)  | `read` / `write` per call  | `select` · `insert` · `update` · `delete` · `findById` handle — see [SQL](/docs/elements/store/sql)         |
+| `fx.live(table, { query })`               | `read` `sql:<table>`       | SSE of whole-result snapshots `{ rows }` — see [Live reads](/docs/elements/store/sql#live-reads)            |
 
 See [Store](/docs/elements/store) for the query-builder surface.
 

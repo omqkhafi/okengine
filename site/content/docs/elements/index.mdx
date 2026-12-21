@@ -80,7 +80,7 @@ The closed elements compose into full backend capabilities:
 
 | Composition Target | Formula                                         | How It Works                                              |
 | ------------------ | ----------------------------------------------- | --------------------------------------------------------- |
-| **Realtime**       | Store + Gate + Signal + Flow → Live Query       | CDC changes re-checked against Gate RLS, streamed as SSE  |
+| **Realtime**       | Store + Gate + Flow → Live read                 | `fx.live(table, { query })` streams snapshots over SSE    |
 | **Security**       | Gate + Store/RLS + Tenant + fx → Secure runtime | Tenant-isolated queries with least-privilege capability   |
 | **Agents**         | MCP + Gate + OAuth + Flow → Agent-ready backend | Declared Flows exposed on :6535 behind auth confirmation  |
 | **Operations**     | Manifest + Effects + Runs → Inspectable backend | Inferred effects feed Console (:6533) and wide-event logs |

@@ -967,6 +967,8 @@ export function oke(
 export function oke(options: OkeOptions): OkeApp<{}, RoutesFromRegisteredUnits>;
 export function oke(options: OkeOptions): OkeApp {
   const aot = options.aot !== false;
+  // Its identity is this instance: open live reads are counted against it.
+  const liveLimits = { ...options.config?.live };
   const registry = options.registry ?? "consume";
   const adopted: Binding[] =
     registry === "ignore"
@@ -2181,6 +2183,7 @@ export function oke(options: OkeOptions): OkeApp {
     const journalForFx = journalSession ?? journalFacade;
     const { fx, ledger } = loadFx().createFxContext({
       ...options.fx,
+      liveLimits,
       flow: flowDef.name,
       effects,
       runTelemetry: telemetry,
@@ -2789,6 +2792,8 @@ export function oke(options: OkeOptions): OkeApp {
         cdcFeed = undefined;
         await stopping.stop();
       }
+      // Open live reads end before the store closes under their watches.
+      (await import("./live-read.ts")).closeLiveReads(liveLimits);
       // Realtime bridge down before connections close.
       {
         const { unbindRealtimeBridge } = await import("./realtime-bind.ts");

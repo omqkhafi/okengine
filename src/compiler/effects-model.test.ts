@@ -33,6 +33,22 @@ describe("OKModel client call patterns", () => {
   }
 });
 
+describe("fx.live(table, { query })", () => {
+  for (const [name, body] of [
+    ["a table of the client", `return fx.live(fx.store(db).tasks, { query: { limit: 5 } });`],
+    [
+      "a destructured table",
+      `const { tasks } = fx.store(db); return fx.live(tasks, { query: { limit: 5 }, afterId: "x" });`,
+    ],
+  ] as const) {
+    test(`${name} is a read of that table, and no signal read`, async () => {
+      const { effects, warnings } = await infer(body);
+      expect(effects).toEqual({ reads: ["sql:tasks"] });
+      expect(warnings).toEqual([]);
+    });
+  }
+});
+
 describe("what inference cannot place", () => {
   test("a computed table key is a broad read and write of the store, with a warning", async () => {
     const { effects, warnings } = await infer(

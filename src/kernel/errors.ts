@@ -348,6 +348,16 @@ const OKE_ERROR_ROWS = {
    */
   STORE_CONSOLE_URL_MISSING: { code: 1117, domain: "store" },
   /**
+   * `fx.live(table, { query })` cannot be a live read: the table declares no `watch()`,
+   * or the query has no `limit`.
+   */
+  STORE_LIVE_READ_QUERY: { code: 1118, domain: "store" },
+  /**
+   * Too many open live reads, for one Principal (`live.maxPerPrincipal`) or for this
+   * instance (`live.max`). Answered 429 `RateLimited`.
+   */
+  STORE_LIVE_READ_LIMIT: { code: 1119, domain: "store" },
+  /**
    * A scope string is not in the scope grammar (`res:act`, `res:act:own`, `res.field:act`,
    * `console:name[:action]`). Refused at boot, and when a role or key is built from it.
    */

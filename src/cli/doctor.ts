@@ -32,12 +32,6 @@ const OUTBOX_BACKLOG_WARN = 10_000;
 /** Error-severity outbox backlog — poller considered down. */
 const OUTBOX_BACKLOG_ERROR = 100_000;
 
-/** v1 documented fan-out ceiling per table (Hardening 2 / plan §Operations). */
-const LIVE_SUBSCRIBER_SOFT_CAP = 150;
-
-/** Queue-depth threshold where fan-out health findings start firing. */
-const LIVE_FANOUT_QUEUE_WARN_DEPTH = 8_000;
-
 /**
  * `label → merged EnvDriverMap` pairs, in the fixed order shown by
  * {@link formatDriversSummary} / the `drivers` JSON key.
@@ -226,9 +220,6 @@ export interface DoctorOptions {
 
 /** Realtime metrics shape used by the doctor checks (see {@link realtimeMetrics}). */
 export type RealtimeMetricsSnapshot = {
-  subscribers: number;
-  queueDepth: number;
-  fanout: { eventsIn: number; eventsShed: number; checksRun: number; checkFailures: number };
   outbox: { pending: number; dispatchedOverCap: number } | { unavailable: "no_bridge" };
 };
 
@@ -354,7 +345,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
     }
   }
 
-  // Realtime health — CDC outbox backlog/retention + live fan-out pressure.
+  // Realtime health — CDC outbox backlog/retention.
   // Thresholds from the Realtime plan's operations section; all probes are
   // injectable so tests never need a bound bridge.
   if (options.detectRealtimeMetrics !== undefined || manifest !== undefined) {
@@ -388,27 +379,6 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
             message: `${outbox.dispatchedOverCap} delivered outbox rows exceed the maxCount retention cap — pruner may be stuck; verify \`${OUTBOX_PRUNE_INTERVAL_MS}ms\` prune cadence`,
           });
         }
-      }
-      if (rt.subscribers > LIVE_SUBSCRIBER_SOFT_CAP) {
-        findings.push({
-          code: "live_subscriber_pressure",
-          severity: "warn",
-          message: `${rt.subscribers} active live subscribers exceeds the ~150 fan-out ceiling documented for v1 — expect rising p99 latency; identity dedup lands in Round 2+`,
-        });
-      }
-      const saturated = rt.queueDepth >= LIVE_FANOUT_QUEUE_WARN_DEPTH && rt.fanout.eventsShed > 0;
-      if (saturated) {
-        findings.push({
-          code: "live_fanout_queue_saturated",
-          severity: "error",
-          message: `fan-out queue depth ${rt.queueDepth} at cap with ${rt.fanout.eventsShed} events shed — subscribers are losing events now; raise pool concurrency or shed rate first`,
-        });
-      } else if (rt.queueDepth >= LIVE_FANOUT_QUEUE_WARN_DEPTH) {
-        findings.push({
-          code: "live_fanout_queue_saturated",
-          severity: "warn",
-          message: `fan-out queue depth ${rt.queueDepth} near cap (${rt.fanout.checksRun} checks in flight historically) — headroom thin before shedding begins`,
-        });
       }
     }
   }

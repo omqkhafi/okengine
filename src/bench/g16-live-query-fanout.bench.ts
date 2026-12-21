@@ -1,206 +1,181 @@
 /**
- * G16 — Live query fan-out (subscribers × stamped EXISTS).
+ * G16 — Live reads: write-to-frame time, and 1 000 open reads on one instance.
  *
- * Characterizes the Realtime capability's honest cost model:
- *   cost_per_event ≈ active_subscriptions × (stamp_prelude + point_lookup)
+ * `fx.live(s.notes, { query })` through the SSE response encoder, writes through
+ * the same OKModel client, on PostgreSQL (`OKE_TEST_POSTGRES_URL`).
  *
- * Sweeps subscriber counts on one shared PGlite connection (serialized stamp
- * queue — G1 physics). Each CDC event fans out a stamped EXISTS probe per
- * subscriber; wall-clock and per-event p50/p99 are recorded.
+ * - **latency** — one open read; time from calling `insert` to the frame that
+ *   holds the row, over 100 writes.
+ * - **shared** — 1 000 open reads of one query (OKModel reads once per wake).
+ * - **distinct** — 1 000 open reads of 1 000 queries (one read each per wake).
  *
- * Run: bun test src/bench/g16-live-query-fanout.bench.ts --timeout 120000
- * Env: OKE_BENCH=1 (PGlite). OKE_BENCH_CAL=1 shrinks N for a calibration pass.
+ * Memory is resident and heap growth for opening the 1 000 reads, after a full
+ * GC, divided by the reads. Frames per second counts frames received over the
+ * time from each write until all 1 000 reads have the new snapshot.
+ *
+ * Run: OKE_BENCH=1 OKE_TEST_POSTGRES_URL=… bun test ./src/bench/g16-live-query-fanout.bench.ts
  */
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { connectPglite } from "../drivers/pglite.ts";
-import { installOkeRlsHelpers, type RlsIdentity } from "../drivers/pg-rls.ts";
-import type { SqlConnection } from "../drivers/types.ts";
-import {
-  LiveQueryRuntime,
-  type LiveQueryEvent,
-  type LiveSubscription,
-} from "../elements/store/live-query-runtime.ts";
-import { liveQueryRuntimeFromConn } from "../elements/store/live-query-server.ts";
+import { describe, expect, test } from "bun:test";
+import { schema, table, t } from "okmodel/pg";
+import { open as openBun } from "okmodel/pg/bun";
+import { watch } from "okmodel/pg/watch";
+import { testing } from "okmodel/testing";
+
+import { encodeExecuteResult } from "../compiler/response.ts";
+import { memoryDrivers } from "../drivers/memory.ts";
+import { postgresDriver } from "../drivers/postgres.ts";
+import { store } from "../elements/store/declare.ts";
+import { createStoreRuntime } from "../elements/store/runtime.ts";
+import { createFx } from "../kernel/fx.ts";
+import { isolatedPostgres } from "../tables/test-helpers.ts";
 import { DISCLAIMER, HARDWARE, percentile, writeArtifact } from "./lib/report.ts";
 
+const RUN = process.env.OKE_BENCH === "1";
+const PG = RUN ? (await isolatedPostgres())?.url : undefined;
+
 const CAL = process.env.OKE_BENCH_CAL === "1";
-/** Subscriber counts per sweep point. */
-const SUBSCRIBERS = CAL ? [10, 50] : [10, 50, 100, 200];
-/** CDC events fired per point (each fans out to every subscriber). */
-const EVENTS = CAL ? 5 : 20;
-/** Settle wait after the last event (ms). */
-const SETTLE_MS = 2_000;
+const OPEN = CAL ? 20 : 1_000;
+const LATENCY_WRITES = CAL ? 5 : 100;
+const FANOUT_WRITES = CAL ? 2 : 10;
 
-const NOTES_DDL = `CREATE TABLE notes (
-  id text PRIMARY KEY,
-  owner text NOT NULL,
-  body text NOT NULL
-)`;
+const notes = table("notes", { id: t.identity(), body: t.text() }, { watch: watch() });
+const appSchema = schema({ tables: [notes] });
+const db = store.sql("db", { schema: appSchema });
 
-const OWNER_POLICY = `CREATE POLICY owner_select ON notes
-  AS PERMISSIVE FOR SELECT TO public
-  USING (owner = oke.user())`;
+describe.skipIf(!PG)("G16 live reads", () => {
+  test("write-to-frame time and 1 000 open reads", async () => {
+    const url = PG!;
+    const harness = await testing(openBun({ url }), { schema: appSchema });
+    const { sql: _sql, ...others } = memoryDrivers;
+    const runtime = createStoreRuntime({
+      drivers: { sql: postgresDriver, ...others },
+      sql: { db: { name: "db", primary: { url } } },
+      modelAdapter: "bun",
+    });
+    runtime.register(db);
+    await runtime.startModels();
 
-let conn: SqlConnection;
-let runtime: LiveQueryRuntime;
+    const liveLimits = { max: OPEN, maxPerPrincipal: OPEN };
+    const fx = createFx({
+      flow: "bench.live",
+      effects: { reads: ["sql:notes"], writes: ["sql:notes"] },
+      storeRuntime: runtime,
+      liveLimits,
+    });
+    const table_ = fx.store(db).notes;
 
-beforeAll(async () => {
-  conn = await connectPglite({ url: "memory://bench-g16-live-fanout", role: "primary" });
-  await conn.exec(NOTES_DDL);
-  await conn.exec(`INSERT INTO notes VALUES ('n1', 'alice', 'hi'), ('n2', 'bob', 'yo')`);
-  await conn.exec(`ALTER TABLE notes ENABLE ROW LEVEL SECURITY`);
-  await installOkeRlsHelpers((sql) => conn.exec(sql));
-  await conn.exec(OWNER_POLICY);
-  runtime = liveQueryRuntimeFromConn(conn);
-}, 15_000);
-
-afterAll(async () => {
-  await conn.close();
-});
-
-interface PointResult {
-  readonly subscribers: number;
-  readonly events: number;
-  readonly delivered: number;
-  readonly wallMs: number;
-  readonly p50MsPerEvent: number;
-  readonly p99MsPerEvent: number;
-  readonly eventsPerSec: number;
-  readonly shed: number;
-}
-
-function aliceIdentity(_i: number): RlsIdentity {
-  return { gate: "member", userId: "alice", scopes: ["member"] };
-}
-
-function waitFor(pred: () => boolean, timeoutMs: number): Promise<boolean> {
-  const start = Date.now();
-  return new Promise((resolve) => {
-    const tick = (): void => {
-      if (pred()) {
-        resolve(true);
-        return;
-      }
-      if (Date.now() - start > timeoutMs) {
-        resolve(false);
-        return;
-      }
-      setTimeout(tick, 5);
-    };
-    tick();
-  });
-}
-
-describe("G16 live query fan-out", () => {
-  test("subscribers × stamped EXISTS scales without unbounded queue growth", async () => {
-    if (process.env.OKE_BENCH !== "1") {
-      console.log("skip: set OKE_BENCH=1 to run G16");
-      return;
-    }
-
-    const points: PointResult[] = [];
-    const issues: string[] = [];
-
-    for (const n of SUBSCRIBERS) {
-      const delivered: number[] = [];
-      const unsubs: Array<() => void> = [];
-      let totalDelivered = 0;
-
-      for (let i = 0; i < n; i += 1) {
-        delivered.push(0);
-        const idx = i;
-        const sub: LiveSubscription = {
-          id: `sub-${n}-${i}`,
-          ref: "sql:notes",
-          table: "notes",
-          pkColumn: "id",
-          identity: aliceIdentity(i),
-          deliver(_event: LiveQueryEvent) {
-            delivered[idx] = (delivered[idx] ?? 0) + 1;
-            totalDelivered += 1;
-          },
-        };
-        unsubs.push(runtime.subscribe(sub));
-      }
-
-      const shedBefore = runtime.metrics.eventsShed;
-      const eventLatencies: number[] = [];
-      const t0 = performance.now();
-      for (let e = 0; e < EVENTS; e += 1) {
-        const before = totalDelivered;
-        const te0 = performance.now();
-        runtime.onCdc({
-          tableName: "notes",
-          op: "update",
-          before: { id: "n1", owner: "alice", body: "hi" },
-          after: { id: "n1", owner: "alice", body: `hi-${e}` },
-          seq: e + 1,
-        });
-        // Wait until every subscriber got this event (or settle timeout).
-        const expected = before + n;
-        const ok = await waitFor(() => totalDelivered >= expected, SETTLE_MS);
-        eventLatencies.push(performance.now() - te0);
-        if (!ok) {
-          issues.push(
-            `N=${n} event ${e}: delivered ${totalDelivered}/${expected} within ${SETTLE_MS}ms`,
-          );
-          break;
+    /** Open one read and count its frames as they arrive. */
+    const openRead = async (limit: number) => {
+      const stream = fx.live(table_, { query: { orderBy: { id: "desc" }, limit } });
+      const response = await encodeExecuteResult({ output: stream });
+      const body = response.body!.getReader();
+      const state = { frames: 0, bytes: 0, latest: "" };
+      const decoder = new TextDecoder();
+      let waiter: (() => void) | undefined;
+      const pump = (async () => {
+        let rest = "";
+        for (;;) {
+          const step = await body.read();
+          if (step.done) return;
+          state.bytes += step.value.byteLength;
+          rest += decoder.decode(step.value, { stream: true });
+          for (let end = rest.indexOf("\n\n"); end >= 0; end = rest.indexOf("\n\n")) {
+            state.latest = rest.slice(0, end);
+            rest = rest.slice(end + 2);
+            state.frames += 1;
+            waiter?.();
+          }
         }
-      }
-      const wallMs = performance.now() - t0;
-      const shed = runtime.metrics.eventsShed - shedBefore;
-
-      for (const u of unsubs) u();
-
-      const point: PointResult = {
-        subscribers: n,
-        events: eventLatencies.length,
-        delivered: totalDelivered,
-        wallMs: Number(wallMs.toFixed(1)),
-        p50MsPerEvent: Number(percentile(eventLatencies, 50).toFixed(2)),
-        p99MsPerEvent: Number(percentile(eventLatencies, 99).toFixed(2)),
-        eventsPerSec: Number(((eventLatencies.length / wallMs) * 1000).toFixed(1)),
-        shed,
+      })().catch(() => undefined);
+      /** Resolve once a frame containing `text` is the latest. */
+      const until = (text: string) =>
+        new Promise<void>((resolve) => {
+          const check = () => {
+            if (state.latest.includes(text)) resolve();
+          };
+          waiter = check;
+          check();
+        });
+      return {
+        state,
+        until,
+        async close() {
+          await body.cancel();
+          await pump;
+        },
       };
-      points.push(point);
+    };
 
-      // Shed must stay at 0 under these N×EVENTS sizes — queue is 10k.
-      expect(shed).toBe(0);
-      // Rough linear growth: p50 at max N should not be > 20× p50 at min N
-      // (serialized PGlite is slow by design; collapse would be >>20×).
+    const metrics: Record<string, number> = {};
+
+    // Latency: one open read.
+    const one = await openRead(10);
+    await one.until('"rows"');
+    const samples: number[] = [];
+    for (let i = 0; i < LATENCY_WRITES; i += 1) {
+      const body = `latency-${i}-`;
+      const started = performance.now();
+      const written = Promise.resolve(table_.insert({ body }));
+      await one.until(body);
+      samples.push(performance.now() - started);
+      await written;
     }
+    await one.close();
+    metrics.writeToFrameP50Ms = Number(percentile(samples, 50).toFixed(2));
+    metrics.writeToFrameP99Ms = Number(percentile(samples, 99).toFixed(2));
 
-    if (points.length >= 2) {
-      const first = points[0]!;
-      const last = points[points.length - 1]!;
-      const ratio = last.p50MsPerEvent / Math.max(0.001, first.p50MsPerEvent);
-      if (ratio > 40) {
-        issues.push(
-          `super-linear fan-out: p50 ${first.subscribers}→${last.subscribers} grew ${ratio.toFixed(1)}×`,
-        );
+    for (const mode of ["shared", "distinct"] as const) {
+      Bun.gc(true);
+      const before = process.memoryUsage();
+      const openStarted = performance.now();
+      const reads = await Promise.all(
+        Array.from({ length: OPEN }, (_, i) => openRead(mode === "shared" ? 10 : 10 + i)),
+      );
+      await Promise.all(reads.map((r) => r.until('"rows"')));
+      metrics[`${mode}_openMs`] = Math.round(performance.now() - openStarted);
+      Bun.gc(true);
+      const after = process.memoryUsage();
+      metrics[`${mode}_heapKbPerRead`] = Number(
+        ((after.heapUsed - before.heapUsed) / OPEN / 1024).toFixed(1),
+      );
+      metrics[`${mode}_rssMbFor1000`] = Number(((after.rss - before.rss) / 1024 ** 2).toFixed(1));
+
+      let frames = 0;
+      let busyMs = 0;
+      const wall: number[] = [];
+      for (let i = 0; i < FANOUT_WRITES; i += 1) {
+        const body = `${mode}-${i}-`;
+        const count = reads.reduce((n, r) => n + r.state.frames, 0);
+        const started = performance.now();
+        const written = Promise.resolve(table_.insert({ body }));
+        await Promise.all(reads.map((r) => r.until(body)));
+        const took = performance.now() - started;
+        await written;
+        wall.push(took);
+        busyMs += took;
+        frames += reads.reduce((n, r) => n + r.state.frames, 0) - count;
       }
+      metrics[`${mode}_framesPerSec`] = Math.round((frames / busyMs) * 1000);
+      metrics[`${mode}_allReadsP50Ms`] = Number(percentile(wall, 50).toFixed(1));
+      await Promise.all(reads.map((r) => r.close()));
     }
 
     const path = await writeArtifact({
       group: "g16-live-query-fanout",
       hardware: HARDWARE,
       disclaimer: DISCLAIMER,
-      command: "bun test src/bench/g16-live-query-fanout.bench.ts",
-      metrics: Object.fromEntries(
-        points.flatMap((p) => [
-          [`n${p.subscribers}_p50Ms`, p.p50MsPerEvent],
-          [`n${p.subscribers}_p99Ms`, p.p99MsPerEvent],
-          [`n${p.subscribers}_eventsPerSec`, p.eventsPerSec],
-          [`n${p.subscribers}_wallMs`, p.wallMs],
-        ]),
-      ),
-      issues,
+      command: "OKE_BENCH=1 bun test ./src/bench/g16-live-query-fanout.bench.ts",
+      metrics,
+      issues: [],
       fixes: [],
       remeasured: null,
     });
     console.log(`G16 artifact → ${path}`);
-    console.table(points);
-    expect(points.length).toBe(SUBSCRIBERS.length);
-  }, 120_000);
+    console.table(metrics);
+    expect(metrics.shared_framesPerSec).toBeGreaterThan(0);
+
+    await runtime.close();
+    await harness.close();
+  }, 600_000);
 });

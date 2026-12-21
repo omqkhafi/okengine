@@ -156,6 +156,12 @@ function isStreamPark(err: unknown): err is { readonly wakeAt: number; readonly 
   );
 }
 
+interface StreamSource {
+  start?(controller: ReadableStreamDefaultController<Uint8Array>): Promise<void>;
+  pull?(controller: ReadableStreamDefaultController<Uint8Array>): Promise<void>;
+  cancel(): void;
+}
+
 function encodeSseStream(carrier: JsonStreamResult): Response {
   const encoder = new TextEncoder();
   let finalized = false;
@@ -164,40 +170,64 @@ function encodeSseStream(carrier: JsonStreamResult): Response {
     finalized = true;
     await carrier.finalize?.();
   };
-  const body = new ReadableStream<Uint8Array>({
+  const encode = (chunk: unknown): Uint8Array => {
+    const frame = loadFxJson().isSseFrame(chunk)
+      ? chunk
+      : { data: chunk, id: loadSseId().readSseId(chunk) };
+    if ("comment" in frame && frame.comment && frame.data === undefined) {
+      return encoder.encode(`: ${frame.comment}\n\n`);
+    }
+    const id = frame.id !== undefined ? `id: ${frame.id}\n` : "";
+    return encoder.encode(`${id}data: ${JSON.stringify(frame.data)}\n\n`);
+  };
+  const end = (controller: ReadableStreamDefaultController<Uint8Array>): void => {
+    controller.enqueue(encoder.encode("data: [DONE]\n\n"));
+    controller.close();
+  };
+  const fail = (controller: ReadableStreamDefaultController<Uint8Array>, err: unknown): void => {
+    if (isStreamPark(err)) {
+      carrier.parked = { wakeAt: err.wakeAt, label: err.label };
+      end(controller);
+    } else {
+      controller.error(err);
+    }
+  };
+  const cancel = (): void => {
+    carrier.cancel?.();
+    void finish();
+  };
+  let iterator: AsyncIterator<unknown> | undefined;
+  const pulled: StreamSource = {
+    async pull(controller) {
+      try {
+        iterator ??= carrier.chunks[Symbol.asyncIterator]();
+        const step = await iterator.next();
+        if (!step.done) {
+          controller.enqueue(encode(step.value));
+          return;
+        }
+        end(controller);
+      } catch (err) {
+        fail(controller, err);
+      }
+      await finish();
+    },
+    cancel,
+  };
+  const pushed: StreamSource = {
     async start(controller) {
       try {
-        for await (const chunk of carrier.chunks) {
-          const frame = loadFxJson().isSseFrame(chunk)
-            ? chunk
-            : { data: chunk as unknown, id: loadSseId().readSseId(chunk) };
-          const lines: string[] = [];
-          if ("comment" in frame && frame.comment && frame.data === undefined) {
-            controller.enqueue(encoder.encode(`: ${frame.comment}\n\n`));
-            continue;
-          }
-          if (frame.id !== undefined) lines.push(`id: ${frame.id}`);
-          lines.push(`data: ${JSON.stringify(frame.data)}`);
-          controller.enqueue(encoder.encode(`${lines.join("\n")}\n\n`));
-        }
-        controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-        controller.close();
+        for await (const chunk of carrier.chunks) controller.enqueue(encode(chunk));
+        end(controller);
       } catch (err) {
-        if (isStreamPark(err)) {
-          carrier.parked = { wakeAt: err.wakeAt, label: err.label };
-          controller.enqueue(encoder.encode("data: [DONE]\n\n"));
-          controller.close();
-        } else {
-          controller.error(err);
-        }
+        fail(controller, err);
       } finally {
         await finish();
       }
     },
-    cancel() {
-      void finish();
-    },
-  });
+    cancel,
+  };
+  const body = new ReadableStream<Uint8Array>((carrier.pull ? pulled : pushed) as never);
   return new Response(body, {
     status: 200,
     headers: {

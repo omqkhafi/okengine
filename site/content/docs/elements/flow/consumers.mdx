@@ -601,8 +601,9 @@ A project that cannot run its `changed()` flows does not start:
 </Accordion>
 
 <Accordion title="Outbox">
-  `oke_cdc_outbox` feeds live queries on RLS-capable SQL (`postgres` / `pglite`). It no longer
-  carries `changed()` flows. Pending backlog is a doctor finding (`cdc_outbox_backlog`).
+  `oke_cdc_outbox` records writes through the table-map store on `postgres` / `pglite`. It carries
+  neither `changed()` flows nor [live reads](/docs/elements/store/sql#live-reads). Pending backlog
+  is a doctor finding (`cdc_outbox_backlog`).
 </Accordion>
 
 </Accordions>

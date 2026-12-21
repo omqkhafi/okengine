@@ -594,6 +594,16 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
         computed?: boolean;
       };
       const method = memberName(member);
+      // `fx.live(table, { query })`: a live read of that table, whatever `query` holds.
+      if (method === "live" && identifierName(unwrapValue(member.object)) === "fx") {
+        const table = evalValue(call.arguments[0], scope);
+        if (table?.kind === "table") {
+          if (table.table === null) {
+            broad(table.store, "reads live a table chosen by a computed key", call);
+          } else record("read", sqlTableRef(table.table));
+          return;
+        }
+      }
       const base = evalValue(member.object, scope);
       if (base && method !== undefined) {
         callOnValue(base, method, call, scope, depth);
