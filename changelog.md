@@ -245,6 +245,8 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 🐛 Fixed
 
+- Boot waits until each cache `watch()` is listening, so a write right after start is not missed by the instance that booted.
+
 #### CI
 
 - A label or milestone change on a pull request no longer restarts or cancels the code checks, which could leave required checks unreported. `pr-meta` runs in its own workflow, and the `Project` workflow no longer ends in a startup failure.
