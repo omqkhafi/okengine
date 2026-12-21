@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 /**
- * Pull-request metadata check. Reads the workflow event and the GitHub API.
+ * Pull-request metadata check. Reads the workflow event and the GitHub API
+ * (title, body, labels, and milestone come from the API, so they are current).
  * Prints every failure, then exits 1. Board membership is skipped when
  * `PROJECT_TOKEN` is unset.
  *
@@ -177,10 +178,7 @@ function isNotFound(error: unknown): boolean {
 
 interface EventPull {
   readonly number: number;
-  readonly title: string;
-  readonly body: string;
   readonly author: string;
-  readonly milestone: string | null;
   readonly baseRef: string;
   readonly headRef: string;
   readonly baseSha: string;
@@ -200,7 +198,6 @@ function readEvent(raw: string): { repo: string; pull: EventPull } {
   const head = pull["head"];
   if (!isRecord(base) || !isRecord(head)) throw new Error("pull request has no base or head");
   if (typeof pull["number"] !== "number") throw new Error("pull request has no number");
-  if (typeof pull["title"] !== "string") throw new Error("pull request has no title");
   const user = pull["user"];
   const author = isRecord(user) && typeof user["login"] === "string" ? user["login"] : "";
   if (typeof base["ref"] !== "string" || typeof base["sha"] !== "string") {
@@ -209,16 +206,11 @@ function readEvent(raw: string): { repo: string; pull: EventPull } {
   if (typeof head["ref"] !== "string" || typeof head["sha"] !== "string") {
     throw new Error("pull request head is incomplete");
   }
-  const milestone = pull["milestone"];
   return {
     repo: repository["full_name"],
     pull: {
       number: pull["number"],
-      title: pull["title"],
-      body: typeof pull["body"] === "string" ? pull["body"] : "",
       author,
-      milestone:
-        isRecord(milestone) && typeof milestone["title"] === "string" ? milestone["title"] : null,
       baseRef: base["ref"],
       headRef: head["ref"],
       baseSha: base["sha"],
@@ -307,16 +299,30 @@ async function subIssueTotal(nodeId: string): Promise<number> {
   return typeof count === "number" ? count : 0;
 }
 
-async function pullLabels(repo: string, number: number): Promise<readonly string[]> {
+/** The pull request as it is now. An event payload can predate its milestone or labels. */
+async function livePull(
+  repo: string,
+  number: number,
+): Promise<Pick<PrSnapshot, "title" | "body" | "milestone" | "labels">> {
   const payload: unknown = JSON.parse(await ghApi([`repos/${repo}/pulls/${number}`]));
-  if (!isRecord(payload) || !Array.isArray(payload["labels"])) {
+  if (!isRecord(payload) || typeof payload["title"] !== "string") {
+    throw new Error(`pull request #${number} was not returned`);
+  }
+  if (!Array.isArray(payload["labels"])) {
     throw new Error(`pull request #${number} labels were not returned`);
   }
   const labels: string[] = [];
   for (const label of payload["labels"]) {
     if (isRecord(label) && typeof label["name"] === "string") labels.push(label["name"]);
   }
-  return labels;
+  const milestone = payload["milestone"];
+  return {
+    title: payload["title"],
+    body: typeof payload["body"] === "string" ? payload["body"] : "",
+    milestone:
+      isRecord(milestone) && typeof milestone["title"] === "string" ? milestone["title"] : null,
+    labels,
+  };
 }
 
 async function okengineProjectId(token: string): Promise<string | null> {
@@ -363,22 +369,19 @@ async function main(): Promise<void> {
   if (token === undefined || token === "") {
     console.log("pr-meta: skipped board check (PROJECT_TOKEN unset)");
   }
-  const numbers = linkedNumbers(event.pull.body);
+  const live = await livePull(event.repo, event.pull.number);
+  const numbers = linkedNumbers(live.body);
   const linkedIssues: LinkedIssue[] = [];
   for (const number of numbers) {
     linkedIssues.push(await loadIssue(event.repo, number, projectId, token));
   }
-  const [baseLog, headLog, labels] = await Promise.all([
+  const [baseLog, headLog] = await Promise.all([
     fileAt(event.repo, "changelog.md", event.pull.baseSha),
     fileAt(event.repo, "changelog.md", event.pull.headSha),
-    pullLabels(event.repo, event.pull.number),
   ]);
   const failures = evaluatePr({
-    title: event.pull.title,
-    body: event.pull.body,
+    ...live,
     author: event.pull.author,
-    labels,
-    milestone: event.pull.milestone,
     baseRef: event.pull.baseRef,
     headRef: event.pull.headRef,
     changelogAddedUnderUnreleased: unreleasedChanged(baseLog, headLog),
