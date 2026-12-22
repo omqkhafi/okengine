@@ -41,7 +41,7 @@ import { createOncePool, describeSignalJob, resolveSignalConcurrency } from "./s
 import { liveIdsToPrune, skipAfterId } from "./signal-retention.ts";
 
 /** Internal mutable message. */
-interface MutMessage {
+export interface MutMessage {
   id: string;
   signal: string;
   payload: unknown;
@@ -84,16 +84,33 @@ interface Consumer {
   handler: SignalHandler;
 }
 
+/** What a relay driver adds to the outbox. */
+export interface SignalEngineHooks {
+  /**
+   * Asked at commit about each keyed message: send it to the relay and say
+   * whether the outbox takes it too.
+   */
+  admit?(message: Readonly<MutMessage>): Promise<boolean>;
+}
+
 /**
  * Create the shared in-process engine behind memory / outbox relay.
  *
  * @param driverId - Protocol id reported on the bus
  * @param options - Open options
+ * @param hooks - Relay callbacks
  */
 export async function createSignalEngine(
   driverId: SignalDriverId,
   options: SignalOpenOptions,
-): Promise<SignalBus & { readonly onCommitted: Set<() => void> }> {
+  hooks: SignalEngineHooks = {},
+): Promise<
+  SignalBus & {
+    readonly onCommitted: Set<() => void>;
+    /** Take a keyed message the relay already sent, unless the outbox has it. */
+    accept(message: Readonly<MutMessage>): Promise<void>;
+  }
+> {
   const now = options.now ?? (() => Date.now());
   const signals = options.signals;
   const durablePath = options.durablePath;
@@ -259,15 +276,8 @@ export async function createSignalEngine(
       typeof options?.parentRunId === "string" && options.parentRunId.length > 0
         ? options.parentRunId
         : null;
-    const idempotentId = signalIdempotentId(name, options);
-    // The relay drivers publish past this outbox, so skipping here would not stop a second send.
-    if (idempotentId !== undefined && driverId !== "memory") {
-      throw new Error(
-        `emit "${name}": the "${driverId}" signal driver does not support idempotencyKey (use "postgres" or "memory")`,
-      );
-    }
     stagedMessages.push({
-      id: idempotentId ?? crypto.randomUUID(),
+      id: signalIdempotentId(name, options) ?? crypto.randomUUID(),
       signal: name,
       payload: value,
       key,
@@ -283,6 +293,27 @@ export async function createSignalEngine(
       leaseExpiresAt: null,
       deliveredTo: new Set(),
     });
+  }
+
+  function isKeyed(m: Readonly<MutMessage>): boolean {
+    return m.id.startsWith("idk_");
+  }
+
+  /** A keyed emit that is already here is skipped, as the `postgres` insert skips it. */
+  function add(m: MutMessage): void {
+    if (isKeyed(m) && messages.some((other) => other.id === m.id)) return;
+    messages.push(m);
+  }
+
+  async function committed(): Promise<void> {
+    await persist();
+    for (const hook of onCommitted) hook();
+  }
+
+  async function accept(message: Readonly<MutMessage>): Promise<void> {
+    if (closed) return;
+    add(message);
+    await committed();
   }
 
   function begin(): Promise<SignalTransaction> {
@@ -305,12 +336,10 @@ export async function createSignalEngine(
         done = true;
         for (const [k, v] of stagedWrites) writes.set(k, v);
         for (const m of stagedMessages) {
-          // A keyed emit that is already here is skipped, as the `postgres` insert skips it.
-          if (m.id.startsWith("idk_") && messages.some((other) => other.id === m.id)) continue;
-          messages.push(m);
+          if (isKeyed(m) && hooks.admit !== undefined && !(await hooks.admit(m))) continue;
+          add(m);
         }
-        await persist();
-        for (const hook of onCommitted) hook();
+        await committed();
       },
       async rollback() {
         if (done) throw new Error("transaction finished");
@@ -810,6 +839,7 @@ export async function createSignalEngine(
   return {
     driverId,
     onCommitted,
+    accept,
     emit,
     begin,
     subscribe,

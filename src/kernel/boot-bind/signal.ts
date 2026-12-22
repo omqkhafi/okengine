@@ -82,6 +82,7 @@ export async function bindSignal(
         consumerId: resolveInstanceId(options.instanceId),
         concurrency,
         shutdownTimeoutMs,
+        idempotencyTtlMs: options.signal?.idempotencyTtlMs,
       });
       break;
     }

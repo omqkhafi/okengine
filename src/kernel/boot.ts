@@ -121,8 +121,14 @@ export interface BootOptions {
    * runs at once, each with a different ordering key (default 4).
    * `shutdownTimeoutMs` is how long shutdown waits for running handlers before
    * it aborts them and leaves their messages to run again (default 25 000).
+   * `idempotencyTtlMs` is how long the `redis` driver skips a second emit with
+   * the same `idempotencyKey` (default 24 h).
    */
-  readonly signal?: { readonly concurrency?: number; readonly shutdownTimeoutMs?: number };
+  readonly signal?: {
+    readonly concurrency?: number;
+    readonly shutdownTimeoutMs?: number;
+    readonly idempotencyTtlMs?: number;
+  };
   /** Named clock declarations. */
   readonly clocks?: readonly ClockDecl[];
   /**

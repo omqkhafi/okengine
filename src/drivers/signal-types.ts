@@ -69,9 +69,9 @@ export interface SignalEmitOptions {
    *
    * The message id is derived from the tenant, the principal, the signal, and
    * this key, and a second emit with the same four is skipped, payload and all.
-   * The skip lasts as long as the first message is stored. Omit it and every
-   * emit is a new message. `postgres` and `memory` only; `redis` and `nats`
-   * throw.
+   * On `postgres` and `memory` the skip lasts as long as the first message is
+   * stored; on `redis` it lasts {@link SignalOpenOptions.idempotencyTtlMs}.
+   * Omit the key and every emit is a new message. `nats` throws OKE1241.
    */
   readonly idempotencyKey?: string;
   /**
@@ -276,6 +276,9 @@ export interface SignalTransaction {
 /** Default visibility lease for `once` claims (ms). */
 export const SIGNAL_DEFAULT_LEASE_MS = 30_000;
 
+/** How long `redis` remembers an `idempotencyKey` unless told otherwise (ms). */
+export const SIGNAL_IDEMPOTENCY_DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
+
 /** Options when opening a signal bus. */
 export interface SignalOpenOptions {
   /** Registered signal declarations (name → decl). */
@@ -307,6 +310,11 @@ export interface SignalOpenOptions {
    * outbox. Boot sets this for `drivers.signal: redis`.
    */
   readonly compete?: boolean;
+  /**
+   * `redis` only: how long a second emit with the same `idempotencyKey` is
+   * skipped (ms). Defaults to {@link SIGNAL_IDEMPOTENCY_DEFAULT_TTL_MS}.
+   */
+  readonly idempotencyTtlMs?: number;
   /** Consumer name inside the redis group. Defaults to `"local"`. */
   readonly consumerId?: string;
   /**

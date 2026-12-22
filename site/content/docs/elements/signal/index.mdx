@@ -342,12 +342,28 @@ await fx.emit(orderPlaced, order, { idempotencyKey: `${order.id}:placed` });
 ```
 
 The key names one message for the tenant, the principal, and the signal: the same key from another
-tenant or principal is a different message. A second emit with it is skipped, payload and all, for
-as long as the first message is stored. `once` rows stay, a `live` row lasts as long as
-`retention`, and on `postgres` a `broadcast` row is deleted about 30 seconds after it was sent.
+tenant or principal is a different message. A second emit with it is skipped, payload and all.
 `key` (ordering) and `idempotencyKey` are independent.
 
-It works on the `postgres` and `memory` drivers. `redis` and `nats` throw rather than ignore it.
+How long the skip lasts, and which drivers take a key:
+
+| Driver     | A second emit with the key is skipped                                                                                                                           |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `redis`    | For `signal.idempotencyTtlMs` after the first send, 24 hours by default, from any instance                                                                      |
+| `postgres` | While the first message is stored: `once` rows stay, a `live` row lasts as long as `retention`, a `broadcast` row is deleted about 30 seconds after it was sent |
+| `memory`   | While the process keeps the first message                                                                                                                       |
+| `nats`     | Not supported. `emit` throws [OKE1241](/docs/reference/errors) before anything is published                                                                     |
+
+On `redis` the check and the send are one script, so two instances emitting the same key at the same
+moment send one message. The default matches the 24 hours an HTTP `Idempotency-Key` is kept, so a
+key you pass through from a request is covered while the request can be replayed. Redis holds one
+small key per keyed message for that long. To change it:
+
+```typescript
+const app = oke({
+  signal: { idempotencyTtlMs: 60 * 60 * 1000 }, // one hour
+});
+```
 
 ## Per-environment drivers
 
