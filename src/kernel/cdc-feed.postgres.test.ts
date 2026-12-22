@@ -89,13 +89,13 @@ describe.skipIf(!LIVE_PG)("changed() flows from the change feed, PostgreSQL", ()
     await harness?.close();
   });
 
-  async function until(check: () => boolean, ms = 8_000): Promise<void> {
+  async function until(check: () => boolean | Promise<boolean>, ms = 8_000): Promise<void> {
     const deadline = Date.now() + ms;
     while (Date.now() < deadline) {
-      if (check()) return;
+      if (await check()) return;
       await Bun.sleep(10);
     }
-    expect(check()).toBe(true);
+    expect(await check()).toBe(true);
   }
 
   async function withInstances(
@@ -179,14 +179,19 @@ describe.skipIf(!LIVE_PG)("changed() flows from the change feed, PostgreSQL", ()
         await plain.notes.insert({ id: "bad", body: "x" });
         await plain.notes.insert({ id: "good", body: "y" });
         await until(() => seen.some((s) => s.payload.key["id"] === "good"));
-        await until(() => (attempts.get("bad") ?? 0) >= 4);
+        // An attempt is counted as it starts; the dead letter is written after it throws,
+        // so wait for the row, not for the last attempt.
+        let dead: unknown[] = [];
+        await until(async () => {
+          dead = await admin.unsafe(
+            `SELECT signal, ordering_key FROM oke_signal_messages WHERE status = 'dead'`,
+          );
+          return dead.length > 0;
+        });
         // retries: 3 is three more attempts after the first.
         expect(attempts.get("bad")).toBe(4);
         expect(attempts.get("good")).toBe(1);
         expect(seen.map((s) => s.payload.key["id"])).toEqual(["good"]);
-        const dead = await admin.unsafe(
-          `SELECT signal, ordering_key FROM oke_signal_messages WHERE status = 'dead'`,
-        );
         expect(dead).toEqual([
           { signal: "_oke_cdc.notes.watch", ordering_key: 'notes:[["id","bad"]]' },
         ]);
