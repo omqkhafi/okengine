@@ -377,7 +377,7 @@ function joinGeneratedModule(parts: readonly string[]): string {
 /**
  * Emit a full Drizzle schema module from abstract table decls.
  *
- * @param tables - App + plugin tables (already merged)
+ * @param tables - App tables
  * @param dialect - Always `postgres` (`pgTable`); retained for call-site clarity
  * @param options - Optional relations to emit as `defineRelations`
  */
@@ -459,7 +459,7 @@ export function emitDrizzleIndexSource(fileNames: readonly string[]): string {
 /**
  * Filename → source for a generated `drizzle/` folder (one table per file).
  *
- * @param tables - App + plugin tables (already merged)
+ * @param tables - App tables
  * @param dialect - Always `postgres`
  * @param options - Optional relations file
  */

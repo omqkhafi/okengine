@@ -2,7 +2,7 @@
  * `oke db push|generate|migrate|seed` — domain schema sync via drizzle-kit,
  * plus explicit seed runs.
  *
- * Distinct from `oke schema generate` (core/plugin stub tables).
+ * Distinct from `oke schema generate` (core/auth stub tables).
  * When abstract decls exist (`src/db/schema.ts` or `src/db/schema/index.ts`),
  * emits Drizzle first — not a third schema CLI.
  */
@@ -640,7 +640,7 @@ Domain schema sync via drizzle-kit, plus explicit seed and hybrid-search backfil
 When src/db/schema.ts or src/db/schema/index.ts exists, emits
 src/db/drizzle/ from store.schema.table — then runs drizzle-kit.
 Hand-written src/schema.ts remains supported (emit skipped if nothing to emit).
-Not the same as \`oke schema generate\` (core/plugin stub tables).
+Not the same as \`oke schema generate\` (core/auth stub tables).
 
   push             Apply schema to the live local DB (dev; no migration files)
   generate         Write versioned SQL under drizzle/ for review

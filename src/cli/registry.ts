@@ -234,7 +234,7 @@ export const OKE_COMMANDS: readonly CliCommand[] = [
   },
   {
     name: "schema",
-    summary: "core + plugin tables → .oke/schema/oke.ts",
+    summary: "core + auth tables → .oke/schema/oke.ts",
     subcommands: [
       {
         name: "generate",

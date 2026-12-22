@@ -16,7 +16,7 @@ const DRIZZLE_CONFIG_TEMPLATE = `import { defineConfig } from "drizzle-kit";
  * (folder) → \`src/db/drizzle/\` (emitted as a pre-step of \`oke db\` /
  * \`oke dev\`). \`schema.ts\` wins when both exist.
  *
- * System / auth / plugin stubs are separate: \`oke schema generate\` →
+ * System / auth stubs are separate: \`oke schema generate\` →
  * \`.oke/schema/oke.ts\` (gitignored with \`.oke/\`). Re-run after adding plugins.
  *
  * Versioned prod migrations land in \`./src/db/migrations\`.

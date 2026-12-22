@@ -262,7 +262,7 @@ export function assertDbPrepared(prepared: unknown, adapter: DbDriverId): void {
 /**
  * Domain schema sync via drizzle-kit (`oke db push|generate|migrate`).
  *
- * Distinct from `oke schema generate` (core/plugin stub tables).
+ * Distinct from `oke schema generate` (core/auth stub tables).
  */
 export interface DbConfig {
   /**
@@ -306,7 +306,7 @@ export interface DbConfig {
    */
   readonly generated?: string;
   /**
-   * App entry used to collect live `.plug()` table contributions for emit.
+   * App entry `oke db seed` boots.
    * Default: `package.json` `okengine.entry` / `src/app.ts` (same as `oke start`).
    */
   readonly entry?: string;

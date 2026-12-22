@@ -1,6 +1,6 @@
 ---
 title: "Plugins"
-description: "The plugin API reference — what a plugin may contribute, hook stages, whole-table schema contributions, and identity rules. First-party plugins live in the Plugins section."
+description: "The plugin API reference — what a plugin may contribute, hook stages, and identity rules. First-party plugins live in the Plugins section."
 icon: "Puzzle"
 source: "docs/spec/unified-theory.md"
 ---
@@ -22,17 +22,14 @@ A plugin is a definition that receives the app at `.plug()` time, adds capabilit
 `plugin(name, { version })` returns a fluent definition. Each method **queues** a contribution — nothing executes yet:
 
 ```typescript title="src/plugins/audit.ts"
-import { plugin, field, id, now } from "okengine";
+import { plugin } from "okengine";
 
-export const audit = plugin("audit", { version: "1.0.0" })
-  .table("audit_log", {
-    id: field.text().primaryKey().defaultFn(id),
-    flowId: field.text().notNull(),
-    at: field.integer().notNull().defaultFn(now),
-  })
-  .hook("afterHandle", async (ctx, fxOrErr, fx) => {
+export const audit = plugin("audit", { version: "1.0.0" }).hook(
+  "afterHandle",
+  async (ctx, fxOrErr, fx) => {
     // observe every completed flow
-  });
+  },
+);
 ```
 
 </Step>
@@ -54,7 +51,7 @@ export const app = oke({ name: "shop", env: "dev" }).plug(audit);
 <Step>
 ### Everything derives as usual
 
-Plugin flows appear in the Manifest, plugin tables are collected on the next `oke db push`, plugin panels show up in the Console. No extra wiring — a contribution is ordinary OKE, just authored elsewhere.
+Plugin flows appear in the Manifest and plugin panels show up in the Console. No extra wiring — a contribution is ordinary OKE, just authored elsewhere.
 
 </Step>
 
@@ -64,29 +61,28 @@ Plugin flows appear in the Manifest, plugin tables are collected on the next `ok
 
 Every method below exists on both the fluent definition and the boot-time builder the registry records:
 
-| Method                           | Contributes                                                                                   |
-| -------------------------------- | --------------------------------------------------------------------------------------------- |
-| `.flow(def)`                     | An ordinary flow — Manifest / Console metadata (does **not** join the HTTP router alone)      |
-| `.binding({ trigger, flow })`    | A real Binding — joins `adopted` + the router on `app.plug()` (auth method plugins)           |
-| `.hook(stage, fn)`               | A per-request intercept at one pipeline stage                                                 |
-| `.edge(fn)`                      | A handler for HTTP requests that match **no** flow                                            |
-| `.decorate(key, value)`          | A typed context decoration, visible to flows                                                  |
-| `.element({ kind, name })`       | An opaque element contribution (e.g. `store.sql` facet)                                       |
-| `.vault(secret)`                 | A vault secret/config contract — merged into boot secrets                                     |
-| `.clock(decl)`                   | A named clock schedule — merged into boot clocks                                              |
-| `.signal(decl)`                  | A signal declaration — merged into boot signals                                               |
-| `.gate(decl)`                    | A gate declaration — merged into boot gates                                                   |
-| `.channelTemplate(decl)`         | `channel.<medium>().template(…)` — `catalog` on the decl drains into boot                     |
-| `.channelCatalog(catalog)`       | Overlay bodies after `.template({ catalog })` (`{{field}}`); later locale wins                |
-| `.driver(id, impl)`              | A protocol-named driver for an existing element                                               |
-| `.image(role, recipe)`           | An image recipe for a docker role                                                             |
-| `.table(name, columns, options)` | A whole DB table, merged into the generated schema (`options.description` / `plane` optional) |
-| `.errors(map)`                   | Typed errors flows can fail with                                                              |
-| `.client(name, ext)`             | Reserved plugin seam — prefer `createAuthClient` method helpers for auth                      |
-| `.consolePanel(panel)`           | A Console panel (ESM entry loaded at runtime)                                                 |
-| `.cli(name, handler)`            | An `oke <name>` CLI command                                                                   |
-| `.config(schema)`                | A config schema; values live on the plugin identity                                           |
-| `.needs(dep)`                    | Runtime dependency — plugin name or element/driver id; unmet → `PluginNeedsError` at boot     |
+| Method                        | Contributes                                                                               |
+| ----------------------------- | ----------------------------------------------------------------------------------------- |
+| `.flow(def)`                  | An ordinary flow — Manifest / Console metadata (does **not** join the HTTP router alone)  |
+| `.binding({ trigger, flow })` | A real Binding — joins `adopted` + the router on `app.plug()` (auth method plugins)       |
+| `.hook(stage, fn)`            | A per-request intercept at one pipeline stage                                             |
+| `.edge(fn)`                   | A handler for HTTP requests that match **no** flow                                        |
+| `.decorate(key, value)`       | A typed context decoration, visible to flows                                              |
+| `.element({ kind, name })`    | An opaque element contribution (e.g. `store.sql` facet)                                   |
+| `.vault(secret)`              | A vault secret/config contract — merged into boot secrets                                 |
+| `.clock(decl)`                | A named clock schedule — merged into boot clocks                                          |
+| `.signal(decl)`               | A signal declaration — merged into boot signals                                           |
+| `.gate(decl)`                 | A gate declaration — merged into boot gates                                               |
+| `.channelTemplate(decl)`      | `channel.<medium>().template(…)` — `catalog` on the decl drains into boot                 |
+| `.channelCatalog(catalog)`    | Overlay bodies after `.template({ catalog })` (`{{field}}`); later locale wins            |
+| `.driver(id, impl)`           | A protocol-named driver for an existing element                                           |
+| `.image(role, recipe)`        | An image recipe for a docker role                                                         |
+| `.errors(map)`                | Typed errors flows can fail with                                                          |
+| `.client(name, ext)`          | Reserved plugin seam — prefer `createAuthClient` method helpers for auth                  |
+| `.consolePanel(panel)`        | A Console panel (ESM entry loaded at runtime)                                             |
+| `.cli(name, handler)`         | An `oke <name>` CLI command                                                               |
+| `.config(schema)`             | A config schema; values live on the plugin identity                                       |
+| `.needs(dep)`                 | Runtime dependency — plugin name or element/driver id; unmet → `PluginNeedsError` at boot |
 
 New infrastructure is a **driver** for an existing element, never a ninth element — plugins follow the same law.
 
@@ -135,8 +131,9 @@ Plugin options are static by default — changing them means a redeploy. Every o
 ```typescript title="src/app.ts"
 import { clock, oke, on, store } from "okengine";
 import { configSource, maintenanceMode } from "okengine/plugins";
+import { maintenanceConfig } from "./db/schema.ts";
 
-const db = store.sql("app");
+const db = store.sql("app", { schema: { maintenanceConfig } });
 const cache = store.kv("cache");
 
 const maintenance = configSource({
@@ -155,9 +152,18 @@ export const app = oke({ name: "shop", env: "dev" }).plug(maintenanceMode(mainte
 </Step>
 
 <Step>
-### Push the contributed table
+### Declare the config table
 
-A DB-backed source makes the plugin contribute its own config table (`maintenance_mode_config`) — created by the usual `oke db push`, no hand-written DDL:
+A DB-backed source reads one row of its config table (`maintenance_mode_config` here, or `db.table`). Declare it in the store's `schema` with a text primary key `key` and a text column `value`, then push it:
+
+```typescript title="src/db/schema.ts"
+import { field, store } from "okengine";
+
+export const maintenanceConfig = store.schema.table("maintenance_mode_config", {
+  key: field.text().primaryKey(),
+  value: field.text().notNull(),
+});
+```
 
 ```bash
 oke db push
@@ -194,20 +200,6 @@ VALUES ('config', '{"enabled": true, "retryAfter": 300}');
   hooks read the in-memory box synchronously. The fx rule holds with zero exceptions.
 </Callout>
 
-## Plugin tables are whole tables
-
-A plugin may declare **its own tables** with `field.*` columns, merged into the generated domain schema at `oke db` time — the CLI loads your live app entry, collects every plugged plugin's contributions, and emits them alongside app tables:
-
-```typescript
-plugin("billing", { version: "2.1.0" }).table(
-  "invoices",
-  { id: field.text().primaryKey().defaultFn(id) },
-  { plane: "user", description: "Customer invoices" },
-);
-```
-
-Extending an existing **app-owned** table with plugin columns is not supported in v1 — contribute a separate table and reference the app's by key. The optional `plane` metadata (`"operator" | "user" | "shared"`) keeps data-plane isolation intact for privacy tooling. Optional `description` is a human title in the Console (falls back to the table name).
-
 ## Identity, config, and dependencies
 
 | Concept    | Rule                                                                                         |
@@ -226,10 +218,6 @@ Extending an existing **app-owned** table with plugin columns is not supported i
     two configurations of one plugin would silently diverge. Pass identical config, or rename one
     instance.
   </Accordion>
-  <Accordion title="My plugin table is missing after db push">
-    The CLI reads table contributions from the live app entry. Make sure the plugin is actually
-    `.plug()`ed in `src/app.ts` (or `db.entry` if overridden), then re-run `oke db push`.
-  </Accordion>
   <Accordion title="My hook never runs">
     Hooks are per-request intercepts keyed by stage — check the stage name against the pipeline
     table above, and confirm the flow you expect actually reaches that stage (a gate denial never
@@ -238,7 +226,7 @@ Extending an existing **app-owned** table with plugin columns is not supported i
   <Accordion title="Boot: plugin boot failed — unmet .needs() dependencies">
     A plugged plugin declared `.needs("auth")` or `.needs("store.sql")` (or another token) and
     nothing satisfied it. For `"auth"`, enable `oke({ gate: { auth } })`. Otherwise plug the peer
-    plugin, or ensure the element/driver is available (tables imply `store.sql`, and so on).
+    plugin, or declare the element (for `store.sql`, a `store.sql` in the app).
   </Accordion>
 </Accordions>
 
@@ -246,7 +234,7 @@ Extending an existing **app-owned** table with plugin columns is not supported i
 
 - [Plugins](/docs/plugins) — [username](/docs/plugins/username) · [anonymous](/docs/plugins/anonymous) · [magic link](/docs/plugins/magic-link) · [OTP](/docs/plugins/otp) · [two-factor](/docs/plugins/two-factor) · [passkey](/docs/plugins/passkey) · [Headers](/docs/plugins/headers) · [CORS](/docs/plugins/cors) · [CSRF](/docs/plugins/csrf) · [Compression](/docs/plugins/compression) · [Maintenance Mode](/docs/plugins/maintenance-mode) · [IP Allowlist](/docs/plugins/ip-allowlist)
 - [Flow](/docs/elements/flow) — what plugin flows and hooks plug into
-- [Store](/docs/elements/store) — `field.*` builders and schema sync
+- [Store](/docs/elements/store) — data at rest and schema sync
 - [Configuration](/docs/reference/configuration) — where plugin config is declared
 
 ## Next

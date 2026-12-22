@@ -182,7 +182,7 @@ export const featureFlags = store.kv("feature-flags", {
 });
 ```
 
-Requires a configured SQL driver. Durable namespaces do **not** support
+Requires an [OKModel](/docs/elements/store/sql#okmodel-schema) store whose schema spreads `okeTables`. Durable namespaces do **not** support
 driver-level `eval` (Gate rate Lua stays on Redis). See
 [Durable Namespaces](#durable-namespaces).
 
@@ -220,7 +220,7 @@ export const sessions = store.kv("sessions");
 // ref → "kv:sessions"
 ```
 
-**Durable namespace** — opens on the shared SQL connection (`oke_kv` table):
+**Durable namespace** — opens on the engine's OKModel client (`oke_kv` table):
 
 ```typescript
 export const drafts = store.kv("drafts", {
@@ -394,7 +394,7 @@ Second argument to `store.kv(name, options)`:
 
 <Callout title="Detailed section">
   If you only need a Redis/memory cache, skip this section. `durable: true` is a different backend —
-  SQL table `oke_kv` on the shared store.sql connection — not a Redis persistence mode.
+  SQL table `oke_kv` on your OKModel store — not a Redis persistence mode.
 </Callout>
 
 Use durable KV when values must survive Redis flushes or Compose recreate
@@ -436,19 +436,19 @@ export const save = on(
 
 <Accordion title="Storage model">
   Rows live in engine-owned table `oke_kv` (`namespace`, `key`, `value` JSONB,
-  `expires_at`, `updated_at`). The table is declared in `okeTables` and made by your migrations;
-  opening a namespace runs no DDL and stops with OKE1115 when the table is missing. When an
-  OKModel `store.sql` declares the engine tables, the namespace uses that store's client instead;
-  the table comes from your migrations ([Engine tables](/docs/reference/engine-tables#engine-state-runs-on-your-okmodel-store)).
-  There `value` holds the value itself: object key order is not kept, and text with U+0000 is
-  refused ([JSONB cells](/docs/reference/engine-tables#jsonb-cells)).
+  `expires_at`, `updated_at`), declared in `okeTables` and made by your migrations. A namespace uses
+  the client of the OKModel `store.sql` that declares the engine tables
+  ([Engine tables](/docs/reference/engine-tables#engine-state-runs-on-your-okmodel-store)). With no
+  such store, opening a durable namespace stops with OKE1115. On the `memory` SQL driver (tests) it
+  is a process-local map. `value` holds the value itself: object key order is not kept, and text with
+  U+0000 is refused ([JSONB cells](/docs/reference/engine-tables#jsonb-cells)).
 
-| Fact                     | Detail                                                                                                                                                                                                      |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Connection               | Shared primary SQL URL (`DATABASE_URL` / project SQL)                                                                                                                                                       |
-| `driverId` on the handle | `postgres` or `pglite` (the SQL driver), not `redis`                                                                                                                                                        |
-| TTL                      | `expires_at` filtered on `get` / `list` / `ttlMs`; expired rows purged on write paths (on an OKModel store: when the namespace opens, then from the first `set` after each second, and by `purgeExpired()`) |
-| Distinct from            | Flow `durable: true` (step journaling)                                                                                                                                                                      |
+| Fact                     | Detail                                                                                                                                                                |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Connection               | The OKModel client of the store that carries `okeTables`                                                                                                              |
+| `driverId` on the handle | `postgres` or `pglite` (the SQL driver), not `redis`                                                                                                                  |
+| TTL                      | `expires_at` filtered on `get` / `list` / `ttlMs`; expired rows purged when the namespace opens, then from the first `set` after each second, and by `purgeExpired()` |
+| Distinct from            | Flow `durable: true` (step journaling)                                                                                                                                |
 
 </Accordion>
 
@@ -552,7 +552,7 @@ writes (`set` · `delete`). Declare the same refs when you hand-write
 | -------------------------------------------- | --------------------------------- | ---------------------------------- |
 | `redis`                                      | Dragonfly by default (Redis-wire) | Dev + prod default                 |
 | `memory`                                     | Process map                       | Test default                       |
-| Durable (`postgres` / `pglite` via `oke_kv`) | Shared SQL URL                    | Namespaces that must outlive Redis |
+| Durable (`postgres` / `pglite` via `oke_kv`) | OKModel store with `okeTables`    | Namespaces that must outlive Redis |
 
 Defaults: `redis` / `memory` / `redis` (dev / test / prod). Pin overrides in
 `oke.config.ts`; image pins stay under `images.store.kv` — the driver id stays
@@ -568,9 +568,9 @@ Gate rate strategies inherit `drivers.store.kv` (no separate `drivers.gate`).
   Boot needs `drivers.store.kv` (or `DRIVER_DEFAULTS`). Check `REDIS_URL` when the id is `redis`.
 </Accordion>
 
-<Accordion title="oke store: durable store.kv needs a configured sql driver">
-  `durable: true` opens `oke_kv` on the SQL connection. Configure `drivers.store.sql` and
-  `DATABASE_URL` (or the project SQL URL).
+<Accordion title="OKE1115: durable store.kv needs the engine table oke_kv">
+  No OKModel `store.sql` carries the engine tables. Spread `okeTables` from `okengine/tables` into
+  your schema, migrate, and set `DATABASE_URL`.
 </Accordion>
 
 <Accordion title="oke store: durable store.kv does not support eval">

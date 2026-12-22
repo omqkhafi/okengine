@@ -1,14 +1,12 @@
 /**
  * Durable KV on the OKModel client — `oke_kv`, JSONB values with an optional
- * expiry. Same columns and expiry as `elements/store/kv-sql.ts`, but a cell holds the value
- * itself, not its JSON text. The purge of expired rows runs on
- * {@link KV_PURGE_INTERVAL_MS} instead of before every write.
+ * expiry. A cell holds the value itself, not its JSON text. The purge of
+ * expired rows runs on {@link KV_PURGE_INTERVAL_MS}.
  */
 import { gt, like, lte, or } from "okmodel/pg";
 
 import type { KvNamespace } from "../drivers/types.ts";
 import { parseTtlMs } from "../elements/store/cache.ts";
-import type { SqlKvNamespace } from "../elements/store/kv-sql.ts";
 import { ALL_ROWS, jsonbCell, mapped, type EngineDb } from "./db.ts";
 
 /**
@@ -23,6 +21,17 @@ import { ALL_ROWS, jsonbCell, mapped, type EngineDb } from "./db.ts";
  * write by more than that, as it did when every write purged.
  */
 export const KV_PURGE_INTERVAL_MS = 1_000;
+
+/** Durable KV handle — {@link KvNamespace} plus an explicit purge. */
+export interface SqlKvNamespace extends KvNamespace {
+  readonly driverId: "postgres" | "pglite";
+  /**
+   * Delete rows whose `expires_at` has passed.
+   *
+   * @returns Rows removed
+   */
+  purgeExpired(): Promise<number>;
+}
 
 /** Options for {@link createModelKvNamespace}. */
 export interface ModelKvOptions {

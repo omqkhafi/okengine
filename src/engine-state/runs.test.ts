@@ -1,14 +1,12 @@
 /**
- * `oke_runs` runs driver — the `postgres` driver with its fake client
- * (legacy) and the OKModel-backed store (PGlite, and real PostgreSQL when
- * `OKE_TEST_POSTGRES_URL` is set), plus how `bindRuns` chooses between them.
+ * `oke_runs` runs driver — the OKModel-backed `postgres` store (PGlite, and real
+ * PostgreSQL when `OKE_TEST_POSTGRES_URL` is set), plus how `bindRuns` binds it.
  */
 
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
 import type { BootOptions } from "../kernel/boot.ts";
 import { bindRuns } from "../kernel/boot-bind/runs.ts";
-import { createRunsRuntime } from "../runs/index.ts";
 import type { RunsStore, WideEvent } from "../runs/types.ts";
 import { okeModelVariants, type OkeTestModel } from "../tables/test-helpers.ts";
 import { jsonbCell } from "./db.ts";
@@ -39,14 +37,6 @@ interface Impl {
 }
 
 const impls: Impl[] = [
-  {
-    name: "legacy (postgres driver, fake client)",
-    async open() {
-      const runs = createRunsRuntime({ driver: "postgres" });
-      const store = await runs.open();
-      return { store, close: () => runs.close() };
-    },
-  },
   ...okeModelVariants().map((variant): Impl => ({
     name: `OKModel (${variant.name})`,
     async open() {
@@ -77,9 +67,7 @@ for (const impl of impls) {
       const { store, close } = await impl.open();
       try {
         await store.append(event("pg1"));
-        const rows = impl.name.startsWith("legacy")
-          ? await store.query("SELECT count(*) AS count FROM oke_runs")
-          : await store.query("SELECT count(*) AS count FROM runs");
+        const rows = await store.query("SELECT count(*) AS count FROM runs");
         expect(Number(rows[0]!.count)).toBe(1);
       } finally {
         await close();
@@ -361,7 +349,7 @@ for (const variant of okeModelVariants()) {
   });
 }
 
-describe("bindRuns — which store the postgres driver uses", () => {
+describe("bindRuns — the postgres driver", () => {
   const options = (driver: string): BootOptions =>
     ({
       config: { drivers: { runs: driver } },
@@ -409,60 +397,17 @@ describe("bindRuns — which store the postgres driver uses", () => {
     });
   });
 
-  test("postgres with no client or name uses the OKModel store", async () => {
+  test("postgres uses the OKModel store", async () => {
     await withModel(async (source) => {
       const runs = await bindRuns(options("postgres"), "dev", undefined, source);
       try {
         await runs.append(sample);
-        // The OKModel store answers the `runs` dialect; the fake client would not.
+        // The OKModel store answers the Console's `runs` dialect.
         const rows = await runs.query("SELECT id FROM runs");
         expect(rows.map((r) => String(r.id))).toEqual(["bound"]);
       } finally {
         await runs.close();
       }
-    });
-  });
-
-  test("an injected client keeps the postgres driver's own path", async () => {
-    await withModel(async (source) => {
-      const calls: string[] = [];
-      const client = {
-        async query(sql: string) {
-          calls.push(sql);
-          if (sql.includes("to_regclass")) return [{ found: "oke_runs" }];
-          return [{ count: 7 }];
-        },
-        async exec(sql: string) {
-          calls.push(sql);
-        },
-      };
-      const runs = await bindRuns(options("postgres"), "dev", { client }, source);
-      try {
-        const rows = await runs.query("SELECT count(*) AS count FROM oke_runs");
-        expect(Number(rows[0]!.count)).toBe(7);
-        expect(calls.some((sql) => sql.includes("to_regclass('oke_runs')"))).toBe(true);
-        expect(calls.some((sql) => /\bCREATE\b/i.test(sql))).toBe(false);
-      } finally {
-        await runs.close();
-      }
-    });
-  });
-
-  test("a custom table name keeps the postgres driver's own path", async () => {
-    await withModel(async (source) => {
-      const calls: string[] = [];
-      const client = {
-        async query(sql: string) {
-          calls.push(sql);
-          return sql.includes("to_regclass") ? [{ found: "my_runs" }] : [];
-        },
-        async exec(sql: string) {
-          calls.push(sql);
-        },
-      };
-      const runs = await bindRuns(options("postgres"), "dev", { client, name: "my_runs" }, source);
-      await runs.close();
-      expect(calls.some((sql) => sql.includes("my_runs"))).toBe(true);
     });
   });
 
@@ -479,16 +424,8 @@ describe("bindRuns — which store the postgres driver uses", () => {
     expect(asked).toBe(0);
   });
 
-  test("postgres without an engine model keeps the postgres driver (fake client)", async () => {
-    const runs = await bindRuns(options("postgres"), "dev", undefined, {
-      engineModel: async () => undefined,
-    });
-    try {
-      expect(runs.store?.driverId).toBe("postgres");
-      await runs.append(sample);
-      expect((await runs.all()).map((e) => e.id)).toEqual(["bound"]);
-    } finally {
-      await runs.close();
-    }
+  test("postgres without an engine model stops with OKE1115", async () => {
+    const error = await bindRuns(options("postgres"), "dev").catch((caught: unknown) => caught);
+    expect((error as { code?: unknown }).code).toBe(1115);
   });
 });

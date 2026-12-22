@@ -92,7 +92,6 @@ export function rewriteThinRootImports(source: string): string {
         "explainOutliers",
         "filesRunsDriver",
         "memoryRunsDriver",
-        "postgresRunsDriver",
         "clickhouseRunsDriver",
         "openDuckDB",
         "duckQuery",

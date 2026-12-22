@@ -3,7 +3,6 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { engineTablesDir } from "../../tables/test-helpers.ts";
 import { startupRedisUrl } from "../../test/reset-element-registries.ts";
 import { files, store } from "../../elements/store.ts";
 import {
@@ -223,9 +222,6 @@ describe("bindStore durable KV routing", () => {
 
   test("non-durable KV keeps REDIS_URL; durable does not", async () => {
     process.env.REDIS_URL = "redis://cache";
-    // The durable path finds `oke_kv` where a migration made it; the runtime runs no DDL.
-    const copy = await engineTablesDir();
-    process.env.OKE_PGLITE_URL = copy.dir;
     const sessions = store.kv("sessions");
     const ledger = store.kv("ledger", { durable: true });
     const runtime = bindStore(
@@ -246,11 +242,11 @@ describe("bindStore durable KV routing", () => {
     );
     const ctx = { effects: {} };
     const cache = await runtime.open(sessions, ctx);
-    const durable = await runtime.open(ledger, ctx);
     expect(cache.driverId).toBe("memory");
-    expect(durable.driverId).toBe("pglite");
+    // Durable KV needs the engine tables on an OKModel store; it never takes REDIS_URL.
+    const durable = await runtime.open(ledger, ctx).catch((caught: unknown) => caught);
+    expect((durable as { code?: unknown }).code).toBe(1115);
     await runtime.close();
-    copy.remove();
   });
 
   test("memory SQL + durable in dev warns that memory cannot honor durability", () => {

@@ -55,9 +55,8 @@ export function defaultRunsKeep(env: ConfigEnv): string {
  *
  * Explicit `oke({ runs: { driver } })` wins. Otherwise `drivers.runs` merges
  * onto {@link RUNS_DEFAULTS} (`files` in `dev`/`prod`, `memory` in `test`).
- * The `postgres` driver stores `oke_runs` through the engine's OKModel client
- * when a `store.sql` schema carries the engine tables and no client or table
- * name is injected.
+ * The `postgres` driver stores `oke_runs` through the engine's OKModel client,
+ * so a `store.sql` schema must carry the engine tables (**OKE1115** otherwise).
  *
  * @param options - Boot options (config + rootDir)
  * @param env - Active {@link ConfigEnv}
@@ -72,11 +71,7 @@ export async function bindRuns(
 ): Promise<RunsRuntime> {
   let driver: CreateRunsRuntimeOptions["driver"] =
     createOpts?.driver ?? resolveRunsDriverId(options, env);
-  if (
-    driver === "postgres" &&
-    createOpts?.client === undefined &&
-    (createOpts?.name ?? "oke_runs") === "oke_runs"
-  ) {
+  if (driver === "postgres") {
     const engine = await engineStateOf(source);
     if (engine) {
       driver = {

@@ -13,7 +13,6 @@
 import type { PostgresChannelLedger } from "../elements/channel/ledger-core.ts";
 import type { SignalDriver } from "../drivers/signal-types.ts";
 import type { CronStore } from "../elements/clock/reconcile.ts";
-import type { SqlKvNamespace } from "../elements/store/kv-sql.ts";
 import type { AgentEventStore } from "../kernel/agent-event-store.ts";
 import type { DecisionLabelStore } from "../kernel/decision-label-store.ts";
 import type { InstanceStore } from "../kernel/instances.ts";
@@ -26,7 +25,7 @@ import { engineDb, type EngineDb } from "./db.ts";
 import { createModelIdempotencyStore, type ModelIdempotencyStore } from "./idempotency.ts";
 import { createModelInstanceStore } from "./instances.ts";
 import { createModelJournalStore, type ModelJournalStore } from "./journal.ts";
-import { createModelKvNamespace } from "./kv.ts";
+import { createModelKvNamespace, type SqlKvNamespace } from "./kv.ts";
 import { createModelRunsStore } from "./runs.ts";
 import { openModelSignal } from "./signals.ts";
 
