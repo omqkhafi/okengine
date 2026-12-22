@@ -8,12 +8,7 @@
 
 import { allHookCostSummaries, type HookCostSummary } from "../../kernel/hook-timing.ts";
 import type { PluginRegistry } from "../../kernel/registry.ts";
-import type {
-  Manifest,
-  ManifestChange,
-  Plugin,
-  PluginOrigin,
-} from "../../manifest/types.ts";
+import type { Manifest, ManifestChange, Plugin, PluginOrigin } from "../../manifest/types.ts";
 import { CORE_PLUGINS, isCorePluginOn, type PluginConfigProbe } from "../../plugins/catalogue.ts";
 import type { PackageJsonProbe, SupplyChainSignals } from "../../plugins/supply-chain.ts";
 import type { ScanSourceFile } from "../../plugins/node-import-scan.ts";

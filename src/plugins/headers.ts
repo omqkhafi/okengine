@@ -5,11 +5,7 @@
  */
 
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
-import {
-  pluginConfigSnapshot,
-  resolvePluginOptions,
-  type ConfigSource,
-} from "./config-source.ts";
+import { pluginConfigSnapshot, resolvePluginOptions, type ConfigSource } from "./config-source.ts";
 import { setUnlessPresent, withHeaders } from "./response-headers.ts";
 
 /** HSTS value options (see {@link HeadersOptions.hsts}). */

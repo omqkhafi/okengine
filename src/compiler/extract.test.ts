@@ -656,84 +656,6 @@ export const ledger = store.kv("ledger", { durable: true, description: "Idempote
   });
 });
 
-describe("extractManifest — bindNamedTableCrud(...)", () => {
-  test("expands the helper into unit-prefixed CRUD flows with table effects", async () => {
-    const source = `
-import { store } from "okengine";
-
-export const cycles = store.schema.table("cycles", {});
-
-export const { list, create, get, update, remove } = bindNamedTableCrud({
-  unit: "cycles",
-  path: "/cycles",
-  table: cycles,
-});
-`;
-    const helper = `
-export function bindNamedTableCrud(spec) {
-  const unit = spec.unit;
-  const list = on(http.get("/x"), flow(\`\${unit}.list\`, { do: () => ({}) }));
-}
-`;
-    const manifest = await extractFromSources({
-      "src/lib/resource.ts": helper,
-      "src/flows/cycles/index.ts": source,
-    });
-
-    expect(manifest.flows?.["cycles.list"]?.trigger).toEqual({
-      http: { method: "GET", path: "/cycles" },
-    });
-    expect(manifest.flows?.["cycles.list"]?.live).toBeUndefined();
-    expect(manifest.flows?.["cycles.create"]?.trigger).toEqual({
-      http: { method: "POST", path: "/cycles" },
-    });
-    expect(manifest.flows?.["cycles.get"]?.trigger).toEqual({
-      http: { method: "GET", path: "/cycles/:id" },
-    });
-    expect(manifest.flows?.["cycles.update"]?.trigger).toEqual({
-      http: { method: "PATCH", path: "/cycles/:id" },
-    });
-    expect(manifest.flows?.["cycles.delete"]?.trigger).toEqual({
-      http: { method: "DELETE", path: "/cycles/:id" },
-    });
-    expect(manifest.flows?.["cycles.list"]?.effects?.reads).toEqual(["sql:cycles"]);
-    expect(manifest.flows?.["cycles.create"]?.effects?.writes).toEqual(["sql:cycles"]);
-    expect(manifest.flows?.list).toBeUndefined();
-  });
-
-  test("expands bindCrud the same as bindNamedTableCrud", async () => {
-    const source = `
-import { store } from "okengine";
-
-export const documents = store.schema.table("documents", {});
-
-export const { list, get, update, remove } = bindCrud({
-  unit: "documents",
-  path: "/documents",
-  table: documents,
-});
-`;
-    const helper = `
-export function bindCrud(spec) {
-  const unit = spec.unit;
-  const list = on(http.get("/x"), flow(\`\${unit}.list\`, { do: () => ({}) }));
-}
-`;
-    const manifest = await extractFromSources({
-      "src/lib/resource.ts": helper,
-      "src/flows/documents/index.ts": source,
-    });
-
-    expect(manifest.flows?.["documents.list"]?.effects?.reads).toEqual(["sql:documents"]);
-    expect(manifest.flows?.["documents.get"]?.effects?.reads).toEqual(["sql:documents"]);
-    expect(manifest.flows?.["documents.update"]?.effects).toEqual({
-      reads: ["sql:documents"],
-      writes: ["sql:documents"],
-    });
-    expect(manifest.flows?.list).toBeUndefined();
-  });
-});
-
 describe("extractManifest — vault.config", () => {
   test("fx.vault.get(config) infers the contract name, not the binding id", async () => {
     const core = `
@@ -1456,50 +1378,6 @@ export const create = call("spaces.create", {
       },
       required: ["id", "key"],
     });
-  });
-
-  test("bindCrud stamps createIn / out onto CRUD flows", async () => {
-    const source = `
-import { store, field, id } from "okengine";
-import { z } from "zod";
-
-export const notes = store.schema.table("notes", {
-  id: field.text().primaryKey().defaultFn(id),
-  title: field.text().notNull(),
-});
-
-const createIn = z.object({
-  title: z.string().min(1),
-});
-
-export const { list, create, get, update, remove } = bindCrud({
-  unit: "notes",
-  path: "/notes",
-  table: notes,
-  createIn,
-  out: createSelectSchema(notes),
-});
-`;
-    const manifest = await extractFromSources({ "src/flows/notes/index.ts": source });
-    expect(manifest.flows?.["notes.create"]?.in).toEqual({
-      type: "object",
-      properties: { title: { type: "string", minLength: 1 } },
-      required: ["title"],
-    });
-    expect(manifest.flows?.["notes.get"]?.out).toMatchObject({
-      type: "object",
-      properties: {
-        id: { type: "string", primaryKey: true },
-        title: { type: "string" },
-      },
-    });
-    expect(manifest.flows?.["notes.list"]?.in).toMatchObject({
-      type: "object",
-      properties: { q: { type: "string" }, limit: { type: "integer" } },
-    });
-    expect((manifest.flows?.["notes.update"]?.in as { required?: string[] }).required).toContain(
-      "id",
-    );
   });
 
   test("same-named createIn stays file-local (does not leak across units)", async () => {

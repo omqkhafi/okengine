@@ -14,10 +14,7 @@ import {
   type SeedFn,
   type UpsertStatus,
 } from "../elements/store.ts";
-import {
-  findAppWithPlugins,
-  resolveAppEntry,
-} from "./app-entry.ts";
+import { findAppWithPlugins, resolveAppEntry } from "./app-entry.ts";
 import { createFx, type Fx } from "../kernel/fx.ts";
 import type { OkeApp } from "../kernel/app.ts";
 import { applyComposeEnvToProcess, resolveDrizzleKitEnv } from "./drizzle-env.ts";

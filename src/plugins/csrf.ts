@@ -6,11 +6,7 @@
 
 import { fail } from "../kernel/errors.ts";
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
-import {
-  pluginConfigSnapshot,
-  resolvePluginOptions,
-  type ConfigSource,
-} from "./config-source.ts";
+import { pluginConfigSnapshot, resolvePluginOptions, type ConfigSource } from "./config-source.ts";
 
 /** Options for {@link csrf}. */
 export interface CsrfOptions {

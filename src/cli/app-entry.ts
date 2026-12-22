@@ -41,10 +41,7 @@ export function findAppWithPlugins(mod: Record<string, unknown>): AppWithPlugins
  * @param cwd - Project root
  * @param explicit - Optional relative/absolute entry override
  */
-export async function resolveAppEntry(
-  cwd: string,
-  explicit?: string,
-): Promise<string | undefined> {
+export async function resolveAppEntry(cwd: string, explicit?: string): Promise<string | undefined> {
   if (explicit) return resolve(cwd, explicit);
   const pkgPath = resolve(cwd, "package.json");
   if (await Bun.file(pkgPath).exists()) {

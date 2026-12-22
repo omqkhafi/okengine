@@ -71,8 +71,7 @@ export function mcpOauth(options: McpOauthOptions): PluginDef {
   const def = plugin("mcpOauth", {
     version: "0.0.1",
     config: { issuer: options.issuer, resource: options.resource },
-  })
-    .edge((request, info) => runtimePromise.then((rt) => rt.edge(request, info)));
+  }).edge((request, info) => runtimePromise.then((rt) => rt.edge(request, info)));
 
   return def;
 }

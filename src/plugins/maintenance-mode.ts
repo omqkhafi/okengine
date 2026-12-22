@@ -4,11 +4,7 @@
  */
 
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
-import {
-  pluginConfigSnapshot,
-  resolvePluginOptions,
-  type ConfigSource,
-} from "./config-source.ts";
+import { pluginConfigSnapshot, resolvePluginOptions, type ConfigSource } from "./config-source.ts";
 
 /** Options for {@link maintenanceMode}. */
 export interface MaintenanceModeOptions {

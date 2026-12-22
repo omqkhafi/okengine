@@ -523,13 +523,6 @@ function objectSchema(
   };
 }
 
-/**
- * Default `listIn({ mode: "offset" })` query shape (pagination on HTTP meta).
- */
-export function defaultListInSchema(): Record<string, unknown> {
-  return { type: "object", properties: { ...LIST_IN_PROPERTIES } };
-}
-
 function leafFromZodType(method: string): Record<string, unknown> | undefined {
   if (method === "string") return { type: "string" };
   if (method === "number") return { type: "number" };

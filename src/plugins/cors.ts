@@ -6,11 +6,7 @@
  */
 
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
-import {
-  pluginConfigSnapshot,
-  resolvePluginOptions,
-  type ConfigSource,
-} from "./config-source.ts";
+import { pluginConfigSnapshot, resolvePluginOptions, type ConfigSource } from "./config-source.ts";
 import { appendVary, withHeaders } from "./response-headers.ts";
 
 /** Options for {@link cors}. */

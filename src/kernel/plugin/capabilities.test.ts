@@ -44,7 +44,7 @@ describe("plugin capability capture", () => {
         "errors:AuditWriteFailed",
         "consolePanel:audit",
         "cli:audit:export",
-                "driver:postgres",
+        "driver:postgres",
         "image:store.sql",
         "flow:audit.flush",
         "client:audit",
@@ -79,5 +79,4 @@ describe("plugin capability capture", () => {
       },
     });
   });
-
 });
