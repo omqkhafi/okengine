@@ -6,7 +6,11 @@ it, so a release is only announced once it is written here.
 
 Upcoming work lives under `## Unreleased`. `bun run bump` promotes that
 section into `## v<version> — <YYYY-MM-DD>`. Every bullet belongs to an
-`### ✨ Added` / `### 💥 Breaking Changes` / `### ♻️ Changed` / `### 🐛 Fixed`
+`### ✨ Added` / `### 💥 Breaking Changes` / `### ♻️ Changed` / `### 🐛 Fixed
+
+#### Signals
+
+- A signal commit whose reply was lost (OKM1401, OKM1402) is sent once more with the same message ids, and the insert skips an id that is already there (`ON CONFLICT (id) DO NOTHING`). Before, a failed look for the row reported a failure even when it had landed, and the caller's next emit could deliver a `once` message twice. If the second send fails too, the emit still fails as an unknown outcome.
 
 #### Redis
 
