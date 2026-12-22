@@ -12,6 +12,7 @@ import type { SignalDecl } from "../elements/signal/declare.ts";
 import { DryRunWriteIsolationError, setDryRunMessageId, withDryRun } from "../kernel/dry-run.ts";
 import { OkeError, OKE_ERRORS } from "../kernel/errors.ts";
 import { LIVE_RESUME_GAP } from "../kernel/errors-live-resume.ts";
+import { isOutcomeUnknown } from "../kernel/outcome-unknown.ts";
 import type { SignalDelivery } from "../manifest/types.ts";
 import { okid } from "../okid.ts";
 import { createLiveIterable } from "./signal-live-iter.ts";
@@ -19,6 +20,7 @@ import { createOncePool, describeSignalJob, resolveSignalConcurrency } from "./s
 import { liveIdsToPrune, skipAfterId } from "./signal-retention.ts";
 import {
   SIGNAL_DEFAULT_LEASE_MS,
+  signalIdempotentId,
   validateSignalEmitPayload,
   type DeadLetter,
   type LiveEvent,
@@ -414,7 +416,7 @@ export async function createTableSignalBus<Tx>(
     const decl = requireDecl(signal);
     const t = now();
     return {
-      id: okid(),
+      id: signalIdempotentId(signal, emitOptions) ?? okid(),
       signal,
       payload: JSON.stringify(payload ?? null),
       orderingKey:
@@ -435,6 +437,7 @@ export async function createTableSignalBus<Tx>(
     // Staging is local; commit enrols everything in one transaction.
     const stagedEmits: NewSignalMessage[] = [];
     const stagedWrites = new Map<string, string>();
+    let unkeyed = false;
 
     return {
       async write(key, value) {
@@ -447,11 +450,21 @@ export async function createTableSignalBus<Tx>(
         // Validate before staging so commit never sees an invalid payload.
         const value = await validateSignalEmitPayload(signal, requireDecl(signal), payload);
         stagedEmits.push(newMessage(signal, value, emitOptions));
+        if (emitOptions?.idempotencyKey === undefined) unkeyed = true;
       },
       async commit() {
         if (finished) throw new Error("transaction finished");
         finished = true;
-        await table.commit(stagedWrites, stagedEmits);
+        try {
+          await table.commit(stagedWrites, stagedEmits);
+        } catch (error) {
+          if (stagedEmits.length > 0 && isOutcomeUnknown(error) && error instanceof Error) {
+            error.message += unkeyed
+              ? " The message may or may not be queued, and it had no idempotencyKey: calling emit again may deliver it twice."
+              : " The message may or may not be queued: call emit again with the same idempotencyKey, and it is queued once.";
+          }
+          throw error;
+        }
       },
       async rollback() {
         if (finished) throw new Error("transaction finished");

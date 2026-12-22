@@ -84,7 +84,8 @@ export interface Fx {
    *
    * @param signal - Signal name or handle
    * @param payload - Payload
-   * @param options - Optional emit options (`key` for per-key once ordering)
+   * @param options - Optional emit options (`key` for per-key once ordering,
+   *   `idempotencyKey` so a second emit of the same message is skipped)
    */
   emit<T>(signal: SignalDecl<T>, payload?: T, options?: SignalEmitOptions): Promise<void>;
   emit(

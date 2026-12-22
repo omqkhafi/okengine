@@ -27,6 +27,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### ✨ Added
 
+#### Signals
+
+- `emit(signal, payload, { idempotencyKey })`: calling `emit` again with the same key after an unknown outcome queues the message once. The id is derived from the tenant, principal, signal and key; a second emit is skipped for as long as the first message is stored. `postgres` and `memory` only; `redis` and `nats` throw. The unknown-outcome error of an emit now says whether it is safe to call again.
+
 #### App auth
 
 - `mcpOauth({ userFromRequest })` names the signed-in user at `/oauth/authorize`. The plugin had no way to do so, so it never parked a consent.

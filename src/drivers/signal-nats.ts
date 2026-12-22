@@ -97,8 +97,8 @@ export async function openNatsSignal(options: SignalOpenOptions): Promise<Signal
       return {
         write: (k, v) => tx.write(k, v),
         async emit(signal, payload, options) {
-          staged.push({ signal, payload });
           await tx.emit(signal, payload, options);
+          staged.push({ signal, payload });
         },
         async commit() {
           await tx.commit();

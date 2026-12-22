@@ -326,6 +326,29 @@ await fx.emit(orderPlaced, { orderId: "ord_1", userId: "usr_1" }, { key: "usr_1"
 
 Omit `key` for a pure competing pool with no ordering.
 
+### Retrying an emit
+
+`emit` can fail with an **unknown outcome**: the database may or may not have stored the message
+(OKM1401 / OKM1402). The engine already sends it once more inside the call. If your own code calls
+`emit` again, pass an `idempotencyKey`, or the message is queued under a new id and a `once`
+consumer can run twice.
+
+```typescript
+// Before: a second call is a second message.
+await fx.emit(orderPlaced, order);
+
+// After: a second call with the same key is skipped.
+await fx.emit(orderPlaced, order, { idempotencyKey: `${order.id}:placed` });
+```
+
+The key names one message for the tenant, the principal, and the signal: the same key from another
+tenant or principal is a different message. A second emit with it is skipped, payload and all, for
+as long as the first message is stored. `once` rows stay, a `live` row lasts as long as
+`retention`, and on `postgres` a `broadcast` row is deleted about 30 seconds after it was sent.
+`key` (ordering) and `idempotencyKey` are independent.
+
+It works on the `postgres` and `memory` drivers. `redis` and `nats` throw rather than ignore it.
+
 ## Per-environment drivers
 
 Protocol ids: `memory` · `redis` · `postgres` · `nats`. Defaults (when `oke.config.ts` omits
