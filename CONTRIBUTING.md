@@ -130,6 +130,8 @@ Pull requests and tag pushes run these checks as **parallel jobs** (without `bud
 
 `bun run test:postgres` runs every test file that reads `OKE_TEST_POSTGRES_URL` (found by `scripts/postgres-suites.ts`; `bun scripts/postgres-suites.ts` lists them) against a server you start, for example `docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16` with `OKE_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres`. Without the variable those cases skip. CI runs the same command as one job per PostgreSQL major (15 to 19), `postgres · <major>`, where `CI` makes a missing, unreachable, or wrong-major server a failure. A suite that leaves tables behind or drops the `public` schema takes its own database with `isolatedPostgres()` from `src/tables/test-helpers.ts`.
 
+`bun run test:redis` does the same for the files that read `OKE_TEST_REDIS_URL` (found by `scripts/redis-suites.ts`), against a server you start, for example `docker run -d -p 6379:6379 redis:7` with `OKE_TEST_REDIS_URL=redis://127.0.0.1:6379`. Without the variable the real-server cases skip and the in-memory fakes still run. The two-process suite also needs `OKE_TEST_POSTGRES_URL`. CI runs it as the `redis` job.
+
 ## Writing a driver
 
 See [`docs/guides/writing-a-driver.md`](./docs/guides/writing-a-driver.md) for a

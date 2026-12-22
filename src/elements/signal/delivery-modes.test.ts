@@ -9,6 +9,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
 import {
+  createBunSignalRedisClient,
   createPostgresSignalFake,
   createSignalNatsFake,
   createSignalRedisFake,
@@ -20,6 +21,7 @@ import {
   type SignalDriver,
 } from "../../drivers/index.ts";
 import { modelSignalDrivers } from "../../engine-state/signals-test-helpers.ts";
+import { startupRedisUrl } from "../../test/reset-element-registries.ts";
 import { signal, type SignalDecl } from "./declare.ts";
 import type { LiveEvent } from "../../drivers/signal-types.ts";
 
@@ -42,10 +44,47 @@ async function takeLiveEvents(iter: AsyncIterable<LiveEvent>, n: number): Promis
   return out;
 }
 
+/** The redis driver on a live server. Empty without a Redis URL. */
+function realRedisDrivers() {
+  const url = startupRedisUrl();
+  if (!url) return [];
+  const clients: Array<ReturnType<typeof createBunSignalRedisClient>> = [];
+  return [
+    {
+      label: "redis server",
+      driver: redisSignalDriver,
+      setup: () => {
+        const redis = createBunSignalRedisClient(url);
+        clients.push(redis);
+        return { redis };
+      },
+      reset: async (decls: readonly SignalDecl[]) => {
+        const admin = new Bun.RedisClient(url);
+        for (const { name } of decls) {
+          await admin.del(
+            `oke:signal:${name}`,
+            `oke:signal:attempts:${name}`,
+            `oke:signal:dead:${name}`,
+          );
+        }
+        admin.close();
+      },
+      close: async () => {
+        // The bus does not close a client it was given.
+        while (clients.length) await (clients.pop() as { close?: () => unknown }).close?.();
+      },
+    },
+  ];
+}
+
 const drivers: Array<{
   label: string;
   driver: SignalDriver;
   setup?: () => Record<string, unknown>;
+  /** Clear what an earlier run left on a server, before the bus opens. */
+  reset?: (decls: readonly SignalDecl[]) => Promise<void>;
+  /** Release what `setup` opened. */
+  close?: () => Promise<void>;
 }> = [
   { label: "memory", driver: memorySignalDriver },
   {
@@ -59,6 +98,7 @@ const drivers: Array<{
     driver: redisSignalDriver,
     setup: () => ({ redis: createSignalRedisFake() }),
   },
+  ...realRedisDrivers(),
   {
     label: "nats",
     driver: natsSignalDriver,
@@ -78,7 +118,9 @@ async function openBus(
   driver: SignalDriver,
   decls: readonly SignalDecl[],
   extra: Record<string, unknown> = {},
+  reset?: (decls: readonly SignalDecl[]) => Promise<void>,
 ): Promise<SignalBus> {
+  await reset?.(decls);
   const signals = new Map(decls.map((d) => [d.name, d]));
   const bus = await driver.open({
     signals,
@@ -88,12 +130,19 @@ async function openBus(
   return bus;
 }
 
-for (const { label, driver, setup } of drivers) {
+for (const { label, driver, setup, reset, close } of drivers) {
   describe(`signal delivery modes · ${label}`, () => {
+    if (close) {
+      afterEach(async () => {
+        while (openBuses.length) await openBuses.pop()!.close();
+        await close();
+      });
+    }
+
     test("once: one message reaches exactly one of two competing consumers", async () => {
       // Shape matches Linkly linkClicked / Provisions order-placed.
       const once = signal.once("link-clicked", { retries: 3, deadLetter: true });
-      const bus = await openBus(driver, [once], setup?.() ?? {});
+      const bus = await openBus(driver, [once], setup?.() ?? {}, reset);
       const got: string[] = [];
 
       await bus.subscribe("link-clicked", "worker-a", async (m) => {
@@ -112,7 +161,7 @@ for (const { label, driver, setup } of drivers) {
 
     test("once: retries+1 attempts then dead-letter when deadLetter: true", async () => {
       const once = signal.once("flaky", { retries: 2, deadLetter: true });
-      const bus = await openBus(driver, [once], setup?.() ?? {});
+      const bus = await openBus(driver, [once], setup?.() ?? {}, reset);
       let attempts = 0;
       await bus.subscribe("flaky", "c1", async () => {
         attempts += 1;
@@ -131,7 +180,7 @@ for (const { label, driver, setup } of drivers) {
 
     test("once: deadLetter: false marks delivered after exhausting retries", async () => {
       const once = signal.once("flaky-drop", { retries: 1, deadLetter: false });
-      const bus = await openBus(driver, [once], setup?.() ?? {});
+      const bus = await openBus(driver, [once], setup?.() ?? {}, reset);
       let attempts = 0;
       await bus.subscribe("flaky-drop", "c1", async () => {
         attempts += 1;
@@ -150,7 +199,7 @@ for (const { label, driver, setup } of drivers) {
 
     test("broadcast: every subscriber receives its own copy", async () => {
       const bcast = signal.broadcast("news");
-      const bus = await openBus(driver, [bcast], setup?.() ?? {});
+      const bus = await openBus(driver, [bcast], setup?.() ?? {}, reset);
       const a: unknown[] = [];
       const b: unknown[] = [];
       await bus.subscribe("news", "sub-a", async (m) => {
@@ -170,7 +219,7 @@ for (const { label, driver, setup } of drivers) {
     test("live: late subscriber replays full retained history (unbounded)", async () => {
       // Shape matches Skyport seat-feed.
       const live = signal.live("seat-feed", { optional: true });
-      const bus = await openBus(driver, [live], setup?.() ?? {});
+      const bus = await openBus(driver, [live], setup?.() ?? {}, reset);
 
       await bus.emit("seat-feed", { seat: "12A" });
       await bus.emit("seat-feed", { seat: "12B" });
@@ -185,7 +234,7 @@ for (const { label, driver, setup } of drivers) {
 
     test("live: maxCount keeps the newest N", async () => {
       const live = signal.live("seat-feed", { optional: true, retention: { maxCount: 2 } });
-      const bus = await openBus(driver, [live], setup?.() ?? {});
+      const bus = await openBus(driver, [live], setup?.() ?? {}, reset);
 
       for (const seat of ["12A", "12B", "12C", "12D", "12E"]) {
         await bus.emit("seat-feed", { seat });
@@ -199,7 +248,7 @@ for (const { label, driver, setup } of drivers) {
     test("live: maxAge prunes on emit and on live() open", async () => {
       let t = 1_000;
       const live = signal.live("seat-feed", { optional: true, retention: { maxAge: "1s" } });
-      const bus = await openBus(driver, [live], { now: () => t, ...(setup?.() ?? {}) });
+      const bus = await openBus(driver, [live], { now: () => t, ...(setup?.() ?? {}) }, reset);
 
       await bus.emit("seat-feed", { seat: "old" });
       await bus.drain();
@@ -213,7 +262,7 @@ for (const { label, driver, setup } of drivers) {
 
     test("live: afterId skips already-delivered events", async () => {
       const live = signal.live("seat-feed", { optional: true });
-      const bus = await openBus(driver, [live], setup?.() ?? {});
+      const bus = await openBus(driver, [live], setup?.() ?? {}, reset);
 
       await bus.emit("seat-feed", { seat: "12A" });
       await bus.emit("seat-feed", { seat: "12B" });
@@ -232,7 +281,7 @@ for (const { label, driver, setup } of drivers) {
 
     test("live: unknown afterId throws OKE1210", async () => {
       const live = signal.live("seat-feed", { optional: true });
-      const bus = await openBus(driver, [live], setup?.() ?? {});
+      const bus = await openBus(driver, [live], setup?.() ?? {}, reset);
       await bus.emit("seat-feed", { seat: "12A" });
       await bus.drain();
 

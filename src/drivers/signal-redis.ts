@@ -539,9 +539,13 @@ export function createBunSignalRedisClient(url?: string): SignalRedisClientLike 
       await client.subscribe(channel, (message) => {
         listener(message);
       });
-      return () => {
-        void client.unsubscribe(channel);
-      };
+      // Awaited by the bus before the connection closes. A lost connection has
+      // already dropped the subscription, so that rejection is not an error.
+      return () =>
+        client.unsubscribe(channel).then(
+          () => {},
+          () => {},
+        );
     },
     async close(): Promise<void> {
       clearHeartbeats(api);
