@@ -223,6 +223,8 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### ♻️ Changed
 
+- Internal: the seven largest source files (`console/server/flows.ts`, `compiler/extract.ts`, `runtime/json-code-block.ts`, `kernel/app.ts`, `kernel/fx.ts`, `elements/ai/runtime.ts`, `cli/dev.ts`) are split into modules by responsibility. Public exports and behaviour are unchanged.
+
 #### Console data browser
 
 - The Console reads, edits, and deletes rows of an OKModel store through the OKModel client on the `oke_console` login, with column facts computed once per schema. `.hidden()` columns are never read and `pii` columns stay masked. With `rlsTenancy`, where OKModel refuses a `BYPASSRLS` login (OKM1707), the operator view runs SQL over the same visible columns. "View as" reads on `oke_app` through the principal's tenant client.
