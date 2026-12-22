@@ -276,6 +276,20 @@ gate: { auth: { secret, scopes, oauthResource: { stores: asStores, resource: "ht
 
 Two `mcpOauth` installs that name different issuers or resources stop the app with `OKE1404`.
 
+### Consent screen
+
+The plugin parks a consent when `/oauth/authorize` has no covering grant, and redirects to
+`consentPath` with `?consent=<id>`. Tell it who is signed in with `userFromRequest`; without it every
+request is sent to `/auth/sign-in`. `mcpOauthConsentFlows` reads the same stores:
+
+```typescript
+const oauthServer = mcpOauth({ issuer, resource, userFromRequest });
+const consent = mcpOauthConsentFlows(oauthServer); // view · approve · deny
+app.plug(oauthServer);
+```
+
+Pass `userId` to `approve` and `deny` from `fx.auth.userId`, never from the request body.
+
 A token is accepted when its signature, expiry, audience (equal to `resource`), database row (not
 revoked), and DPoP proof all hold. It becomes the user it was issued for, holding the scopes the user
 consented to **and** still holds. Tenant-role scopes are added only inside that grant. Without

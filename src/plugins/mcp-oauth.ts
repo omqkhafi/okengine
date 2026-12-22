@@ -19,6 +19,7 @@
  */
 
 import type { PluginOAuthResource } from "../auth/oauth-as/binding.ts";
+import type { createOauthAs, OauthAsOptions } from "../auth/oauth-as/http.ts";
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
 
 /**
@@ -36,10 +37,22 @@ export interface McpOauthOptions {
   readonly refreshTtlMs?: number;
   /** App consent screen path (default `/oauth/consent`). */
   readonly consentPath?: string;
+  /**
+   * The signed-in user of a browser request to `/oauth/authorize`. Without it,
+   * or when it returns `undefined`, the request is sent to `/auth/sign-in` and
+   * no consent is parked.
+   */
+  readonly userFromRequest?: OauthAsOptions["userFromRequest"];
   /** Injectable clock. */
   readonly now?: () => number;
   /** Injectable CIMD document fetch (tests / mock IdP). */
   readonly fetchDoc?: (url: string) => Promise<unknown>;
+}
+
+/** The plugin {@link mcpOauth} returns. */
+export interface McpOauthPlugin extends PluginDef {
+  /** The plugin's Authorization Server, whose stores hold its pending consents. */
+  loadAs(): Promise<ReturnType<typeof createOauthAs>>;
 }
 
 /**
@@ -55,7 +68,7 @@ export interface McpOauthOptions {
  *
  * @param options - Issuer/resource identity plus injectables
  */
-export function mcpOauth(options: McpOauthOptions): PluginDef {
+export function mcpOauth(options: McpOauthOptions): McpOauthPlugin {
   // Lazy: a static import would pin ES256/DPoP code on every app bundle.
   const loaded = import("../auth/oauth-as/http.ts").then((mod) => {
     const stores = mod.createAsStores();
@@ -67,6 +80,9 @@ export function mcpOauth(options: McpOauthOptions): PluginDef {
       ...(options.now !== undefined ? { now: options.now } : {}),
       ...(options.fetchDoc !== undefined ? { fetchDoc: options.fetchDoc } : {}),
       ...(options.consentPath !== undefined ? { consentPath: options.consentPath } : {}),
+      ...(options.userFromRequest !== undefined
+        ? { userFromRequest: options.userFromRequest }
+        : {}),
     });
     return { runtime, stores };
   });
@@ -82,32 +98,33 @@ export function mcpOauth(options: McpOauthOptions): PluginDef {
     resource: options.resource,
     load: () => loaded.then(({ stores }) => ({ stores, resource: options.resource })),
   };
-  return Object.assign(def, { oauthResource });
+  const loadAs = () => loaded.then(({ runtime }) => runtime);
+  return Object.assign(def, { oauthResource, loadAs });
 }
 
 /**
- * Create the three consent JSON Flows (`view` / `approve` / `deny`) against
- * a resolved AS facade. The developer's SPA calls these over HTTP; each
- * returns plain JSON — never HTML.
+ * Create the three consent JSON Flows (`view` / `approve` / `deny`) over a
+ * plugin's Authorization Server, so they see the consents it parked. The
+ * developer's SPA calls these over HTTP; each returns plain JSON — never HTML.
  *
- * @param facade - Resolved facade from {@link mcpOauth}'s lazy module
- *   (`await import("okengine/auth/oauth-as/http").then(m => m.createOauthAs(...))`)
- * @param userId - The signed-in gate.auth user id (session-gated Flow input)
+ * Pass `userId` from the verified session (`fx.auth.userId`), never from the
+ * request body.
+ *
+ * @param server - The plugged {@link mcpOauth}
+ *
+ * @example
+ * ```ts
+ * const oauthServer = mcpOauth({ issuer, resource, userFromRequest });
+ * const consent = mcpOauthConsentFlows(oauthServer);
+ * app.plug(oauthServer);
+ * ```
  */
-export function mcpOauthConsentFlows(facade: {
-  describeConsent(pendingId: string): {
-    clientId: string;
-    clientName: string | null;
-    scope: readonly string[];
-    resource: string;
-  };
-  approveConsent(pendingId: string, userId: string): Promise<{ redirectTo: string }>;
-  denyConsent(pendingId: string, userId: string): { redirectTo: string };
-}) {
-  const view = async (input: { pendingId: string }) => facade.describeConsent(input.pendingId);
+export function mcpOauthConsentFlows(server: Pick<McpOauthPlugin, "loadAs">) {
+  const view = async (input: { pendingId: string }) =>
+    (await server.loadAs()).describeConsent(input.pendingId);
   const approve = async (input: { pendingId: string; userId: string }) =>
-    facade.approveConsent(input.pendingId, input.userId);
+    (await server.loadAs()).approveConsent(input.pendingId, input.userId);
   const deny = async (input: { pendingId: string; userId: string }) =>
-    facade.denyConsent(input.pendingId, input.userId);
+    (await server.loadAs()).denyConsent(input.pendingId, input.userId);
   return { view, approve, deny };
 }
