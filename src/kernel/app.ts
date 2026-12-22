@@ -1447,11 +1447,18 @@ export function oke(options: OkeOptions): OkeApp {
     flowName: string,
     input: unknown,
     now: () => number,
+    claimed = false,
   ): Promise<void> {
     // The lease only coordinates across processes — within one process,
     // overlapping callers (orphan scan vs. scheduler tick) would both pass
     // same-holder lease renewal and run two sessions for one runId.
-    if (inflightRuns.has(runId)) return;
+    // A tick that just claimed the run waits instead: the other call can be
+    // refused by the claim's own row lock, and leaving would strand the run
+    // under this instance's lease until it lapsed.
+    while (inflightRuns.has(runId)) {
+      if (!claimed) return;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
     inflightRuns.add(runId);
     try {
       const flowDef = flowsByName.get(flowName);
@@ -2623,38 +2630,47 @@ export function oke(options: OkeOptions): OkeApp {
         const sleeping = ctx.state.sleeping as
           | { readonly wakeAt: number; readonly label: string; readonly runId: string }
           | undefined;
-        // Lease-capable stores make the shared row the wake schedule; the
-        // in-process map is only for custom stores without the lease surface.
-        if (sleeping && !hasJournalLease(activeJournal().store)) {
-          sleepingRuns.set(sleeping.runId, {
-            flow: flowDef,
-            input: ctx.input,
-            wakeAt: sleeping.wakeAt,
-          });
-        } else if (!sleeping && isTerminalFailure(result)) {
-          const terminalErr = result.failure ?? result.ctx.error;
-          const lost =
-            isLostJournalLease(terminalErr) ||
-            isJournalLeaseBusy(terminalErr) ||
-            (terminalErr != null &&
-              typeof terminalErr === "object" &&
-              "error" in terminalErr &&
-              (terminalErr as { error?: { code?: string } }).error?.code === "JournalLeaseBusy");
-          if (!lost) {
-            await runCompensationPhase({
+        try {
+          // Lease-capable stores make the shared row the wake schedule; the
+          // in-process map is only for custom stores without the lease surface.
+          if (sleeping && !hasJournalLease(activeJournal().store)) {
+            sleepingRuns.set(sleeping.runId, {
               flow: flowDef,
               input: ctx.input,
-              session: journalSession,
-              fx,
-              error: terminalErr,
+              wakeAt: sleeping.wakeAt,
+            });
+          } else if (!sleeping && isTerminalFailure(result)) {
+            const terminalErr = result.failure ?? result.ctx.error;
+            const lost =
+              isLostJournalLease(terminalErr) ||
+              isJournalLeaseBusy(terminalErr) ||
+              (terminalErr != null &&
+                typeof terminalErr === "object" &&
+                "error" in terminalErr &&
+                (terminalErr as { error?: { code?: string } }).error?.code === "JournalLeaseBusy");
+            if (!lost) {
+              await runCompensationPhase({
+                flow: flowDef,
+                input: ctx.input,
+                session: journalSession,
+                fx,
+                error: terminalErr,
+              });
+            }
+          } else if (parked && sleeping) {
+            await journalSession.commit("sleeping", { wakeAt: sleeping.wakeAt });
+          } else if (!sleeping) {
+            await journalSession.commit("completed", {
+              output: streamOut ? { streamed: true } : result.output,
             });
           }
-        } else if (parked && sleeping) {
-          await journalSession.commit("sleeping", { wakeAt: sleeping.wakeAt });
-        } else if (!sleeping) {
-          await journalSession.commit("completed", {
-            output: streamOut ? { streamed: true } : result.output,
-          });
+        } catch (err) {
+          // Another instance holds the run now and finishes it. The work of
+          // this request ran, so its answer stands.
+          if (!isLostJournalLease(err)) throw err;
+          console.warn(
+            JSON.stringify({ event: "journal.lease.lost", runId: journalSession.runId }),
+          );
         }
       }
 
@@ -2806,7 +2822,7 @@ export function oke(options: OkeOptions): OkeApp {
           const due = await store.claimDueSleep(instanceId, t, leaseMs);
           if (!due) break;
           sleepingRuns.delete(due.id);
-          await resumeDurableRun(due.id, due.flow, due.input, live);
+          await resumeDurableRun(due.id, due.flow, due.input, live, true);
         }
         // Crash sweep: the boot orphan scan is once-only, so each tick also
         // reclaims `running` runs whose holder's lease has expired (same

@@ -518,7 +518,12 @@ Postgres without a URL throws `oke boot: journal driver "postgres" needs DATABAS
 
 <Accordion title="Leases">
   Default lease is **30s** (same as Signal claims). A live holder renews on
-  every journal write. Sleep and terminal commit **release** the lease.
+  every journal write. Sleep and terminal commit **release** the lease, in a write that only
+  lands while that holder still owns it.
+
+A holder that stalls past its lease is taken over. Its later journal writes are rejected, but a
+step body it already started still ran, so keep step bodies idempotent. A request whose flow had
+already returned answers as usual and logs `journal.lease.lost`; the new holder finishes the run.
 
 Resume that loses the race throws `journal: run "{id}" is leased by another instance`
 (`JournalLeaseBusy`). The other holder continues; this instance skips.

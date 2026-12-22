@@ -18,6 +18,7 @@ import {
   isJournalSuspend,
   isLostJournalLease,
   JournalLeaseBusy,
+  JournalRunFinished,
   type Journal,
   type JournalLeaseOptions,
   type JournalSession,
@@ -109,9 +110,17 @@ export async function runDurable<O = unknown>(
     }
   }
 
-  const session: JournalSession = options.runId
-    ? await journal.resume(options.runId)
-    : await journal.start(options.flow.name, options.input);
+  let session: JournalSession;
+  try {
+    session = options.runId
+      ? // The check above ran without the lease: another instance may have
+        // finished the run since.
+        await journal.resume(options.runId, { unfinished: true })
+      : await journal.start(options.flow.name, options.input);
+  } catch (err) {
+    if (!(err instanceof JournalRunFinished)) throw err;
+    return { status: "failed", runId: err.run.id, error: err.run.error ?? err.message };
+  }
 
   if (session.run.status === "sleeping") {
     session.run.status = "running";
