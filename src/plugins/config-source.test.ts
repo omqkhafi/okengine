@@ -4,19 +4,20 @@
  * hooks follow the box, DB-backed sources contribute their config table.
  */
 
-import { beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { schema, table, t } from "okmodel/pg";
+
 import { memoryKvDriver } from "../drivers/memory.ts";
-import { memorySqlDriver } from "../drivers/memory.ts";
+import { pgliteDriver } from "../drivers/pglite.ts";
 import { store } from "../elements/store/declare.ts";
-import { createStoreRuntime } from "../elements/store/runtime.ts";
-import type { SqlStoreHandle } from "../elements/store/sql-session.ts";
-import { defineTable } from "../elements/store/table.ts";
+import { createStoreRuntime, type StoreRuntime } from "../elements/store/runtime.ts";
 import { oke } from "../kernel/app.ts";
 import { flow, resetFlowSeq } from "../kernel/flow.ts";
 import { createFxContext, type Fx } from "../kernel/fx.ts";
 import { on, resetBindings } from "../kernel/on.ts";
 import { createPluginRegistry } from "../kernel/registry.ts";
 import { http } from "../kernel/triggers.ts";
+import { leaseSharedModelDb, type SharedModelLease } from "../test/shared-model-db.ts";
 import { configSource, resolvePluginOptions } from "./config-source.ts";
 import { maintenanceMode } from "./maintenance-mode.ts";
 
@@ -56,92 +57,84 @@ describe("configSource — box semantics", () => {
     expect(source.current()).toEqual({ enabled: true, retryAfter: 60 });
   });
 
-  test("DB is the source of truth; KV write-back makes the next tick KV-served", async () => {
-    const db = store.sql("cfgdb");
-    const cfg = store.kv("cfg");
-    const runtime = createStoreRuntime({
-      drivers: { sql: memorySqlDriver, kv: memoryKvDriver },
-      sql: { cfgdb: { name: "cfgdb", primary: {} } },
+  test("a store without an OKModel schema is refused when the source is made", () => {
+    expect(() =>
+      configSource({ plugin: "headers", code: {}, db: { store: store.sql("plain") } }),
+    ).toThrow(/needs an OKModel schema that declares "headers_config"/);
+  });
+});
+
+const headers = table("headers_config", { key: t.text().primaryKey(), value: t.text() });
+const configSchema = schema({ tables: [headers] });
+const cfgdb = store.sql("cfgdb", { schema: configSchema });
+const cfg = store.kv("cfg");
+
+describe("configSource — DB side on an OKModel store", () => {
+  let lease: SharedModelLease;
+  let runtime: StoreRuntime;
+
+  beforeAll(async () => {
+    lease = await leaseSharedModelDb([configSchema]);
+    runtime = createStoreRuntime({
+      drivers: { sql: pgliteDriver, kv: memoryKvDriver },
+      sqlUrl: "memory://",
+      sql: { cfgdb: { name: "cfgdb", primary: { url: "memory://config-source" } } },
       kv: { cfg: {} },
+      modelConnect: async () => lease.connect,
     });
-    runtime.register(db);
+    runtime.register(cfgdb);
     runtime.register(cfg);
+    await runtime.startModels();
+  }, 60_000);
 
-    const effects = {
-      reads: ["sql:cfgdb" as const, "kv:cfg" as const],
-      writes: ["sql:cfgdb" as const, "kv:cfg" as const],
-    };
-    const fx = createFxContext({ flow: "x.config-sync", effects, storeRuntime: runtime }).fx;
+  afterAll(async () => {
+    await runtime.close();
+    lease.release();
+  });
 
-    const table = defineTable("headers_config", { key: true, value: true });
-    const sql = fx.store(db) as SqlStoreHandle;
-    await sql.ensureTable(table);
-    await sql
-      .insert(table)
-      .values({ key: "config", value: JSON.stringify({ hsts: true }) })
-      .execute();
+  const fx = (): Fx =>
+    createFxContext({
+      flow: "headers.config-sync",
+      effects: { reads: ["sql:cfgdb", "kv:cfg"], writes: ["sql:cfgdb", "kv:cfg"] },
+      storeRuntime: runtime,
+    }).fx;
 
-    const source = configSource({
-      plugin: "headers",
-      code: { hsts: false },
-      db: { store: db },
-      kv: cfg,
-    });
+  /** Replace the single config row and drop the KV cache. */
+  async function row(value: string | null): Promise<void> {
+    const rows = fx().store(cfgdb).headers_config;
+    await rows.delete({ where: { key: "config" } });
+    if (value !== null) await rows.insert({ key: "config", value });
+    await (fx().store(cfg) as { delete(key: string): Promise<boolean> }).delete(
+      "oke:plugin-config:headers",
+    );
+  }
 
-    const first = await source.sync().do(undefined, fx);
-    expect(first).toEqual({ source: "db" });
-    expect(source.current()).toEqual({ hsts: true });
+  const source = () =>
+    configSource({ plugin: "headers", code: { hsts: false }, db: { store: cfgdb }, kv: cfg });
+
+  test("DB is the source of truth; KV write-back makes the next tick KV-served", async () => {
+    await row(JSON.stringify({ hsts: true }));
+    const config = source();
+
+    expect(await config.sync().do(undefined, fx())).toEqual({ source: "db" });
+    expect(config.current()).toEqual({ hsts: true });
 
     // Remove the DB row — a fresh invocation must still be served from KV.
-    await sql.delete(table, "config");
-    const second = await source.sync().do(undefined, fx);
-    expect(second).toEqual({ source: "kv" });
-    expect(source.current()).toEqual({ hsts: true });
+    await fx().store(cfgdb).headers_config.delete({ where: { key: "config" } });
+    expect(await config.sync().do(undefined, fx())).toEqual({ source: "kv" });
+    expect(config.current()).toEqual({ hsts: true });
   });
 
   test("an empty DB reverts to the code config", async () => {
-    const db = store.sql("cfgdb");
-    const runtime = createStoreRuntime({
-      drivers: { sql: memorySqlDriver },
-      sql: { cfgdb: { name: "cfgdb", primary: {} } },
-    });
-    runtime.register(db);
-
-    const effects = { reads: ["sql:cfgdb" as const], writes: ["sql:cfgdb" as const] };
-    const fx = createFxContext({ flow: "x.config-sync", effects, storeRuntime: runtime }).fx;
-    const table = defineTable("headers_config", { key: true, value: true });
-    await (fx.store(db) as SqlStoreHandle).ensureTable(table);
-
-    const source = configSource({
-      plugin: "headers",
-      code: { frameOptions: "DENY" as const },
-      db: { store: db },
-    });
-    expect(await source.sync().do(undefined, fx)).toEqual({ source: "code" });
-    expect(source.current()).toEqual({ frameOptions: "DENY" });
+    await row(null);
+    const config = source();
+    expect(await config.sync().do(undefined, fx())).toEqual({ source: "code" });
+    expect(config.current()).toEqual({ hsts: false });
   });
 
   test("a corrupt JSON row fails the sync loudly", async () => {
-    const db = store.sql("cfgdb");
-    const runtime = createStoreRuntime({
-      drivers: { sql: memorySqlDriver },
-      sql: { cfgdb: { name: "cfgdb", primary: {} } },
-    });
-    runtime.register(db);
-
-    const effects = { reads: ["sql:cfgdb" as const], writes: ["sql:cfgdb" as const] };
-    const fx = createFxContext({ flow: "x.config-sync", effects, storeRuntime: runtime }).fx;
-    const table = defineTable("headers_config", { key: true, value: true });
-    const sql = fx.store(db) as SqlStoreHandle;
-    await sql.ensureTable(table);
-    await sql.insert(table).values({ key: "config", value: "{not json" }).execute();
-
-    const source = configSource({
-      plugin: "headers",
-      code: {},
-      db: { store: db },
-    });
-    await expect(source.sync().do(undefined, fx)).rejects.toThrow(/not valid JSON/);
+    await row("{not json");
+    await expect(source().sync().do(undefined, fx())).rejects.toThrow(/not valid JSON/);
   });
 });
 

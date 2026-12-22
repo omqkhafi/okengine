@@ -87,6 +87,11 @@ export interface SchemaFactsValidators {
 /** One table. */
 export interface SchemaFactsTable {
   readonly name: string;
+  /**
+   * The name `table()` declared, which keys the OKModel client. Present only when
+   * `schema({ casing })` stores the table under another name.
+   */
+  readonly declared?: string;
   /** Declared by `okengine/tables`, not by the application. */
   readonly engine: boolean;
   readonly columns: readonly SchemaFactsColumn[];

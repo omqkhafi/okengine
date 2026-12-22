@@ -277,15 +277,6 @@ export interface StoreRuntime {
    */
   openRef(ref: ResourceRef, ctx: StoreInvokeContext): Promise<StoreHandle>;
   /**
-   * SQL column names `.hidden()` keeps out of an ordinary read of `table`, for an
-   * OKModel-schema store. The Console's raw browse drops them, so it shows what
-   * `find` returns. Empty for any other store.
-   *
-   * @param ref - `sql:name`
-   * @param table - SQL table name
-   */
-  hiddenColumns(ref: ResourceRef, table: string): Promise<ReadonlySet<string>>;
-  /**
    * Driver KV namespace for Console engine telemetry. Not the `fx.store`
    * handle — `send` stays off the public surface.
    *
@@ -372,6 +363,16 @@ export interface StoreRuntime {
    * @throws EngineStateSelectionError when more than one store carries them
    */
   engineModel(): Promise<StoreModelClient | undefined>;
+  /**
+   * A second OKModel client of a store, logged in as `url` instead of the store's
+   * own login. The Console reads tables this way as `oke_console`; no flow gets it.
+   * One per store and URL, closed by {@link close}.
+   *
+   * @param name - `store.sql` declaration name
+   * @param url - Postgres URL of the other login
+   * @throws when `name` is not an OKModel-schema store
+   */
+  modelClientAt(name: string, url: string): Promise<StoreModelClient>;
   /** Close all open connections. */
   close(): Promise<void>;
   /**
@@ -450,6 +451,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
   const fileBuckets = new Map<string, FilesBucket>();
   const indexes = new Map<string, IndexStore>();
   let models: ModelLifecycle | undefined;
+  const otherLogins = new Map<string, ModelLifecycle>();
   let deriveFlowClient: typeof import("./okmodel.ts").deriveFlowClient | undefined;
   let guardedFeature: ((guard: ModelCallGuard) => unknown) | undefined;
   let lostCommitPolicy: LostCommitPolicy | undefined;
@@ -740,7 +742,32 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     };
   }
 
+  async function modelClientAt(name: string, url: string): Promise<StoreModelClient> {
+    const key = `${name}\n${url}`;
+    let lifecycle = otherLogins.get(key);
+    if (lifecycle === undefined) {
+      const decl = modelDecls().find((d) => d.name === name);
+      if (decl === undefined) throw new Error(`store.sql "${name}" declares no OKModel schema`);
+      const { createModelLifecycle } = await import("./okmodel.ts");
+      const adapter =
+        options.modelAdapter ?? (options.drivers.sql?.id === "pglite" ? "pglite" : "bun");
+      lifecycle =
+        otherLogins.get(key) ??
+        createModelLifecycle(
+          adapter,
+          () => [{ name, schema: decl.schema, url, poolMax: 2 }],
+          options.modelConnect,
+        );
+      otherLogins.set(key, lifecycle);
+    }
+    await lifecycle.start();
+    const client = lifecycle.client(name);
+    if (client === undefined) throw new Error(`store.sql "${name}": OKModel client did not open`);
+    return client;
+  }
+
   const runtime: StoreRuntime = {
+    modelClientAt,
     cache,
     kvDriverId: options.drivers.kv?.id,
     indexDriverId: options.drivers.index?.id,
@@ -768,14 +795,6 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
       const decl = declarations.get(ref);
       if (!decl) throw new Error(`Unknown store ref: ${ref}`);
       return this.open(decl, ctx);
-    },
-    async hiddenColumns(ref, table) {
-      const decl = declarations.get(ref);
-      if (!decl || decl.facet !== "sql" || !isOkModelSchema(decl.schema)) return new Set();
-      const { schemaFactsInProcess } = await import("../../schema-facts/describe.ts");
-      const facts = await schemaFactsInProcess(decl.schema);
-      const columns = facts.tables.find((t) => t.name === table)?.columns ?? [];
-      return new Set(columns.filter((c) => c.hidden === true).map((c) => c.name));
     },
     async kvNamespace(ref) {
       const decl = declarations.get(ref);
@@ -823,6 +842,8 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     async stopModels() {
       await stopCacheWatches();
       await models?.stop();
+      await Promise.all([...otherLogins.values()].map((lifecycle) => lifecycle.stop()));
+      otherLogins.clear();
     },
     model(name) {
       return models?.client(name);
@@ -849,6 +870,8 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     async close() {
       await stopCacheWatches();
       await models?.stop();
+      await Promise.all([...otherLogins.values()].map((lifecycle) => lifecycle.stop()));
+      otherLogins.clear();
       for (const c of sqlConns.values()) await c.close();
       for (const n of kvNs.values()) await n.close();
       for (const b of fileBuckets.values()) await b.close();
