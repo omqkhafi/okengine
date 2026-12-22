@@ -202,7 +202,7 @@ Key methods: `createApiKey` · `listApiKeys` · `revokeApiKey` · `rotateApiKey`
 | `secondaryStorage`                          | bag                    | off                | Hot-path KV cache (`prefix` default `"auth:"`)                        |
 | `tenant`                                    | `true` \| bag          | off                | Multi-tenancy — see [Tenancy](/docs/elements/gate/tenancy)            |
 | `scopes`                                    | function               | off                | What a user holds now — see [Live scopes](#live-scopes)               |
-| `oauthResource`                             | `{ stores, resource }` | off                | Accept OAuth access tokens — see [OAuth tokens](#oauth-access-tokens) |
+| `oauthResource`                             | `{ stores, resource }` | from `mcpOauth`    | Accept OAuth access tokens — see [OAuth tokens](#oauth-access-tokens) |
 
 ## What `fx.auth` carries
 
@@ -258,12 +258,23 @@ A key never carries its creator's scopes, including the creator's tenant-role sc
 
 ### OAuth access tokens
 
-Pass the Authorization Server's stores and resource to accept its tokens (`Authorization: DPoP <token>`
-or `Bearer`):
+With the `mcpOauth` plugin there is nothing to set: plugging it makes `gate.auth` accept the tokens
+it issues (`Authorization: DPoP <token>` or `Bearer`).
+
+```typescript
+export const app = oke({ name: "notes", gate: { auth: { secret, scopes } } }).plug(
+  mcpOauth({ issuer: "https://api.example.com", resource: "https://api.example.com/mcp" }),
+);
+```
+
+For an Authorization Server you run yourself (`createOauthAs`), pass its stores and resource. An
+explicit `oauthResource` wins over the plugin.
 
 ```typescript
 gate: { auth: { secret, scopes, oauthResource: { stores: asStores, resource: "https://api.example.com/mcp" } } }
 ```
+
+Two `mcpOauth` installs that name different issuers or resources stop the app with `OKE1404`.
 
 A token is accepted when its signature, expiry, audience (equal to `resource`), database row (not
 revoked), and DPoP proof all hold. It becomes the user it was issued for, holding the scopes the user

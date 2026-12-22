@@ -8,6 +8,10 @@ Upcoming work lives under `## Unreleased`. `bun run bump` promotes that
 section into `## v<version> — <YYYY-MM-DD>`. Every bullet belongs to an
 `### ✨ Added` / `### 💥 Breaking Changes` / `### ♻️ Changed` / `### 🐛 Fixed
 
+#### App auth
+
+- A plugged `mcpOauth` is now wired into `gate.auth`: the app accepts the tokens the server issues without `gate.auth.oauthResource` set by hand. An explicit `oauthResource` wins. Two installs that name different issuers or resources fail with OKE1404 instead of a plain plugin-conflict error.
+
 #### Signals
 
 - A signal commit whose reply was lost (OKM1401, OKM1402) is sent once more with the same message ids, and the insert skips an id that is already there (`ON CONFLICT (id) DO NOTHING`). Before, a failed look for the row reported a failure even when it had landed, and the caller's next emit could deliver a `once` message twice. If the second send fails too, the emit still fails as an unknown outcome.

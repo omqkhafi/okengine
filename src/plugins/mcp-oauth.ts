@@ -18,6 +18,7 @@
  * Store-only / non-MCP apps never pay for it (zero-cost when unplugged).
  */
 
+import type { PluginOAuthResource } from "../auth/oauth-as/binding.ts";
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
 
 /**
@@ -56,24 +57,32 @@ export interface McpOauthOptions {
  */
 export function mcpOauth(options: McpOauthOptions): PluginDef {
   // Lazy: a static import would pin ES256/DPoP code on every app bundle.
-  const runtimePromise = import("../auth/oauth-as/http.ts").then((mod) =>
-    mod.createOauthAs({
+  const loaded = import("../auth/oauth-as/http.ts").then((mod) => {
+    const stores = mod.createAsStores();
+    const runtime = mod.createOauthAs({
       issuer: options.issuer,
       resource: options.resource,
-      stores: mod.createAsStores(),
+      stores,
       ...(options.refreshTtlMs !== undefined ? { refreshTtlMs: options.refreshTtlMs } : {}),
       ...(options.now !== undefined ? { now: options.now } : {}),
       ...(options.fetchDoc !== undefined ? { fetchDoc: options.fetchDoc } : {}),
       ...(options.consentPath !== undefined ? { consentPath: options.consentPath } : {}),
-    }),
-  );
+    });
+    return { runtime, stores };
+  });
 
   const def = plugin("mcpOauth", {
     version: "0.0.1",
     config: { issuer: options.issuer, resource: options.resource },
-  }).edge((request, info) => runtimePromise.then((rt) => rt.edge(request, info)));
+  }).edge((request, info) => loaded.then(({ runtime }) => runtime.edge(request, info)));
 
-  return def;
+  // `oke()` reads this so the app accepts the tokens this server issues.
+  const oauthResource: PluginOAuthResource = {
+    issuer: options.issuer,
+    resource: options.resource,
+    load: () => loaded.then(({ stores }) => ({ stores, resource: options.resource })),
+  };
+  return Object.assign(def, { oauthResource });
 }
 
 /**

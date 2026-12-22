@@ -377,6 +377,8 @@ const OKE_ERROR_ROWS = {
    * hold. Nobody grants what they do not have.
    */
   SCOPE_NOT_HELD: { code: 1403, domain: "gate" },
+  /** Two `mcpOauth` plugins name different issuers or resources. */
+  OAUTH_BINDING_CONFLICT: { code: 1404, domain: "gate" },
 } as const satisfies Record<string, { readonly code: number; readonly domain: OkeErrorDomain }>;
 
 type OkeErrorRowTable = typeof OKE_ERROR_ROWS;

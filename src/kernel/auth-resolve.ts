@@ -14,7 +14,7 @@ import {
   type AuthChange,
   type LiveScopes,
 } from "../auth/live-scopes.ts";
-import type { OAuthResourceBinding } from "../auth/oauth-as/binding.ts";
+import type { OAuthResourceBinding, PluginOAuthResource } from "../auth/oauth-as/binding.ts";
 import type { ApiKeyRow } from "../auth/tables.ts";
 import {
   createSessionStore,
@@ -38,7 +38,7 @@ export interface AppAuthBinding {
    */
   readonly liveScopes?: LiveScopes;
   /** Authorization Server whose access tokens this app accepts. */
-  readonly oauth?: OAuthResourceBinding;
+  readonly oauth?: OAuthResourceBinding | PluginOAuthResource;
 }
 
 /** How long a verified credential stays good, for work that outlives its request. */
@@ -120,7 +120,7 @@ export interface CreateAppAuthBindingOptions {
   readonly sessions?: SessionStore;
   readonly now?: () => number;
   readonly liveScopes?: LiveScopes;
-  readonly oauth?: OAuthResourceBinding;
+  readonly oauth?: OAuthResourceBinding | PluginOAuthResource;
 }
 
 /**
@@ -185,8 +185,9 @@ export async function verifyOAuthBearer(
   token: string,
   request?: Request,
 ): Promise<ResolvedPrincipal> {
-  const oauth = auth.oauth;
-  if (oauth === undefined) throw new Error("oauth: no Authorization Server bound");
+  const bound = auth.oauth;
+  if (bound === undefined) throw new Error("oauth: no Authorization Server bound");
+  const oauth = "load" in bound ? await bound.load() : bound;
   const { verifyOAuthAccessToken } = await import("../auth/oauth-as/resource.ts");
   const verified = await verifyOAuthAccessToken(token, {
     stores: oauth.stores,
