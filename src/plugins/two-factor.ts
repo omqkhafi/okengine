@@ -579,7 +579,6 @@ export function twoFactor(opts: TwoFactorOptions = {}): PluginDef {
   return plugin("twoFactor", { version: "0.0.1", config: { method: "two-factor" } })
     .needs("auth")
     .channelTemplate(emailTmpl)
-    .table("oke_two_factor", undefined, { plane: "user", description: "TOTP secrets + recovery" })
     .binding(bindSessionAuth("/two-factor/enable", enable, enableContract))
     .binding(bindPublicAuth("/two-factor/verify", verify, "otp", verifyContract))
     .binding(bindSessionAuth("/two-factor/step-up", stepUpFlow, stepUpContract))

@@ -6,10 +6,8 @@
 
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
 import {
-  isConfigSource,
   pluginConfigSnapshot,
   resolvePluginOptions,
-  withConfigTable,
   type ConfigSource,
 } from "./config-source.ts";
 import { setUnlessPresent, withHeaders } from "./response-headers.ts";
@@ -249,5 +247,5 @@ export function headers(options: HeadersOptions | ConfigSource<HeadersOptions> =
     });
   });
 
-  return isConfigSource(options) ? withConfigTable(def, options) : def;
+  return def;
 }

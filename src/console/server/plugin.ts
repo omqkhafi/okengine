@@ -1,5 +1,5 @@
 /**
- * Builtin `console` plugin — panels, tables, operator-plane hooks.
+ * Builtin `console` plugin — panels and operator-plane hooks.
  *
  * Uses only the public plugin API (unified-theory §14).
  */
@@ -25,7 +25,6 @@ export function consolePlugin(): PluginDef {
         title: "Traces",
         entry: "./panels/traces.js",
       })
-      .table("oke_console_prefs", undefined, { plane: "operator" })
       // Public flows must not 401 when a stale Bearer/cookie is present —
       // kernel onAuth verifies before beforeHandle's public-flow exemption.
       // Rebuild from URL so Authorization is dropped (mutating Headers in place

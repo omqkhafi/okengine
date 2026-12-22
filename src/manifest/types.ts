@@ -629,13 +629,6 @@ export interface AiDecision {
   autonomy?: { maxError: number; audit: number; risk?: number };
 }
 
-/** Per-table metadata on a Manifest {@link Plugin}. */
-export interface PluginTable {
-  plane?: string;
-  /** Optional human description (falls back to the table name). */
-  description?: string;
-}
-
 /** Plugin capability declaration. */
 export interface Plugin {
   origin?: PluginOrigin;
@@ -644,8 +637,6 @@ export interface Plugin {
   intercepts?: string[];
   /** Declared `.needs()` dependencies (plugin names or element/driver ids). */
   needs?: string[];
-  /** Optional metadata for `table:*` contributions. */
-  tables?: Record<string, PluginTable>;
 }
 
 /** Store-wide search defaulting configuration. */

@@ -18,7 +18,6 @@
  * Store-only / non-MCP apps never pay for it (zero-cost when unplugged).
  */
 
-import { field } from "../elements/store/schema-decl.ts";
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
 
 /**
@@ -45,8 +44,7 @@ export interface McpOauthOptions {
 /**
  * Define the Authorization Server plugin.
  *
- * The plugin contributes the six `oke_oauth_*` tables and an edge handler
- * serving: `/.well-known/oauth-authorization-server`,
+ * The plugin contributes an edge handler serving: `/.well-known/oauth-authorization-server`,
  * `/.well-known/oauth-protected-resource`, `/oauth/authorize`,
  * `/oauth/token`, `/oauth/jwks`.
  *
@@ -74,15 +72,6 @@ export function mcpOauth(options: McpOauthOptions): PluginDef {
     version: "0.0.1",
     config: { issuer: options.issuer, resource: options.resource },
   })
-    .table("oke_oauth_signing_keys", signingKeyColumns(), { plane: "user" })
-    .table("oke_oauth_client_cache", cimdColumns(), { plane: "user" })
-    .table("oke_oauth_auth_codes", authCodeColumns(), { plane: "user" })
-    .table("oke_oauth_access_tokens", accessTokenColumns(), { plane: "user" })
-    .table("oke_oauth_refresh_tokens", refreshTokenColumns(), { plane: "user" })
-    .table("oke_oauth_consents", consentColumns(), {
-      plane: "user",
-      description: "OAuth consents — audit source for Console",
-    })
     .edge((request, info) => runtimePromise.then((rt) => rt.edge(request, info)));
 
   return def;
@@ -113,96 +102,4 @@ export function mcpOauthConsentFlows(facade: {
   const deny = async (input: { pendingId: string; userId: string }) =>
     facade.denyConsent(input.pendingId, input.userId);
   return { view, approve, deny };
-}
-
-/* ------------------------------------------------------------------ */
-/* Column declarations (field.* builders)                              */
-/* ------------------------------------------------------------------ */
-
-/** Column shape of `oke_oauth_signing_keys`. */
-function signingKeyColumns() {
-  return {
-    kid: field.text().primaryKey(),
-    alg: field.text().notNull(),
-    public_jwk: field.text().notNull(),
-    private_key: field.text().notNull(),
-    active: field.integer().notNull(),
-    created_at: field.integer().notNull(),
-    rotated_at: field.integer(),
-  };
-}
-
-/** Column shape of `oke_oauth_client_cache`. */
-function cimdColumns() {
-  return {
-    client_id: field.text().primaryKey(),
-    metadata: field.text().notNull(),
-    fetched_at: field.integer().notNull(),
-    denied_at: field.integer(),
-  };
-}
-
-/** Column shape of `oke_oauth_auth_codes`. */
-function authCodeColumns() {
-  return {
-    id: field.text().primaryKey(),
-    code_hash: field.text().notNull(),
-    user_id: field.text().notNull(),
-    client_id: field.text().notNull(),
-    redirect_uri: field.text().notNull(),
-    resource: field.text().notNull(),
-    scope: field.text().notNull(),
-    code_challenge: field.text().notNull(),
-    code_challenge_method: field.text().notNull(),
-    jkt: field.text(),
-    expires_at: field.integer().notNull(),
-    consumed_at: field.integer(),
-    created_at: field.integer().notNull(),
-  };
-}
-
-/** Column shape of `oke_oauth_access_tokens`. */
-function accessTokenColumns() {
-  return {
-    jti: field.text().primaryKey(),
-    user_id: field.text().notNull(),
-    client_id: field.text().notNull(),
-    resource: field.text().notNull(),
-    scope: field.text().notNull(),
-    jkt: field.text(),
-    expires_at: field.integer().notNull(),
-    revoked_at: field.integer(),
-    created_at: field.integer().notNull(),
-  };
-}
-
-/** Column shape of `oke_oauth_refresh_tokens`. */
-function refreshTokenColumns() {
-  return {
-    id: field.text().primaryKey(),
-    family_id: field.text().notNull(),
-    user_id: field.text().notNull(),
-    client_id: field.text().notNull(),
-    resource: field.text().notNull(),
-    scope: field.text().notNull(),
-    jkt: field.text(),
-    hash: field.text().notNull(),
-    expires_at: field.integer().notNull(),
-    used_at: field.integer(),
-    revoked_at: field.integer(),
-  };
-}
-
-/** Column shape of `oke_oauth_consents`. */
-function consentColumns() {
-  return {
-    user_id: field.text().notNull(),
-    client_id: field.text().notNull(),
-    client_name: field.text(),
-    resource: field.text().notNull(),
-    scope: field.text().notNull(),
-    granted_at: field.integer().notNull(),
-    updated_at: field.integer().notNull(),
-    revoked_at: field.integer(),
-  };
 }

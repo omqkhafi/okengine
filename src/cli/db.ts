@@ -14,9 +14,7 @@ import {
   maybeEmitDomainSchema,
   type SqlDialect,
 } from "../elements/store/emit-drizzle.ts";
-import { loadPluginTablesFromAppEntry } from "../elements/store/load-plugin-tables.ts";
 import { resolveDriverId, type ConfigEnv, type OkeConfig } from "../config/index.ts";
-import type { TableContribution } from "../kernel/plugin.ts";
 import { runSeed, type SeedOptions } from "./db-seed.ts";
 import { installOkeRlsHelpers as runOkeRlsHelperStatements } from "../drivers/pg-rls.ts";
 import { applyEnvOverlay, resolveDrizzleKitEnv } from "./drizzle-env.ts";
@@ -139,12 +137,7 @@ export interface DbOptions {
   readonly skipEmit?: boolean;
   /** Active config env for dialect resolution (default `local`). */
   readonly env?: ConfigEnv;
-  /**
-   * Injectable plugin tables for emit (tests). When omitted, loads the live
-   * app entry and reads `app.plugins.tableContributions()`.
-   */
-  readonly pluginTables?: readonly TableContribution[];
-  /** Override app entry path for plugin-table discovery. */
+  /** Override app entry path for seed boot. */
   readonly entry?: string;
   /** Skip docker/prod confirm for seed (`--force`). */
   readonly force?: boolean;
@@ -326,10 +319,7 @@ export async function runDb(sub: DbSubcommand, options: DbOptions = {}): Promise
   }
 
   if (!options.skipEmit) {
-    await emitAbstractSchemaPrestep(cwd, loaded?.config, write, env, {
-      pluginTables: options.pluginTables,
-      entry: options.entry,
-    });
+    await emitAbstractSchemaPrestep(cwd, loaded?.config, write, env);
   }
   const configPath = await resolveDrizzleConfigPath(cwd, {
     config: options.config,
@@ -351,23 +341,18 @@ export async function runDb(sub: DbSubcommand, options: DbOptions = {}): Promise
 }
 
 /**
- * Emit `drizzle/` from abstract decls + live plugged plugin tables.
+ * Emit `drizzle/` from abstract decls.
  *
  * @param cwd - Project root
  * @param config - Loaded oke config
  * @param write - Output
  * @param env - Active env for dialect
- * @param options - Injectables / entry override
  */
 export async function emitAbstractSchemaPrestep(
   cwd: string,
   config: OkeConfig | null | undefined,
   write: (text: string) => void = () => {},
   env: ConfigEnv = "test",
-  options: {
-    readonly pluginTables?: readonly TableContribution[];
-    readonly entry?: string;
-  } = {},
 ): Promise<boolean> {
   // System stubs (core / auth / Manifest stores) — separate from domain Drizzle.
   // Re-run here so plugins added later refresh `.oke/schema/oke.ts` on db push.
@@ -375,18 +360,11 @@ export async function emitAbstractSchemaPrestep(
 
   const driverId = resolveDriverId(config?.drivers?.store?.sql, env);
   const dialect: SqlDialect = dialectFromDriverId(driverId);
-  const pluginTables =
-    options.pluginTables ??
-    (await loadPluginTablesFromAppEntry(cwd, {
-      entry: options.entry ?? config?.db?.entry,
-      write,
-    }));
   const result = await maybeEmitDomainSchema({
     cwd,
     dialect,
     declarePath: config?.db?.declare,
     outPath: config?.db?.generated,
-    pluginTables,
     write,
   });
   return result.emitted;
@@ -426,10 +404,7 @@ export async function runPush(
   const loaded = await loadOkeConfig(cwd).catch(() => null);
   const env = options.env ?? (await resolveDevSqlEnv(cwd));
   if (!options.skipEmit) {
-    await emitAbstractSchemaPrestep(cwd, loaded?.config, write, env, {
-      pluginTables: options.pluginTables,
-      entry: options.entry,
-    });
+    await emitAbstractSchemaPrestep(cwd, loaded?.config, write, env);
   }
 
   const pushFn =
@@ -483,10 +458,7 @@ export async function runGenerate(
   const loaded = await loadOkeConfig(cwd).catch(() => null);
   const env = options.env ?? (await resolveDevSqlEnv(cwd));
   if (!options.skipEmit) {
-    await emitAbstractSchemaPrestep(cwd, loaded?.config, write, env, {
-      pluginTables: options.pluginTables,
-      entry: options.entry,
-    });
+    await emitAbstractSchemaPrestep(cwd, loaded?.config, write, env);
   }
 
   const generateFn =
@@ -533,10 +505,7 @@ export async function runMigrate(
   const loaded = await loadOkeConfig(cwd).catch(() => null);
   const env = options.env ?? (await resolveDevSqlEnv(cwd));
   if (!options.skipEmit) {
-    await emitAbstractSchemaPrestep(cwd, loaded?.config, write, env, {
-      pluginTables: options.pluginTables,
-      entry: options.entry,
-    });
+    await emitAbstractSchemaPrestep(cwd, loaded?.config, write, env);
   }
 
   const migrateFn =
@@ -668,9 +637,8 @@ export async function dbCli(args: readonly string[]): Promise<number> {
     console.log(`oke db push|generate|migrate|status|check|seed|studio|search-backfill [--config|-c] [--env name] [--force]
 
 Domain schema sync via drizzle-kit, plus explicit seed and hybrid-search backfill.
-When src/db/schema.ts or src/db/schema/index.ts and/or a plugged app
-entry exists, emits src/db/drizzle/ from store.schema.table + live plugin
-.table() contributions — then runs drizzle-kit.
+When src/db/schema.ts or src/db/schema/index.ts exists, emits
+src/db/drizzle/ from store.schema.table — then runs drizzle-kit.
 Hand-written src/schema.ts remains supported (emit skipped if nothing to emit).
 Not the same as \`oke schema generate\` (core/plugin stub tables).
 
@@ -685,7 +653,7 @@ Not the same as \`oke schema generate\` (core/plugin stub tables).
 
   --env      Override config env (dev|test|prod)
   --force    Skip docker/prod confirmation prompt (CI)
-  --entry    App entry for seed boot / plugin table discovery
+  --entry    App entry for seed boot
 
 An app with okmodel.config.ts and an OKModel schema runs push, generate, migrate,
 status and check on OKModel (no drizzle-kit, no run-time DDL):

@@ -321,7 +321,6 @@ export function passkey(opts: PasskeyOptions = {}): PluginDef {
 
   return plugin("passkey", { version: "0.0.1", config: { method: "passkey" } })
     .needs("auth")
-    .table("oke_passkeys", undefined, { plane: "user", description: "WebAuthn credentials" })
     .binding(bindSessionAuth("/passkey/register/options", registerOptions, registerOptionsContract))
     .binding(bindSessionAuth("/passkey/register", register, registerContract))
     .binding(

@@ -7,16 +7,6 @@ import { plugin } from "../plugin.ts";
 import { createPluginRegistry } from "../registry.ts";
 
 describe("plugin conflict detection", () => {
-  test("table-name collision fails the boot with both plugin names", () => {
-    const registry = createPluginRegistry();
-
-    registry.plug(plugin("audit", { version: "1.0.0" }).table("events"), { kind: "app" });
-
-    expect(() =>
-      registry.plug(plugin("billing", { version: "1.0.0" }).table("events"), { kind: "app" }),
-    ).toThrow('Plugin conflict: table "events" claimed by "audit" and "billing"');
-  });
-
   test("panel-id collision names both sides", () => {
     const registry = createPluginRegistry();
 
@@ -57,7 +47,7 @@ describe("plugin conflict detection", () => {
 
   test("same plugin twice at the same scope is a no-op", () => {
     const registry = createPluginRegistry();
-    const p = plugin("audit", { version: "1.0.0" }).table("audit_log");
+    const p = plugin("audit", { version: "1.0.0" }).hook("onRequest", () => {});
 
     expect(registry.plug(p, { kind: "app" })).toBeDefined();
     expect(registry.plug(p, { kind: "app" })).toBeUndefined();

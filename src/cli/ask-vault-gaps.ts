@@ -8,7 +8,7 @@
 import { resolve } from "node:path";
 import { resolveDriverId } from "../config/index.ts";
 import { VAULT_DEFAULTS } from "../config/driver-defaults.ts";
-import { resolveAppEntryForPluginTables } from "../elements/store/load-plugin-tables.ts";
+import { resolveAppEntry } from "./app-entry.ts";
 import type { VaultSecretDecl } from "../elements/vault/declare.ts";
 import { buildVaultBootChain, normalizeVaultDriverId } from "../elements/vault/boot-chain.ts";
 import { createVaultRuntime, VaultBootError, type VaultGap } from "../elements/vault/runtime.ts";
@@ -58,7 +58,7 @@ export async function probeVaultGaps(cwd: string, entry?: string): Promise<reado
   secretRegistry.length = 0;
   requiredEnvRegistry.length = 0;
   try {
-    const entryAbs = await resolveAppEntryForPluginTables(cwd, entry);
+    const entryAbs = await resolveAppEntry(cwd, entry);
     if (!entryAbs) return [];
     const mod = (await import(entryAbs)) as Record<string, unknown>;
     const fromApp = vaultProbeContracts(mod);

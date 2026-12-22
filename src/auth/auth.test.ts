@@ -17,7 +17,6 @@ import {
   assignOperatorRoles,
   AttenuationError,
   authenticateOperator,
-  auth,
   checkCrossPlane,
   createApiKey,
   createApiKeyStore,
@@ -39,83 +38,6 @@ import {
   userPrincipal,
   assertPlaneAccess,
 } from "./index.ts";
-
-describe("auth plugin", () => {
-  test("registers oke_ tables on both planes", () => {
-    const tables: string[] = [];
-    auth({ secret: "test" }).register({
-      hook() {
-        return this;
-      },
-      edge() {
-        return this;
-      },
-      decorate() {
-        return this;
-      },
-      element() {
-        return this;
-      },
-      needs() {
-        return this;
-      },
-      errors() {
-        return this;
-      },
-      consolePanel() {
-        return this;
-      },
-      cli() {
-        return this;
-      },
-      driver() {
-        return this;
-      },
-      image() {
-        return this;
-      },
-      table(name) {
-        tables.push(name);
-        return this;
-      },
-      binding() {
-        return this;
-      },
-      flow() {
-        return this;
-      },
-      client() {
-        return this;
-      },
-      config() {
-        return this;
-      },
-      vault() {
-        return this;
-      },
-      clock() {
-        return this;
-      },
-      signal() {
-        return this;
-      },
-      gate() {
-        return this;
-      },
-      channelTemplate() {
-        return this;
-      },
-      channelCatalog() {
-        return this;
-      },
-    });
-    expect(tables).toContain("oke_operators");
-    expect(tables).toContain("oke_operator_credentials");
-    expect(tables).toContain("oke_identities");
-    expect(tables).toContain("oke_api_keys");
-    expect(tables).toContain("oke_refresh_tokens");
-  });
-});
 
 describe("API key allowlist", () => {
   test("hostname entry matches the resolved client IP", async () => {

@@ -22,7 +22,6 @@ describe("plugin capability capture", () => {
         entry: "./panel.tsx",
       })
       .cli("audit:export", () => undefined)
-      .table("audit_events")
       .driver("postgres")
       .image("store.sql", "postgres:16")
       .flow(flow("audit.flush", { do: () => undefined }))
@@ -45,8 +44,7 @@ describe("plugin capability capture", () => {
         "errors:AuditWriteFailed",
         "consolePanel:audit",
         "cli:audit:export",
-        "table:audit_events",
-        "driver:postgres",
+                "driver:postgres",
         "image:store.sql",
         "flow:audit.flush",
         "client:audit",
@@ -82,21 +80,4 @@ describe("plugin capability capture", () => {
     });
   });
 
-  test("table description lands on capabilities.tables", () => {
-    const audit = plugin("audit", { version: "1.0.0" }).table("audit_events", undefined, {
-      description: "Immutable audit log",
-      plane: "operator",
-    });
-    const { api, snapshot } = createRecordingApi({
-      name: "audit",
-      version: "1.0.0",
-    });
-    audit.register(api);
-    expect(snapshot().capabilities.tables).toEqual({
-      audit_events: {
-        description: "Immutable audit log",
-        plane: "operator",
-      },
-    });
-  });
 });

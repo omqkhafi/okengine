@@ -5,7 +5,7 @@
  * supply; every method call is recorded. That recording is how the Manifest
  * learns capabilities — never by statically analysing plugin source.
  *
- * Colliding table, panel, or driver names fail the boot naming both sides.
+ * Colliding panel or driver names fail the boot naming both sides.
  * Never last-write-wins. Registering the same plugin twice is a no-op;
  * registering it twice with conflicting config is a boot error.
  *
@@ -36,8 +36,6 @@ import type {
   PluginDef,
   PluginElement,
   PluginRegistration,
-  PluginTableOptions,
-  TableContribution,
 } from "./plugin.ts";
 
 /** Attachment-point scope — the position is the scope. No escape hatch. */
@@ -57,7 +55,7 @@ export interface InstalledPlugin {
 interface NameClaim {
   readonly name: string;
   readonly plugin: string;
-  readonly kind: "table" | "panel" | "driver";
+  readonly kind: "panel" | "driver";
 }
 
 /**
@@ -73,7 +71,6 @@ export function createRecordingApi(identity: { readonly name: string; readonly v
   const edges: EdgeHandler[] = [];
   const decorations: Record<string, unknown> = {};
   const elements: PluginElement[] = [];
-  const tables: TableContribution[] = [];
   const drivers: DriverContribution[] = [];
   const panels: ConsolePanelContribution[] = [];
   const cli: CliContribution[] = [];
@@ -155,11 +152,6 @@ export function createRecordingApi(identity: { readonly name: string; readonly v
       pushDeclare(`image:${role}`);
       return api;
     },
-    table(name, columns, options) {
-      tables.push(normalizeTableContribution(name, columns, options));
-      pushDeclare(`table:${name}`);
-      return api;
-    },
     binding(binding) {
       bindings.push(binding);
       flows.push(binding.flow);
@@ -222,7 +214,6 @@ export function createRecordingApi(identity: { readonly name: string; readonly v
   return {
     api,
     snapshot(): PluginRegistration {
-      const tableMeta = tablesMetaFromContributions(tables);
       return {
         capabilities: {
           name: identity.name,
@@ -230,13 +221,11 @@ export function createRecordingApi(identity: { readonly name: string; readonly v
           declares: declares.slice(),
           intercepts: intercepts.slice(),
           needs: needs.slice(),
-          ...(tableMeta ? { tables: tableMeta } : {}),
         },
         hooks: { ...hooks },
         edges: edges.slice(),
         decorations: { ...decorations },
         elements: elements.slice(),
-        tables: tables.slice(),
         drivers: drivers.slice(),
         panels: panels.slice(),
         cli: cli.slice(),
@@ -317,11 +306,6 @@ export interface PluginRegistry {
    * @param flowName - Flow name
    */
   decorationsFor(unit: string | undefined, flowName: string): Record<string, unknown>;
-  /**
-   * Unique table contributions from installed plugins (first install per
-   * plugin name). Used by `oke db` emit to merge plugin `field.*` tables.
-   */
-  tableContributions(): readonly TableContribution[];
   /** Vault contracts from installed plugins (first install per plugin name). */
   vaultContributions(): readonly VaultSecretDecl[];
   /** Clock schedules from installed plugins. */
@@ -347,7 +331,6 @@ export function createPluginRegistry(): PluginRegistry {
   const byName = new Map<string, InstalledPlugin>();
   /** name@scope → install (duplicate at the same attachment point is a no-op). */
   const byNameScope = new Map<string, InstalledPlugin>();
-  const tableClaims = new Map<string, NameClaim>();
   const panelClaims = new Map<string, NameClaim>();
   const driverClaims = new Map<string, NameClaim>();
 
@@ -369,9 +352,6 @@ export function createPluginRegistry(): PluginRegistry {
   }
 
   function assertNoConflicts(pluginName: string, registration: PluginRegistration): void {
-    for (const t of registration.tables) {
-      claim(tableClaims, "table", t.name, pluginName);
-    }
     for (const p of registration.panels) {
       claim(panelClaims, "panel", p.id, pluginName);
     }
@@ -480,16 +460,6 @@ export function createPluginRegistry(): PluginRegistry {
       }
       return out;
     },
-    tableContributions() {
-      const seenPlugins = new Set<string>();
-      const out: TableContribution[] = [];
-      for (const entry of installed) {
-        if (seenPlugins.has(entry.plugin.name)) continue;
-        seenPlugins.add(entry.plugin.name);
-        out.push(...entry.registration.tables);
-      }
-      return out;
-    },
     vaultContributions() {
       return firstPerPlugin(installed, (r) => r.vaultSecrets);
     },
@@ -534,78 +504,4 @@ function firstPerPlugin<T>(
     out.push(...pick(entry.registration));
   }
   return out;
-}
-
-/**
- * Normalize plugin `.table()` args — supports columns + options, and legacy
- * `{ plane }` as the second argument.
- *
- * @param name - Table name
- * @param columnsOrOptions - Column map or legacy options
- * @param options - Explicit options (preferred)
- */
-function normalizeTableContribution(
-  name: string,
-  columnsOrOptions?: Readonly<Record<string, unknown>>,
-  options?: PluginTableOptions,
-): TableContribution {
-  if (options !== undefined) {
-    const columns =
-      columnsOrOptions && Object.keys(columnsOrOptions).length > 0 ? columnsOrOptions : undefined;
-    return {
-      name,
-      ...(columns ? { columns } : {}),
-      options,
-      schema: options,
-    };
-  }
-
-  if (columnsOrOptions && isLegacyTableOptions(columnsOrOptions)) {
-    const planeOptions: PluginTableOptions = {
-      ...(typeof columnsOrOptions.plane === "string" ? { plane: columnsOrOptions.plane } : {}),
-      ...(typeof columnsOrOptions.description === "string"
-        ? { description: columnsOrOptions.description }
-        : {}),
-    };
-    return {
-      name,
-      options: planeOptions,
-      schema: columnsOrOptions,
-    };
-  }
-
-  if (columnsOrOptions && Object.keys(columnsOrOptions).length > 0) {
-    return {
-      name,
-      columns: columnsOrOptions,
-      schema: columnsOrOptions,
-    };
-  }
-
-  return { name };
-}
-
-function isLegacyTableOptions(value: Readonly<Record<string, unknown>>): boolean {
-  const keys = Object.keys(value);
-  if (keys.length === 0) return false;
-  return keys.every((k) => k === "plane" || k === "description");
-}
-
-function tablesMetaFromContributions(
-  contributions: readonly TableContribution[],
-): Record<string, { readonly plane?: string; readonly description?: string }> | undefined {
-  if (contributions.length === 0) return undefined;
-  const out: Record<string, { readonly plane?: string; readonly description?: string }> = {};
-  let any = false;
-  for (const t of contributions) {
-    const plane = t.options?.plane;
-    const description = t.options?.description;
-    if (plane === undefined && description === undefined) continue;
-    any = true;
-    out[t.name] = {
-      ...(plane !== undefined ? { plane } : {}),
-      ...(description !== undefined ? { description } : {}),
-    };
-  }
-  return any ? out : undefined;
 }

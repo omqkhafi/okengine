@@ -5,10 +5,8 @@
 
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
 import {
-  isConfigSource,
   pluginConfigSnapshot,
   resolvePluginOptions,
-  withConfigTable,
   type ConfigSource,
 } from "./config-source.ts";
 
@@ -81,5 +79,5 @@ export function maintenanceMode(
     );
   });
 
-  return isConfigSource(options) ? withConfigTable(def, options) : def;
+  return def;
 }

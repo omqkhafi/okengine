@@ -6,8 +6,6 @@ import { describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { plugin } from "../../kernel/plugin.ts";
-import { createRecordingApi } from "../../kernel/registry.ts";
 import {
   classificationsFromTable,
   createStoreRuntime,
@@ -26,9 +24,7 @@ import {
   emitDrizzleSource,
   GENERATED_SCHEMA_HEADER,
   maybeEmitDomainSchema,
-  mergeSchemaTables,
   resolveEmitPaths,
-  tablesFromPluginContributions,
 } from "./emit-drizzle.ts";
 
 describe("store.schema.table + field.*", () => {
@@ -159,52 +155,6 @@ describe("emitDrizzleSource — postgres pgTable from one declaration", () => {
     // Postgres INTEGER is 32-bit — abstract integer maps to bigint for ms clocks.
     expect(src).toContain('bigint("created_at", { mode: "number" }).notNull().$defaultFn(now)');
     expect(src).toContain('text("body").notNull()');
-  });
-});
-
-describe("plugin table columns in generated schema", () => {
-  test("plugin field.* columns merge alongside app tables", () => {
-    const notes = store.schema.table("notes", {
-      id: field.text().primaryKey().defaultFn(id),
-      title: field.text().notNull(),
-    });
-
-    const audit = plugin("audit", { version: "1.0.0" }).table(
-      "audit_events",
-      {
-        id: field.text().primaryKey().defaultFn(id),
-        actorId: field.text().notNull().pii(),
-      },
-      { plane: "shared" },
-    );
-
-    const { api, snapshot } = createRecordingApi({
-      name: "audit",
-      version: "1.0.0",
-    });
-    audit.register(api);
-    const contributions = snapshot().tables;
-
-    const pluginTables = tablesFromPluginContributions(contributions);
-    expect(pluginTables).toHaveLength(1);
-    expect(pluginTables[0]!.name).toBe("audit_events");
-    expect(pluginTables[0]!.columns.actorId!.classification?.pii).toBe(true);
-
-    const merged = mergeSchemaTables([notes], pluginTables);
-    const src = emitDrizzleSource(merged, "postgres");
-    expect(src).toContain('pgTable("notes"');
-    expect(src).toContain('pgTable("audit_events"');
-    expect(src).toContain('text("actor_id").notNull()');
-  });
-
-  test("duplicate table names fail merge (no column injection)", () => {
-    const app = store.schema.table("users", {
-      id: field.text().primaryKey(),
-    });
-    const pluginUsers = store.schema.table("users", {
-      totp: field.text().notNull(),
-    });
-    expect(() => mergeSchemaTables([app], [pluginUsers])).toThrow(/duplicate table/);
   });
 });
 

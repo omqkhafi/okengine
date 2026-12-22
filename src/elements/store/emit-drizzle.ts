@@ -8,19 +8,14 @@
 import { existsSync } from "node:fs";
 import { mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import type { TableContribution } from "../../kernel/plugin.ts";
 import {
-  isFieldBuilder,
-  isSchemaColumnDecl,
   isSchemaTableDecl,
   relationsFromExports,
-  schemaTable,
   schemaTableSqlName,
   tablesFromExports,
   type FieldTypeOptions,
   type RelationColumnRef,
   type SchemaColumnDecl,
-  type SchemaColumnInput,
   type SchemaRelationEntry,
   type SchemaPolicyDecl,
   type SchemaRelationsDecl,
@@ -551,80 +546,6 @@ function exportNameForTable(name: string): string {
   return name.replace(/[^a-zA-Z0-9_]+/g, "_");
 }
 
-/**
- * Build a {@link SchemaTableDecl} from a plugin column map (builders or decls).
- *
- * @param name - Table name
- * @param columns - Column map
- */
-export function schemaTableFromPluginColumns(
-  name: string,
-  columns: Readonly<Record<string, SchemaColumnInput>>,
-): SchemaTableDecl {
-  return schemaTable(name, columns);
-}
-
-/**
- * Whether a record looks like an abstract column map (not `{ plane }` metadata).
- *
- * @param value - Unknown second arg to plugin.table
- */
-export function isAbstractColumnMap(
-  value: unknown,
-): value is Readonly<Record<string, SchemaColumnInput>> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const entries = Object.entries(value);
-  if (entries.length === 0) return true;
-  // Legacy `{ plane: "operator" }` — not columns.
-  if (entries.length === 1 && entries[0]![0] === "plane" && typeof entries[0]![1] === "string") {
-    return false;
-  }
-  return entries.every(([, v]) => isFieldBuilder(v) || isSchemaColumnDecl(v));
-}
-
-/**
- * Extract schema tables from plugin contributions that supply `field.*` columns.
- *
- * Contributions without columns (name + plane only) are skipped — auth/console
- * still use hand-written SQL for those tables.
- *
- * @param contributions - Plugin table list
- */
-export function tablesFromPluginContributions(
-  contributions: readonly TableContribution[],
-): SchemaTableDecl[] {
-  const out: SchemaTableDecl[] = [];
-  for (const c of contributions) {
-    const columns = c.columns;
-    if (!columns || Object.keys(columns).length === 0) continue;
-    if (!isAbstractColumnMap(columns)) continue;
-    out.push(schemaTableFromPluginColumns(c.name, columns));
-  }
-  return out;
-}
-
-/**
- * Merge app + plugin abstract tables. Duplicate names throw.
- *
- * @param appTables - App declarations
- * @param pluginTables - Plugin contributions with columns
- */
-export function mergeSchemaTables(
-  appTables: readonly SchemaTableDecl[],
-  pluginTables: readonly SchemaTableDecl[] = [],
-): SchemaTableDecl[] {
-  const byName = new Map<string, SchemaTableDecl>();
-  for (const t of [...appTables, ...pluginTables]) {
-    if (byName.has(t.name)) {
-      throw new Error(
-        `store schema: duplicate table "${t.name}" (plugins may add whole tables only — no column injection into app-owned tables)`,
-      );
-    }
-    byName.set(t.name, t);
-  }
-  return [...byName.values()];
-}
-
 /** Options for {@link maybeEmitDomainSchema}. */
 export interface EmitDomainSchemaOptions {
   readonly cwd: string;
@@ -633,16 +554,14 @@ export interface EmitDomainSchemaOptions {
   readonly declarePath?: string;
   /** Output path (absolute or cwd-relative). */
   readonly outPath?: string;
-  /** Live plugin registry table contributions (from a plugged `oke()` app). */
-  readonly pluginTables?: readonly TableContribution[];
   readonly write?: (text: string) => void;
 }
 
 /**
- * When abstract decls and/or plugin `field.*` tables exist, write the generated
+ * When abstract decls exist, write the generated
  * Drizzle schema. Returns whether a file was written.
  *
- * @param options - Paths / dialect / plugins
+ * @param options - Paths / dialect
  */
 export async function maybeEmitDomainSchema(
   options: EmitDomainSchemaOptions,
@@ -676,12 +595,11 @@ export async function maybeEmitDomainSchema(
     appRelations = relationsFromExports(mod);
   }
 
-  const fromPlugins = tablesFromPluginContributions(options.pluginTables ?? []);
-  if (appTables.length === 0 && fromPlugins.length === 0) {
+  if (appTables.length === 0) {
     return { emitted: false };
   }
 
-  const tables = mergeSchemaTables(appTables, fromPlugins);
+  const tables = appTables;
   if (isFolderGeneratedRel(outRel)) {
     const dirAbs = dirname(outAbs);
     const files = emitDrizzleFolderSources(tables, options.dialect, {

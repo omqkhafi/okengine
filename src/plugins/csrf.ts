@@ -9,8 +9,6 @@ import { plugin, type PluginDef } from "../kernel/plugin.ts";
 import {
   pluginConfigSnapshot,
   resolvePluginOptions,
-  withConfigTable,
-  isConfigSource,
   type ConfigSource,
 } from "./config-source.ts";
 
@@ -82,5 +80,5 @@ export function csrf(options: CsrfOptions | ConfigSource<CsrfOptions> = {}): Plu
     },
   );
 
-  return isConfigSource(options) ? withConfigTable(def, options) : def;
+  return def;
 }
