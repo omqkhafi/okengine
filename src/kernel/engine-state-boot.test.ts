@@ -19,6 +19,7 @@ import { signal } from "../elements/signal/declare.ts";
 import { store, field, id } from "../elements/store.ts";
 import { resetStores } from "../elements/store/declare.ts";
 import { EngineStateSelectionError } from "../elements/store/engine-model.ts";
+import { createRunsRuntime } from "../runs/index.ts";
 import {
   appLoginFor,
   OKE_TEST_POSTGRES_URL,
@@ -71,6 +72,24 @@ describe("boot — engine tables in an OKModel store", () => {
     expect((failure as EngineStateSelectionError).stores).toEqual(["primary", "archive"]);
     expect(app.bootResult?.store?.model("primary")).toBeUndefined();
     await app.stop();
+  });
+
+  test("the scheduler tick drives the runs store's prune", async () => {
+    let prunes = 0;
+    const runs = createRunsRuntime({ driver: "memory" });
+    runs.prune = async () => {
+      prunes++;
+      return 0;
+    };
+    const app = oke({ name: "engine-prune", env: "test" });
+    await app.boot({ env: "test", startScheduler: true, schedulerIntervalMs: 5, runs } as never);
+    try {
+      const deadline = Date.now() + 5_000;
+      while (prunes < 2 && Date.now() < deadline) await Bun.sleep(5);
+      expect(prunes).toBeGreaterThanOrEqual(2);
+    } finally {
+      await app.stop();
+    }
   });
 
   test("an app with no store that carries the engine tables boots as before", async () => {

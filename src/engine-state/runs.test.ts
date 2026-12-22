@@ -10,8 +10,10 @@ import type { BootOptions } from "../kernel/boot.ts";
 import { bindRuns } from "../kernel/boot-bind/runs.ts";
 import { createRunsRuntime } from "../runs/index.ts";
 import type { RunsStore, WideEvent } from "../runs/types.ts";
-import { okeModelVariants } from "../tables/test-helpers.ts";
+import { okeModelVariants, type OkeTestModel } from "../tables/test-helpers.ts";
+import { jsonbCell } from "./db.ts";
 import { createEngineState } from "./index.ts";
+import { RUNS_PRUNE_BATCH, RUNS_PRUNE_INTERVAL_MS } from "./runs.ts";
 
 function event(id: string, flow = "x", startedAt = 1): WideEvent {
   return {
@@ -259,6 +261,106 @@ for (const variant of okeModelVariants()) {
   });
 }
 
+for (const variant of okeModelVariants()) {
+  describe(`runs retention on the OKModel client — ${variant.name}`, () => {
+    const DAY = 86_400_000;
+
+    /** Rows `ageMs` old, as if they had been appended then. */
+    async function seed(model: OkeTestModel, prefix: string, count: number, ageMs: number) {
+      const at = new Date(Date.now() - ageMs).toISOString();
+      for (let from = 0; from < count; from += 1000) {
+        await model.db.oke_runs.insert(
+          Array.from({ length: Math.min(1000, count - from) }, (_, i) => {
+            const id = `${prefix}${from + i}`;
+            return { id, payload: jsonbCell(event(id)), at };
+          }),
+        );
+      }
+    }
+
+    const count = async (store: RunsStore) =>
+      Number((await store.query("SELECT count(*) AS n FROM runs"))[0]!.n);
+
+    test("`at` defaults to the database clock", async () => {
+      const model = await variant.open();
+      try {
+        await createEngineState(model.db).runs().append(event("a"));
+        const row = await model.db.oke_runs.one({ where: { id: "a" } });
+        expect(Math.abs(Date.parse(row!.at) - Date.now())).toBeLessThan(60_000);
+      } finally {
+        await model.close();
+      }
+    });
+
+    test("query and all read only the rows inside the keep window", async () => {
+      const model = await variant.open();
+      try {
+        await seed(model, "old", 3, 8 * DAY);
+        await seed(model, "new", 2, DAY);
+        const engine = createEngineState(model.db);
+        const store = engine.runs({ keep: "7d" });
+        expect(await count(store)).toBe(2);
+        expect((await store.all()).map((e) => e.id).sort()).toEqual(["new0", "new1"]);
+        await store.close();
+        const forever = engine.runs({ keep: "forever" });
+        expect(await count(forever)).toBe(5);
+        expect(await forever.prune!()).toBe(0);
+        await forever.close();
+      } finally {
+        await model.close();
+      }
+    });
+
+    test("prune deletes more rows than one batch, one batch per call, and no newer row", async () => {
+      const model = await variant.open();
+      try {
+        await seed(model, "old", RUNS_PRUNE_BATCH + 7, 8 * DAY);
+        await seed(model, "new", 3, DAY);
+        let now = Date.now();
+        const store = createEngineState(model.db).runs({ keep: "7d", now: () => now });
+        expect(await store.prune!()).toBe(RUNS_PRUNE_BATCH);
+        expect(await model.db.oke_runs.count()).toBe(10);
+        expect(await store.prune!()).toBe(7);
+        expect(await model.db.oke_runs.count()).toBe(3);
+        // A short batch ends the pass: nothing runs again until the interval has passed.
+        await seed(model, "late", 2, 8 * DAY);
+        expect(await store.prune!()).toBe(0);
+        now += RUNS_PRUNE_INTERVAL_MS;
+        expect(await store.prune!()).toBe(2);
+        expect(await model.db.oke_runs.count()).toBe(3);
+      } finally {
+        await model.close();
+      }
+    }, 60_000);
+
+    test("rows that age out or are pruned leave the query session without a reload", async () => {
+      const model = await variant.open();
+      try {
+        await seed(model, "a", 3, 6 * DAY);
+        await seed(model, "b", 2, DAY);
+        let now = Date.now();
+        const store = createEngineState(model.db).runs({ keep: "7d", now: () => now });
+        expect(await count(store)).toBe(5);
+        let payloadReads = 0;
+        const table = model.db.oke_runs;
+        const find = table.find.bind(table);
+        (table as { find: unknown }).find = (args: { select?: string[] }) => {
+          if (args.select === undefined) payloadReads++;
+          return find(args as never);
+        };
+        now += 2 * DAY;
+        expect(await count(store)).toBe(2);
+        expect(await store.prune!()).toBe(3);
+        expect(await count(store)).toBe(2);
+        expect(payloadReads).toBe(0);
+        await store.close();
+      } finally {
+        await model.close();
+      }
+    });
+  });
+}
+
 describe("bindRuns — which store the postgres driver uses", () => {
   const options = (driver: string): BootOptions =>
     ({
@@ -285,6 +387,27 @@ describe("bindRuns — which store the postgres driver uses", () => {
   }
 
   const sample = event("bound");
+
+  test("the OKModel store takes `runs.keep`", async () => {
+    await withModel(async (source) => {
+      const model = (await source.engineModel()) as OkeTestModel["db"];
+      const at = new Date(Date.now() - 2 * 86_400_000).toISOString();
+      await model.oke_runs.insert({ id: "old", payload: jsonbCell(event("old")), at });
+      const runs = await bindRuns(
+        { ...options("postgres"), config: { drivers: { runs: "postgres" }, runs: { keep: "1d" } } },
+        "dev",
+        undefined,
+        source,
+      );
+      try {
+        expect(await runs.all()).toEqual([]);
+        expect(await runs.prune!()).toBe(1);
+        expect(await model.oke_runs.count()).toBe(0);
+      } finally {
+        await runs.close();
+      }
+    });
+  });
 
   test("postgres with no client or name uses the OKModel store", async () => {
     await withModel(async (source) => {

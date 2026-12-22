@@ -54,8 +54,12 @@ export interface EngineState {
   decisionLabels(): DecisionLabelStore;
   /** Agent run headers and events. */
   agentEvents(): AgentEventStore;
-  /** Wide events of the `postgres` runs driver. */
-  runs(): RunsStore;
+  /**
+   * Wide events of the `postgres` runs driver.
+   *
+   * @param options - Retention window and clock
+   */
+  runs(options?: Parameters<typeof createModelRunsStore>[1]): RunsStore;
   /**
    * Durable-run journal (`oke_journal_runs`, `oke_journal_entries`), with its
    * idempotency records, decision labels and agent events.
@@ -89,7 +93,7 @@ export function createEngineState(client: object): EngineState {
     channelLedger: () => openModelChannelLedger(db),
     decisionLabels: () => createModelDecisionLabelStore(db),
     agentEvents: () => createModelAgentEventStore(db),
-    runs: () => createModelRunsStore(db),
+    runs: (options) => createModelRunsStore(db, options),
     journal: () => createModelJournalStore(db),
     idempotency: () => createModelIdempotencyStore(db),
     crons: () => createModelCronStore(db),
