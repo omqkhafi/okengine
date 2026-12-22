@@ -19,7 +19,6 @@ import { OkeError } from "../kernel/errors.ts";
 import { createPostgresCronStore } from "./clock-postgres.ts";
 import { createPostgresInstanceStore } from "./instances-postgres.ts";
 import { createPostgresJournalStore } from "./journal-postgres.ts";
-import { openPostgresSignal } from "./signal-postgres.ts";
 import type { SqlConnection } from "./types.ts";
 
 /** An empty database: the catalog knows no table, and every statement is recorded. */
@@ -65,11 +64,6 @@ const DDL = /^\s*(CREATE|ALTER|DROP|GRANT)\b/i;
 const cases: ReadonlyArray<readonly [string, string, Parameters<typeof stoppedWith>[0]]> = [
   ["journal", "oke_journal_runs", (sql) => createPostgresJournalStore({ sql: sql as never })],
   ["clock", "oke_crons", (sql) => createPostgresCronStore({ sql: sql as never })],
-  [
-    "signal",
-    "oke_signal_messages",
-    (sql) => openPostgresSignal({ sql: sql as never, signals: new Map() }),
-  ],
   ["instances", "oke_instances", (sql) => createPostgresInstanceStore({ sql: sql as never })],
   ["channel ledger", "oke_channel_receipt", (sql) => openPostgresChannelLedger(sql as never)],
   ["agent events", "oke_agent_event", (sql) => createPostgresAgentEventStore(sql as never)],

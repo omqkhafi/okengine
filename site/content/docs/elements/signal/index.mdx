@@ -345,9 +345,11 @@ export default defineConfig({
 });
 ```
 
-`postgres` binds Bun.SQL and the scheduler polls `drain` (`FOR UPDATE SKIP LOCKED`). Bun.SQL has no
-`LISTEN` / `NOTIFY`. `nats` still fails loud at boot — never silently fall back to `memory`. Prefer
-`memory` for tests; pin `redis` when Compose provides Redis. Live history stays on the emitting
+`postgres` keeps its queue in `oke_signal_messages` on your OKModel store, so a `store.sql` schema
+must carry [`okeTables`](/docs/reference/engine-tables); without one the start stops with OKE1115.
+Instances wake each other with `LISTEN` / `NOTIFY` and poll when they cannot. `once` claims use
+`FOR UPDATE SKIP LOCKED`. `nats` still fails loud at boot — never silently fall back to `memory`.
+Prefer `memory` for tests; pin `redis` when Compose provides Redis. Live history stays on the emitting
 process; `once` is the competing path.
 
 ## Troubleshooting
@@ -385,9 +387,10 @@ process; `once` is the competing path.
   consumers](#competing-consumers-once-vs-broadcast).
 </Accordion>
 
-<Accordion title='oke boot: signal driver "postgres" needs DATABASE_URL'>
-  `drivers.signal` is `postgres` and neither `DATABASE_URL` nor `OKE_STORE_SQL_URL` is set. Boot
-  polls `drain` on that connection. There is no `LISTEN` / `NOTIFY` requirement.
+<Accordion title="OKE1115 — drivers.signal postgres needs the engine tables">
+  Cause: `drivers.signal "postgres" needs the engine table(s) oke_signal_messages,
+  oke_signal_writes`. No OKModel `store.sql` carries `okeTables`, or the migrations have not run.
+  Fix: spread `okeTables` into your OKModel schema and run `oke migrate`.
 </Accordion>
 
 <Accordion title='oke boot: signal driver "nats"'>

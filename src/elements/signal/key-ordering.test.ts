@@ -134,7 +134,7 @@ for (const variant of signalVariants()) {
     test("same-key pending blocked while sibling holds unexpired lease", async () => {
       let t = 10_000;
       const once = signal.once("order-events", { retries: 3 });
-      const harness = await variant.open(() => t);
+      const harness = await variant.open();
       try {
         const bus = await harness.open({
           signals: new Map([[once.name, once]]),
@@ -184,7 +184,7 @@ for (const variant of signalVariants()) {
     test("an unkeyed row is not held back by a keyed one in flight", async () => {
       const t = 10_000;
       const once = signal.once("order-events", { retries: 3 });
-      const harness = await variant.open(() => t);
+      const harness = await variant.open();
       try {
         const bus = await harness.open({
           signals: new Map([[once.name, once]]),

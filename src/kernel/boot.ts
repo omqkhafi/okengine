@@ -211,8 +211,6 @@ export interface BootOptions {
   readonly clients?: {
     readonly kv?: import("../drivers/types.ts").KvClientLike;
     readonly signalRedis?: import("../drivers/signal-types.ts").SignalRedisClientLike;
-    /** Injected postgres signal client (tests). Production opens Bun.SQL. */
-    readonly signalSql?: import("../drivers/signal-postgres.ts").PostgresSignalSql;
   };
   /**
    * Process instance id for Clock / Journal / fleet registry.

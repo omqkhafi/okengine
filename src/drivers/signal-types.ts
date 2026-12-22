@@ -238,7 +238,7 @@ export type LiveHandler = (event: LiveEvent) => void | Promise<void>;
 /**
  * Transaction that enrols store writes and signal emits atomically.
  *
- * Postgres: emit inserts into the outbox on the caller's connection.
+ * Postgres: emit inserts into the outbox table, in the commit's transaction.
  * Redis / NATS: emit still writes the outbox first; relay runs after commit.
  */
 export interface SignalTransaction {
@@ -283,17 +283,13 @@ export interface SignalOpenOptions {
    * When set, committed state survives process death.
    */
   readonly durablePath?: string;
-  /** Injected SQL client / connection for postgres outbox. */
-  readonly sql?: unknown;
   /** Injected redis-protocol client (streams + pub/sub). */
   readonly redis?: SignalRedisClientLike;
   /** Injected NATS / JetStream-like client. */
   readonly nats?: SignalNatsClientLike;
-  /** Outbox SQL for redis/nats relay (defaults to in-process). */
-  readonly outboxSql?: unknown;
   /**
-   * When the SQL client has no `LISTEN`, poll `drain` on this interval (ms).
-   * `0` or omitted with a `listen` client uses notifications only.
+   * Poll `drain` on this interval (ms). The `postgres` bus listens for
+   * notifications and reads this as its longest wait.
    */
   readonly pollMs?: number;
   /**

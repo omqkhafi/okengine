@@ -1,8 +1,8 @@
 /**
  * The signal queue on the OKModel client — `oke_signal_messages`,
  * `oke_signal_writes`. The bus (subscriptions, `once` / `broadcast` / `live`
- * delivery, retries, dead letters, replay) is `drivers/signal-table-bus.ts`,
- * shared with the SQL driver; this file is its table.
+ * delivery, retries, dead letters, replay) is `drivers/signal-table-bus.ts`;
+ * this file is its table. It is the only `postgres` signal driver.
  *
  * - `once` rows are claimed with `find({ lock: Lock.update, wait: Wait.skip })`: a
  *   second consumer skips the row the first is claiming, so one row reaches one
@@ -353,7 +353,7 @@ export function createModelSignalTable(
  */
 export function openModelSignal(
   db: EngineDb,
-  options: Omit<SignalOpenOptions, "sql" | "durablePath"> & { readonly lagMs?: number },
+  options: Omit<SignalOpenOptions, "durablePath"> & { readonly lagMs?: number },
 ): Promise<SignalBus & Pick<TableSignalBus<EngineTx>, "emitInTransaction">> {
   return createTableSignalBus(createModelSignalTable(db, { pollMs: options.pollMs }), {
     signals: options.signals,

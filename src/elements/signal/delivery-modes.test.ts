@@ -10,12 +10,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 
 import {
   createBunSignalRedisClient,
-  createPostgresSignalFake,
   createSignalNatsFake,
   createSignalRedisFake,
   memorySignalDriver,
   natsSignalDriver,
-  postgresSignalDriver,
   redisSignalDriver,
   type SignalBus,
   type SignalDriver,
@@ -87,11 +85,6 @@ const drivers: Array<{
   close?: () => Promise<void>;
 }> = [
   { label: "memory", driver: memorySignalDriver },
-  {
-    label: "postgres",
-    driver: postgresSignalDriver,
-    setup: () => ({ sql: createPostgresSignalFake() }),
-  },
   ...modelSignalDrivers(),
   {
     label: "redis",

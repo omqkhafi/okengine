@@ -133,6 +133,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 💥 Breaking Changes
 
+#### Signals
+
+- The old SQL `postgres` signal driver is deleted (`openPostgresSignal`, `postgresSignalDriver`, `createPostgresSignalFake`, `PostgresSignalSql`, `clients.signalSql`, `SignalOpenOptions.sql` / `outboxSql`). `drivers.signal: "postgres"` runs only on an OKModel `store.sql` that carries `okeTables`, and stops with OKE1115 otherwise. No data migration: the tables are the same.
+
 #### App auth
 
 - `mcpOauthConsentFlows` takes the `mcpOauth` plugin instead of a facade you build yourself, so the flows read the plugin's own pending consents.

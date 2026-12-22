@@ -103,13 +103,6 @@ export {
 export { memorySignalDriver, openMemorySignal } from "./signal-memory.ts";
 
 export {
-  postgresSignalDriver,
-  openPostgresSignal,
-  createPostgresSignalFake,
-  type PostgresSignalSql,
-} from "./signal-postgres.ts";
-
-export {
   createPostgresCronStore,
   createPostgresCronFake,
   type PostgresCronSql,

@@ -78,7 +78,7 @@ describe("signal lease reclaim", () => {
     test(`${variant.name}: expired inflight reclaimed in the same claim query`, async () => {
       let t = 10_000;
       const once = signal.once("order-placed", { retries: 3 });
-      const harness = await variant.open(() => t);
+      const harness = await variant.open();
       try {
         const bus = await harness.open({
           signals: new Map([[once.name, once]]),

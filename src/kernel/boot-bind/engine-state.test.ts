@@ -19,7 +19,6 @@ import { bindInstances } from "./instances.ts";
 import { bindJournal } from "./journal.ts";
 import { bindRuns } from "./runs.ts";
 import { bindSignal } from "./signal.ts";
-import { createPostgresSignalFake } from "../../drivers/signal-postgres.ts";
 import { signal } from "../../elements/signal/declare.ts";
 
 const savedUrl = {
@@ -318,35 +317,7 @@ for (const variant of okeModelVariants()) {
       }
     });
 
-    test("signal: an injected SQL client keeps the driver's own path", async () => {
-      const harness = await variant.open();
-      try {
-        const source = { engineModel: async () => harness.db };
-        const fake = createPostgresSignalFake();
-        const runtime = await bindSignal(
-          {
-            signals: [signal.once("order-placed", { optional: true })],
-            config: { drivers: { signal: { dev: "postgres" } } },
-            clients: { signalSql: fake },
-          } as never,
-          "dev",
-          () => 10_000,
-          false,
-          source,
-        );
-        try {
-          await runtime.emit("order-placed", { id: 1 });
-          expect(await harness.db.oke_signal_messages.find({ limit: 10 })).toEqual([]);
-          expect((await runtime.bus!.inspect("order-placed"))[0]?.pending).toBe(1);
-        } finally {
-          await runtime.bus?.close();
-        }
-      } finally {
-        await harness.close();
-      }
-    });
-
-    test("signal: the postgres driver with no engine store and no URL still fails", async () => {
+    test("signal: the postgres driver with no engine store stops with OKE1115", async () => {
       await expect(
         bindSignal(
           { config: { drivers: { signal: { dev: "postgres" } } } } as never,
@@ -355,7 +326,7 @@ for (const variant of okeModelVariants()) {
           false,
           noEngine,
         ),
-      ).rejects.toThrow('signal driver "postgres" needs DATABASE_URL');
+      ).rejects.toMatchObject({ code: 1115 });
     });
 
     test("signal: two stores carrying the engine tables stop the start", async () => {

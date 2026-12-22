@@ -3,10 +3,9 @@
  * that is not a statement: subscriptions, `once` / `broadcast` / `live`
  * delivery, retries and the dead-letter queue, replay, live resume, stats.
  *
- * The bus talks to its storage through {@link SignalTable}. The SQL driver
- * (`signal-postgres.ts`) and the OKModel store (`engine-state/signals.ts`) each
- * implement it over the same `oke_signal_messages` / `oke_signal_writes` rows,
- * so delivery semantics are written once.
+ * The bus talks to its storage through {@link SignalTable}, which the OKModel
+ * store (`engine-state/signals.ts`) implements over `oke_signal_messages` /
+ * `oke_signal_writes`. The split keeps delivery semantics apart from statements.
  */
 
 import type { SignalDecl } from "../elements/signal/declare.ts";
