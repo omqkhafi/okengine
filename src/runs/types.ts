@@ -146,7 +146,7 @@ export const DEFAULT_RUNS_LOCAL_ROOT = ".oke/runs";
 /** Retention / redaction policy (lifecycle — not locality). */
 export interface RunsRetention {
   /**
-   * Keep operational Parquet partitions for this duration, or `"forever"`.
+   * Keep run events (Parquet partitions, or `oke_runs` rows) for this duration, or `"forever"`.
    * Driver default is `"forever"`; `bindRuns` applies `7d` (`dev`) / `30d`
    * (`prod`) when the app does not set `runs.keep`.
    */
@@ -196,6 +196,14 @@ export interface RunsStore {
    * Materialise all events (test helper / small stores).
    */
   all(): Promise<WideEvent[]>;
+  /**
+   * Delete one batch of events older than `retention.keep`. The scheduler calls
+   * this on every tick; a store with nothing due returns `0` without a statement.
+   * Absent on drivers that do not delete rows.
+   *
+   * @returns Events deleted
+   */
+  prune?(): Promise<number>;
   /** Close underlying resources. */
   close(): Promise<void>;
 }

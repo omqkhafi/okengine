@@ -65,6 +65,12 @@ export interface RunsRuntime {
   /** All events (small stores / tests). */
   all(): Promise<WideEvent[]>;
   /**
+   * One batch of the store's retention prune (see {@link RunsStore.prune}).
+   *
+   * @returns Events deleted
+   */
+  prune?(): Promise<number>;
+  /**
    * Outlier explanation over stored (or provided) events.
    *
    * @param options - Selection predicate
@@ -177,6 +183,9 @@ export function createRunsRuntime(options: CreateRunsRuntimeOptions = {}): RunsR
     async all() {
       const s = await ensureStore();
       return s.all();
+    },
+    async prune() {
+      return (await store?.prune?.()) ?? 0;
     },
     async explain(explainOptions, events) {
       const dataset = events ?? (await this.all());

@@ -225,10 +225,17 @@ privacy: {},
 
 Runs retention and redaction — **not** the same key as `drivers.runs`.
 
-| Option   | Type                     | Meaning                                                                    |
-| -------- | ------------------------ | -------------------------------------------------------------------------- |
-| `keep`   | `string` \| `"forever"`  | Delete Parquet partitions older than this (`7d` in `dev`, `30d` in `prod`) |
-| `redact` | `Record<string, string>` | Field → retention duration; presence turns privacy on                      |
+| Option   | Type                     | Meaning                                                    |
+| -------- | ------------------------ | ---------------------------------------------------------- |
+| `keep`   | `string` \| `"forever"`  | Keep run events this long (`7d` in `dev`, `30d` in `prod`) |
+| `redact` | `Record<string, string>` | Field → retention duration; presence turns privacy on      |
+
+What `keep` does depends on [`drivers.runs`](#drivers):
+
+- `files`: deletes Parquet partitions older than the window.
+- `postgres` (on the store that carries [`okeTables`](/docs/reference/engine-tables)): `runs.query` and `runs.all` read only rows whose `oke_runs.at` is inside the window, and the scheduler tick deletes older rows, 5,000 per statement and one statement per tick. With nothing left to delete it looks again after a minute. An injected client or a custom table name gets no pruning.
+
+A process with no scheduler (`startScheduler: false`, the default in `test`) reads the window but deletes nothing.
 
 ## db
 

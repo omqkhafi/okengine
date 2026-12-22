@@ -94,7 +94,7 @@ Declare `effects: { reads: ["runs"] }`. Powers native SLO checkers (Clock + Chan
 | Signature                                | Records       | Returns                                                                                  |
 | ---------------------------------------- | ------------- | ---------------------------------------------------------------------------------------- |
 | `fx.runs.query(sql)`                     | `read` `runs` | SQL rows (`FROM runs` on files/memory). Unrestricted Flow SQL — not the Console sandbox. |
-| `fx.runs.all()`                          | `read` `runs` | All wide events                                                                          |
+| `fx.runs.all()`                          | `read` `runs` | All retained wide events ([`runs.keep`](/docs/reference/configuration#runs))             |
 | `fx.runs.window(flow, windowMs?)`        | `read` `runs` | Rolling P50/P95/P99 + error rate (default 5m)                                            |
 | `fx.runs.checkSlo(flow, slo, windowMs?)` | `read` `runs` | Availability / latency breaches                                                          |
 

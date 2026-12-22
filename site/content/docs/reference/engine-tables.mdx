@@ -83,6 +83,10 @@ The engine picks the one `store.sql` whose OKModel schema declares every table o
 
 Rows written by 0.24.1 are read and written as they are, except the two JSONB columns, `oke_kv.value` and `oke_runs.payload`. Behaviour is the same: results, error classes, expiry, leases, and claim semantics. A database failure surfaces with its SQLSTATE in `code`, and the `OkmError` stays on `cause`.
 
+### Runs retention
+
+`oke_runs.at` (`timestamptz`, the database clock at insert) and the index `oke_runs_at` on `(at, id)` are what [`runs.keep`](/docs/reference/configuration#runs) reads and prunes by. An existing database gets them, and the `DELETE` grant, from one migration: `oke db generate`, then `oke migrate`. Rows already there take the time of that migration as `at`, so they stay for one more `keep` window.
+
 ### JSONB cells
 
 The OKModel stores keep the value itself in `oke_kv.value` and `oke_runs.payload`: an object is a JSONB object, so SQL can look inside. 0.24.1 stored a JSONB string holding JSON text. A database with 0.24.1 rows needs one data migration, written once and applied by the migration role:
@@ -123,7 +127,8 @@ A caller's own transaction still carries a step when you pass it. Expired KV row
 
 <Callout type="warn" title="Runs query dialect">
   On the OKModel path `runs.query` reads the stored events and runs DuckDB over them as `FROM runs`.
-  The 0.24 PostgreSQL path accepted `FROM oke_runs`.
+  The 0.24 PostgreSQL path accepted `FROM oke_runs`. Only events inside
+  [`runs.keep`](/docs/reference/configuration#runs) are read.
 
 The DuckDB session stays open between queries and closes after 30 seconds idle. A query that
 writes to `runs` is discarded before the next one.
@@ -154,7 +159,7 @@ The Console data login (`oke_console`) is a member of `oke_app` (`memberOf: ["ok
 | `oke_crons`               | select, insert, update         | Schedules are upserted and leased; never deleted                 |
 | `oke_instances`           | select, insert, update, delete | Heartbeat upsert; the row goes on shutdown                       |
 | `oke_kv`                  | select, insert, update, delete | `get`, `set`, `delete`, expiry purge                             |
-| `oke_runs`                | select, insert                 | Run events are appended and queried, never changed               |
+| `oke_runs`                | select, insert, delete         | Run events are appended and queried; `runs.keep` deletes old     |
 | `oke_channel_consent`     | select, insert, update, delete | Opt-ins are upserted and withdrawn                               |
 | `oke_channel_bounce`      | select, insert, update, delete | Bounces are upserted and cleared                                 |
 | `oke_channel_receipt`     | select, insert, update         | Receipts are inserted and updated; never deleted                 |

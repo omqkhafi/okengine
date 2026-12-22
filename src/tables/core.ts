@@ -192,11 +192,15 @@ const kv = table(
 );
 
 /** Wide run events of the Postgres runs driver (default table name). */
-// app grant: run events are appended and queried, never changed.
+// app grant: run events are appended, queried, and deleted by the `runs.keep` prune; never changed.
 const runs = table(
   "oke_runs",
-  { id: t.text().primaryKey(), payload: t.jsonb().nullable() },
-  engineTable(["select", "insert"]),
+  { id: t.text().primaryKey(), payload: t.jsonb().nullable(), at: t.timestamptz().defaultNow() },
+  {
+    ...engineTable(["select", "insert", "delete"]),
+    // `(at, id)`: the prune takes the oldest rows, a query reads the ids inside the window.
+    indexes: (c) => [index(c.at, c.id).name("oke_runs_at")],
+  },
 );
 
 /** Channel opt-ins. */

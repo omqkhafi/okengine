@@ -40,7 +40,7 @@ export function resolveRunsDriverId(options: BootOptions, env: ConfigEnv): RunsD
 }
 
 /**
- * Default Parquet keep window when `runs.keep` is unset.
+ * Default keep window when `runs.keep` is unset.
  *
  * @param env - Active {@link ConfigEnv}
  */
@@ -78,7 +78,12 @@ export async function bindRuns(
     (createOpts?.name ?? "oke_runs") === "oke_runs"
   ) {
     const engine = await engineStateOf(source);
-    if (engine) driver = { id: "postgres", open: async () => engine.runs() };
+    if (engine) {
+      driver = {
+        id: "postgres",
+        open: async (o) => engine.runs({ keep: o?.retention?.keep, now: o?.now }),
+      };
+    }
   }
   const root = options.rootDir ?? process.cwd();
   const localRoot = createOpts?.localRoot ?? resolve(root, DEFAULT_RUNS_LOCAL_ROOT);

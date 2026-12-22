@@ -8,7 +8,7 @@
  * 4. Clocks    — reconcile into the Store
  * 4b. Journal  — bind the durable-run store (SKIP LOCKED + lease when shared)
  * 4c. Instances — fleet registry heartbeat (TTL liveness; off in test)
- * 4d. Scheduler — tick clocks + resume due durable runs + fleet heartbeat
+ * 4d. Scheduler — tick clocks + resume due durable runs + fleet heartbeat + runs prune
  * 5. Channel   — bind channel runtime
  * 6. AI        — bind AI runtime
  * 7. Runs      — open the runs store
@@ -595,13 +595,15 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
   const startScheduler = options.startScheduler ?? env !== "test";
   const signalBus = signal?.bus ?? undefined;
   let refreshChannel: (() => Promise<void>) | undefined;
+  let pruneRuns: (() => Promise<number>) | undefined;
   if (
     startScheduler &&
     (clock !== undefined ||
       journal !== undefined ||
       instances !== undefined ||
       signalBus !== undefined ||
-      needs.channel)
+      needs.channel ||
+      needs.runs)
   ) {
     const period = options.schedulerIntervalMs ?? 1000;
     const clockRt = clock;
@@ -630,6 +632,7 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
       if (clockRt) spawn("clock", () => Promise.resolve(clockRt.tick()));
       if (journal && durableResume) spawn("durable", () => Promise.resolve(durableResume()));
       if (fleet) spawn("fleet", () => fleet.maybeHeartbeat());
+      if (pruneRuns) spawn("runs", () => pruneRuns!());
       const stem = ["run", "events"].join("-");
       spawn("agents", () =>
         import(`../elements/ai/${stem}.ts`).then(
@@ -678,6 +681,7 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
     } else if (!runs.store) {
       await runs.open();
     }
+    pruneRuns = runs?.prune?.bind(runs);
     if (runs && runsBridge) {
       runs = wrapRunsForConsoleIngest(runs, runsBridge);
     }

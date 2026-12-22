@@ -22,6 +22,9 @@ type ColumnKind =
   | { readonly kind: "int"; readonly bits: 32 | 64 }
   | { readonly kind: "decimal"; readonly width: number; readonly scale: number };
 
+/** Ids per `DELETE` when events leave the table. */
+const DELETE_CHUNK = 1000;
+
 const DECIMAL = /^DECIMAL\((\d+),\s*(\d+)\)$/;
 
 /** Column kinds DuckDB types a `VALUES` list as; anything else is rebuilt, never appended to. */
@@ -82,6 +85,13 @@ export interface RunsTable {
    * @returns What it took: nothing, an insert of the new events, or a rebuild
    */
   sync(events: readonly WideEvent[]): Promise<"same" | "appended" | "rebuilt">;
+  /**
+   * Delete the rows of `events` that left the list, without a rebuild. A column
+   * only they had stays, all `NULL`, until the next rebuild.
+   *
+   * @param ids - Ids of the removed events the table holds
+   */
+  remove(ids: readonly string[]): Promise<void>;
   /** Forget what is held: the next `sync` rebuilds (a query may have written to the table). */
   invalidate(): void;
 }
@@ -106,6 +116,21 @@ export function createRunsTable(conn: DuckDBConnection): RunsTable {
   };
 
   return {
+    async remove(ids) {
+      if (columns === undefined || ids.length === 0) return;
+      try {
+        for (let from = 0; from < ids.length; from += DELETE_CHUNK) {
+          const list = ids
+            .slice(from, from + DELETE_CHUNK)
+            .map(duckLiteral)
+            .join(", ");
+          await conn.run(`DELETE FROM runs WHERE id IN (${list})`);
+        }
+        held -= ids.length;
+      } catch {
+        columns = undefined; // the next sync rebuilds from the events
+      }
+    },
     invalidate() {
       columns = undefined;
     },
