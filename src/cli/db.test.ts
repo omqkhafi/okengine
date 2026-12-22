@@ -3,75 +3,13 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { connectPglite } from "../drivers/pglite.ts";
+import { join } from "node:path";
 import { createFx } from "../kernel/fx.ts";
 import { defineSeed, type SeedFn } from "../elements/store/seed.ts";
-import { EXIT_OK, EXIT_RUNTIME, EXIT_USAGE } from "./exit.ts";
-import {
-  createHintsForRenameOrCreate,
-  dbCli,
-  executeSeedDef,
-  formatKitError,
-  runSeedFns,
-  runDb,
-  runGenerate,
-  runPush,
-  runSeed,
-} from "./db.ts";
-
-/** Repo public entry — absolute import so temp apps need no install. */
-const CONFIG_MOD = resolve(import.meta.dir, "../config/index.ts");
-const DB_MOD = resolve(import.meta.dir, "./db.ts");
-
-/**
- * Run `oke db generate|migrate` in a fresh Bun process.
- *
- * drizzle-kit's in-process `generate` caches the schema module — a second
- * generate in the same process after rewriting the schema file returns
- * `no_changes`. Real CLI invocations are one process each; the adversarial
- * multi-migration test must match that.
- *
- * Temp projects live under {@link import.meta.dir} so `bunx drizzle-kit`
- * (migrate's default) walks up to the repo `node_modules`.
- */
-async function runDbFresh(
-  sub: "generate" | "migrate",
-  cwd: string,
-): Promise<{ readonly code: number; readonly out: string }> {
-  const proc = Bun.spawn(
-    [
-      "bun",
-      "-e",
-      `import { runDb } from ${JSON.stringify(DB_MOD)};
-const cwd = ${JSON.stringify(cwd)};
-const prev = process.cwd();
-process.chdir(cwd);
-try {
-  process.exit(await runDb(${JSON.stringify(sub)}, { cwd, skipEmit: true }));
-} finally {
-  process.chdir(prev);
-}
-`,
-    ],
-    { cwd, stdout: "pipe", stderr: "pipe", env: process.env as Record<string, string> },
-  );
-  const [stdout, stderr, code] = await Promise.all([
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-    proc.exited,
-  ]);
-  return { code, out: `${stdout}${stderr}` };
-}
-
-async function migrationFolders(drizzleDir: string): Promise<string[]> {
-  return (await readdir(drizzleDir, { withFileTypes: true }))
-    .filter((d) => d.isDirectory())
-    .map((d) => d.name)
-    .sort();
-}
+import { EXIT_OK, EXIT_USAGE } from "./exit.ts";
+import { dbCli, executeSeedDef, runDb, runSeed, runSeedFns } from "./db.ts";
 
 describe("oke db", () => {
   test("help lists subcommands", async () => {
@@ -93,274 +31,24 @@ describe("oke db", () => {
     }
   });
 
-  test("push reports ok / no_changes via injectable", async () => {
-    const out: string[] = [];
-    const code = await runPush("/tmp/drizzle.config.ts", (t) => out.push(t), {
-      pushFn: async () => ({ status: "no_changes" }),
-      skipEmit: true,
-    });
-    expect(code).toBe(EXIT_OK);
-    expect(out.join("")).toContain("no_changes");
-  });
-
-  test("generate surfaces migration_path", async () => {
-    const out: string[] = [];
-    const code = await runGenerate("/tmp/drizzle.config.ts", (t) => out.push(t), {
-      generateFn: async () => ({
-        status: "ok",
-        migration_path: "/tmp/drizzle/0001_init.sql",
-      }),
-      skipEmit: true,
-    });
-    expect(code).toBe(EXIT_OK);
-    expect(out.join("")).toContain("0001_init.sql");
-  });
-
-  test("formatKitError joins code message and sql", () => {
-    expect(formatKitError({ code: "query_error", message: "boom", sql: "CREATE TABLE t" })).toBe(
-      " — query_error — boom — CREATE TABLE t",
-    );
-    expect(formatKitError(undefined)).toBe("");
-  });
-
-  test("missing_hints exits runtime", async () => {
-    const out: string[] = [];
-    const code = await runDb("push", {
-      pushFn: async () => ({
-        status: "missing_hints",
-        unresolved: [{ sql: "DROP TABLE leftover" }],
-      }),
-      write: (t) => out.push(t),
-      skipEmit: true,
-    });
-    expect(code).toBe(EXIT_RUNTIME);
-    expect(out.join("")).toContain("missing_hints");
-    expect(out.join("")).toContain("DROP TABLE leftover");
-  });
-
-  test("createHintsForRenameOrCreate maps rename_or_create only", () => {
-    expect(
-      createHintsForRenameOrCreate([
-        { type: "rename_or_create", kind: "table", entity: ["public", "activity"] },
-        {
-          type: "confirm_data_loss",
-          kind: "table",
-          entity: ["public", "old"],
-          reason: "non_empty",
-        },
-      ]),
-    ).toEqual([{ type: "create", kind: "table", entity: ["public", "activity"] }]);
-  });
-
-  test("push retries rename_or_create as create", async () => {
-    const hints: unknown[] = [];
-    const out: string[] = [];
-    const code = await runPush("/tmp/drizzle.config.ts", (t) => out.push(t), {
-      skipEmit: true,
-      pushFn: async (opts) => {
-        hints.push(opts.hints);
-        if (!opts.hints) {
-          return {
-            status: "missing_hints",
-            unresolved: [{ type: "rename_or_create", kind: "table", entity: ["public", "notes"] }],
-          };
-        }
-        return { status: "ok" };
-      },
-    });
-    expect(code).toBe(EXIT_OK);
-    expect(hints[1]).toEqual([{ type: "create", kind: "table", entity: ["public", "notes"] }]);
-    expect(out.join("")).toContain("creating 1 new object");
-    expect(out.join("")).toContain("oke db push: ok");
-  });
-
-  test("push does not retry confirm_data_loss-only missing_hints", async () => {
-    let calls = 0;
-    const code = await runPush("/tmp/drizzle.config.ts", () => {}, {
-      skipEmit: true,
-      pushFn: async () => {
-        calls += 1;
-        return {
-          status: "missing_hints",
-          unresolved: [{ type: "confirm_data_loss", kind: "table", entity: ["public", "notes"] }],
-        };
-      },
-    });
-    expect(code).toBe(EXIT_RUNTIME);
-    expect(calls).toBe(1);
-  });
-
-  test("explain does not auto-create on missing_hints", async () => {
-    let calls = 0;
-    const code = await runPush("/tmp/drizzle.config.ts", () => {}, {
-      skipEmit: true,
-      explain: true,
-      pushFn: async () => {
-        calls += 1;
-        return {
-          status: "missing_hints",
-          unresolved: [{ type: "rename_or_create", kind: "table", entity: ["public", "notes"] }],
-        };
-      },
-    });
-    expect(code).toBe(EXIT_RUNTIME);
-    expect(calls).toBe(1);
-  });
-
-  test("resolveDrizzleConfigPath uses db.config from oke.config", async () => {
+  test("an app not on OKModel is refused, and nothing is emitted", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oke-db-"));
-    await writeFile(
-      join(dir, "oke.config.ts"),
-      `import { defineConfig } from ${JSON.stringify(CONFIG_MOD)};
-export default defineConfig({ db: { config: "custom.drizzle.ts" } });
-`,
-    );
-    const { resolveDrizzleConfigPath } = await import("./db.ts");
-    const path = await resolveDrizzleConfigPath(dir);
-    expect(path.endsWith("custom.drizzle.ts")).toBe(true);
-  });
-});
-
-describe("oke db multi-migration catch-up", () => {
-  /**
-   * Real drizzle-kit generate/migrate through `oke db` — proves multi-file
-   * versioned migrations and that re-migrate / environment lag only apply
-   * previously-unapplied files (drizzle-kit `drizzle.__drizzle_migrations`
-   * history). The CLI wrapper must not interfere with that bookkeeping.
-   */
-  test("second migrate skips applied files; lag DB catches up with only the new one", async () => {
-    const dir = await mkdtemp(join(import.meta.dir, ".tmp-db-mig-"));
-    const pgdata = join(dir, "app.pglite");
-    async function migrationNames(): Promise<string[]> {
-      const conn = await connectPglite({ url: pgdata });
-      try {
-        const rows = await conn.query(`SELECT name FROM drizzle.__drizzle_migrations ORDER BY id`);
-        return rows.map((r) => String(r.name));
-      } finally {
-        await conn.close();
-      }
-    }
-    async function noteColumns(): Promise<string[]> {
-      const conn = await connectPglite({ url: pgdata });
-      try {
-        const rows = await conn.query(
-          `SELECT column_name AS name FROM information_schema.columns
-           WHERE table_schema = 'public' AND table_name = 'notes'`,
-        );
-        return rows.map((r) => String(r.name));
-      } finally {
-        await conn.close();
-      }
-    }
-    async function notesTableExists(): Promise<boolean> {
-      const conn = await connectPglite({ url: pgdata });
-      try {
-        const rows = await conn.query(`SELECT to_regclass('public.notes') AS reg`);
-        return rows[0]?.reg != null;
-      } finally {
-        await conn.close();
-      }
-    }
-
     try {
-      await mkdir(join(dir, "src"), { recursive: true });
-      await writeFile(
-        join(dir, "src", "schema.ts"),
-        `import { pgTable, text } from "drizzle-orm/pg-core";
-export const notes = pgTable("notes", {
-  id: text("id").primaryKey(),
-  title: text("title").notNull(),
-});
-`,
-      );
-      await writeFile(
-        join(dir, "drizzle.config.ts"),
-        `import { defineConfig } from "drizzle-kit";
-export default defineConfig({
-  dialect: "postgresql",
-  driver: "pglite",
-  schema: "./src/schema.ts",
-  out: "./drizzle",
-  dbCredentials: { url: ${JSON.stringify(pgdata)} },
-});
-`,
-      );
-
-      const gen1 = await runDbFresh("generate", dir);
-      expect(gen1.code).toBe(EXIT_OK);
-      expect(gen1.out).toMatch(/oke db generate: wrote /);
-      const migsAfterFirst = await migrationFolders(join(dir, "drizzle"));
-      expect(migsAfterFirst.length).toBe(1);
-      const initialMig = migsAfterFirst[0];
-      expect(initialMig).toBeDefined();
-      if (initialMig === undefined) throw new Error("expected initial migration folder");
-
-      const mig1 = await runDbFresh("migrate", dir);
-      expect(mig1.code).toBe(EXIT_OK);
-      expect(mig1.out).toContain("oke db migrate: applied");
-
-      expect(await notesTableExists()).toBe(true);
-      expect(await migrationNames()).toEqual([initialMig]);
-
-      await writeFile(
-        join(dir, "src", "schema.ts"),
-        `import { integer, pgTable, text } from "drizzle-orm/pg-core";
-export const notes = pgTable("notes", {
-  id: text("id").primaryKey(),
-  title: text("title").notNull(),
-  pinned: integer("pinned").notNull().default(0),
-});
-`,
-      );
-      // Distinct timestamp folder names (drizzle-kit uses YYYYMMDDHHmmss).
-      await Bun.sleep(1100);
-
-      const gen2 = await runDbFresh("generate", dir);
-      expect(gen2.code).toBe(EXIT_OK);
-      expect(gen2.out).toMatch(/oke db generate: wrote /);
-      const migs = await migrationFolders(join(dir, "drizzle"));
-      expect(migs.length).toBe(2);
-      const firstMig = migs[0];
-      const secondMig = migs[1];
-      expect(firstMig).toBeDefined();
-      expect(secondMig).toBeDefined();
-      if (firstMig === undefined || secondMig === undefined) {
-        throw new Error("expected two migration folders");
+      for (const sub of ["push", "generate", "migrate", "status", "check"] as const) {
+        const out: string[] = [];
+        const code = await runDb(sub, { cwd: dir, env: "test", write: (t) => out.push(t) });
+        expect(code).toBe(EXIT_USAGE);
+        expect(out.join("")).toContain("this app is not on OKModel");
       }
-      expect(firstMig).toBe(initialMig);
-
-      const mig2 = await runDbFresh("migrate", dir);
-      expect(mig2.code).toBe(EXIT_OK);
-
-      expect(await migrationNames()).toEqual([firstMig, secondMig]);
-      expect(await noteColumns()).toContain("pinned");
-
-      // Idempotent re-migrate: history unchanged, no error.
-      const migNoop = await runDbFresh("migrate", dir);
-      expect(migNoop.code).toBe(EXIT_OK);
-      expect(await migrationNames()).toEqual([firstMig, secondMig]);
-
-      // Staging/prod lag: fresh DB with only the first migration applied,
-      // then both files present — catch up applies only the second.
-      await rm(pgdata, { recursive: true, force: true });
-      const stash = join(dir, "_stash_second");
-      await rm(stash, { recursive: true, force: true });
-      await rename(join(dir, "drizzle", secondMig), stash);
-
-      const lagFirst = await runDbFresh("migrate", dir);
-      expect(lagFirst.code).toBe(EXIT_OK);
-      expect(await migrationNames()).toEqual([firstMig]);
-      expect(await noteColumns()).not.toContain("pinned");
-
-      await rename(stash, join(dir, "drizzle", secondMig));
-      const lagCatchUp = await runDbFresh("migrate", dir);
-      expect(lagCatchUp.code).toBe(EXIT_OK);
-      expect(await migrationNames()).toEqual([firstMig, secondMig]);
-      expect(await noteColumns()).toContain("pinned");
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
-  }, 120_000);
+  });
+
+  test("studio and --config are gone", async () => {
+    expect(await dbCli(["studio"])).toBe(EXIT_USAGE);
+    expect(await dbCli(["push", "--config", "drizzle.config.ts"])).toBe(EXIT_USAGE);
+  });
 });
 
 describe("oke db seed", () => {

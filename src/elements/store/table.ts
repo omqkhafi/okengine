@@ -139,8 +139,8 @@ export function isDrizzleTable(t: Record<string, unknown>): boolean {
  *
  * Mirrors each type's drizzle `getSQLType()` output minus parameters — the
  * memory driver's `CREATE TABLE` parser comma-splits column defs, so
- * `numeric(p, s)` parens are never emitted here. Precision/length remain
- * migration-time concerns via drizzle-kit reading the emitted schema.
+ * `numeric(p, s)` parens are never emitted here. A table that needs precision or
+ * length is created with SQL.
  *
  * @param sqlType - Declared SQL type primitive
  */

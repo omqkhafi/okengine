@@ -6,14 +6,10 @@ import { describe, expect, test } from "bun:test";
 import { resolveDomainDdlMode, resolveDriverId } from "./index.ts";
 
 describe("resolveDomainDdlMode", () => {
-  test("test keeps ensure; prod always off", () => {
-    expect(resolveDomainDdlMode("test", true)).toBe("ensure");
-    expect(resolveDomainDdlMode("prod", true)).toBe("off");
-  });
-
-  test("dev follows autoPush", () => {
-    expect(resolveDomainDdlMode("dev", true)).toBe("off");
-    expect(resolveDomainDdlMode("dev", false)).toBe("ensure");
+  test("test and dev create missing tables; prod never does", () => {
+    expect(resolveDomainDdlMode("test")).toBe("ensure");
+    expect(resolveDomainDdlMode("dev")).toBe("ensure");
+    expect(resolveDomainDdlMode("prod")).toBe("off");
   });
 });
 

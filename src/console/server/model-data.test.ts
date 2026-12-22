@@ -36,7 +36,11 @@ const columnSchema = schema({
   casing: "snake",
   tenancy: columnTenancy({ key: "tenantId", type: "text" }),
 });
-const notes = table("notes", { id: t.identity(), title: t.text(), secret: t.text().hidden().nullable() });
+const notes = table("notes", {
+  id: t.identity(),
+  title: t.text(),
+  secret: t.text().hidden().nullable(),
+});
 const rlsSchema = schema({
   tables: [notes],
   casing: "snake",
@@ -136,10 +140,7 @@ for (const variant of variants) {
         child: "user_accounts",
         ...extra,
       });
-    const edit = (
-      input: Omit<Parameters<typeof editStore>[2], "ref" | "child">,
-      dryRun = false,
-    ) =>
+    const edit = (input: Omit<Parameters<typeof editStore>[2], "ref" | "child">, dryRun = false) =>
       editStore(
         box.runtime,
         manifest,
@@ -197,7 +198,9 @@ for (const variant of variants) {
         (row) => row.email_address === "n@acme.test",
       )!;
       await edit({ id: String(added.id), tenant: "acme", patch: { age: "7" } });
-      expect((await browse({ tenant: "acme" })).rows!.map((row) => row.age).sort()).toEqual([41, 7]);
+      expect((await browse({ tenant: "acme" })).rows!.map((row) => row.age).sort()).toEqual([
+        41, 7,
+      ]);
       await deleteStore(box.runtime, {
         ref: "sql:db",
         child: "user_accounts",

@@ -21,7 +21,7 @@ import { loadManifest, loadOkeConfig } from "./load-config.ts";
 import { isPortInUse } from "./ports.ts";
 import { schemaFingerprint, readSchemaFingerprint } from "./schema.ts";
 import { findOkModelConfig } from "../schema-facts/read.ts";
-import { readComposeEnv } from "./drizzle-env.ts";
+import { readComposeEnv } from "./compose-env.ts";
 
 export { isPortInUse } from "./ports.ts";
 
@@ -144,14 +144,6 @@ export interface DoctorOptions {
   readonly expectedSchemaFingerprint?: string;
   /** Current schema fingerprint (tests). */
   readonly currentSchemaFingerprint?: string | null;
-  /**
-   * Inject domain DB drift probe (tests). When unset, runs drizzle-kit
-   * push explain when `drizzle.config.ts` exists.
-   */
-  readonly detectDbDrift?: () => Promise<{
-    readonly drifted: boolean;
-    readonly detail?: string;
-  }>;
   /** Skip live DB drift probe (default false). For an OKModel app, every live check. */
   readonly skipDbDrift?: boolean;
   /** OKModel database target (`--target`). */
@@ -323,7 +315,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
     }
   }
 
-  // An app on OKModel: its own checks, and no drizzle-kit probe.
+  // An app on OKModel: its own checks.
   let okmodel: import("./okmodel/doctor.ts").OkModelDoctorResult | undefined;
   if (findOkModelConfig(cwd) !== undefined) {
     const { okModelDoctor } = await import("./okmodel/doctor.ts");
@@ -357,7 +349,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
       ? options.currentSchemaFingerprint
       : await readSchemaFingerprint(cwd);
   // Only compare when a schema artefact exists or the caller injects fingerprints.
-  // An app on OKModel has no `.oke/schema/oke.ts` (the drizzle stub schema) to compare.
+  // An app on OKModel has no `.oke/schema/oke.ts` (the stub schema) to compare.
   if (
     okmodel === undefined &&
     (current !== null ||
@@ -379,25 +371,6 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
         severity: "error",
         message: ".oke/schema/oke.ts missing — run `oke schema generate` (core/auth stubs)",
       });
-    }
-  }
-
-  // Domain schema ↔ live DB — drizzle-kit is the single source of truth.
-  if (okmodel === undefined && !options.skipDbDrift) {
-    const drizzleConfig = Bun.file(resolve(cwd, "drizzle.config.ts"));
-    if (options.detectDbDrift || (await drizzleConfig.exists())) {
-      const { detectDbDrift } = await import("./db.ts");
-      const probe = options.detectDbDrift ?? (() => detectDbDrift({ cwd }));
-      const drift = await probe();
-      if (drift.drifted) {
-        findings.push({
-          code: "db_drift",
-          severity: "error",
-          message:
-            drift.detail ??
-            "domain schema differs from the database — run `oke db generate` then `oke db migrate` (or `oke db push` in dev)",
-        });
-      }
     }
   }
 

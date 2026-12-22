@@ -7,14 +7,14 @@ source: "docs/spec/unified-theory.md"
 
 Tenancy is an identity **dimension** under `gate.auth.tenant`, not a separate gate you attach with
 `.gate(...)`. When enabled, the runtime resolves a tenant for the request and exposes it as
-`fx.tenant.id`. Your SQL / KV / files code (and optional RLS) use that id for isolation.
+`fx.tenant.id`. An OKModel `store.sql` scopes `fx.store(db)` to it; your KV and files code use the id.
 
-For developers shipping B2B or mixed B2C+B2B apps on okengine — enable the dimension, filter every
-store access by `fx.tenant.id`.
+For developers shipping B2B or mixed B2C+B2B apps on okengine — enable the dimension, declare the
+tenancy on your SQL schema, and key KV and files by the tenant.
 
 <Callout title="The one rule">
-  Enable `gate.auth.tenant`, keep membership checks on — then filter every store access by
-  `fx.tenant.id`. Do not invent a `gate.auth.tenant` trigger handle.
+  Enable `gate.auth.tenant`, keep membership checks on, and declare `tenancy` on the SQL schema. Do
+  not invent a `gate.auth.tenant` trigger handle.
 </Callout>
 
 ## Smallest Example
@@ -51,7 +51,29 @@ tenant: {
 </Step>
 
 <Step>
-### Protect the route and scope data
+### Declare tenancy on the schema
+
+```typescript title="src/db/schema.ts"
+import { okeTables } from "okengine/tables";
+import { schema, table, t } from "okmodel/pg";
+import { columnTenancy, global } from "okmodel/tenancy";
+
+const invoices = table("invoices", { id: t.identity(), total: t.integer() });
+const plans = table("plans", { id: t.text().primaryKey() }, { tenancy: global("price list") });
+
+export const appSchema = schema({
+  casing: "snake",
+  tables: [...okeTables, invoices, plans],
+  tenancy: columnTenancy({ key: "tenantId", type: "text" }),
+});
+```
+
+Every table carries the tenant key unless it says `global("reason")`.
+
+</Step>
+
+<Step>
+### Protect the route and query
 
 ```typescript title="src/flows/invoices/list.ts"
 import { on, flow, http } from "okengine";
@@ -280,36 +302,19 @@ export const switchTenant = on(
 
 ## Store isolation
 
-| Facet | Pattern                                                                  |
-| ----- | ------------------------------------------------------------------------ |
-| SQL   | Filter / RLS by `fx.tenant.id` (and table tenant policies when declared) |
-| KV    | Optional `{tenantId}:` key prefix when the namespace is tenant-scoped    |
-| Files | Path / ACL under the active tenant                                       |
+| Facet | Pattern                                                                                 |
+| ----- | --------------------------------------------------------------------------------------- |
+| SQL   | `tenancy` on the schema: `columnTenancy` (client predicate) or `rlsTenancy` (database). |
+| KV    | Optional `{tenantId}:` key prefix when the namespace is tenant-scoped                   |
+| Files | Path / ACL under the active tenant                                                      |
 
-RLS helper for a tenant column:
+`fx.store(db)` enters the caller's tenant before the Flow gets the client: `find` returns that
+tenant's rows and `insert` stamps the key. [RLS](/docs/elements/gate/rls) compares the two
+strategies and lists the database roles (`oke_migrate`, `oke_app`, `oke_console`) and access
+policies.
 
-```typescript
-import { store, field } from "okengine";
-
-export const invoices = store.schema.table(
-  "invoices",
-  {
-    id: field.text().primaryKey(),
-    tenantId: field.text(),
-    total: field.integer(),
-  },
-  [store.schema.policy.tenant("tenantId"), store.schema.rls()],
-);
-```
-
-Globally shared tables when tenancy is on need an explicit opt-out:
-
-```typescript
-store.schema.table("plans", { id: field.text().primaryKey() }, [store.schema.unscoped()]);
-```
-
-**Consequence:** Gate resolves identity; your Flow still owns the filter. A missing `where
-tenant_id = …` is a data leak, not a Gate bug.
+In the Console, the operator sees the selected tenant through `oke_console`; "view as" a user shows
+that user's tenant through `oke_app`.
 
 ## Principal
 
@@ -326,7 +331,7 @@ tenant, and request id, and with no tenant they may use global tables and are re
 table (**OKE1840**, per table). A CDC flow takes the tenant of the changed row when its table is a
 tenant table of an OKModel schema with column or RLS tenancy. A durable job that is resumed after a
 crash keeps the same origin, tenant, and request id, and reads its `grants` again.
-`fx.store(db)` takes its database identity from the Principal; the stamping is unchanged.
+`fx.store(db)` takes its tenant from the Principal.
 
 ## Cross-tenant work: `unscoped`
 
@@ -427,7 +432,7 @@ await raw(trusted(fx.store(db), "backfill search column"), "update tasks set …
 
 - [Authentication](/docs/elements/gate/auth) — `gate.auth` and `fx.auth`
 - [Authorization](/docs/elements/gate/authorization) — scopes after tenant-role union
-- [RLS](/docs/elements/gate/rls) — `policy.tenant` and the SQL stamp
+- [RLS](/docs/elements/gate/rls) — tenancy strategies, policies and database roles
 - [Store](/docs/elements/store) — SQL / KV / files facets
 - [HTTP](/docs/elements/flow/http) — gated routes that read `fx.tenant`
 
@@ -436,7 +441,7 @@ await raw(trusted(fx.store(db), "backfill search column"), "update tasks set …
 <Cards>
   <Card
     title="RLS"
-    description="policy.tenant and the SQL identity stamp."
+    description="Tenancy strategies, access policies and database roles."
     href="/docs/elements/gate/rls"
   />
   <Card

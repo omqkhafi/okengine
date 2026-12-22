@@ -34,10 +34,9 @@ updates:
     target-branch: main
     schedule:
       interval: weekly
-    # drizzle-orm and drizzle-kit leave the codebase in 0.25.
+    # drizzle-orm (test-only now) leaves with the table-map store in 0.25.
     ignore:
       - dependency-name: "drizzle-orm"
-      - dependency-name: "drizzle-kit"
     groups:
       bun:
         patterns:

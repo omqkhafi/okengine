@@ -3,9 +3,6 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import {
   classificationsFromTable,
   createStoreRuntime,
@@ -18,14 +15,7 @@ import {
   store,
   type SqlStoreHandle,
 } from "../store.ts";
-import {
-  discoverDeclareRel,
-  discoverGeneratedRel,
-  emitDrizzleSource,
-  GENERATED_SCHEMA_HEADER,
-  maybeEmitDomainSchema,
-  resolveEmitPaths,
-} from "./emit-drizzle.ts";
+import { pgliteDriver } from "../../drivers/pglite.ts";
 
 describe("store.schema.table + field.*", () => {
   test("builds SchemaTableDecl with snake_case sql names and classifications", () => {
@@ -95,7 +85,7 @@ describe("store.schema.table + field.*", () => {
     expect(rows[0]!.email).toBe(PII_MASK);
   });
 
-  test("a `name` column does not break insert / select / emit", async () => {
+  test("a `name` column does not break insert / select", async () => {
     const teams = store.schema.table("teams", {
       id: field.text().primaryKey(),
       key: field.text().notNull(),
@@ -106,9 +96,6 @@ describe("store.schema.table + field.*", () => {
     expect(teams.tableName).toBe("teams");
     expect(typeof teams.name).toBe("object");
     expect(teams.columns.name.sqlName).toBe("name");
-
-    const src = emitDrizzleSource([teams], "postgres");
-    expect(src).toContain('export const teams = pgTable("teams"');
 
     const { memorySqlDriver } = await import("../../drivers/index.ts");
     const decl = store.sql("app", { schema: { teams } });
@@ -136,29 +123,7 @@ describe("store.schema.table + field.*", () => {
   });
 });
 
-describe("emitDrizzleSource — postgres pgTable from one declaration", () => {
-  const notes = store.schema.table("notes", {
-    id: field.text().primaryKey().defaultFn(id),
-    title: field.text().notNull(),
-    body: field.text().notNull().pii(),
-    createdAt: field.integer().notNull().defaultFn(now),
-  });
-
-  test("postgres emits pgTable", () => {
-    const src = emitDrizzleSource([notes], "postgres");
-    expect(src.startsWith(GENERATED_SCHEMA_HEADER)).toBe(true);
-    expect(src).toContain('from "drizzle-orm/pg-core"');
-    expect(src).toContain("pgTable");
-    expect(src).not.toContain("sqliteTable");
-    expect(src).not.toContain("drizzle-orm/sqlite-core");
-    expect(src).toContain('text("id").primaryKey().$defaultFn(id)');
-    // Postgres INTEGER is 32-bit — abstract integer maps to bigint for ms clocks.
-    expect(src).toContain('bigint("created_at", { mode: "number" }).notNull().$defaultFn(now)');
-    expect(src).toContain('text("body").notNull()');
-  });
-});
-
-describe("emitDrizzleSource — references + relations (Linkly-shaped)", () => {
+describe("column references", () => {
   const links = store.schema.table("links", {
     id: field.text().primaryKey(),
     code: field.text().notNull().unique(),
@@ -178,43 +143,11 @@ describe("emitDrizzleSource — references + relations (Linkly-shaped)", () => {
     clicks: field.integer().notNull().default(0),
   });
 
-  const relations = store.schema.relations({ links, daily }, (r) => ({
-    links: {
-      daily: r.many.daily({
-        from: r.links.code,
-        to: r.daily.code,
-      }),
-    },
-    daily: {
-      link: r.one.links({
-        from: r.daily.code,
-        to: r.links.code,
-        optional: false,
-      }),
-    },
-  }));
-
-  test("postgres emit includes FK + defineRelations", () => {
-    const src = emitDrizzleSource([links, daily], "postgres", { relations: [relations] });
-    expect(src).toContain("pgTable");
-    expect(src).not.toContain("sqliteTable");
-    expect(src).toContain(".references(() => links.code)");
-    expect(src).toContain('import { defineRelations } from "drizzle-orm"');
-    expect(src).toContain("defineRelations({ links, daily }");
-    expect(src).toContain("r.many.daily({ from: r.links.code, to: r.daily.code })");
-    expect(src).toContain("r.one.links({ from: r.daily.code, to: r.links.code, optional: false })");
-  });
-
   test("column own-property ergonomics for references", () => {
     expect(daily.columns.code.references).toBeDefined();
     expect(daily.columns.code.references!.ref().key).toBe("code");
     expect(daily.columns.code.references!.ref().tableName).toBe("links");
     expect(links.code.sqlName).toBe("code");
-  });
-
-  test("relation targets stay declare metadata — not consulted by effect inference", () => {
-    expect(relations.config.links?.daily?.target).toBe("daily");
-    expect(relations.config.daily?.link?.target).toBe("links");
   });
 });
 
@@ -238,191 +171,34 @@ describe("store.schema RLS extras", () => {
       "owner_owner_all",
       "scope_booking_create_insert",
     ]);
-    const src = emitDrizzleSource([bookings], "postgres");
-    expect(src).toContain("pgTable.withRLS");
-    expect(src).toContain("pgPolicy");
-    expect(src).toContain("oke.gate() = ");
-    expect(src).toContain("oke.user()");
-    expect(src).toContain("oke.has_scope(");
   });
 
-  test("rls() without policies emits pgTable.withRLS", () => {
+  test("rls() without policies marks the table", () => {
     const notes = store.schema.table("notes", { id: field.text().primaryKey() }, [
       store.schema.rls(),
     ]);
     expect(notes.rls).toBe(true);
     expect(notes.policies).toBeUndefined();
-    expect(emitDrizzleSource([notes], "postgres")).toContain("pgTable.withRLS");
   });
 });
 
-describe("declare path discovery", () => {
-  test("schema.ts wins over schema/index.ts", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "oke-decl-priority-"));
-    await mkdir(join(dir, "src", "db", "schema"), { recursive: true });
-    await writeFile(join(dir, "src", "db", "schema.ts"), "export {}\n");
-    await writeFile(join(dir, "src", "db", "schema", "index.ts"), "export {}\n");
-    expect(discoverDeclareRel(dir)).toBe("src/db/schema.ts");
-    expect(resolveEmitPaths(dir).declarePath).toBe(join(dir, "src/db/schema.ts"));
-    await rm(dir, { recursive: true, force: true });
-  });
-
-  test("schema.decl.ts when schema.ts is absent", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "oke-decl-prev-"));
-    await mkdir(join(dir, "src", "db", "schema"), { recursive: true });
-    await writeFile(join(dir, "src", "db", "schema.decl.ts"), "export {}\n");
-    await writeFile(join(dir, "src", "db", "schema", "index.ts"), "export {}\n");
-    expect(discoverDeclareRel(dir)).toBe("src/db/schema.decl.ts");
-    await rm(dir, { recursive: true, force: true });
-  });
-
-  test("schema/index.ts when single-file declare is absent", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "oke-decl-folder-"));
-    await mkdir(join(dir, "src", "db", "schema"), { recursive: true });
-    await writeFile(join(dir, "src", "db", "schema", "index.ts"), "export {}\n");
-    expect(discoverDeclareRel(dir)).toBe("src/db/schema/index.ts");
-    await rm(dir, { recursive: true, force: true });
-  });
-
-  test("db.declare overrides discovery", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "oke-decl-override-"));
-    await mkdir(join(dir, "src", "db", "schema"), { recursive: true });
-    await writeFile(join(dir, "src", "db", "schema.ts"), "export {}\n");
-    const resolved = resolveEmitPaths(dir, { declare: "src/db/schema/index.ts" });
-    expect(resolved.declarePath).toBe(join(dir, "src/db/schema/index.ts"));
-    await rm(dir, { recursive: true, force: true });
-  });
-
-  test("drizzle/index.ts wins over drizzle.ts", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "oke-gen-folder-"));
-    await mkdir(join(dir, "src", "db", "drizzle"), { recursive: true });
-    await writeFile(join(dir, "src", "db", "drizzle", "index.ts"), "export {}\n");
-    await writeFile(join(dir, "src", "db", "drizzle.ts"), "export {}\n");
-    expect(discoverGeneratedRel(dir, "src/db/schema.ts")).toBe("src/db/drizzle/index.ts");
-    await rm(dir, { recursive: true, force: true });
-  });
-
-  test("omitted generated is drizzle/index.ts even if older files exist", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "oke-gen-default-"));
-    await mkdir(join(dir, "src", "db"), { recursive: true });
-    await writeFile(join(dir, "src", "db", "drizzle.ts"), "export {}\n");
-    await writeFile(join(dir, "src", "db", "schema.drizzle.ts"), "export {}\n");
-    expect(discoverGeneratedRel(dir, "src/db/schema.ts")).toBe("src/db/drizzle/index.ts");
-    await rm(dir, { recursive: true, force: true });
-  });
-});
-
-describe("maybeEmitDomainSchema — barrel declare", () => {
-  test("emits from schema/index.ts without schema.ts", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "oke-schema-folder-"));
-    const schemaDir = join(dir, "src", "db", "schema");
-    await mkdir(schemaDir, { recursive: true });
-    const oke = resolve(import.meta.dir, "../../index.ts");
-    await writeFile(
-      join(schemaDir, "posts.ts"),
-      `import { store, field } from ${JSON.stringify(oke)};
-export const posts = store.schema.table("posts", {
-  id: field.id().primaryKey(),
-  title: field.text().notNull(),
-});
-`,
-    );
-    await writeFile(join(schemaDir, "index.ts"), `export * from "./posts.ts";\n`);
-    const result = await maybeEmitDomainSchema({
-      cwd: dir,
-      dialect: "postgres",
+describe("automatic table creation and row-level security", () => {
+  test("a missing table that declares policies is refused, not created bare", async () => {
+    const secured = store.schema.table("secured", { id: field.text().primaryKey() }, [
+      store.schema.rls(),
+    ]);
+    const decl = store.sql("app", { schema: { secured } });
+    const rt = createStoreRuntime({
+      drivers: { sql: pgliteDriver },
+      sql: { app: { name: "app", primary: { url: "memory://secured-ddl" } } },
     });
-    expect(result.emitted).toBe(true);
-    expect(result.tableCount).toBe(1);
-    const generated = await readFile(join(dir, "src", "db", "drizzle", "posts.ts"), "utf8");
-    expect(generated).toContain('pgTable("posts"');
-    const barrel = await readFile(join(dir, "src", "db", "drizzle", "index.ts"), "utf8");
-    expect(barrel).toContain('export * from "./posts.ts"');
-    await rm(dir, { recursive: true, force: true });
-  });
-
-  test("writes one file per table with FK import + relations", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "oke-drizzle-split-"));
-    const schemaDir = join(dir, "src", "db", "schema");
-    await mkdir(schemaDir, { recursive: true });
-    const oke = resolve(import.meta.dir, "../../index.ts");
-    await writeFile(
-      join(schemaDir, "links.ts"),
-      `import { store, field } from ${JSON.stringify(oke)};
-export const links = store.schema.table("links", {
-  id: field.id().primaryKey(),
-  code: field.text().notNull().unique(),
-});
-`,
+    rt.register(decl);
+    const handle = (await rt.open(decl, {
+      effects: { writes: ["sql:app"], reads: ["sql:app"] },
+    })) as SqlStoreHandle;
+    await expect(handle.insert(secured).values({ id: "1" })).rejects.toThrow(
+      "declares row-level security",
     );
-    await writeFile(
-      join(schemaDir, "daily.ts"),
-      `import { store, field } from ${JSON.stringify(oke)};
-import { links } from "./links.ts";
-export const daily = store.schema.table("daily", {
-  id: field.id().primaryKey(),
-  code: field.text().notNull().references(() => links.code, { onDelete: "cascade" }),
-});
-`,
-    );
-    await writeFile(
-      join(schemaDir, "relations.ts"),
-      `import { store } from ${JSON.stringify(oke)};
-import { daily } from "./daily.ts";
-import { links } from "./links.ts";
-export const relations = store.schema.relations({ links, daily }, (r) => ({
-  links: { daily: r.many.daily({ from: r.links.code, to: r.daily.code }) },
-  daily: { link: r.one.links({ from: r.daily.code, to: r.links.code, optional: false }) },
-}));
-`,
-    );
-    await writeFile(
-      join(schemaDir, "index.ts"),
-      `export * from "./links.ts";
-export * from "./daily.ts";
-export * from "./relations.ts";
-`,
-    );
-    const result = await maybeEmitDomainSchema({ cwd: dir, dialect: "postgres" });
-    expect(result.emitted).toBe(true);
-    expect(result.tableCount).toBe(2);
-    const daily = await readFile(join(dir, "src", "db", "drizzle", "daily.ts"), "utf8");
-    expect(daily).toContain('import { links } from "./links.ts"');
-    expect(daily).toContain(".references(() => links.code");
-    const rel = await readFile(join(dir, "src", "db", "drizzle", "relations.ts"), "utf8");
-    expect(rel).toContain("defineRelations({ links, daily }");
-    const barrel = await readFile(join(dir, "src", "db", "drizzle", "index.ts"), "utf8");
-    expect(barrel).toContain('export * from "./relations.ts"');
-    await rm(dir, { recursive: true, force: true });
-  });
-
-  test("prunes stale generated files and drops sibling drizzle.ts", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "oke-drizzle-prune-"));
-    const schemaDir = join(dir, "src", "db", "schema");
-    await mkdir(schemaDir, { recursive: true });
-    await mkdir(join(dir, "src", "db", "drizzle"), { recursive: true });
-    const oke = resolve(import.meta.dir, "../../index.ts");
-    await writeFile(
-      join(schemaDir, "posts.ts"),
-      `import { store, field } from ${JSON.stringify(oke)};
-export const posts = store.schema.table("posts", {
-  id: field.id().primaryKey(),
-});
-`,
-    );
-    await writeFile(join(schemaDir, "index.ts"), `export * from "./posts.ts";\n`);
-    await writeFile(
-      join(dir, "src", "db", "drizzle.ts"),
-      `// generated by oke — do not edit\nexport const stale = true;\n`,
-    );
-    await writeFile(
-      join(dir, "src", "db", "drizzle", "gone.ts"),
-      `// generated by oke — do not edit\nexport const gone = true;\n`,
-    );
-    await maybeEmitDomainSchema({ cwd: dir, dialect: "postgres" });
-    expect(await Bun.file(join(dir, "src", "db", "drizzle.ts")).exists()).toBe(false);
-    expect(await Bun.file(join(dir, "src", "db", "drizzle", "gone.ts")).exists()).toBe(false);
-    expect(await Bun.file(join(dir, "src", "db", "drizzle", "posts.ts")).exists()).toBe(true);
-    await rm(dir, { recursive: true, force: true });
+    await rt.close();
   });
 });

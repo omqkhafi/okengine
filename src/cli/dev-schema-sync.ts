@@ -1,11 +1,11 @@
 /**
- * Shared schema sync pipeline for `oke dev` / `oke db`
- * one-shot start. Ensures artefacts, emits for the active dialect, then
- * pushes via drizzle-kit. Data planes stay isolated — no row copying.
+ * Schema sync for the `oke dev` one-shot start: ensures the compose artefacts,
+ * then pushes an OKModel app with `okm push`. Data planes stay isolated — no row
+ * copying.
  */
 
 import { resolve } from "node:path";
-import { resolveDriverId, type ConfigEnv, type OkeConfig } from "../config/index.ts";
+import type { ConfigEnv, OkeConfig } from "../config/index.ts";
 import {
   DEFAULT_DOCKER_DIR,
   deriveInfrastructure,
@@ -16,18 +16,13 @@ import {
   writeDerivedFiles,
   writeStackCredentialsCache,
 } from "../docker/index.ts";
-import { drizzleDialectFromSqlDriver } from "../drivers/drizzle-dialect.ts";
-import { ensureDrizzleConfig } from "./ensure-drizzle-config.ts";
-import { runDb } from "./db.ts";
 import { loadOkeConfig, resolveImages } from "./load-config.ts";
 
 /** Options for {@link syncDevSchema}. */
 export interface DevSchemaSyncOptions {
   /** Write output (default: stdout). */
   readonly write?: (text: string) => void;
-  /** Skip emitting `drizzle/` (tests). */
-  readonly skipEmit?: boolean;
-  /** Injectable push (tests). Default: `runDb("push", ...)`. */
+  /** Injectable push (tests). Default: `okm push` for an OKModel app, nothing otherwise. */
   readonly pushFn?: (cwd: string, env: ConfigEnv) => Promise<number>;
   /** Derive docker infra without running compose (tests). */
   readonly dryRun?: boolean;
@@ -36,10 +31,7 @@ export interface DevSchemaSyncOptions {
    * stack up and prints {@link import("../term.ts").formatStackSummary}.
    */
   readonly quietComposeReady?: boolean;
-  /**
-   * The app is on OKModel: no `drizzle.config.ts` is created and the push is
-   * `okm push` (`./okmodel/dev-push.ts`). Default `false`.
-   */
+  /** Set when the app is on OKModel: the push is `okm push` (`./okmodel/dev-push.ts`). */
   readonly okmodel?: {
     /** The schema file to name in a failure line. */
     readonly schemaFile?: () => string | undefined;
@@ -49,30 +41,11 @@ export interface DevSchemaSyncOptions {
 /** Outcome of {@link syncDevSchema}. */
 export interface DevSchemaSyncResult {
   readonly env: ConfigEnv;
-  readonly dialect: "postgresql";
+  /** False for an app with no schema to push (not on OKModel). */
   readonly pushed: boolean;
   readonly code: number;
-  /** The status line of an OKModel push (the Drizzle path prints its own). */
+  /** The status line of an OKModel push. */
   readonly line?: string;
-}
-
-/**
- * Resolve the SQL driver id + drizzle dialect for an env from config.
- *
- * @param config - Loaded oke config
- * @param env - Active env
- */
-export function sqlDialectForEnv(
-  config: OkeConfig | null | undefined,
-  env: ConfigEnv,
-): { readonly driverId: string; readonly dialect: "postgresql" } {
-  const driverId = resolveDriverId(config?.drivers?.store?.sql, env) ?? "postgres";
-  if (driverId !== "postgres" && driverId !== "pglite") {
-    throw new Error(
-      `store.sql driver "${driverId}" is not supported by drizzle-kit (postgres | pglite)`,
-    );
-  }
-  return { driverId, dialect: drizzleDialectFromSqlDriver(driverId) };
 }
 
 /**
@@ -121,7 +94,7 @@ async function ensureDockerStack(
 }
 
 /**
- * Ensure artefacts, emit for the active dialect, and push schema for an env.
+ * Ensure artefacts and push schema for an env.
  * Returns a one-line summary outcome. Docker mode also ensures compose env
  * exists (merges stack keys into `.env.local`) before pushing to the live DB.
  *
@@ -139,9 +112,6 @@ export async function syncDevSchema(
   const config = loaded?.config;
 
   const okmodel = options.okmodel;
-  // An app on OKModel has no drizzle.config.ts to create and no drizzle dialect to resolve.
-  if (okmodel === undefined) await ensureDrizzleConfig(cwd);
-  const dialect = okmodel === undefined ? sqlDialectForEnv(config, env).dialect : "postgresql";
 
   if (env === "dev") {
     if (!config) {
@@ -150,20 +120,16 @@ export async function syncDevSchema(
     await ensureDockerStack(cwd, config, write, options.quietComposeReady === true);
   }
 
-  if (okmodel !== undefined && options.pushFn === undefined) {
-    const { createOkModelDevPush } = await import("./okmodel/dev-push.ts");
-    const result = await createOkModelDevPush({
-      cwd,
-      ...(okmodel.schemaFile !== undefined ? { schemaFile: okmodel.schemaFile } : {}),
-    })("okm push (dev)");
-    return { env, dialect, pushed: result.ok, code: result.code, line: result.line };
+  if (options.pushFn !== undefined) {
+    const code = await options.pushFn(cwd, env);
+    return { env, pushed: code === 0, code };
   }
+  if (okmodel === undefined) return { env, pushed: false, code: 0 };
 
-  const push =
-    options.pushFn ??
-    (async (projectCwd, envArg) =>
-      runDb("push", { cwd: projectCwd, env: envArg, write, skipEmit: options.skipEmit }));
-
-  const code = await push(cwd, env);
-  return { env, dialect, pushed: code === 0, code };
+  const { createOkModelDevPush } = await import("./okmodel/dev-push.ts");
+  const result = await createOkModelDevPush({
+    cwd,
+    ...(okmodel.schemaFile !== undefined ? { schemaFile: okmodel.schemaFile } : {}),
+  })("okm push (dev)");
+  return { env, pushed: result.ok, code: result.code, line: result.line };
 }

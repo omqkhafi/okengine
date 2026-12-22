@@ -133,7 +133,7 @@ Override app / console / mcp listen ports in `oke.config.ts` `ports` — see
 | `check`      | OKModel schema checks (offline; `--database` adds `okm check`) | `--manifest`, `--env`, `--database`, `--target`, `--json`; exit `0` clean · `1` findings · `2` could not run                                              |
 | `stack`      | Preview images / tags / ports (writes nothing)                 | `--config`, `--json`                                                                                                                                      |
 | `schema`     | Core + auth tables → `.oke/schema/oke.ts`                      | `generate` (`--check`, `--manifest`, `--out`)                                                                                                             |
-| `db`         | Domain schema                                                  | `push` · `generate` · `migrate` · `status` · `check` · `seed` · `studio` · `search-backfill`                                                              |
+| `db`         | Domain schema                                                  | `push` · `generate` · `migrate` · `status` · `check` · `seed` · `search-backfill`                                                                         |
 | `client`     | Ambient types for a separate frontend repo                     | `add <url>` (`--out`)                                                                                                                                     |
 | `vault`      | Secrets                                                        | `set` · `list` · `import` · `key` · `init` · `status` · `seal` · `unseal` · `rotate` · `rotate-master` · `audit` · `purge-expired` · `backup` · `restore` |
 | `docker`     | Derive compose · clean leftover stacks                         | `--prod\|-p`, `--out`, `--config`, `--manifest`; sub `clean`                                                                                              |
@@ -155,8 +155,7 @@ Bare `oke` (TTY) opens the interactive board; `oke --help` prints the catalogue.
 
 ### `oke db` detail
 
-Shared flags on push / generate / migrate / studio: `--config\|-c`, `--env name`
-(`dev` · `test` · `prod`). Seed adds `--force`, `--entry`. Search-backfill adds
+`push`, `generate`, `migrate` and `seed` take `--env name` (`dev` · `test` · `prod`). Seed adds `--force`, `--entry`. Search-backfill adds
 `--batch n` and a `<table>` positional.
 
 ```bash
@@ -168,7 +167,7 @@ oke db search-backfill notes --batch 500
 
 ### `oke db` on OKModel
 
-An app with an `okmodel.config.ts` and an OKModel schema runs `push`, `generate`, `migrate`, `status` and `check` on OKModel, with no run-time DDL. `seed` and `studio` are unchanged.
+`push`, `generate`, `migrate`, `status` and `check` need an `okmodel.config.ts` and an OKModel schema, and do no run-time DDL. An app without them is told it is not on OKModel and exits `1`.
 
 | Command    | Runs                                        | Why                                                                                    |
 | ---------- | ------------------------------------------- | -------------------------------------------------------------------------------------- |
@@ -178,7 +177,7 @@ An app with an `okmodel.config.ts` and an OKModel schema runs `push`, `generate`
 | `migrate`  | `apply()` of `okmodel/migrate`, in process  | One call with a typed result; the migration files are what the database needs.         |
 | `status`   | `status()` of `okmodel/migrate`, in process | Same call, read-only; one result per target.                                           |
 
-Flags after the shared ones:
+Flags besides `--env`:
 
 | Flag                                                                        | Meaning                                                                                                                             |
 | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |

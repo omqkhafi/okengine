@@ -411,7 +411,9 @@ export async function describeSchemaFacts(
         description.catalog,
         columnFlags(names, description.boundary),
         columnFields(names),
-      ).map((table) => (watched.has(table.declared ?? table.name) ? { ...table, watch: true as const } : table)),
+      ).map((table) =>
+        watched.has(table.declared ?? table.name) ? { ...table, watch: true as const } : table,
+      ),
     ),
   };
 }

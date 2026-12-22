@@ -764,6 +764,21 @@ export function createSqlStoreHandle(
     // ddlTypeOf already widens the int family to BIGINT; memory/SQLite accept
     // it too (dynamic typing), so no per-driver remap is needed.
     void connection.driverId;
+    // Automatic creation cannot apply policies: a table that declares row-level
+    // security is never created bare, it has to exist already.
+    if ((table as { rls?: unknown }).rls === true && connection.driverId !== "memory") {
+      const present = await activeConnection().query(
+        `SELECT to_regclass(?) IS NOT NULL AS present`,
+        [quoteIdent(name)],
+      );
+      if (present[0]?.present !== true) {
+        throw new Error(
+          `table "${name}" declares row-level security, which automatic table creation cannot apply — create the table and its policies with SQL`,
+        );
+      }
+      ensuredTables.add(name);
+      return;
+    }
     const colSql = cols
       .map((c) => {
         const typ = pk && c.sqlName === pk ? `${c.sqlType} PRIMARY KEY` : c.sqlType;

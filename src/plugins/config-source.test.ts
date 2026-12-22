@@ -120,7 +120,9 @@ describe("configSource — DB side on an OKModel store", () => {
     expect(config.current()).toEqual({ hsts: true });
 
     // Remove the DB row — a fresh invocation must still be served from KV.
-    await fx().store(cfgdb).headers_config.delete({ where: { key: "config" } });
+    await fx()
+      .store(cfgdb)
+      .headers_config.delete({ where: { key: "config" } });
     expect(await config.sync().do(undefined, fx())).toEqual({ source: "kv" });
     expect(config.current()).toEqual({ hsts: true });
   });

@@ -19,7 +19,7 @@
 import { relative } from "node:path";
 
 import type { ConfigEnv } from "../../config/index.ts";
-import { applyEnvOverlay } from "../drizzle-env.ts";
+import { applyEnvOverlay } from "../compose-env.ts";
 import { EXIT_OK, EXIT_RUNTIME } from "../exit.ts";
 import {
   chooseTarget,

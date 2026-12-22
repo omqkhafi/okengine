@@ -1,12 +1,11 @@
 /**
- * Widened `field.*` surface — inference, options round-trip, emitter output,
- * and runtime auto-DDL across the full Drizzle Postgres column types.
+ * Widened `field.*` surface — inference, options round-trip, and runtime
+ * auto-DDL across the full Postgres column types.
  */
 
 import { describe, expect, test } from "bun:test";
 import type { FieldBuilder } from "./schema-decl.ts";
 import { ddlTypeOf, resolveColumns, type ResolvedColumn } from "./table.ts";
-import { emitColumnSource, emitDrizzleSource } from "./emit-drizzle.ts";
 import { field, id, store } from "../store.ts";
 
 // ---------------------------------------------------------------------------
@@ -64,7 +63,7 @@ describe("field.* — widened inference", () => {
   });
 
   test("temporal defaults are date mode; string opt-in recorded", () => {
-    // Default timestamp pins nothing at declare time — OKE's emitter pins mode.
+    // Default timestamp is date mode.
     const ts = field.timestamp().finalize("created");
     expect(ts.sqlType).toBe("timestamp");
     expect(ts.typeOptions?.mode).toBe("date");
@@ -156,7 +155,6 @@ describe("field.* — widened inference", () => {
     expect(col.defaultFnKind).toBe("id");
     expect(typeof col.defaultFn).toBe("function");
     expect(String(col.defaultFn!())).toMatch(/^[A-Za-z0-9-_]{21}$/);
-    expect(emitColumnSource(col, "postgres")).toContain(".$defaultFn(id)");
   });
 
   test("field.okid() is an explicit OK-ID text column", () => {
@@ -165,11 +163,6 @@ describe("field.* — widened inference", () => {
     expect(col.notNull).toBe(true);
     expect(col.defaultFnKind).toBe("id");
     expect(String(col.defaultFn!())).toMatch(/^[A-Za-z0-9-_]{21}$/);
-    expect(emitColumnSource(col, "postgres")).toContain(".$defaultFn(id)");
-
-    // Same emitted Drizzle as field.id() today (same generator).
-    const viaId = field.id().primaryKey().finalize("id");
-    expect(emitColumnSource(col, "postgres")).toBe(emitColumnSource(viaId, "postgres"));
   });
 
   test(".now() is a prepared default — resolved to the column's temporal mode", () => {
@@ -193,26 +186,20 @@ describe("field.* — widened inference", () => {
     expect(typeof born.defaultFn!()).toBe("string");
   });
 
-  test(".okid()/.now() chain through constraints and emit parity with defaultFn", () => {
+  test(".okid()/.now() chain through constraints like defaultFn", () => {
     const viaShorthand = field.text().primaryKey().okid().finalize("id");
     const viaDefaultFn = field.text().primaryKey().defaultFn(id).finalize("id");
     expect(viaShorthand.defaultFnKind).toBe(viaDefaultFn.defaultFnKind);
     expect(viaShorthand.defaultFnKind).toBe("id");
-    expect(emitColumnSource(viaShorthand, "postgres")).toBe(
-      emitColumnSource(viaDefaultFn, "postgres"),
-    );
 
     const atShorthand = field.integer().notNull().now().finalize("created_ms");
     expect(atShorthand.defaultFnKind).toBe("now");
-    expect(emitColumnSource(atShorthand, "postgres")).toContain(".$defaultFn(now)");
 
     const tsShorthand = field.timestamp().notNull().now().finalize("created_at");
     expect(tsShorthand.defaultFnKind).toBe("nowDate");
-    expect(emitColumnSource(tsShorthand, "postgres")).toContain(".$defaultFn(nowDate)");
 
     const dateShorthand = field.timestamp({ mode: "string" }).notNull().now().finalize("born_at");
     expect(dateShorthand.defaultFnKind).toBe("nowIso");
-    expect(emitColumnSource(dateShorthand, "postgres")).toContain(".$defaultFn(nowIso)");
   });
 
   test("options survive schemaTable finalize", () => {
@@ -230,158 +217,6 @@ describe("field.* — widened inference", () => {
       mode: "date",
     });
     expect(events.columns.amount.typeOptions).toEqual({ precision: 12, scale: 4 });
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Drizzle emitter — per-type source
-// ---------------------------------------------------------------------------
-
-describe("emitColumnSource — per-type drizzle-exact output", () => {
-  function src(col: Parameters<typeof emitColumnSource>[0]): string {
-    return emitColumnSource(col);
-  }
-
-  test("integer widens to bigint with explicit number mode", () => {
-    expect(src(store.schema.table("t", { n: field.integer() }).columns.n!)).toBe(
-      'bigint("n", { mode: "number" })',
-    );
-  });
-
-  test("varchar emits length config", () => {
-    expect(src(field.varchar({ length: 256 }).finalize("slug"))).toBe(
-      'varchar("slug", { length: 256 })',
-    );
-  });
-
-  test("text enum emits enum config", () => {
-    expect(src(field.text({ enum: ["a", "b"] as const }).finalize("status"))).toBe(
-      'text("status", { enum: ["a","b"] })',
-    );
-  });
-
-  test("timestamp always pins mode explicitly", () => {
-    expect(src(field.timestamp().finalize("created"))).toBe(
-      'timestamp("created", { mode: "date" })',
-    );
-    expect(src(field.timestamp({ mode: "string" }).finalize("born"))).toBe(
-      'timestamp("born", { mode: "string" })',
-    );
-    expect(
-      src(field.timestamp({ mode: "date", precision: 6, withTimezone: true }).finalize("seen")),
-    ).toBe('timestamp("seen", { mode: "date", precision: 6, withTimezone: true })');
-  });
-
-  test("date always pins mode explicitly", () => {
-    expect(src(field.date().finalize("day"))).toBe('date("day", { mode: "date" })');
-    expect(src(field.date({ mode: "string" }).finalize("bd"))).toBe(
-      'date("bd", { mode: "string" })',
-    );
-  });
-
-  test("numeric emits precision/scale/mode via config object", () => {
-    expect(src(field.numeric({ precision: 10, scale: 2 }).finalize("amount"))).toBe(
-      'numeric("amount", { precision: 10, scale: 2 })',
-    );
-    expect(src(field.numeric({ mode: "number" }).finalize("m")).trim()).toContain('mode: "number"');
-  });
-
-  test("bigserial emits explicit mode; serial stays bare", () => {
-    // Serial family is NOT NULL by SQL physics — emitter appends .notNull().
-    expect(src(field.bigserial({ mode: "bigint" }).finalize("bs"))).toBe(
-      'bigserial("bs", { mode: "bigint" }).notNull()',
-    );
-    expect(src(field.serial().finalize("s"))).toBe('serial("s").notNull()');
-  });
-
-  test("geometric modes emit only when non-default", () => {
-    expect(src(field.point({ mode: "xy" }).finalize("p"))).toBe('point("p", { mode: "xy" })');
-    expect(src(field.point().finalize("p2"))).toBe('point("p2")');
-    expect(src(field.line({ mode: "abc" }).finalize("l"))).toBe('line("l", { mode: "abc" })');
-  });
-
-  test("time / interval configs pass through", () => {
-    expect(src(field.time({ withTimezone: true, precision: 3 }).finalize("at"))).toBe(
-      'time("at", { withTimezone: true, precision: 3 })',
-    );
-    expect(src(field.interval({ fields: "day to second", precision: 4 }).finalize("span"))).toBe(
-      'interval("span", { fields: "day to second", precision: 4 })',
-    );
-  });
-
-  test("bytea / uuid / network families emit bare calls", () => {
-    expect(src(field.bytea().finalize("bin"))).toBe('bytea("bin")');
-    expect(src(field.inet().finalize("ip"))).toBe('inet("ip")');
-    expect(src(field.macaddr8().finalize("m8"))).toBe('macaddr8("m8")');
-    expect(src(field.doublePrecision().finalize("d"))).toBe('doublePrecision("d")');
-    expect(src(field.boolean().finalize("b"))).toBe('boolean("b")');
-    expect(src(field.jsonb().finalize("j"))).toBe('jsonb("j")');
-  });
-
-  test("Date and Buffer defaults serialize as executable literals", () => {
-    expect(
-      src(
-        store.schema.table("t", {
-          d: field.date({ mode: "date" }).default(new Date("2025-01-01T00:00:00.000Z")),
-        }).columns.d!,
-      ),
-    ).toBe('date("d", { mode: "date" }).default(new Date("2025-01-01T00:00:00.000Z"))');
-    expect(
-      src(store.schema.table("t", { b: field.bytea().default(Buffer.from("hi")) }).columns.b!),
-    ).toBe(
-      `bytea("b").default(Buffer.from(${JSON.stringify(Buffer.from("hi").toString("base64"))}, "base64"))`,
-    );
-  });
-
-  test("pg-core import list collects used factories dynamically", () => {
-    const events = store.schema.table("events", {
-      id: field.uuid().primaryKey().defaultFn(id),
-      doc: field.jsonb(),
-      at: field.timestamp({ mode: "date" }).notNull(),
-    });
-    const out = emitDrizzleSource([events], "postgres");
-    expect(out).toContain('import { pgTable, uuid, jsonb, timestamp } from "drizzle-orm/pg-core"');
-    expect(out).not.toContain(" bigint,");
-  });
-
-  test("emitted source loads against real drizzle-orm rc.5 factories", async () => {
-    const events = store.schema.table("events", {
-      id: field.uuid().primaryKey().defaultFn(id),
-      status: field.text({ enum: ["new", "archived"] as const }),
-      slug: field.varchar({ length: 128 }).notNull().unique(),
-      doc: field.jsonb(),
-      at: field.timestamp({ mode: "date", withTimezone: true }).notNull(),
-      day: field.date(),
-      amount: field.numeric({ precision: 12, scale: 2 }),
-      ratio: field.numeric({ mode: "number" }),
-      span: field.interval({ fields: "day to second" }),
-      loc: field.point({ mode: "xy" }),
-      ip: field.inet(),
-      bin: field.bytea(),
-      big: field.bigserial({ mode: "bigint" }),
-      small: field.smallint(),
-      exact: field.doublePrecision(),
-      flag: field.boolean(),
-    });
-    const out = emitDrizzleSource([events], "postgres");
-    // Write under the repo's gitignored .oke/ scratch so `drizzle-orm/pg-core`
-    // resolves through workspace node_modules.
-    const { mkdirSync, writeFileSync, rmSync } = await import("node:fs");
-    const path = await import("node:path");
-    const dir = path.join(".oke", "emit-test", crypto.randomUUID().slice(0, 8));
-    mkdirSync(dir, { recursive: true });
-    const file = path.join(dir, "schema.drizzle.ts");
-    writeFileSync(file, out);
-    try {
-      const mod = (await import(path.resolve(file))) as Record<string, unknown>;
-      expect(Object.keys(mod)).toContain("events");
-      const tableObj = mod.events as Record<string, unknown>;
-      expect(Object.keys(tableObj)).toEqual(
-        expect.arrayContaining(["id", "status", "slug", "doc", "at", "amount"]),
-      );
-    } finally {
-      rmSync(path.dirname(dir), { recursive: true, force: true });
-    }
   });
 });
 

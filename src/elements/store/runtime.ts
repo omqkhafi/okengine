@@ -118,7 +118,7 @@ export interface CreateStoreRuntimeOptions {
   readonly cacheDefaultTtlMs?: number;
   /**
    * Domain DDL policy for SQL handles. Default `ensure` (test-friendly).
-   * Boot sets `off` for docker/prod and local+autoPush.
+   * Boot sets `off` for prod.
    */
   readonly domainDdl?: DomainDdlMode;
   /**

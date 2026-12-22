@@ -82,7 +82,7 @@ bun pm view <name> versions --json   # when on a prerelease / RC line
 
 Known traps (see [pins.md](pins.md)):
 
-- **drizzle-orm / drizzle-kit** — intentional `^1.0.0-rc.*`; npm `latest` is still `0.x`. Never “upgrade” to 0.x. After install, confirm lockfile stayed on the RC (canary suffixes can drop `drizzle-kit/cli`).
+- **drizzle-orm** — intentional `1.0.0-rc.*` (tests only); npm `latest` is still `0.x`. Never “upgrade” to 0.x.
 - **@fumadocs/base-ui** — use the real package name with `^`, aligned with `fumadocs-core` (not a `fumadocs-ui` npm alias).
 - **template `okengine`** — always `file:../..` (or whatever the template already uses).
 
