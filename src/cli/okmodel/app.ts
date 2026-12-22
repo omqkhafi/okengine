@@ -15,7 +15,7 @@ import type { ConfigEnv } from "../../config/index.ts";
 import { findOkModelConfig } from "../../schema-facts/read.ts";
 import type { RefreshFactsResult } from "../../schema-facts/run.ts";
 import { isNotOkModelFailure, type SchemaFacts } from "../../schema-facts/types.ts";
-import { composeEnvFor, databaseUrlOverlay } from "../drizzle-env.ts";
+import { composeEnvFor, databaseUrlOverlay } from "../compose-env.ts";
 
 /** An app on the OKModel path. */
 export interface OkModelApp {
@@ -155,7 +155,7 @@ export async function loadMigrateApi(install: OkModelInstall): Promise<MigrateAp
 
 /**
  * Env a command runs under: the process env, plus `DATABASE_URL` from `.env.local`
- * for `dev` (the overlay `oke db` applies for drizzle-kit). `okmodel.config.ts`
+ * for `dev` (the overlay every `oke db` command applies). `okmodel.config.ts`
  * reads it.
  *
  * @param cwd - App root
@@ -194,7 +194,7 @@ export async function loadTargets(
 ): Promise<readonly DeclaredTarget[] | undefined> {
   const name = findOkModelConfig(cwd);
   if (name === undefined) return undefined;
-  const { applyEnvOverlay } = await import("../drizzle-env.ts");
+  const { applyEnvOverlay } = await import("../compose-env.ts");
   const restore = applyEnvOverlay(overlay);
   try {
     const url = `${pathToFileURL(resolve(cwd, name)).href}?t=${String(Date.now())}`;

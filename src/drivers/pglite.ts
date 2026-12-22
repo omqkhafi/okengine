@@ -3,7 +3,6 @@
  *
  * Protocol-named transport: PGlite is Postgres compiled to WASM — same wire
  * dialect as `postgres` (`?` params convert to `$n`), different transport.
- * drizzle-kit dialect: `postgresql`.
  *
  * Honest latency trade-off (measured on `@electric-sql/pglite@0.5.4`): first
  * init ~900 ms one-time (WASM instantiation); reopen of an existing datadir

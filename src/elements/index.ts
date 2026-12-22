@@ -14,7 +14,6 @@ export {
   defineTable,
   field,
   schemaTable,
-  schemaRelations,
   createStoreRuntime,
   createStoreCache,
   computedCacheKey,
@@ -37,7 +36,6 @@ export type {
   ColumnDef,
   SchemaTableDecl,
   SchemaColumnDecl,
-  SchemaRelationsDecl,
 } from "./store.ts";
 
 export { signal, createSignalRuntime } from "./signal.ts";

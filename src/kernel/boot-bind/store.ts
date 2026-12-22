@@ -169,8 +169,7 @@ export function bindStore(
     }
   }
 
-  const autoPush = resolveAutoPush(options);
-  const domainDdl = resolveDomainDdlMode(env, autoPush);
+  const domainDdl = resolveDomainDdlMode(env);
 
   const store: StoreRuntime = createStoreRuntime({
     drivers: {
@@ -206,18 +205,6 @@ export function bindStore(
     store.register?.(decl);
   }
   return store;
-}
-
-/**
- * Effective `db.autoPush` — config default true; `OKE_DB_AUTO_PUSH=0` opts out.
- *
- * @param options - Boot options
- */
-function resolveAutoPush(options: BootOptions): boolean {
-  const fromEnv = process.env.OKE_DB_AUTO_PUSH?.trim();
-  if (fromEnv === "0" || fromEnv === "false") return false;
-  if (fromEnv === "1" || fromEnv === "true") return true;
-  return options.config?.db?.autoPush !== false;
 }
 
 /**

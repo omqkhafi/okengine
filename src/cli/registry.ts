@@ -254,20 +254,12 @@ export const OKE_COMMANDS: readonly CliCommand[] = [
   },
   {
     name: "db",
-    summary:
-      "domain schema — push · generate · migrate · status · check · seed · studio · search-backfill",
+    summary: "domain schema — push · generate · migrate · status · check · seed · search-backfill",
     subcommands: [
       {
         name: "push",
-        summary: "Sync schema.ts to the live local DB (dev)",
+        summary: "OKModel: sync the schema to the live local DB (dev)",
         flags: [
-          {
-            long: "--config",
-            short: "-c",
-            takesValue: true,
-            valueName: "path",
-            summary: "drizzle.config.ts path",
-          },
           {
             long: "--env",
             takesValue: true,
@@ -285,15 +277,8 @@ export const OKE_COMMANDS: readonly CliCommand[] = [
       },
       {
         name: "generate",
-        summary: "Write versioned SQL under drizzle/",
+        summary: "OKModel: write a versioned migration for review",
         flags: [
-          {
-            long: "--config",
-            short: "-c",
-            takesValue: true,
-            valueName: "path",
-            summary: "drizzle.config.ts path",
-          },
           {
             long: "--env",
             takesValue: true,
@@ -311,15 +296,8 @@ export const OKE_COMMANDS: readonly CliCommand[] = [
       },
       {
         name: "migrate",
-        summary: "Apply generated migrations (explicit)",
+        summary: "OKModel: apply generated migrations (explicit)",
         flags: [
-          {
-            long: "--config",
-            short: "-c",
-            takesValue: true,
-            valueName: "path",
-            summary: "drizzle.config.ts path",
-          },
           {
             long: "--env",
             takesValue: true,
@@ -376,26 +354,6 @@ export const OKE_COMMANDS: readonly CliCommand[] = [
             summary: "Skip docker/prod confirmation prompt",
           },
           ENTRY,
-          HELP,
-        ],
-      },
-      {
-        name: "studio",
-        summary: "Open drizzle-kit Studio (long-running)",
-        flags: [
-          {
-            long: "--config",
-            short: "-c",
-            takesValue: true,
-            valueName: "path",
-            summary: "drizzle.config.ts path",
-          },
-          {
-            long: "--env",
-            takesValue: true,
-            valueName: "name",
-            summary: "Config env (dev|test|prod)",
-          },
           HELP,
         ],
       },

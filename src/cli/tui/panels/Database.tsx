@@ -17,7 +17,7 @@ export type DatabasePanelProps = {
   readonly onStatus: (status: FooterStatus) => void;
 };
 
-type DbAction = "push" | "generate" | "migrate" | "status" | "check" | "seed" | "studio";
+type DbAction = "push" | "generate" | "migrate" | "status" | "check" | "seed";
 
 type Card = {
   readonly id: DbAction;
@@ -27,45 +27,12 @@ type Card = {
   readonly confirm: boolean;
 };
 
+/** Cards of an app not on OKModel: it has no schema commands. */
 const CARDS: readonly Card[] = [
-  {
-    id: "push",
-    key: "P",
-    title: "Push",
-    blurb: "sync schema → live DB",
-    confirm: true,
-  },
-  {
-    id: "generate",
-    key: "G",
-    title: "Generate",
-    blurb: "write SQL under drizzle/",
-    confirm: false,
-  },
-  {
-    id: "migrate",
-    key: "M",
-    title: "Migrate",
-    blurb: "apply pending migrations",
-    confirm: true,
-  },
-  {
-    id: "seed",
-    key: "E",
-    title: "Seed",
-    blurb: "run defineSeed",
-    confirm: true,
-  },
-  {
-    id: "studio",
-    key: "T",
-    title: "Studio",
-    blurb: "drizzle-kit (browser)",
-    confirm: false,
-  },
+  { id: "seed", key: "E", title: "Seed", blurb: "run defineSeed", confirm: true },
 ];
 
-/** Cards of an app on OKModel: no Studio (drizzle-kit), plus Status and Check. */
+/** Cards of an app on OKModel. */
 const OKMODEL_CARDS: readonly Card[] = [
   { id: "push", key: "P", title: "Push", blurb: "okm push → live DB", confirm: true },
   {
@@ -96,7 +63,7 @@ export function DatabasePanel(props: DatabasePanelProps): ReactElement {
   const [selected, setSelected] = useState(0);
   const [pending, setPending] = useState<DbAction | null>(null);
   const [busy, setBusy] = useState(false);
-  // `undefined` until the first read; `null` for a legacy app (the panel it always was).
+  // `undefined` until the first read; `null` for an app not on OKModel.
   const [okmodel, setOkmodel] = useState<OkModelView | null | undefined>(undefined);
   const cards = okmodel ? OKMODEL_CARDS : CARDS;
 
@@ -147,7 +114,7 @@ export function DatabasePanel(props: DatabasePanelProps): ReactElement {
     props.onLog(`oke db ${id}\n`);
     const prevCwd = process.cwd();
     try {
-      if (okmodel && id !== "seed" && id !== "studio") {
+      if (okmodel && id !== "seed") {
         // Straight to the report: nothing is written to stdout under Ink.
         const { executeOkModelDb, formatDbReport } = await import("../../okmodel/db.ts");
         const report = await executeOkModelDb(id, {
@@ -215,7 +182,7 @@ export function DatabasePanel(props: DatabasePanelProps): ReactElement {
         Database
       </Text>
       <Text color={TUI_MUTED} dimColor>
-        {okmodel ? "Schema on OKModel (okm)" : "Domain schema via drizzle-kit"}
+        {okmodel ? "Schema on OKModel (okm)" : "Not on OKModel — seed only"}
       </Text>
       {okmodel ? <OkModelState view={okmodel} /> : null}
       <Box gap={1}>
@@ -228,7 +195,9 @@ export function DatabasePanel(props: DatabasePanelProps): ReactElement {
           <ActionCard key={card.id} card={card} selected={props.active && selected === i + 3} />
         ))}
       </Box>
-      <Text color={TUI_WARN}>! Push & Migrate modify the database — confirmation required</Text>
+      <Text color={TUI_WARN}>
+        ! {okmodel ? "Push & Migrate modify" : "Seed modifies"} the database — confirmation required
+      </Text>
     </Box>
   );
 }

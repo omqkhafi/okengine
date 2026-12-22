@@ -570,7 +570,7 @@ export default defineConfig({
 
 The runtime refuses a `DATABASE_URL` that logs in as a superuser, as a role with `BYPASSRLS`, or as the owner of the tables ([OKE1114](/docs/reference/errors)): row-level security would not hold. The message names the URL to set. `oke doctor` reports each URL and the role it connects as, before boot does.
 
-The Console needs `CONSOLE_DATABASE_URL`. Its operator and session tables (`okeConsoleTables`, schema `oke_console`) give `oke_app` nothing and `oke_console` what the Console does to them, so with a Postgres `DATABASE_URL` and no console URL the Console stops at start with [OKE1117](/docs/reference/errors) and says to set it. The Console's data connection (`oke_console`) sees every tenant. To see what the app sees it runs one transaction as the app role (`SET LOCAL ROLE oke_app`); the role is back after `COMMIT` and after an error. OKModel's own client refuses a `BYPASSRLS` login (OKM1707), and that refusal stays: the Console uses its own raw connection, never the OKModel client.
+The Console needs `CONSOLE_DATABASE_URL`. Its operator and session tables (`okeConsoleTables`, schema `oke_console`) give `oke_app` nothing and `oke_console` what the Console does to them, so with a Postgres `DATABASE_URL` and no console URL the Console stops at start with [OKE1117](/docs/reference/errors) and says to set it. The Console's data connection (`oke_console`) sees every tenant. To see what the app sees it runs one transaction as the app role (`SET LOCAL ROLE oke_app`); the role is back after `COMMIT` and after an error. OKModel refuses a `BYPASSRLS` login on a schema with `rlsTenancy` (OKM1707); there the data browser uses plain SQL over the visible columns.
 
 ## Tenancy and policies
 

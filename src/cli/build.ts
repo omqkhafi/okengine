@@ -112,8 +112,7 @@ export function bundleOptions(target: NonNullable<BuildOptions["target"]>): {
 
 /**
  * Regenerate `src/flows/index.ts` from every `src/flows/<unit>/` folder —
- * pre-step for `oke build` (mirrors `oke db`'s `drizzle/`
- * pre-step). A real file on disk, not a virtual module: identical resolution
+ * pre-step for `oke build`. A real file on disk, not a virtual module: identical resolution
  * under `oke dev`'s runtime `import()` and `oke build`'s `Bun.build()`
  * (investigated — a virtual-module Bun plugin does not resolve consistently
  * across those two paths). Written atomically so a concurrent reader never

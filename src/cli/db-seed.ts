@@ -17,7 +17,7 @@ import {
 import { findAppWithPlugins, resolveAppEntry } from "./app-entry.ts";
 import { createFx, type Fx } from "../kernel/fx.ts";
 import type { OkeApp } from "../kernel/app.ts";
-import { applyComposeEnvToProcess, resolveDrizzleKitEnv } from "./drizzle-env.ts";
+import { applyComposeEnvToProcess, resolveSqlEnv } from "./compose-env.ts";
 import { EXIT_OK, EXIT_RUNTIME, EXIT_USAGE } from "./exit.ts";
 import { loadOkeConfig } from "./load-config.ts";
 import { resolveDevSqlEnv } from "./resolve-dev-sql-env.ts";
@@ -99,20 +99,16 @@ export function redactConnectionTarget(raw: string): string {
 }
 
 /**
- * Human-readable DB target from drizzle overlay.
+ * Human-readable DB target from the SQL env overlay.
  *
- * @param overlay - Resolved drizzle-kit env overlay
- * @param dialect - postgresql (only supported kit dialect)
+ * @param overlay - Resolved env overlay ({@link resolveSqlEnv})
  */
-export function formatSeedTarget(
-  overlay: Readonly<Record<string, string>>,
-  dialect: string,
-): string {
+export function formatSeedTarget(overlay: Readonly<Record<string, string>>): string {
   if (overlay.OKE_PGLITE_URL && !overlay.DATABASE_URL) {
     return `pglite ${redactConnectionTarget(overlay.OKE_PGLITE_URL)}`;
   }
   const url = overlay.DATABASE_URL ?? "(DATABASE_URL unset)";
-  return `${dialect === "postgresql" ? "postgresql" : dialect} ${redactConnectionTarget(url)}`;
+  return `postgresql ${redactConnectionTarget(url)}`;
 }
 
 /**
@@ -285,8 +281,8 @@ export async function runSeed(options: SeedOptions = {}): Promise<number> {
 
   let targetLabel = String(env);
   try {
-    const { dialect, overlay } = await resolveDrizzleKitEnv(cwd, loaded?.config, env);
-    targetLabel = formatSeedTarget(overlay, dialect);
+    const { overlay } = await resolveSqlEnv(cwd, loaded?.config, env);
+    targetLabel = formatSeedTarget(overlay);
   } catch {
     /* target display is best-effort */
   }

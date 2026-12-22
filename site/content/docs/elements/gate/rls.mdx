@@ -1,281 +1,199 @@
 ---
 title: "RLS"
-description: "Row-level security — Gate identity stamped into SQL so store.schema.policy helpers filter every fx.store query."
+description: "Row-level security on an OKModel store: tenant isolation in the database, access policies, and the three database roles."
 icon: "Rows3"
 source: "docs/spec/unified-theory.md"
 ---
 
-Gate decides whether a caller may run a Flow. **RLS** decides which SQL rows that
-caller may see or change.
+Gate decides whether a caller may run a Flow. **Row-level security** (RLS) decides which rows a
+query may touch, and PostgreSQL enforces it, so a query with no `where` clause still returns only
+what it may.
 
-After `.gate(...)` passes, `fx.store` stamps the principal into Postgres session GUCs
-(`oke.gate` · `oke.user` · `oke.scopes` · `oke.tenant`) so table policies enforce the
-same identity.
-
-For developers shipping multi-user SQL on okengine — declare Gate policies, attach them
-on the trigger, and mirror them on the table with `store.schema.policy.*`.
-
-<Callout type="info" title="Table-map stores">
-  The identity stamp and `store.schema.policy.*` belong to table-map stores. The OKModel client that
-  `fx.store(db)` returns for an OKModel `store.sql` is scoped to the caller's tenant, and does not
-  stamp `oke.user` or scopes yet; keep per-user rules in the Flow or in OKModel policies. See [Store
-  · SQL](/docs/elements/store/sql).
-</Callout>
+You declare it on the OKModel schema of a `store.sql`: a tenancy strategy, and policies on the
+tables that need more.
 
 <Callout title="The one rule">
-  Put row predicates on the **table** (`store.schema.policy.gate` / `owner` / `scope` / `tenant`).
-  Put permission to **act** on the **trigger** (`.gate(...)`). Never invent a separate middleware
-  layer — the stamp rides every `fx.store` call.
+  Permission to **act** goes on the trigger (`.gate(...)`). Which **rows** exist for the caller goes
+  on the schema (`tenancy`, `policies`). The runtime connects as `oke_app`, which never bypasses
+  RLS.
 </Callout>
 
-## Smallest Example
+## Quick start
 
 <Steps>
 
 <Step>
-### Declare a Gate policy and an RLS table
-
-```typescript title="src/core/gate.ts"
-import { gate } from "okengine";
-
-export const member = gate.policy("member", ({ auth }) => !!auth.verified);
-```
+### Choose RLS tenancy on the schema
 
 ```typescript title="src/db/schema.ts"
-import { store, field } from "okengine";
+import { store } from "okengine";
+import { okeTables } from "okengine/tables";
+import { schema, table, t } from "okmodel/pg";
+import { rlsTenancy } from "okmodel/tenancy";
 
-export const tasks = store.schema.table(
-  "tasks",
-  {
-    id: field.id().primaryKey(),
-    owner: field.text().notNull(),
-    title: field.text().notNull(),
-  },
-  [
-    store.schema.policy.gate("member", { for: "select" }),
-    store.schema.policy.owner("owner", { for: "all" }),
-  ],
-);
+const invoices = table("invoices", { id: t.identity(), total: t.integer() });
+
+export const appSchema = schema({
+  casing: "snake",
+  tables: [...okeTables, invoices],
+  tenancy: rlsTenancy({ key: "tenantId", type: "text" }),
+});
+
+export const db = store.sql("app", { schema: appSchema });
+```
+
+`rlsTenancy` adds the `tenant_id` column to each tenant table and a PostgreSQL policy on it.
+
+</Step>
+
+<Step>
+### Turn tenancy on in the app
+
+```typescript title="src/app.ts"
+import { oke } from "okengine";
+
+export const app = oke({ name: "shop", gate: { auth: { tenant: true } } });
 ```
 
 </Step>
 
 <Step>
-### Gate the route and query through `fx.store`
+### Push the schema and query
 
-```typescript title="src/flows/tasks/list.ts"
+`oke dev` creates the three database roles on the local database and pushes the schema. In a Flow,
+`fx.store(db)` is already inside the caller's tenant:
+
+```typescript title="src/flows/invoices/list.ts"
 import { on, flow, http } from "okengine";
 import { member } from "@/core/gate";
-import { db, tasks } from "@/schema";
+import { db } from "@/db/schema";
 
 export const list = on(
   http.get().gate(member),
   flow({
-    do: async (_, fx) => fx.store(db).select().from(tasks),
+    do: async (_, fx) => fx.store(db).invoices.find({ limit: 50 }),
   }),
 );
 ```
 
-</Step>
-
-<Step>
-### What the caller sees
-
-Alice’s session stamps `oke.gate = 'member'` and `oke.user = '<alice>'`. SELECT
-policies that require `oke.gate() = 'member'` and `owner = oke.user()` return only
-Alice’s rows — even if the Flow’s `where` clause is empty.
-
-Use an RLS-capable SQL driver (`postgres` / `pglite`). The `memory` SQL driver does
-not enforce row policies.
+A caller in `ten_acme` gets the rows of `ten_acme`, and an `insert` is stamped with it.
 
 </Step>
 
 </Steps>
 
-## Progressive Patterns
+## Tenancy strategies
 
-From a gate-name check to owner columns, scopes, and tenants:
+Each table states its side: the tenant column the strategy adds, or `global("reason")`.
 
-<Tabs items={["Gate", "Owner", "Scope", "Tenant"]}>
+| Strategy        | Where isolation happens                                  | Raw SQL on the app login         |
+| --------------- | -------------------------------------------------------- | -------------------------------- |
+| `columnTenancy` | The OKModel client adds the tenant predicate to queries. | Not filtered by tenant.          |
+| `rlsTenancy`    | A PostgreSQL policy on every tenant table, plus the key. | Filtered inside a tenant client. |
 
-<Tab value="Gate">
+Use `rlsTenancy` when the database itself has to hold the line. The starters ship `columnTenancy`.
+`okmodel/tenancy` also has other strategies; `fx.store(db)` scopes from one tenant id, so it refuses
+composite tenancy.
 
-`store.schema.policy.gate(name)` stamps `oke.gate() = '…'` (default `for: "select"`).
-The name must match a Gate policy on the trigger (rate gates are skipped when picking
-the stamp):
+## Access policies
 
-```typescript
-store.schema.policy.gate("member", { for: "select" });
-```
-
-**Consequence:** the first non-rate gate on `.gate(...)` becomes `oke.gate` for that
-request. Put the policy you want stamped **first** when the chain mixes policies and
-rates.
-
-</Tab>
-
-<Tab value="Owner">
-
-`store.schema.policy.owner(column)` stamps `column = oke.user()` (default `for: "all"`):
-
-```typescript
-store.schema.policy.owner("owner", { for: "all" });
-```
-
-`oke.user()` is the stamped `fx.auth.userId` (empty string when anonymous / public).
-
-</Tab>
-
-<Tab value="Scope">
-
-`store.schema.policy.scope(scope)` stamps `oke.has_scope('…')` (default `for: "insert"`).
-Pass a string or a `gate.scope(...)` handle so the scope stays single-sourced:
-
-```typescript
-import { gate } from "okengine";
-
-export const bookingCreate = gate.scope("booking:create");
-
-// On the table:
-store.schema.policy.scope(bookingCreate, { for: "insert" });
-// or: store.schema.policy.scope("booking:create", { for: "insert" });
-```
-
-</Tab>
-
-<Tab value="Tenant">
-
-When `gate.auth.tenant` is on, every table needs a tenant policy or an explicit opt-out:
-
-```typescript
-store.schema.policy.tenant("tenantId"); // default for: "all" → tenantId = oke.tenant()
-// or shared catalog tables:
-store.schema.unscoped();
-```
-
-See [Tenancy](/docs/elements/gate/tenancy). Extract fails without one:
-
-```text
-extract: table "{store}.{table}" needs store.schema.policy.tenant(...) or store.schema.unscoped() when gate.auth.tenant is on
-```
-
-</Tab>
-
-</Tabs>
-
-## Identity Stamp
-
-After Gate allows, the SQL session prelude sets:
-
-| GUC / helper       | Source                             | Used by         |
-| ------------------ | ---------------------------------- | --------------- |
-| `oke.gate()`       | First non-rate gate on the trigger | `policy.gate`   |
-| `oke.user()`       | `fx.auth.userId`                   | `policy.owner`  |
-| `oke.has_scope(…)` | `fx.auth.scopes` (JSON)            | `policy.scope`  |
-| `oke.tenant()`     | `fx.tenant.id` when tenancy is on  | `policy.tenant` |
-
-The stamp `SET LOCAL ROLE oke_app` and turns `row_security` on so table owners cannot
-bypass policies on the hot path.
-
-| Plane / mode                | Stamp?                     |
-| --------------------------- | -------------------------- |
-| User-plane Flow, gated      | Yes                        |
-| `plane: "operator"`         | No — operator bypasses RLS |
-| Console / Call API `bypass` | No                         |
-
-## Policy Helpers
-
-Extras are the **third argument** of `store.schema.table(name, cols, extras)`:
-
-| Helper                             | Default `for` | Predicate                               |
-| ---------------------------------- | ------------- | --------------------------------------- |
-| `store.schema.policy.gate(name)`   | `select`      | `oke.gate() = '…'`                      |
-| `store.schema.policy.owner(col)`   | `all`         | `col = oke.user()`                      |
-| `store.schema.policy.scope(scope)` | `insert`      | `oke.has_scope('…')`                    |
-| `store.schema.policy.tenant(col)`  | `all`         | `col = oke.tenant()`                    |
-| `store.schema.rls()`               | —             | Enable RLS with no policies yet         |
-| `store.schema.unscoped()`          | —             | Opt out of tenant requirement           |
-| `store.schema.policy(name, opts)`  | —             | Raw `using` / `withCheck` / `as` / `to` |
-
-`for` accepts `select` · `insert` · `update` · `delete` · `all`. Optional `as`:
-`"permissive"` (default) or `"restrictive"`. Optional `to` limits Postgres roles.
+Add a PostgreSQL policy with OKModel's `policies` table option, and import `okmodel/policy` in the
+file that calls `schema()`. `oke db push` and `oke db migrate` apply it.
 
 ```typescript title="src/db/schema.ts"
-import { store, field } from "okengine";
-import { member, bookingCreate } from "@/core/gate";
+import "okmodel/policy";
+import { sql, table, t } from "okmodel/pg";
 
-export const bookings = store.schema.table(
-  "bookings",
+const documents = table(
+  "documents",
+  { id: t.identity(), title: t.text(), status: t.text() },
   {
-    id: field.id().primaryKey(),
-    owner: field.text().notNull(),
-    tenantId: field.text().notNull(),
+    policies: () => ({
+      published: {
+        for: "select",
+        as: "restrictive",
+        to: "public",
+        using: sql`"status" <> 'draft'`,
+      },
+    }),
   },
-  [
-    store.schema.policy.gate("member", { for: "select" }),
-    store.schema.policy.owner("owner", { for: "all" }),
-    store.schema.policy.scope(bookingCreate, { for: "insert" }),
-    store.schema.policy.tenant("tenantId"),
-  ],
 );
 ```
 
-<Callout title="Detailed section">
-  Schema extras, relations, and emit live under [Store · SQL · Schema Extras &
-  RLS](/docs/elements/store/sql#tenancy-and-policies). This page is the Gate ↔ row identity
-  contract.
+A tenant table already has a permissive tenant policy. Another permissive policy would OR with it and
+widen what a caller sees, so write yours as `restrictive`.
+
+<Callout type="warn" title="Session values are not set yet">
+  okengine sets the tenant on the client. It does not set other session values, so a policy that
+  reads a `sessionSettings` handle (the user id, scopes) sees no value from `fx.store`. Keep
+  per-user rules in the Flow, for example `where: { ownerId: fx.auth.userId }`.
 </Callout>
 
-## Composition
+## Database roles
 
-Multiple **PERMISSIVE** policies for the same command OR together — a row is visible if
-any permissive policy passes. **RESTRICTIVE** policies AND with the rest (`as: "restrictive"`).
+| Role          | Variable               | Row-level security                         |
+| ------------- | ---------------------- | ------------------------------------------ |
+| `oke_migrate` | `MIGRATE_DATABASE_URL` | Owns the schema and runs DDL.              |
+| `oke_app`     | `DATABASE_URL`         | The runtime. Always under RLS.             |
+| `oke_console` | `CONSOLE_DATABASE_URL` | The team's data tool. Bypasses it, no DDL. |
 
-```typescript
-[
-  store.schema.policy.gate("member", { for: "select" }),
-  store.schema.policy.owner("owner", { for: "select" }),
-];
-```
+The runtime refuses a superuser or table owner as `DATABASE_URL` (OKE1114). Declaring the roles is
+covered in [Store · SQL](/docs/elements/store/sql#database-roles). Per-table rights go in the table's
+`grants` option; `grants: { app: [] }` gives the runtime nothing.
 
-A `member` principal sees rows that pass the gate predicate **or** the owner predicate
-(for SELECT). Tighten with restrictive policies or a single compound raw `using`.
+## In the Console
+
+The data browser reads and edits through the OKModel client.
+
+| You are                  | Login         | You see                                       |
+| ------------------------ | ------------- | --------------------------------------------- |
+| Operator                 | `oke_console` | Every tenant, or the one selected.            |
+| Viewing as a user / Gate | `oke_app`     | What that principal's own query would return. |
+
+Columns marked `.hidden()` are never shown. Columns classified `pii` are masked until you reveal them.
+
+With `rlsTenancy`, OKModel refuses its client on a login that bypasses RLS (OKM1707), so the operator
+view runs plain SQL over the same visible columns on the `oke_console` connection.
+
+The SQL console cannot view as a principal on an OKModel store: a raw statement is not scoped by the
+client. Browse the table instead.
+
+## Table-map stores
+
+A `store.sql` declared with `store.schema.table` (needed today for
+[hybrid search](/docs/elements/store/search)) still stamps the Gate identity into the session for
+`store.schema.policy.*`. No command creates those policies, so create the table and its policies with
+SQL. Automatic table creation refuses a missing table that declares row-level security.
 
 ## Troubleshooting
 
 <Accordions>
 
 <Accordion title="Every query returns zero rows">
-  Stamp or policies are wrong. Confirm `.gate(member)` (or matching name), that `owner` / `tenantId`
-  columns match `oke.user()` / `oke.tenant()`, and that the driver is `postgres` or `pglite` — not
-  `memory`.
+  The caller has no tenant, or a policy hides the rows. Check `fx.tenant.id`, that
+  `gate.auth.tenant` is on, and any policy that reads a session value.
 </Accordion>
 
-<Accordion title="Extract: needs store.schema.policy.tenant or unscoped">
-  Cause: `extract: table "{store}.{table}" needs store.schema.policy.tenant(...) or
-  store.schema.unscoped() when gate.auth.tenant is on`. Add a tenant column policy or mark the table
-  shared.
+<Accordion title="OKE1840 in a worker or Clock job">
+  A job with no tenant may use `global(...)` tables only. Emit the Signal from a tenant, or use
+  `unscoped("reason")`; see [Tenancy](/docs/elements/gate/tenancy#cross-tenant-work-unscoped).
 </Accordion>
 
-<Accordion title="Operator / Console sees all rows">
-  `plane: "operator"` and Call API `bypass` skip the RLS stamp by design. User-plane Flows always
-  stamp when gated.
+<Accordion title="OKM1701 on a write">
+  An unscoped client is read-only under RLS. Write through a tenant client.
 </Accordion>
 
-<Accordion title="Wrong gate stamped on a long chain">
-  The first non-rate gate name wins for `oke.gate()`. Reorder `.gate(member, write, rate)` so the
-  policy you want in SQL predicates comes before rates and secondary scopes when those scopes use
-  `oke.has_scope` instead of `oke.gate`.
+<Accordion title="OKE1114 at start">
+  `DATABASE_URL` is a superuser or the table owner. Use the `oke_app` login.
 </Accordion>
 
 </Accordions>
 
 ## Learn more
 
+- [Tenancy](/docs/elements/gate/tenancy) — how `fx.tenant.id` is resolved
 - [Authorization](/docs/elements/gate/authorization) — `gate.policy` / `gate.scope` on triggers
-- [Tenancy](/docs/elements/gate/tenancy) — `fx.tenant.id` and `policy.tenant`
-- [Store · SQL](/docs/elements/store/sql) — schema extras, session handle, drivers
-- [HTTP](/docs/elements/flow/http) — `.gate(...)` on routes
+- [Store · SQL](/docs/elements/store/sql) — schema, client, roles
 
 ## Next
 
@@ -287,12 +205,7 @@ A `member` principal sees rows that pass the gate predicate **or** the owner pre
   />
   <Card
     title="Tenancy"
-    description="Resolve fx.tenant.id and policy.tenant."
+    description="Resolve fx.tenant.id from claim, header, or subdomain."
     href="/docs/elements/gate/tenancy"
-  />
-  <Card
-    title="Store · SQL"
-    description="Schema extras, fx.store, and RLS-capable drivers."
-    href="/docs/elements/store/sql"
   />
 </Cards>

@@ -33,6 +33,7 @@ interface CatalogObject {
   readonly kind: string;
   readonly identity: { readonly name: string; readonly parent?: { readonly name: string } };
   readonly definition: Record<string, unknown>;
+  readonly provenance?: { readonly name?: unknown };
 }
 
 function isCatalogObject(value: unknown): value is CatalogObject {
@@ -59,6 +60,7 @@ type ColumnFields = ReadonlyMap<string, ReadonlyMap<string, string>>;
 /** The `schema()` value parts {@link columnNames} and {@link columnFlags} read. */
 interface FlaggedSchema {
   readonly casing?: unknown;
+  readonly tenancy?: { readonly key?: unknown };
   readonly tables?: ReadonlyArray<{
     readonly name?: unknown;
     readonly columns?: Readonly<
@@ -128,6 +130,13 @@ async function columnNames(
         field,
         typeof named === "string" ? named : casing ? await casedName(casing, field) : field,
       );
+    }
+    // The tenant column the tenancy adds is in the catalog but not among the declared
+    // columns: its field is the tenancy key.
+    const key = built.tenancy?.key;
+    if (typeof key === "string" && !byField.has(key)) {
+      const sql = casing ? await casedName(casing, key) : key;
+      if (![...byField.values()].includes(sql)) byField.set(key, sql);
     }
     out.set(tbl.name, byField);
   }
@@ -210,12 +219,22 @@ export function tablesOf(
     if (parent === undefined || !Array.isArray(columns)) continue;
     primary.set(parent, new Set([...(primary.get(parent) ?? []), ...columns.map(String)]));
   }
+  // `flags` and `fields` are keyed by the declared table name, which a `casing` schema
+  // does not store: the catalog table carries it as `provenance.name`.
+  const declaredNames = new Map<string, string>();
+  for (const obj of list) {
+    const declared = obj.provenance?.name;
+    if (obj.kind === "table" && typeof declared === "string" && declared !== obj.identity.name) {
+      declaredNames.set(obj.identity.name, declared);
+    }
+  }
   const columnsByTable = new Map<string, SchemaFactsColumn[]>();
   for (const obj of list) {
     if (obj.kind !== "column") continue;
     const table = obj.identity.parent?.name;
     if (table === undefined) continue;
     const def = obj.definition;
+    const declared = declaredNames.get(table) ?? table;
     const column: SchemaFactsColumn = {
       name: obj.identity.name,
       type: String(def["dataType"]),
@@ -225,16 +244,17 @@ export function tablesOf(
         def["identity"] !== undefined ||
         def["generated"] !== undefined,
       primaryKey: primary.get(table)?.has(obj.identity.name) === true,
-      ...(fields.get(table)?.has(obj.identity.name)
-        ? { field: fields.get(table)!.get(obj.identity.name)! }
+      ...(fields.get(declared)?.has(obj.identity.name)
+        ? { field: fields.get(declared)!.get(obj.identity.name)! }
         : {}),
-      ...flags.get(table)?.get(obj.identity.name),
+      ...flags.get(declared)?.get(obj.identity.name),
     };
     columnsByTable.set(table, [...(columnsByTable.get(table) ?? []), column]);
   }
   const names = [...new Set(list.filter((o) => o.kind === "table").map((o) => o.identity.name))];
   return names.sort().map((name) => ({
     name,
+    ...(declaredNames.has(name) ? { declared: declaredNames.get(name)! } : {}),
     engine: isEngineTable(name),
     columns: columnsByTable.get(name) ?? [],
   }));
@@ -340,7 +360,7 @@ async function withValidators(
     return [...tables];
   }
   return tables.map((table) => {
-    const entry = table.engine ? undefined : shapes[table.name];
+    const entry = table.engine ? undefined : shapes[table.declared ?? table.name];
     if (entry === undefined) return table;
     try {
       const path = pathFieldsOf(
@@ -391,7 +411,9 @@ export async function describeSchemaFacts(
         description.catalog,
         columnFlags(names, description.boundary),
         columnFields(names),
-      ).map((table) => (watched.has(table.name) ? { ...table, watch: true as const } : table)),
+      ).map((table) =>
+        watched.has(table.declared ?? table.name) ? { ...table, watch: true as const } : table,
+      ),
     ),
   };
 }

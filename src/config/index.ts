@@ -260,7 +260,7 @@ export function assertDbPrepared(prepared: unknown, adapter: DbDriverId): void {
 }
 
 /**
- * Domain schema sync via drizzle-kit (`oke db push|generate|migrate`).
+ * Schema sync (`oke db push|generate|migrate`) and `oke db seed`.
  *
  * Distinct from `oke schema generate` (core/auth stub tables).
  */
@@ -280,31 +280,11 @@ export interface DbConfig {
    */
   readonly prepared?: DbPrepared;
   /**
-   * Auto-run `oke db push` when domain schema files change under `oke dev`.
+   * Push the OKModel schema (`okm push`) when its files change under `oke dev`.
    * Default `true`. Set `false` to opt out explicitly.
    * Forced off for `prod`.
    */
   readonly autoPush?: boolean;
-  /**
-   * Path to `drizzle.config.ts` (relative to project root).
-   * Default `"drizzle.config.ts"`.
-   */
-  readonly config?: string;
-  /**
-   * Abstract schema declare module (`store.schema.table` exports).
-   * When present, `oke db` emits Drizzle into {@link generated} before sync.
-   * Default: `src/db/schema.ts` if that file exists, else
-   * `src/db/schema.decl.ts`, else `src/db/schema/index.ts`, else legacy
-   * `src/schema.decl.ts`. Set this to override discovery.
-   */
-  readonly declare?: string;
-  /**
-   * Generated Drizzle schema path written from abstract decls.
-   * Default `"src/db/drizzle/index.ts"`. Older single files still resolve
-   * when `generated` is set. Point `drizzle.config.ts` `schema` at this
-   * barrel when using the abstract path.
-   */
-  readonly generated?: string;
   /**
    * App entry `oke db seed` boots.
    * Default: `package.json` `okengine.entry` / `src/app.ts` (same as `oke start`).
@@ -357,23 +337,21 @@ export interface OkeConfig {
 }
 
 /**
- * Whether domain auto-DDL (`ensureFromMeta`) should run for this env.
+ * Whether domain auto-DDL (`ensureFromMeta`) should run for a table-map store.
+ * OKModel stores never create tables at run time.
  *
- * - `ensure` — `CREATE TABLE IF NOT EXISTS` on first touch (test / dev opt-out)
- * - `off` — migrations / `oke db push` own DDL (dev+autoPush, prod)
+ * - `ensure` — `CREATE TABLE IF NOT EXISTS` on first touch (test / dev)
+ * - `off` — the database owner creates the tables (prod)
  */
 export type DomainDdlMode = "ensure" | "off";
 
 /**
- * Resolve domain DDL policy from env + `db.autoPush`.
+ * Resolve domain DDL policy from env.
  *
  * @param env - Active config env
- * @param autoPush - Effective auto-push flag (default true)
  */
-export function resolveDomainDdlMode(env: ConfigEnv, autoPush = true): DomainDdlMode {
-  if (env === "test") return "ensure";
-  if (env === "prod") return "off";
-  return autoPush ? "off" : "ensure";
+export function resolveDomainDdlMode(env: ConfigEnv): DomainDdlMode {
+  return env === "prod" ? "off" : "ensure";
 }
 
 /**

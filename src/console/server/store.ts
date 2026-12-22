@@ -33,6 +33,15 @@ import { RLS_CONTEXT_DRIVERS, type RlsIdentity } from "../../drivers/pg-rls.ts";
 import { DryRunWriteIsolationError, withDryRun } from "../../kernel/dry-run.ts";
 import { addPiiFieldName, piiNameAliases, PII_MASK } from "../../elements/store/classify.ts";
 import { rankIndexHits } from "./index-search.ts";
+import {
+  browseModelTable,
+  deleteModelRows,
+  modelTable,
+  writeModelRow,
+  type ModelAccess,
+  type ModelTable,
+} from "./model-data.ts";
+import { isOkModelSchema } from "../../elements/store/okmodel-schema.ts";
 import type {
   ColumnClassification,
   Effects,
@@ -590,21 +599,61 @@ function kvValueSizeBytes(value: unknown): number {
 }
 
 /**
- * Rows without the columns `.hidden()` keeps out of a read.
+ * Who a Console call on an OKModel table runs as. `null`: the assumed user is not
+ * in the selected tenant, so there is nothing to show or change.
  *
- * @param rows - Raw rows
- * @param hidden - Hidden SQL column names
+ * @param manifest - Manifest (tenancy)
+ * @param tenant - Selected tenant
+ * @param rls - Assumed principal
  */
-function withoutColumns<T extends Record<string, unknown>>(
-  rows: readonly T[],
-  hidden: ReadonlySet<string>,
-): T[] {
-  if (hidden.size === 0) return [...rows];
-  return rows.map((row) => {
-    const copy: Record<string, unknown> = { ...row };
-    for (const column of hidden) delete copy[column];
-    return copy as T;
-  });
+function modelAccess(
+  manifest: Manifest | null,
+  tenant: string | undefined,
+  rls: RlsIdentity | undefined,
+): ModelAccess | null {
+  if (!rls) return { tenant };
+  if (rls.userId && tenant !== undefined && rls.tenantId !== tenant) return null;
+  // A flow is scoped to its caller's tenant only when tenancy is on; view-as is the same.
+  const mine = rls.userId ? rls.tenantId : tenant;
+  return { viewAs: { tenant: tenancyEnabled(manifest) ? (mine ?? null) : null } };
+}
+
+/** The OKModel table a data call names, if the store has an OKModel schema. */
+async function modelChild(
+  runtime: StoreRuntime,
+  ref: ResourceRef,
+  child: string | undefined,
+): Promise<ModelTable | undefined> {
+  if (!ref.startsWith("sql:") || !child || sqlCatalogKind(child) !== null) return undefined;
+  return modelTable(runtime, ref, child);
+}
+
+/** True when the store's schema is an OKModel schema. */
+function isModelStore(runtime: StoreRuntime, ref: ResourceRef): boolean {
+  const decl = runtime.declarations?.get(ref);
+  return decl?.facet === "sql" && isOkModelSchema(decl.schema);
+}
+
+/** Stamp of an assumed principal on an OKModel table: OKModel scopes the client. */
+function modelStamp(rls: RlsIdentity, applied: boolean): NonNullable<StoreQueryResult["rls"]> {
+  return { gate: rls.gate, userId: rls.userId, applied };
+}
+
+/** Refuse to write the mask a browse showed back over a PII column. */
+function refuseMaskedPatch(
+  runtime: StoreRuntime,
+  ref: ResourceRef,
+  table: string,
+  patch: Readonly<Record<string, unknown>>,
+): void {
+  const pii = piiColumnsForRef(runtime, ref, table);
+  for (const column of Object.keys(patch)) {
+    if (pii.has(column) && patch[column] === PII_MASK) {
+      throw new Error(
+        `refusing to persist PII mask placeholder over column "${column}" — reveal or set a new value`,
+      );
+    }
+  }
 }
 
 /**
@@ -648,6 +697,30 @@ export async function queryStore(
       return { facet, rows, masked: false, routedRole: sql.routedRole };
     }
     const limit = input.limit ?? 50;
+    const model = await modelChild(runtime, input.ref, table);
+    // View-as has no client for a table outside the schema: nothing to show.
+    if (model || (rls && isModelStore(runtime, input.ref))) {
+      const access = modelAccess(manifest, input.tenant, rls);
+      let rows: Record<string, unknown>[] = [];
+      try {
+        if (access && model) {
+          rows = await browseModelTable(model, {
+            ...access,
+            limit,
+            revealPii: input.revealPii === true,
+          });
+        }
+      } catch {
+        // Not migrated yet, or nothing this principal may read — empty browse.
+      }
+      return {
+        facet,
+        rows,
+        masked: !input.revealPii,
+        routedRole: sql.routedRole,
+        ...(rls ? { rls: modelStamp(rls, true) } : {}),
+      };
+    }
     let sqlText = `SELECT * FROM "${table}"`;
     const params: unknown[] = [];
     if (input.tenant !== undefined) {
@@ -656,8 +729,7 @@ export async function queryStore(
     }
     sqlText += ` LIMIT ${limit}`;
     try {
-      const hidden = await runtime.hiddenColumns(input.ref, table);
-      const rows = withoutColumns(await sql.raw(sqlText, params), hidden);
+      const rows = await sql.raw(sqlText, params);
       return {
         facet,
         rows,
@@ -885,7 +957,10 @@ export interface StoreEditInput {
   readonly tenant?: string;
   readonly id?: string;
   readonly key?: string;
-  /** Column values. Omit {@link StoreEditInput.id} to INSERT (requires `patch.id`). */
+  /**
+   * Column values. Omit {@link StoreEditInput.id} to INSERT: `patch.id` is required unless
+   * the table's OKModel schema generates the key.
+   */
   readonly patch: Record<string, unknown>;
   readonly confirmation?: string;
   readonly reason?: string;
@@ -934,6 +1009,31 @@ export async function editStore(
   ) as ResourceRef;
   const writers = manifest ? flowsTouching(manifest, effectRef, "writes") : [];
   const willNotFire = willNotFireFor(manifest ?? { oke: "1.0", app: "" }, writers);
+
+  const model = await modelChild(runtime, input.ref, input.child);
+  if (!model && input.rls && input.child && sqlCatalogKind(input.child) === null) {
+    if (isModelStore(runtime, input.ref)) {
+      throw new Error(`view as: table "${input.child}" is not in the store's OKModel schema`);
+    }
+  }
+  if (model) {
+    const dryRun = options.dryRun === true;
+    if (Object.keys(input.patch).length > 0) {
+      refuseMaskedPatch(runtime, input.ref, input.child!, input.patch);
+      const access = modelAccess(manifest, input.tenant, input.rls);
+      if (!access) throw new Error("the assumed user is not in the selected tenant");
+      await writeModelRow(model, { ...access, id: input.id, patch: input.patch, dryRun });
+    }
+    if (!dryRun) runtime.onWriteEffects({ writes: [effectRef] });
+    return {
+      ok: true,
+      dryRun,
+      willNotFire,
+      applied: !dryRun,
+      wouldHaveFired: [],
+      ...(input.rls ? { rls: modelStamp(input.rls, !dryRun) } : {}),
+    };
+  }
 
   if (options.dryRun) {
     // Dual test: withDryRun stubs send/ask; we also snapshot touched keys/rows
@@ -1093,11 +1193,7 @@ async function snapshotEditTarget(
         effects: { reads: [input.ref] },
       })) as SqlStoreHandle;
       try {
-        const hidden = await runtime.hiddenColumns(input.ref, input.child);
-        const rows = withoutColumns(
-          await sql.raw(`SELECT * FROM "${input.child}" WHERE "id" = ? LIMIT 1`, [id]),
-          hidden,
-        );
+        const rows = await sql.raw(`SELECT * FROM "${input.child}" WHERE "id" = ? LIMIT 1`, [id]);
         return {
           kind: "sql",
           ref: input.ref,
@@ -1380,14 +1476,7 @@ async function applyEdit(
     }
     const sets = Object.keys(input.patch);
     if (sets.length === 0) return;
-    const pii = piiColumnsForRef(runtime, input.ref, table);
-    for (const column of sets) {
-      if (pii.has(column) && input.patch[column] === PII_MASK) {
-        throw new Error(
-          `refusing to persist PII mask placeholder over column "${column}" — reveal or set a new value`,
-        );
-      }
-    }
+    refuseMaskedPatch(runtime, input.ref, table, input.patch);
     if (!id) {
       const insertId = sqlInsertRowId(input.patch);
       if (!insertId) throw new Error("sql insert requires an id in the patch");
@@ -1483,9 +1572,14 @@ export async function deleteStore(
     const sql = handle as SqlStoreHandle;
     const table = input.child;
     if (!table) return { deleted: 0 };
-    for (const id of input.ids ?? []) {
-      await sql.raw(`DELETE FROM "${table}" WHERE "id" = ?`, [id]);
-      deleted++;
+    const model = await modelChild(runtime, input.ref, table);
+    if (model) {
+      deleted = await deleteModelRows(model, input.ids ?? [], { tenant: input.tenant });
+    } else {
+      for (const id of input.ids ?? []) {
+        await sql.raw(`DELETE FROM "${table}" WHERE "id" = ?`, [id]);
+        deleted++;
+      }
     }
   } else if (facet === "index") {
     const idx = handle as IndexStoreFxHandle;
@@ -1629,6 +1723,13 @@ export async function runStoreSql(
     throw new Error("SQL console is read-only by default — write requires console:store.sql:write");
   }
   const rls = options.rls;
+  if (rls && isModelStore(runtime, ref)) {
+    // OKModel scopes its own client, not SQL text: a stamped statement would not be the
+    // principal's query.
+    throw new Error(
+      "view as is not available in the SQL console for an OKModel store — browse the table instead",
+    );
+  }
   const handle = (await runtime.openRef(ref, {
     effects: isWrite ? { writes: [ref] } : { reads: [ref] },
     revealPii: options.revealPii === true,

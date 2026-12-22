@@ -2,7 +2,7 @@
  * `oke dev` on an OKModel app: the schema module changes, `okm push --json`
  * runs as a child process on the development target, and a failing push is one
  * status line (the session, the database, and the last good state stay).
- * A legacy app keeps drizzle-kit (`../dev-db-push.test.ts` runs unchanged).
+ * An app not on OKModel has no schema push.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";

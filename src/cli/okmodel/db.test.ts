@@ -291,25 +291,14 @@ describe("oke db: legacy apps and usage", () => {
     await rm(legacy, { recursive: true, force: true });
   });
 
-  test("OKModel-only flags and subcommands are refused by a legacy app", async () => {
+  test("an app not on OKModel is refused", async () => {
     let out = "";
     const run = (sub: DbSubcommand, okmodel: DbOkModelOptions) =>
-      runDb(sub, {
-        cwd: legacy,
-        env: "dev",
-        write: (t) => (out += t),
-        okmodel,
-        skipEmit: true,
-      });
-    expect(
-      await run("push", { json: true, legacyRefusals: ["oke db push: unknown flag --json"] }),
-    ).toBe(1);
-    expect(out).toBe("oke db push: unknown flag --json\n");
-    out = "";
-    expect(await run("status", {})).toBe(1);
-    expect(out).toContain("this app is not on OKModel");
-    out = "";
-    expect(await run("check", {})).toBe(1);
-    expect(out).toContain("this app is not on OKModel");
+      runDb(sub, { cwd: legacy, env: "dev", write: (t) => (out += t), okmodel });
+    for (const sub of ["push", "status", "check"] as const) {
+      out = "";
+      expect(await run(sub, { json: true })).toBe(1);
+      expect(out).toContain("this app is not on OKModel");
+    }
   });
 });

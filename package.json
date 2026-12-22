@@ -221,7 +221,6 @@
     "d3-array": "^3.2.5",
     "d3-shape": "^3.2.1",
     "date-fns": "^4.4.0",
-    "drizzle-kit": "1.0.0-rc.5-5935859",
     "drizzle-orm": "1.0.0-rc.5-5935859",
     "gflows": "^1.2.1",
     "happy-dom": "^21.0.4",
@@ -257,8 +256,6 @@
     "@neondatabase/serverless": ">=1.2.1",
     "ajv": ">=8.20.0",
     "ajv-formats": ">=3.0.1",
-    "drizzle-kit": ">=1.0.0-rc.0",
-    "drizzle-orm": ">=1.0.0-rc.0",
     "pg": ">=8.16.0",
     "postgres": ">=4.2.0",
     "react": ">=18.3.1",
@@ -296,12 +293,6 @@
       "optional": true
     },
     "ajv-formats": {
-      "optional": true
-    },
-    "drizzle-kit": {
-      "optional": true
-    },
-    "drizzle-orm": {
       "optional": true
     },
     "pg": {

@@ -11,7 +11,7 @@
 
 import type { KvStoreDecl, SqlStoreDecl } from "../elements/store/declare.ts";
 import type { KvStoreFxHandle } from "../elements/store/runtime.ts";
-import type { SqlStoreHandle } from "../elements/store/sql-session.ts";
+import { isOkModelSchema } from "../elements/store/okmodel-schema.ts";
 import { flow, type AnyFlowDef } from "../kernel/flow.ts";
 
 /** Resource refs a config sync flow may touch. */
@@ -21,11 +21,13 @@ const configSourceBrand: unique symbol = Symbol("oke.configSource");
 
 /** DB side of a {@link ConfigSource}. */
 export interface ConfigSourceDb {
-  /** `store.sql` binding owned by the app. */
+  /** `store.sql` binding owned by the app, on an OKModel `schema()`. */
   readonly store: SqlStoreDecl;
   /**
-   * Config table name. Default `<plugin-id>_config` (kebab → snake). Declare it
-   * in the store's `schema` with a text primary key `key` and a text `value`.
+   * Config table name, as `table()` declares it. Default `<plugin-id>_config`
+   * (kebab → snake). Declare it in the store's `schema` with a text primary key
+   * `key` and a text `value`. The sync flow has no tenant, so under tenancy mark
+   * the table `global(…)`.
    */
   readonly table?: string;
 }
@@ -76,6 +78,14 @@ export interface ConfigSource<T extends object> {
 /** Row key of the single config row inside a plugin's config table. */
 const ROW_KEY = "config";
 
+/** The one read the sync flow makes on the store's OKModel client. */
+interface ConfigTable {
+  find(options: {
+    readonly where: { readonly key: string };
+    readonly limit: number;
+  }): Promise<ReadonlyArray<{ readonly value?: unknown }>>;
+}
+
 /** kebab-case plugin id → snake_case default table name. */
 function defaultTable(plugin: string): string {
   return `${plugin.replace(/-/g, "_")}_config`;
@@ -95,6 +105,11 @@ function mergeConfig<T extends object>(code: T, partial: unknown): T {
 export function configSource<T extends object>(options: ConfigSourceOptions<T>): ConfigSource<T> {
   const table =
     options.db === undefined ? undefined : (options.db.table ?? defaultTable(options.plugin));
+  if (options.db !== undefined && !isOkModelSchema(options.db.store.schema)) {
+    throw new Error(
+      `configSource(${options.plugin}): store "${options.db.store.name}" needs an OKModel schema that declares "${table}"`,
+    );
+  }
   const kvKey = `oke:plugin-config:${options.plugin}`;
   const ttl = options.ttl ?? "30s";
   let box: T = options.code;
@@ -127,9 +142,9 @@ export function configSource<T extends object>(options: ConfigSourceOptions<T>):
           }
 
           if (options.db !== undefined && table !== undefined) {
-            const db = fx.store(options.db.store) as SqlStoreHandle;
-            const rows = await db.raw(`SELECT "value" FROM "${table}" WHERE "key" = ?`, [ROW_KEY]);
-            const raw = rows[0]?.["value"];
+            const db = fx.store(options.db.store) as unknown as Record<string, ConfigTable>;
+            const rows = await db[table]!.find({ where: { key: ROW_KEY }, limit: 1 });
+            const raw = rows[0]?.value;
             let partial: unknown = undefined;
             if (raw !== undefined && raw !== null) {
               if (typeof raw !== "string") {

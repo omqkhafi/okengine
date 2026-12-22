@@ -32,7 +32,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - OKE1116 `STORE_FORBIDDEN`: an OKModel error with SQLSTATE 42501 (a grant the login does not hold, or a row-level-security refusal) is answered `403 Forbidden` with `data.oke` 1116 and no SQL detail, at one place (`requestFailureOf`). Before, it was a 500. `flow.retry` no longer runs it again, and a request under an `Idempotency-Key` releases its claim instead of caching the refusal. It switches to OKModel's typed `forbidden` kind when OKM 0.12.3 ships.
 - The Console operator store runs as `oke_console` (`CONSOLE_DATABASE_URL`), not as the app login. The six `okeConsoleTables` declare `grants: { app: [], console: [...] }`: `oke_app` gets nothing on them, and `oke_console` gets what the Console does to each. Name `oke_console` for the schema too (`grants: { console: "read" }` in the `okm` config) so the app login cannot name a Console table at all. A schema that spreads `okeConsoleTables` needs the `console` role in `okmodel.config.ts` (every starter has it).
 - OKE1117 `STORE_CONSOLE_URL_MISSING`: with a Postgres `DATABASE_URL` and no `CONSOLE_DATABASE_URL` the Console stops at start and says how to set it (`oke dev` writes it; `oke doctor` warns and says so). A project with no Postgres URL keeps the local PGlite operator store.
-- The Console's data connection (`src/console/server/console-db.ts`): `openConsoleData(CONSOLE_DATABASE_URL)` gives the `oke_console` connection and `asApp(fn)`, one transaction after `SET LOCAL ROLE oke_app`. The role is back after `COMMIT` and after an error. OKModel's refusal of its client on a `BYPASSRLS` login (OKM1707) is unchanged; the Console does not use the OKModel client.
+- The Console's data connection (`src/console/server/console-db.ts`): `openConsoleData(CONSOLE_DATABASE_URL)` gives the `oke_console` connection and `asApp(fn)`, one transaction after `SET LOCAL ROLE oke_app`. The role is back after `COMMIT` and after an error. OKModel's refusal of its client on a `BYPASSRLS` login (OKM1707) is unchanged.
 
 #### Scopes
 
@@ -121,6 +121,22 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 💥 Breaking Changes
 
+#### Drizzle CLI and schema emit removed
+
+- `oke db studio` and the `--config` flag of `oke db` are gone. There is no replacement; point any PostgreSQL client at the `oke_console` URL.
+- `oke db push | generate | migrate` run on OKModel only. An app with no `okmodel.config.ts` and OKModel schema is told so and exits `1`, and `oke dev` pushes nothing for it. A table-map store's tables are created on first use in `dev` and `test`; in `prod` create them with SQL.
+- The schema emitter is gone: nothing writes `db/drizzle/schema.ts` or `drizzle.config.ts`, and `oke build` emits no Drizzle schema. Delete both files.
+- `db.config`, `db.declare`, and `db.generated` are removed from `oke.config.ts`. Domain DDL mode is `off` in `prod` and `ensure` elsewhere; `OKE_DB_AUTO_PUSH` is no longer read.
+- `drizzle-kit` and `drizzle-orm` are no longer optional peer dependencies of `okengine`. An app that imports them declares them itself.
+- `store.schema.relations`, `schemaRelations`, `isSchemaRelationsDecl`, and the `SchemaRelation*` types are gone: only the emitter read them.
+- Automatic table creation refuses a missing table that declares row-level security. It used to be created by the Drizzle push with its policies; create the table and policies with SQL, or move it to OKModel.
+
+#### Console and configSource on OKModel
+
+- `configSource({ db: { store } })` needs an OKModel store whose schema declares the config table (`global("…")` under tenancy), and throws when built otherwise.
+- The Console SQL console refuses "view as" on an OKModel store. Browse the table instead: the client scopes it to that principal's tenant.
+- Under "view as", a table of an OKModel store runs as that principal's tenant through `oke_app`. The `oke.user` and scope session values are not set.
+
 #### Old SQL path leftovers
 
 - Removed the plugin builder's `.table()` and `PluginRegistry.tableContributions()`, the exported types `TableContribution`, `PluginTableMeta` and `PluginTableOptions`, and `plugins.*.tables` in the Manifest and `manifest.v1.schema.json`. `oke db push` and `oke db generate` no longer emit plugin tables.
@@ -207,6 +223,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### ♻️ Changed
 
+#### Console data browser
+
+- The Console reads, edits, and deletes rows of an OKModel store through the OKModel client on the `oke_console` login, with column facts computed once per schema. `.hidden()` columns are never read and `pii` columns stay masked. With `rlsTenancy`, where OKModel refuses a `BYPASSRLS` login (OKM1707), the operator view runs SQL over the same visible columns. "View as" reads on `oke_app` through the principal's tenant client.
+
 #### Ids
 
 - `okid()` runs at about 60–80 ns/id (was 175–205), within ~1.3× of `crypto.randomUUID()`; `okid({ sortable: true })` and `okid({ lookAlikes: false })` run at about 150–170 ns/id (was ~1,400). Ids read bytes from a per-isolate random pool refilled by one `crypto.getRandomValues` call (`src/okid-pool.ts`) and are built in a reused buffer instead of by string concatenation; the options path caches its loaded module and resolved alphabets. Same output contract and entropy (CSPRNG only, rejection sampling, no modulo bias); ids are still not secrets.
@@ -279,6 +299,11 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Linting runs on Bun's built-in `bun lint --type-aware` instead of the `oxlint` and `oxlint-tsgolint` packages (`lint:repo`, `lint:fix`). `.oxlintrc.json` stays: Bun reads it, and `bun lint --doctor` reports 204 rules native, none in JavaScript. The effective root config is the same 111 rules at the same levels. The gate (`--quiet`, errors only) gives the same result as before, including on an injected `react/jsx-key` error. Warning counts differ on two rules, because Bun's engine is newer than `oxlint` 1.98: `typescript/no-meaningless-void-operator` 40 → 1 and `jsx-a11y/prefer-tag-over-role` 2 → 10 (827 → 796 warnings in all). The type-aware rules run without the `tsgolint` binary. `oxlint` and `oxlint-tsgolint` leave the root `devDependencies`.
 
 ### 🐛 Fixed
+
+#### Schema facts
+
+- With `casing: "snake"`, a table whose declared name differs from its SQL name lost its `hidden`, `sensitive`, field, validator, and watch facts.
+- The tenant column a tenancy strategy adds was missing its field name in schema facts.
 
 #### Redis
 

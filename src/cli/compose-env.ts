@@ -1,24 +1,21 @@
 /**
- * drizzle-kit child-env overlay — resolved from the configured `store.sql`
- * driver for the active env (never guessed from `DATABASE_URL` presence).
+ * The env a CLI command runs a project under: `.env.local` for `dev`, and the
+ * database URLs for the configured `store.sql` driver (never guessed from
+ * `DATABASE_URL` presence).
  */
 
 import { resolveDriverId, type ConfigEnv, type OkeConfig } from "../config/index.ts";
-import {
-  drizzleDialectFromSqlDriver,
-  type OkeDrizzleKitDialect,
-} from "../drivers/drizzle-dialect.ts";
 import { parseDotenv } from "../drivers/vault-dotenv-parse.ts";
 import { OKE_DB_URL_ENV } from "../drivers/pg-roles.ts";
 import { resolveComposeEnvPath } from "../elements/vault/chain.ts";
 
-/** Resolved drizzle env context for one project env. */
-export interface DrizzleKitEnvContext {
+/** Resolved SQL env for one project env. */
+export interface SqlEnvContext {
   /** Active env used for driver resolution. */
   readonly env: ConfigEnv;
-  /** drizzle-kit dialect (from `SQL_DRIVER_TO_DRIZZLE_DIALECT`). */
-  readonly dialect: OkeDrizzleKitDialect;
-  /** Env overlay for the drizzle-kit child process. */
+  /** `store.sql` driver of that env. */
+  readonly driverId: "postgres" | "pglite";
+  /** Env overlay for the command. */
   readonly overlay: Record<string, string>;
 }
 
@@ -92,8 +89,8 @@ export function databaseUrlOverlay(compose: ReadonlyMap<string, string>): Record
 
 /**
  * Set env keys on `process.env` for the length of one call, then put every key
- * back. Tools that read `process.env` directly (drizzle-kit, an `okmodel.config.ts`)
- * see the overlay.
+ * back. Code that reads `process.env` directly (an `okmodel.config.ts`) sees the
+ * overlay.
  *
  * @param overlay - Env keys to set
  * @returns A function that restores the previous values
@@ -113,42 +110,32 @@ export function applyEnvOverlay(overlay: Readonly<Record<string, string>>): () =
 }
 
 /**
- * Resolve the drizzle-kit env context for a project + env.
- *
- * Dialect comes from the configured driver via the exhaustive
- * `SQL_DRIVER_TO_DRIZZLE_DIALECT` map — a missing/unsupported driver id is a
- * compile-time gap there, and a clear runtime error here (never a silent
- * fallback).
+ * Resolve the SQL env for a project + env. An unsupported driver id is an error,
+ * never a silent fallback.
  *
  * @param cwd - Project root
  * @param config - Loaded `oke.config.ts` (null → postgres/dev defaults)
  * @param env - Active {@link ConfigEnv}
  */
-export async function resolveDrizzleKitEnv(
+export async function resolveSqlEnv(
   cwd: string,
   config: OkeConfig | null | undefined,
   env: ConfigEnv,
-): Promise<DrizzleKitEnvContext> {
+): Promise<SqlEnvContext> {
   const driverId = resolveDriverId(config?.drivers?.store?.sql, env) ?? "postgres";
   if (driverId !== "postgres" && driverId !== "pglite") {
-    throw new Error(
-      `oke db: store.sql driver "${driverId}" is not supported by drizzle-kit (postgres | pglite)`,
-    );
+    throw new Error(`oke: store.sql driver "${driverId}" is not supported (postgres | pglite)`);
   }
-  const dialect = drizzleDialectFromSqlDriver(driverId);
 
   const compose = await composeEnvFor(cwd, env);
 
-  const overlay: Record<string, string> = { OKE_DRIZZLE_DIALECT: dialect };
+  const overlay: Record<string, string> = {};
   if (driverId === "pglite") {
-    const url =
+    overlay.OKE_PGLITE_URL =
       process.env.OKE_PGLITE_URL ??
       compose.get("OKE_PGLITE_URL") ??
       (env === "test" ? "memory://" : ".oke/pgdata");
-    overlay.OKE_PGLITE_URL = url;
-    // drizzle-kit still wants a postgres-shaped URL for dialect postgresql when
-    // not using PGlite kit plugins — prefer DATABASE_URL from compose for push.
   }
   Object.assign(overlay, databaseUrlOverlay(compose));
-  return { env, dialect, overlay };
+  return { env, driverId, overlay };
 }

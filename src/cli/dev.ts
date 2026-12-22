@@ -53,12 +53,7 @@ import {
 } from "../term.ts";
 import { clientAdd } from "./client-add.ts";
 import { resolveDriverId } from "../config/index.ts";
-import {
-  createDebouncedRunner,
-  isDomainSchemaWatchPath,
-  resolveDevAutoPush,
-} from "./db-auto-push.ts";
-import { resolveDrizzleConfigPath, runPush } from "./db.ts";
+import { createDebouncedRunner, resolveDevAutoPush } from "./db-auto-push.ts";
 import {
   buildDevHeroSnapshot,
   encodeHeroSnapshot,
@@ -171,11 +166,7 @@ export interface DevOptions {
    * Also set via `--no-db-push`.
    */
   readonly noDbPush?: boolean;
-  /**
-   * Injectable domain-schema push (tests). Default: {@link runPush}.
-   *
-   * @param cwd - Project root
-   */
+  /** Injectable schema push (tests). Default: `okm push` for an OKModel app, none otherwise. */
   readonly dbPush?: (cwd: string) => Promise<number>;
   /**
    * Called when a schema watch path triggers auto-push (tests).
@@ -1079,14 +1070,13 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
 
   // OKModel schema facts: written before the Manifest is extracted, and again
   // whenever a file of the schema changes (see refreshManifestInto). The first
-  // run also says which push the session uses: `okm push` for an OKModel app,
-  // drizzle-kit for every other.
+  // run also says whether the session pushes: only an OKModel app has a schema
+  // to push (`okm push`).
   const schemaFacts = createDevSchemaFacts(cwd, (message) => write(formatStatusLine(message)));
   if (options.manifest === undefined) await schemaFacts.refresh();
   let schemaDirty = false;
 
-  // One-shot schema sync for the compose (`dev`) profile: emits
-  // drizzle/ for the active dialect, then pushes via drizzle-kit.
+  // One-shot schema sync for the compose (`dev`) profile: `okm push`.
   let schemaPushOk = options.noDbPush === true;
   if (!options.noDbPush) {
     const { syncDevSchema } = await import("./dev-schema-sync.ts");
@@ -1099,20 +1089,20 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
         ...(injectedPush ? { pushFn: async (projectCwd: string) => injectedPush(projectCwd) } : {}),
         ...(schemaFacts.okmodel() ? { okmodel: { schemaFile: schemaFacts.file } } : {}),
       });
-      write(
-        result.line !== undefined
-          ? formatStatusLine(
-              result.line,
-              termColorEnabled(),
-              result.code === 0 ? undefined : "error",
-            )
-          : formatStatusLine(
-              `oke db push (dev · ${result.dialect}) ${result.code === 0 ? "ok" : "failed"}`,
-            ),
-      );
+      if (result.line !== undefined) {
+        write(
+          formatStatusLine(
+            result.line,
+            termColorEnabled(),
+            result.code === 0 ? undefined : "error",
+          ),
+        );
+      } else if (result.pushed || result.code !== 0) {
+        write(formatStatusLine(`oke db push (dev) ${result.code === 0 ? "ok" : "failed"}`));
+      }
       schemaPushOk = result.code === 0;
     } catch (err) {
-      write(await formatDevSchemaSyncFailure(cwd, err, "boot"));
+      write(formatDevSchemaSyncFailure(err, "boot"));
     }
   }
 
@@ -1170,7 +1160,6 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
     OKE_DEV_HERO_MCP: `http://127.0.0.1:${mcpPort}`,
     OKE_DEV_HERO_META: encodeHeroSnapshot(heroSnapshot),
     // Propagate opt-out so the app disables ensureFromMeta when auto-push owns DDL.
-    ...(autoPushEnabled ? { OKE_DB_AUTO_PUSH: "1" } : { OKE_DB_AUTO_PUSH: "0" }),
     ...(stackEnv ?? {}),
     ...(stackEnv
       ? {
@@ -1410,15 +1399,6 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
   const appUrl = app?.url?.origin ?? `http://127.0.0.1:${boundAppPort}`;
   await regen(appUrl);
 
-  const dbPush =
-    options.dbPush ??
-    (async (projectCwd: string) => {
-      const configPath = await resolveDrizzleConfigPath(projectCwd);
-      return runPush(configPath, (t) => write(t), {
-        cwd: projectCwd,
-        env: "dev",
-      });
-    });
   // An OKModel app pushes through `okm push`, one status line per push (an
   // injected `dbPush` still wins, as for every app).
   const okmodelPush = schemaFacts.okmodel()
@@ -1437,12 +1417,13 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
       write(formatStatusLine(result.line, termColorEnabled(), result.ok ? undefined : "error"));
       return;
     }
+    if (options.dbPush === undefined) return;
     write(formatStatusLine("oke db push (schema change)"));
     try {
-      await dbPush(cwd);
+      await options.dbPush(cwd);
     } catch (err) {
       // Dev-loop stays up (next save retries) — but definition errors must not look like a quiet skip.
-      write(await formatDevSchemaSyncFailure(cwd, err, "watch"));
+      write(formatDevSchemaSyncFailure(err, "watch"));
     }
   });
 
@@ -1522,11 +1503,8 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
       if (schemaFacts.touches(`src/${rel}`)) schemaDirty = true;
       manifestRefresh.trigger();
     }
-    // An OKModel app pushes when its schema module (or a file beside it) changes;
-    // every other app on the drizzle schema file names.
-    const pushes = schemaFacts.okmodel()
-      ? schemaFacts.touches(`src/${rel}`)
-      : isDomainSchemaWatchPath(filename?.toString());
+    // A push follows a change of the schema module or a file beside it.
+    const pushes = schemaFacts.touches(`src/${rel}`);
     if (autoPushEnabled && pushes) {
       lastSchemaFilename = filename?.toString() ?? "schema.ts";
       autoPushRunner.trigger();
@@ -1696,29 +1674,6 @@ function isBenignDevSchemaEnvSkip(message: string): boolean {
 }
 
 /**
- * Whether a caught sync/push error is a schema declare definition failure
- * (import evaluation, emit, duplicate tables, bad `.references()`, …).
- *
- * Message text alone is insufficient — emit-time bugs often look like bare
- * TypeErrors (`target.tableName`) — so also inspect the stack for declare /
- * emit frames.
- *
- * @param err - Caught value
- * @param declarePath - Resolved schema declare path for this project
- */
-function isSchemaDeclDefinitionError(err: unknown, declarePath: string): boolean {
-  const msg = err instanceof Error ? err.message : String(err);
-  const stack = err instanceof Error ? (err.stack ?? "") : "";
-  const blob = `${msg}\n${stack}`;
-  if (/failed to load schema declare|store schema:|oke schema emit:/i.test(blob)) return true;
-  if (/schema\.decl/i.test(blob)) return true;
-  if (/emit-drizzle|emitColumnSource|emitDrizzleSource|maybeEmitDomainSchema/i.test(blob)) {
-    return true;
-  }
-  return declarePath.length > 0 && blob.includes(declarePath);
-}
-
-/**
  * True when a `src/` watcher event is a flows tree change that should
  * regenerate `src/flows/index.ts` (never the barrel itself, nor a leftover
  * `generated.ts`). Unit `index.ts` files still trigger regen.
@@ -1748,42 +1703,28 @@ export function isClientRegenWatchPath(rel: string): boolean {
   const posix = rel.replace(/\\/g, "/");
   if (posix.endsWith(".tmp")) return false;
   if (isFlowsTreeWatchPath(posix)) return true;
-  if (/(^|\/)drizzle\//.test(posix)) return false;
   if (/(^|\/)schema(\.decl)?\.tsx?$/.test(posix)) return true;
   if (/(^|\/)schema\/.+\.tsx?$/.test(posix)) return true;
   return false;
 }
 
 /**
- * Frame a schema-sync failure for the `oke dev` loop: warn loud for developer
- * bugs, soft-skip only known environmental gaps. Never crashes the session.
+ * Frame a schema-sync failure for the `oke dev` loop: warn loud, soft-skip only
+ * known environmental gaps. Never crashes the session.
  *
  * Matches the fail-loud status style used by compose controls (`failed —` +
  * red ●), and ADOPT_BARREL_STALE's "never silent" posture — without turning
  * this path into a hard boot failure.
  *
- * @param cwd - Project root
  * @param err - Caught value from {@link syncDevSchema} / watch push
  * @param context - Boot one-shot vs schema-watch auto-push
  */
-async function formatDevSchemaSyncFailure(
-  cwd: string,
-  err: unknown,
-  context: "boot" | "watch",
-): Promise<string> {
+function formatDevSchemaSyncFailure(err: unknown, context: "boot" | "watch"): string {
   const msg = err instanceof Error ? err.message : String(err);
   const color = termColorEnabled();
   if (isBenignDevSchemaEnvSkip(msg)) {
     return formatStatusLine(`oke db push (dev) skipped — ${msg}`, color);
   }
-
-  const { resolveEmitPaths } = await import("../elements/store/emit-drizzle.ts");
-  const { declarePath } = resolveEmitPaths(cwd);
-  if (isSchemaDeclDefinitionError(err, declarePath)) {
-    const declareName = declarePath.split(/[/\\]/).pop() ?? "schema.ts";
-    return formatStatusLine(`${declareName} has an error — ${msg}`, color, "error");
-  }
-
   const label = context === "watch" ? "oke db push (schema change)" : "oke db push (dev)";
   return formatStatusLine(`${label} failed — ${msg}`, color, "error");
 }

@@ -131,9 +131,9 @@ Plugin options are static by default — changing them means a redeploy. Every o
 ```typescript title="src/app.ts"
 import { clock, oke, on, store } from "okengine";
 import { configSource, maintenanceMode } from "okengine/plugins";
-import { maintenanceConfig } from "./db/schema.ts";
+import { appSchema } from "./db/schema.ts";
 
-const db = store.sql("app", { schema: { maintenanceConfig } });
+const db = store.sql("app", { schema: appSchema }); // an OKModel schema
 const cache = store.kv("cache");
 
 const maintenance = configSource({
@@ -154,20 +154,29 @@ export const app = oke({ name: "shop", env: "dev" }).plug(maintenanceMode(mainte
 <Step>
 ### Declare the config table
 
-A DB-backed source reads one row of its config table (`maintenance_mode_config` here, or `db.table`). Declare it in the store's `schema` with a text primary key `key` and a text column `value`, then push it:
+A DB-backed source needs an OKModel store, and reads one row of its config table (`maintenance_mode_config` here, or `db.table`). Declare it with a text primary key `key` and a text column `value`, then push it. Under tenancy the table says `global("reason")`: the config belongs to no tenant.
 
 ```typescript title="src/db/schema.ts"
-import { field, store } from "okengine";
+import { schema, table, t } from "okmodel/pg";
+import { columnTenancy, global } from "okmodel/tenancy";
 
-export const maintenanceConfig = store.schema.table("maintenance_mode_config", {
-  key: field.text().primaryKey(),
-  value: field.text().notNull(),
+const maintenanceConfig = table(
+  "maintenance_mode_config",
+  { key: t.text().primaryKey(), value: t.text() },
+  { tenancy: global("plugin config") },
+);
+
+export const appSchema = schema({
+  tables: [maintenanceConfig],
+  tenancy: columnTenancy({ key: "tenantId", type: "text" }),
 });
 ```
 
 ```bash
 oke db push
 ```
+
+A store without an OKModel schema throws when the source is built.
 
 </Step>
 

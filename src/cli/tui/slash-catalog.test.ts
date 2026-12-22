@@ -7,7 +7,7 @@ describe("slashCatalog", () => {
     expect(all.some((a) => a.id === "panel dashboard")).toBe(true);
     expect(all.some((a) => a.id === "dev")).toBe(true);
     expect(all.some((a) => a.id === "db push")).toBe(true);
-    expect(all.some((a) => a.id === "db studio")).toBe(true);
+    expect(all.some((a) => a.id === "db studio")).toBe(false);
     expect(all.some((a) => a.id === "doctor")).toBe(true);
   });
 
@@ -25,7 +25,7 @@ describe("slashCatalog", () => {
   });
 
   test("commonPrefix and parseSlashArgv", () => {
-    expect(commonPrefix(["db push", "db studio", "db seed"])).toBe("db ");
+    expect(commonPrefix(["db push", "db check", "db seed"])).toBe("db ");
     expect(parseSlashArgv("  db   push  ")).toEqual(["db", "push"]);
   });
 });

@@ -1,5 +1,5 @@
 /**
- * drizzle-kit env resolution — dialect from configured driver, not URL sniffing.
+ * CLI SQL env resolution — the driver comes from the config, not URL sniffing.
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
@@ -8,7 +8,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { OkeConfig } from "../config/index.ts";
-import { applyComposeEnvToProcess, resolveDrizzleKitEnv } from "./drizzle-env.ts";
+import { applyComposeEnvToProcess, resolveSqlEnv } from "./compose-env.ts";
 
 const dirs: string[] = [];
 
@@ -17,7 +17,7 @@ afterEach(async () => {
 });
 
 async function tempDir(): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "oke-drizzle-env-"));
+  const dir = await mkdtemp(join(tmpdir(), "oke-compose-env-"));
   dirs.push(dir);
   return dir;
 }
@@ -30,23 +30,22 @@ const dualConfig = {
   },
 } as unknown as OkeConfig;
 
-describe("resolveDrizzleKitEnv", () => {
-  test("test env → postgresql dialect (pglite)", async () => {
+describe("resolveSqlEnv", () => {
+  test("test env → the pglite driver, in memory", async () => {
     const dir = await tempDir();
-    const ctx = await resolveDrizzleKitEnv(dir, dualConfig, "test");
-    expect(ctx.dialect).toBe("postgresql");
-    expect(ctx.overlay.OKE_DRIZZLE_DIALECT).toBe("postgresql");
+    const ctx = await resolveSqlEnv(dir, dualConfig, "test");
+    expect(ctx.driverId).toBe("pglite");
+    expect(ctx.overlay.OKE_PGLITE_URL).toBe("memory://");
   });
 
-  test("dev env → postgresql dialect + DATABASE_URL from compose env", async () => {
+  test("dev env → postgres driver + DATABASE_URL from compose env", async () => {
     const dir = await tempDir();
     await writeFile(join(dir, ".env.local"), "DATABASE_URL=postgres://u:p@127.0.0.1:5432/oke\n");
     const prevDb = process.env["DATABASE_URL"];
     delete process.env["DATABASE_URL"];
     try {
-      const ctx = await resolveDrizzleKitEnv(dir, dualConfig, "dev");
-      expect(ctx.dialect).toBe("postgresql");
-      expect(ctx.overlay.OKE_DRIZZLE_DIALECT).toBe("postgresql");
+      const ctx = await resolveSqlEnv(dir, dualConfig, "dev");
+      expect(ctx.driverId).toBe("postgres");
       expect(ctx.overlay.DATABASE_URL).toBe("postgres://u:p@127.0.0.1:5432/oke");
       expect(ctx.overlay.OKE_SQLITE_URL).toBeUndefined();
     } finally {
@@ -55,16 +54,16 @@ describe("resolveDrizzleKitEnv", () => {
     }
   });
 
-  test("dev dialect is postgresql even when DATABASE_URL unset (no URL guessing)", async () => {
+  test("dev driver is postgres even when DATABASE_URL is unset (no URL guessing)", async () => {
     const dir = await tempDir();
-    const ctx = await resolveDrizzleKitEnv(dir, dualConfig, "dev");
-    expect(ctx.dialect).toBe("postgresql");
+    const ctx = await resolveSqlEnv(dir, dualConfig, "dev");
+    expect(ctx.driverId).toBe("postgres");
   });
 
   test("unsupported driver id errors clearly", async () => {
     const dir = await tempDir();
     const bad = { drivers: { store: { sql: { test: "memory" } } } } as unknown as OkeConfig;
-    await expect(resolveDrizzleKitEnv(dir, bad, "test")).rejects.toThrow(/not supported/);
+    await expect(resolveSqlEnv(dir, bad, "test")).rejects.toThrow(/not supported/);
   });
 });
 

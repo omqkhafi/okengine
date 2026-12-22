@@ -41,8 +41,6 @@
           - "src/drivers/pg-rls.test.ts"
           - "src/drivers/pg-rls-row-passes.ts"
           - "src/drivers/kv-lua.ts"
-          - "src/drivers/drizzle-dialect.ts"
-          - "src/drivers/drizzle-dialect.test.ts"
 
 "area: channel":
   - changed-files:

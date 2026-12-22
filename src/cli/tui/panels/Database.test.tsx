@@ -1,6 +1,6 @@
 /**
  * The Database panel: an OKModel app shows its state (pending migrations, drift,
- * PostgreSQL floor, extensions) and cards for `okm`; a legacy app is the panel it was.
+ * PostgreSQL floor, extensions) and cards for `okm`; any other app has the seed card.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
@@ -72,14 +72,14 @@ async function show(cwd: string, until: (frame: string) => boolean): Promise<str
 }
 
 describe("Database panel", () => {
-  test("a legacy app: the drizzle-kit panel, with Studio", async () => {
+  test("an app not on OKModel: seed only", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oke-panel-"));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
-    const frame = await show(dir, (f) => f.includes("Studio"));
-    expect(frame).toContain("Domain schema via drizzle-kit");
-    expect(frame).toContain("[T] Studio");
-    expect(frame).not.toContain("OKModel");
-    // Give the (empty) state read time to settle: the legacy panel must not change.
+    const frame = await show(dir, (f) => f.includes("Seed"));
+    expect(frame).toContain("Not on OKModel");
+    expect(frame).toContain("[E] Seed");
+    expect(frame).not.toContain("Push ");
+    // Give the (empty) state read time to settle: the panel must not change.
     await Bun.sleep(300);
   });
 
@@ -109,7 +109,6 @@ describe("Database panel", () => {
       expect(frame).toContain("PostgreSQL  15 or later · extensions: none");
       expect(frame).toContain("[S] Status");
       expect(frame).toContain("[C] Check");
-      expect(frame).not.toContain("Studio");
       expect(frame).not.toContain(db!.url);
     });
   });

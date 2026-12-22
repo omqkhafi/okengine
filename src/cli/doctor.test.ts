@@ -55,21 +55,6 @@ describe("oke doctor", () => {
     );
   });
 
-  test("catches domain db_drift from drizzle-kit probe", async () => {
-    const { code, findings } = await runDoctor({
-      secrets: [],
-      ports: [],
-      isPortInUse: async () => false,
-      currentSchemaFingerprint: null,
-      skipDbDrift: false,
-      detectDbDrift: async () => ({ drifted: true, detail: "pending migrations" }),
-      write: () => {},
-    });
-    expect(code).toBe(2);
-    expect(findings.some((f) => f.code === "db_drift")).toBe(true);
-    expect(findings.find((f) => f.code === "db_drift")?.message).toContain("pending");
-  });
-
   test("ok when secrets present, ports free, schema matches", async () => {
     const { code, findings } = await runDoctor({
       secrets: ["STRIPE_KEY"],
