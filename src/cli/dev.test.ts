@@ -1186,7 +1186,7 @@ describe("oke dev Console vault config", () => {
   });
 
   test("hands loaded oke.config to Console so drivers.vault is not the env default", async () => {
-    const src = await Bun.file(new URL("./dev.ts", import.meta.url)).text();
+    const src = await Bun.file(new URL("./dev/surfaces.ts", import.meta.url)).text();
     expect(src).toMatch(/okeConfig:\s*loadedConfig/);
   });
 
