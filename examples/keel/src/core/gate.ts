@@ -11,22 +11,22 @@ export const member = gate.policy("member", {
 });
 
 /** May create and update tasks. */
-export const taskWrite = gate.scope("task:write");
+export const taskWrite = gate.scope("tasks:write");
 
 /** May create projects, views, and forms. */
-export const projectAdmin = gate.scope("project:admin");
+export const projectAdmin = gate.scope("projects:write");
 
 /** May edit and resolve comments. */
-export const commentWrite = gate.scope("comment:write");
+export const commentWrite = gate.scope("comments:write");
 
 /** May replace or delete attachments. */
-export const filesWrite = gate.scope("files:write");
+export const filesWrite = gate.scope("file_objects:write");
 
 /** May invite and remove members. */
-export const memberAdmin = gate.scope("member:admin");
+export const memberAdmin = gate.scope("members:write");
 
 /** May manage outbound webhooks. */
-export const webhookAdmin = gate.scope("webhook:admin");
+export const webhookAdmin = gate.scope("webhooks:create");
 
 /** Task write throttle. */
 export const tasksWriteRate = gate.rate({

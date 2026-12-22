@@ -302,7 +302,7 @@ export const UI_NEXT_SEED_APP_SYSTEM_ROWS: Readonly<Record<string, readonly obje
       plane: "user",
       hash: "sha256$keel_ci",
       name: "Keel CI",
-      scopes: "member,task:write",
+      scopes: "member,tasks:write",
       expires_at: null,
       created_at: NOW,
       last_used_at: NOW - 3_600_000,

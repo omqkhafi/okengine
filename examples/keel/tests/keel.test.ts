@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { createTestApp, type TestApp } from "okengine/test";
 import { app, type App } from "@/app";
+import { TEST_SECRETS } from "./secrets.ts";
 
 let t: TestApp<App>;
 let pm: Awaited<ReturnType<TestApp<App>["auth"]["loginAs"]>>;
@@ -8,23 +9,21 @@ let developer: Awaited<ReturnType<TestApp<App>["auth"]["loginAs"]>>;
 let guest: Awaited<ReturnType<TestApp<App>["auth"]["loginAs"]>>;
 
 beforeAll(async () => {
-  t = await createTestApp(app, {
-    vaultSecrets: { OPENROUTER_API_KEY: "sk-or-v1-test" },
-  });
+  t = await createTestApp(app, { vaultSecrets: TEST_SECRETS });
   pm = await t.auth.loginAs({
     id: "aria@keel.dev",
     scopes: [
-      "task:write",
-      "project:admin",
-      "comment:write",
-      "files:write",
-      "member:admin",
-      "webhook:admin",
+      "tasks:write",
+      "projects:write",
+      "comments:write",
+      "file_objects:write",
+      "members:write",
+      "webhooks:create",
     ],
   });
   developer = await t.auth.loginAs({
     id: "ben@keel.dev",
-    scopes: ["task:write", "comment:write", "files:write"],
+    scopes: ["tasks:write", "comments:write", "file_objects:write"],
   });
   guest = await t.auth.loginAs({
     id: "dia@keel.dev",

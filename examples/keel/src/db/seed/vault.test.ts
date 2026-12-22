@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { openBuiltinVaultAdapter } from "okengine/drivers";
 import { KEEL_VAULT } from "@/core";
+// The built-in vault runs no DDL; this is a database that already has its tables, as a migration leaves it.
+import { pgliteWithEngineTables } from "../../../../../src/tables/test-helpers.ts";
 import { extraEnvSectionTitle } from "../../../scripts/reset.ts";
 import { KEEL_VAULT_SEED, resolveKeelVaultSeedValues, seedKeelVault } from "./vault.ts";
 
@@ -62,10 +64,11 @@ describe("keel vault seed", () => {
 
 describe("seedKeelVault", () => {
   test("initializes, writes stubs, persists the master key, and skips existing", async () => {
+    const db = await pgliteWithEngineTables({ vault: true });
     const opened = await openBuiltinVaultAdapter({
       env: {},
       masterKey: "",
-      url: "memory://oke-keel-vault-seed",
+      connection: db.conn,
     });
     try {
       const root = await mkdtemp(join(tmpdir(), "oke-keel-vault-seed-"));
@@ -103,6 +106,7 @@ describe("seedKeelVault", () => {
       expect((await opened.adapter.get("GITHUB_TOKEN"))?.value).toBe("already-set");
     } finally {
       await opened.close();
+      await db.close();
     }
   }, 45_000);
 });

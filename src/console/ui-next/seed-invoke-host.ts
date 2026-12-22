@@ -70,13 +70,13 @@ const issueWrite = gate.policy("issue:write", ({ auth }) => auth.scopes.has("iss
 const issuesWrite = gate.policy("issues.write", ({ auth }) => auth.scopes.has("issue:write"));
 
 const SCOPE_GATES = [
-  "project:admin",
+  "projects:write",
   "triage:accept",
   "team:admin",
-  "comment:write",
-  "files:write",
-  "member:admin",
-  "webhook:admin",
+  "comments:write",
+  "file_objects:write",
+  "members:write",
+  "webhooks:create",
   "comments.write",
   "labels.write",
 ] as const;

@@ -22,12 +22,12 @@ const KEEL_LIKE: Manifest = {
   app: "keel-like",
   gates: {
     member: { kind: "policy", scopes: ["member"] },
-    "task:write": { kind: "policy", scopes: ["task:write"] },
-    "comment:write": { kind: "policy", scopes: ["comment:write"] },
-    "files:write": { kind: "policy", scopes: ["files:write"] },
-    "project:admin": { kind: "policy", scopes: ["project:admin"] },
-    "member:admin": { kind: "policy", scopes: ["member:admin"] },
-    "webhook:admin": { kind: "policy", scopes: ["webhook:admin"] },
+    "tasks:write": { kind: "policy", scopes: ["tasks:write"] },
+    "comments:write": { kind: "policy", scopes: ["comments:write"] },
+    "file_objects:write": { kind: "policy", scopes: ["file_objects:write"] },
+    "projects:write": { kind: "policy", scopes: ["projects:write"] },
+    "members:write": { kind: "policy", scopes: ["members:write"] },
+    "webhooks:create": { kind: "policy", scopes: ["webhooks:create"] },
   },
 };
 
@@ -56,14 +56,14 @@ describe("defaultDevIdentities", () => {
       app: "keel-like",
       gates: {
         member: { kind: "policy", scopes: ["member"] },
-        "task:write": { kind: "policy", scopes: ["task:write"] },
+        "tasks:write": { kind: "policy", scopes: ["tasks:write"] },
         "booking:create": { kind: "policy", scopes: ["booking:create"] },
       },
     });
     const demo = rows.find((row) => row.id === "user_demo");
     const member = rows.find((row) => row.id === "user_member");
     const guest = rows.find((row) => row.id === "user_guest");
-    expect(demo?.scopes).toEqual(["booking:create", "member", "task:write"]);
+    expect(demo?.scopes).toEqual(["booking:create", "member", "tasks:write"]);
     expect(member?.scopes).toEqual(["member"]);
     expect(guest?.scopes).toEqual([]);
     expect(demo?.scopes).not.toEqual(member?.scopes);
@@ -87,7 +87,7 @@ describe("refreshSeededIdentities", () => {
   test("replaces the default ladder and ignores a custom list", () => {
     const seeded = defaultDevIdentities();
     refreshSeededIdentities(seeded, KEEL_LIKE);
-    expect(seeded.find((row) => row.id === "user_demo")?.scopes).toContain("task:write");
+    expect(seeded.find((row) => row.id === "user_demo")?.scopes).toContain("tasks:write");
     expect(isDefaultIdentitySeed(seeded)).toBe(true);
 
     const custom = [{ ...seeded[0]!, id: "user_custom" }];

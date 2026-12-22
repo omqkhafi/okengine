@@ -28,6 +28,19 @@ Seed is the featured story only — not the Console’s generated issue volume.
 Dev vault fallbacks in `src/core.ts` let Docker boot without real keys. Copy
 `.env.example` to `.env.local` only when you want to override them.
 
+## Database roles
+
+`okmodel.config.ts` declares three logins, one per kind of work:
+
+| Role          | Variable               | Does                                |
+| ------------- | ---------------------- | ----------------------------------- |
+| `oke_migrate` | `MIGRATE_DATABASE_URL` | owns the schema, runs DDL           |
+| `oke_app`     | `DATABASE_URL`         | the runtime: DML only, under RLS    |
+| `oke_console` | `CONSOLE_DATABASE_URL` | the Console data tool: bypasses RLS |
+
+`oke dev` creates them on the local database. For any other database run
+`okm roles apply --admin-env <NAME>` once, then `oke migrate`.
+
 ## Tests
 
 ```bash

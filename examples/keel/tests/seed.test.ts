@@ -3,13 +3,14 @@ import { createTestApp, type TestApp } from "okengine/test";
 import { app, type App } from "@/app";
 import { db } from "@/core";
 import { seedTables, workspace } from "@/db/seed";
+import { TEST_SECRETS } from "./secrets.ts";
 // The seed runs with the privileged fx `oke db seed` builds; the harness has no public handle on it.
 import { createFx } from "../../../src/kernel/fx.ts";
 
 let t: TestApp<App>;
 
 beforeAll(async () => {
-  t = await createTestApp(app, { vaultSecrets: { OPENROUTER_API_KEY: "sk-or-v1-test" } });
+  t = await createTestApp(app, { vaultSecrets: TEST_SECRETS });
 });
 afterAll(async () => {
   await t.close();
