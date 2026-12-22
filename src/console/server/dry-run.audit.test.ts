@@ -87,14 +87,20 @@ describe("console dry-run / preview audit", () => {
     ).text();
     expect(signalStub.length).toBeGreaterThan(0);
 
-    const flows = await Bun.file(`${import.meta.dir}/flows.ts`).text();
+    const flows = (
+      await Promise.all(
+        [...new Bun.Glob("flows/*.ts").scanSync(import.meta.dir)].map((file) =>
+          Bun.file(`${import.meta.dir}/${file}`).text(),
+        ),
+      )
+    ).join("\n");
     for (const name of EXPECTED_DRY_RUN_FLOWS) {
       expect(flows).toContain(name);
     }
   });
 
   test("Channels preview is locale template rendering, not dry-run mutation", async () => {
-    const flows = await Bun.file(`${import.meta.dir}/flows.ts`).text();
+    const flows = await Bun.file(`${import.meta.dir}/flows/channels.ts`).text();
     const previewIdx = flows.indexOf('flow("console.channel.preview"');
     expect(previewIdx).toBeGreaterThan(0);
     const slice = flows.slice(previewIdx, previewIdx + 800);
@@ -103,7 +109,7 @@ describe("console dry-run / preview audit", () => {
   });
 
   test("Traces replay delegates to runReplay (oke replay), not a log-only stub", async () => {
-    const flows = await Bun.file(`${import.meta.dir}/flows.ts`).text();
+    const flows = await Bun.file(`${import.meta.dir}/flows/runs.ts`).text();
     const idx = flows.indexOf('flow("console.traces.replay"');
     expect(idx).toBeGreaterThan(0);
     const slice = flows.slice(idx, idx + 1_800);

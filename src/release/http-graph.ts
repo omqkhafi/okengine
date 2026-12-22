@@ -42,7 +42,10 @@ export const HTTP_STATIC_GRAPH_FORBIDDEN: readonly HttpGraphForbidden[] = [
   {
     id: "fx runtime",
     test: (specifier) =>
-      specifier.endsWith("/fx.ts") || specifier.endsWith("/fx.js") || /(^|\/)fx$/.test(specifier),
+      specifier.endsWith("/fx.ts") ||
+      specifier.endsWith("/fx.js") ||
+      /(^|\/)fx$/.test(specifier) ||
+      /(^|\/)fx\//.test(specifier),
   },
 ];
 

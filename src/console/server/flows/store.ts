@@ -1,0 +1,374 @@
+/**
+ * Store browse, query, file, edit and preview flows.
+ *
+ * @module
+ */
+
+import { z } from "zod";
+import { DryRunWriteIsolationError } from "../../../kernel/dry-run.ts";
+import { fail, flow } from "../../../kernel/index.ts";
+import type { ResourceRef } from "../../../manifest/types.ts";
+import { isoAt } from "../iso-at.ts";
+import type { ConsoleState } from "../state.ts";
+import { resolveRlsIdentity } from "../../../elements/store.ts";
+import type { RlsIdentity } from "../../../drivers/pg-rls.ts";
+import { isKnownConsoleSqlGate, StoreFileNotFoundError, tenancyDeclared } from "../store.ts";
+import {
+  StoreQueryIn,
+  StoreRevealIn,
+  StoreFileGetIn,
+  StoreEditIn,
+  StoreDeleteIn,
+  StorePurgeIn,
+  StorePreviewIn,
+} from "./store-schemas.ts";
+
+/**
+ * Require tenant when `manifest.tenancy` is declared (off by default).
+ *
+ * @param state - Console state
+ * @param tenant - Optional tenant from the request
+ */
+export function requireTenantIfDeclared(
+  state: ConsoleState,
+  tenant: string | undefined,
+): ReturnType<typeof fail> | null {
+  if (!tenancyDeclared(state.manifest)) return null;
+  if (tenant !== undefined && tenant.length > 0) return null;
+  if (!state.production) return null;
+  return fail("TenantRequired", {
+    reason: "tenancy is declared — tenant selector is required (compliance boundary)",
+  });
+}
+
+export function createStoreList(state: ConsoleState) {
+  return flow("console.store.list", {
+    plane: "operator",
+    do: async (_input, fx) => {
+      if (!fx.operator.id) return fail("AuthFailed", {});
+      return state.listStores();
+    },
+  });
+}
+
+export function consoleStoreRls(
+  state: ConsoleState,
+  input: { readonly asGate?: string; readonly asUserId?: string },
+):
+  | { readonly ok: true; readonly rls: RlsIdentity | null }
+  | { readonly ok: false; readonly reason: string } {
+  if (input.asGate !== undefined && !isKnownConsoleSqlGate(state.manifest, input.asGate)) {
+    return { ok: false, reason: `unknown gate: ${input.asGate}` };
+  }
+  if (input.asUserId !== undefined) {
+    const identity = state.identities.find((row) => row.id === input.asUserId);
+    if (!identity || identity.status === "disabled") {
+      return { ok: false, reason: `unknown identity: ${input.asUserId}` };
+    }
+  }
+  return {
+    ok: true,
+    rls: resolveRlsIdentity({
+      asGate: input.asGate,
+      asUserId: input.asUserId,
+      identities: state.identities,
+      manifest: state.manifest,
+    }),
+  };
+}
+
+export function createStoreQuery(state: ConsoleState) {
+  return flow("console.store.query", {
+    plane: "operator",
+    do: async (input: z.infer<typeof StoreQueryIn>, fx) => {
+      if (!fx.operator.id) return fail("AuthFailed", {});
+      const tenantFail = requireTenantIfDeclared(state, input.tenant);
+      if (tenantFail) return tenantFail;
+      if (input.revealPii === true) {
+        fx.log.info("console.store.query.reveal", {
+          operatorId: fx.operator.id,
+          ref: input.ref,
+          child: input.child,
+          tenant: input.tenant,
+        });
+      }
+      const assumed = consoleStoreRls(state, input);
+      if (!assumed.ok) return fail("StoreNotFound", { ref: assumed.reason });
+      return state.queryStore({
+        ref: input.ref as ResourceRef,
+        child: input.child,
+        tenant: input.tenant,
+        prefix: input.prefix,
+        limit: input.limit,
+        vector: input.vector,
+        q: input.q,
+        topK: input.topK,
+        revealPii: input.revealPii === true,
+        ...(input.asGate !== undefined ? { asGate: input.asGate } : {}),
+        ...(input.asUserId !== undefined ? { asUserId: input.asUserId } : {}),
+        ...(assumed.rls ? { rls: assumed.rls } : {}),
+      });
+    },
+  });
+}
+
+export function createStoreReveal(state: ConsoleState) {
+  return flow("console.store.reveal", {
+    plane: "operator",
+    do: async (input: z.infer<typeof StoreRevealIn>, fx) => {
+      if (!fx.operator.id) return fail("AuthFailed", {});
+      const tenantFail = requireTenantIfDeclared(state, input.tenant);
+      if (tenantFail) return tenantFail;
+      const result = await state.queryStore({
+        ref: input.ref as ResourceRef,
+        child: input.child,
+        tenant: input.tenant,
+        revealPii: true,
+        limit: 500,
+      });
+      const row = (result.rows ?? []).find((r) => String(r.id ?? r.Id) === input.id);
+      if (!row) return fail("StoreNotFound", { ref: input.ref });
+      fx.log.info("console.store.reveal", {
+        operatorId: fx.operator.id,
+        ref: input.ref,
+        child: input.child,
+        id: input.id,
+        column: input.column,
+        tenant: input.tenant,
+      });
+      return {
+        ok: true as const,
+        value: row[input.column],
+        at: isoAt(state.now()),
+      };
+    },
+  });
+}
+
+export function createStoreObject(state: ConsoleState) {
+  return flow("console.store.object", {
+    plane: "operator",
+    do: async (input: z.infer<typeof StoreFileGetIn>, fx) => {
+      if (!fx.operator.id) return fail("AuthFailed", {});
+      const tenantFail = requireTenantIfDeclared(state, input.tenant);
+      if (tenantFail) return tenantFail;
+      try {
+        const result = await state.getStoreFile({
+          ref: input.ref as ResourceRef,
+          key: input.key,
+          tenant: input.tenant,
+        });
+        fx.log.info("console.store.object", {
+          operatorId: fx.operator.id,
+          ref: input.ref,
+          key: input.key,
+          sizeBytes: result.sizeBytes,
+          tenant: input.tenant,
+        });
+        return result;
+      } catch (err) {
+        if (err instanceof StoreFileNotFoundError) {
+          return fail("StoreNotFound", { ref: `${input.ref}:${input.key}` });
+        }
+        return fail("StoreNotFound", {
+          ref: `${input.ref}: ${err instanceof Error ? err.message : String(err)}`,
+        });
+      }
+    },
+  });
+}
+
+export function createStoreEdit(state: ConsoleState) {
+  return flow("console.store.edit", {
+    plane: "operator",
+    do: async (input: z.infer<typeof StoreEditIn>, fx) => {
+      if (!fx.operator.id) return fail("AuthFailed", {});
+      const tenantFail = requireTenantIfDeclared(state, input.tenant);
+      if (tenantFail) return tenantFail;
+
+      const assumed = consoleStoreRls(state, input);
+      if (!assumed.ok) return fail("StoreNotFound", { ref: assumed.reason });
+      const rlsFields = {
+        ...(input.asGate !== undefined ? { asGate: input.asGate } : {}),
+        ...(input.asUserId !== undefined ? { asUserId: input.asUserId } : {}),
+        ...(assumed.rls ? { rls: assumed.rls } : {}),
+      };
+
+      if (!input.commit) {
+        // Return will-not-fire payload without applying — informational confirm.
+        const preview = await state.editStore(
+          {
+            ref: input.ref as ResourceRef,
+            child: input.child,
+            tenant: input.tenant,
+            id: input.id,
+            key: input.key,
+            patch: input.patch,
+            ...rlsFields,
+          },
+          { dryRun: true },
+        );
+        return {
+          ok: true as const,
+          dryRun: true,
+          applied: false,
+          willNotFire: preview.willNotFire,
+          wouldHaveFired: [...preview.wouldHaveFired],
+          at: isoAt(state.now()),
+          ...(preview.rls ? { rls: preview.rls } : {}),
+        };
+      }
+
+      if (state.production) {
+        if (input.confirmation !== "EDIT" || (input.reason?.trim().length ?? 0) < 3) {
+          return fail("ConfirmRequired", {
+            phrase: "EDIT" as const,
+            reason: "direct edit is not a flow execution — typed confirmation required",
+          });
+        }
+      }
+
+      const result = await state.editStore(
+        {
+          ref: input.ref as ResourceRef,
+          child: input.child,
+          tenant: input.tenant,
+          id: input.id,
+          key: input.key,
+          patch: input.patch,
+          ...rlsFields,
+        },
+        { dryRun: false },
+      );
+      fx.log.info("console.store.edit", {
+        operatorId: fx.operator.id,
+        ref: input.ref,
+        child: input.child,
+        willNotFire: result.willNotFire,
+        reason: input.reason,
+      });
+      return {
+        ok: true as const,
+        dryRun: false,
+        applied: result.applied,
+        willNotFire: result.willNotFire,
+        wouldHaveFired: [...result.wouldHaveFired],
+        at: isoAt(state.now()),
+        ...(result.rls ? { rls: result.rls } : {}),
+      };
+    },
+  });
+}
+
+export function createStoreDelete(state: ConsoleState) {
+  return flow("console.store.delete", {
+    plane: "operator",
+    do: async (input: z.infer<typeof StoreDeleteIn>, fx) => {
+      if (!fx.operator.id) return fail("AuthFailed", {});
+      const tenantFail = requireTenantIfDeclared(state, input.tenant);
+      if (tenantFail) return tenantFail;
+      if (state.production) {
+        if (input.confirmation !== "DELETE" || (input.reason?.trim().length ?? 0) < 3) {
+          return fail("ConfirmRequired", {
+            phrase: "DELETE" as const,
+            reason: "destructive store delete requires typed confirmation",
+          });
+        }
+      }
+      const result = await state.deleteStore({
+        ref: input.ref as ResourceRef,
+        child: input.child,
+        tenant: input.tenant,
+        ids: input.ids,
+        keys: input.keys,
+      });
+      fx.log.info("console.store.delete", {
+        operatorId: fx.operator.id,
+        ref: input.ref,
+        deleted: result.deleted,
+        reason: input.reason,
+      });
+      return {
+        ok: true as const,
+        deleted: result.deleted,
+        at: isoAt(state.now()),
+      };
+    },
+  });
+}
+
+export function createStorePurgeCache(state: ConsoleState) {
+  return flow("console.store.purgeCache", {
+    plane: "operator",
+    do: async (input: z.infer<typeof StorePurgeIn>, fx) => {
+      if (!fx.operator.id) return fail("AuthFailed", {});
+      if (state.production) {
+        if (input.confirmation !== "PURGE" || (input.reason?.trim().length ?? 0) < 3) {
+          return fail("ConfirmRequired", {
+            phrase: "PURGE" as const,
+            reason: "cache purge requires typed confirmation",
+          });
+        }
+      }
+      const result = await state.purgeStoreCache(input.resource as ResourceRef);
+      fx.log.info("console.store.purgeCache", {
+        operatorId: fx.operator.id,
+        resource: input.resource,
+        keys: result.keys,
+        reason: input.reason,
+      });
+      return {
+        ok: true as const,
+        keys: [...result.keys],
+        at: isoAt(state.now()),
+      };
+    },
+  });
+}
+
+export function createStorePreview(state: ConsoleState) {
+  return flow("console.store.preview", {
+    plane: "operator",
+    do: async (input: z.infer<typeof StorePreviewIn>, fx) => {
+      if (!fx.operator.id) return fail("AuthFailed", {});
+      const tenantFail = requireTenantIfDeclared(state, input.tenant);
+      if (tenantFail) return tenantFail;
+      try {
+        const preview = await state.editStore(
+          {
+            ref: input.ref as ResourceRef,
+            child: input.child,
+            tenant: input.tenant,
+            id: input.id,
+            key: input.key,
+            patch: input.patch,
+          },
+          { dryRun: true },
+        );
+        fx.log.info("console.store.preview", {
+          operatorId: fx.operator.id,
+          ref: input.ref,
+          willNotFire: preview.willNotFire,
+        });
+        return {
+          ok: true as const,
+          dryRun: true as const,
+          willNotFire: preview.willNotFire,
+          wouldHaveFired: [...preview.wouldHaveFired],
+          at: isoAt(state.now()),
+        };
+      } catch (err) {
+        if (err instanceof DryRunWriteIsolationError) {
+          return fail("DryRunUnsafe", {
+            ref: input.ref,
+            reason: err.message,
+          });
+        }
+        return fail("DryRunUnsafe", {
+          ref: input.ref,
+          reason: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+  });
+}
