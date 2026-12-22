@@ -5,142 +5,92 @@
 import { describe, expect, test } from "bun:test";
 import { signal } from "../elements/signal.ts";
 import type { SignalDecl } from "../elements/signal/declare.ts";
-import {
-  createSignalRedisFake,
-  openRedisSignal,
-  parseXreadgroupReply,
-  SIGNAL_REDIS_MIN_IDLE_MS,
-} from "./signal-redis.ts";
-
-const entryFields = ["payload", '{"a":1}', "signal", "order"] as const;
-
-describe("parseXreadgroupReply", () => {
-  test("reads Bun object replies and RESP arrays for XREADGROUP and XAUTOCLAIM", () => {
-    const expected = [{ id: "1-0", fields: { payload: '{"a":1}', signal: "order" } }];
-    const entries = [["1-0", [...entryFields]]];
-
-    expect(parseXreadgroupReply({ "oke:signal:order": entries })).toEqual(expected);
-    expect(parseXreadgroupReply([["oke:signal:order", entries]])).toEqual(expected);
-    expect(parseXreadgroupReply(["0-0", entries, []])).toEqual(expected);
-    expect(parseXreadgroupReply(null)).toEqual([]);
-    expect(parseXreadgroupReply({})).toEqual([]);
-  });
-});
+import { createSignalRedisFake, openRedisSignal } from "./signal-redis.ts";
+import { SIGNAL_DEFAULT_LEASE_MS } from "./signal-types.ts";
 
 function onceDecl(name: string, retries: number): Map<string, SignalDecl> {
   const decl = signal.once(name, { retries, deadLetter: true });
   return new Map([[decl.name, decl]]);
 }
 
-describe("redis once reclaim", () => {
-  test("a pending entry past min-idle is delivered once", async () => {
+describe("redis once claim", () => {
+  test("a claim whose lease lapsed is taken over, not before", async () => {
     let nowMs = 0;
     const now = () => nowMs;
-    const redis = createSignalRedisFake({ now });
+    const redis = createSignalRedisFake();
     const name = "stuck-pending";
     const shared = { signals: onceDecl(name, 3), redis, compete: true as const, now };
     const a = await openRedisSignal({ ...shared, consumerId: "a" });
     const b = await openRedisSignal({ ...shared, consumerId: "b" });
-    let aCalls = 0;
+    const started = Promise.withResolvers<void>();
+    const hang = Promise.withResolvers<void>();
     const got: string[] = [];
     await a.subscribe(name, "a", async () => {
-      aCalls += 1;
-      throw new Error("stuck");
+      started.resolve();
+      await hang.promise;
     });
     await b.subscribe(name, "b", async () => {
       got.push("b");
     });
     await a.emit(name, { id: "1" });
-    await a.drain();
-    expect(aCalls).toBe(1);
+    const draining = a.drain();
+    await started.promise;
     await b.drain();
     expect(got).toEqual([]);
-    nowMs += SIGNAL_REDIS_MIN_IDLE_MS;
+    nowMs += SIGNAL_DEFAULT_LEASE_MS;
     await b.drain();
     expect(got).toEqual(["b"]);
-    await a.drain();
-    await b.drain();
-    expect(aCalls).toBe(1);
-    expect(got).toEqual(["b"]);
-    await a.close();
-    await b.close();
-  });
-
-  test("a slow handler whose idle is reset is not stolen", async () => {
-    let nowMs = 0;
-    const now = () => nowMs;
-    const redis = createSignalRedisFake({ now });
-    const name = "slow-handler";
-    const shared = { signals: onceDecl(name, 3), redis, compete: true as const, now };
-    const a = await openRedisSignal({ ...shared, consumerId: "a" });
-    const b = await openRedisSignal({ ...shared, consumerId: "b" });
-    let release = (): void => {};
-    const gate = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let started = (): void => {};
-    const startedP = new Promise<void>((resolve) => {
-      started = resolve;
-    });
-    let calls = 0;
-    const stolen: string[] = [];
-    await a.subscribe(name, "a", async () => {
-      calls += 1;
-      started();
-      await gate;
-    });
-    await b.subscribe(name, "b", async () => {
-      stolen.push("b");
-    });
-    await a.emit(name, { id: "1" });
-    const draining = a.drain();
-    await startedP;
-    await a.drain();
-    expect(calls).toBe(1);
-    nowMs += SIGNAL_REDIS_MIN_IDLE_MS;
-    await redis.flushIdle();
-    nowMs += SIGNAL_REDIS_MIN_IDLE_MS - 1;
-    await b.drain();
-    expect(stolen).toEqual([]);
-    expect(calls).toBe(1);
-    release();
+    hang.resolve();
     await draining;
     await a.close();
     await b.close();
   });
 
-  test("retries 2 dead-letters after exactly 3 runs across reclaim", async () => {
-    let nowMs = 0;
-    const now = () => nowMs;
-    const redis = createSignalRedisFake({ now });
+  test("retries 2 dead-letters after exactly 3 runs, keeping the key", async () => {
+    const redis = createSignalRedisFake();
     const name = "always-fail";
-    const shared = { signals: onceDecl(name, 2), redis, compete: true as const, now };
-    const a = await openRedisSignal({ ...shared, consumerId: "a" });
-    const b = await openRedisSignal({ ...shared, consumerId: "b" });
+    const bus = await openRedisSignal({
+      signals: onceDecl(name, 2),
+      redis,
+      compete: true,
+      consumerId: "a",
+    });
     let calls = 0;
-    const fail = async (): Promise<void> => {
+    await bus.subscribe(name, "a", async () => {
       calls += 1;
       throw new Error("nope");
-    };
-    await a.subscribe(name, "a", fail);
-    await b.subscribe(name, "b", fail);
-    await a.emit(name, { id: "1" });
-    await a.drain();
-    expect(calls).toBe(1);
-    nowMs += SIGNAL_REDIS_MIN_IDLE_MS;
-    await b.drain();
-    expect(calls).toBe(2);
-    nowMs += SIGNAL_REDIS_MIN_IDLE_MS;
-    await a.drain();
+    });
+    await bus.emit(name, { id: "1" }, { key: "k1" });
+    await bus.drain();
+    await bus.drain();
     expect(calls).toBe(3);
-    const dead = await a.deadLetters(name);
-    expect(dead).toHaveLength(1);
-    expect(dead[0]?.attempts).toBe(3);
-    nowMs += SIGNAL_REDIS_MIN_IDLE_MS;
-    await b.drain();
-    expect(calls).toBe(3);
-    await a.close();
-    await b.close();
+    const stream = redis.streams.get(`oke:signal:${name}`);
+    expect(stream?.[0]?.fields.orderingKey).toBe("k1");
+    const dead = await bus.deadLetters(name);
+    const fromStream = dead.filter((row) => row.id === stream?.[0]?.id);
+    expect(fromStream).toHaveLength(1);
+    expect(fromStream[0]?.attempts).toBe(3);
+    expect(fromStream[0]?.key).toBe("k1");
+    await bus.close();
+  });
+
+  test("an entry written without an ordering key is delivered as unkeyed", async () => {
+    const redis = createSignalRedisFake();
+    const name = "old-entry";
+    const bus = await openRedisSignal({
+      signals: onceDecl(name, 0),
+      redis,
+      compete: true,
+      consumerId: "a",
+    });
+    const got: unknown[] = [];
+    await bus.subscribe(name, "a", async (m) => {
+      got.push([m.payload, m.key]);
+    });
+    await redis.xadd(`oke:signal:${name}`, "*", { payload: '{"id":"1"}', signal: name });
+    await bus.drain();
+    expect(got).toEqual([[{ id: "1" }, undefined]]);
+    await bus.close();
   });
 });
 

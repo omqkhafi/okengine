@@ -4,9 +4,16 @@
  *
  * Claims are made one after another, so a claim always sees the ones before it:
  * a message whose ordering key is already running here is not claimable, and
- * per-key order is the table's rule, not this file's. A running message has its
- * lease renewed, so a long handler is not claimed again while it runs.
+ * per-key order is the storage's claim rule (the postgres table, the redis
+ * stream), not this file's. A running message has its lease renewed, so a long
+ * handler is not claimed again while it runs. Shutdown waits for running
+ * handlers up to a deadline.
  */
+
+import { withAbortSignal } from "../kernel/abort-scope.ts";
+
+/** How long a shutdown waits for running handlers when `signal.shutdownTimeoutMs` is unset. */
+export const SIGNAL_DEFAULT_SHUTDOWN_TIMEOUT_MS = 25_000;
 
 /** Handlers one process runs at once when the app sets no `signal.concurrency`. */
 export const SIGNAL_DEFAULT_CONCURRENCY = 4;
@@ -27,6 +34,32 @@ export function resolveSignalConcurrency(value: number | undefined): number {
   return value;
 }
 
+/**
+ * Validate an app's `signal.shutdownTimeoutMs`.
+ *
+ * @param value - Configured value, or `undefined` for the default
+ */
+export function resolveSignalShutdownTimeout(value: number | undefined): number {
+  if (value === undefined) return SIGNAL_DEFAULT_SHUTDOWN_TIMEOUT_MS;
+  // `setTimeout` fires at once above 2^31 - 1.
+  if (!Number.isInteger(value) || value < 0 || value > 2_147_483_647) {
+    throw new TypeError(
+      `signal.shutdownTimeoutMs must be an integer from 0 to 2147483647 (got ${String(value)})`,
+    );
+  }
+  return value;
+}
+
+/** One job of the shutdown log. */
+export function describeSignalJob(
+  signal: string,
+  id: string,
+  key: string | null,
+  attempt: number,
+): string {
+  return `${signal} ${id}${key === null ? "" : ` key=${key}`} attempt=${attempt}`;
+}
+
 /** What the dispatcher needs from a bus. */
 export interface OncePoolOptions<Consumer, Job> {
   readonly concurrency: number;
@@ -35,12 +68,21 @@ export interface OncePoolOptions<Consumer, Job> {
   consumers(): readonly Consumer[];
   /** Claim the next message for a consumer, or `undefined` when none is claimable. */
   claim(consumer: Consumer): Promise<Job | undefined>;
-  /** Run the handler and settle the message. */
-  run(job: Job, consumer: Consumer): Promise<void>;
+  /**
+   * Run the handler and settle the message. `signal` aborts when the shutdown
+   * deadline cuts the job; a cut job must not be settled.
+   */
+  run(job: Job, consumer: Consumer, signal: AbortSignal): Promise<void>;
+  /** Name a job in the log of jobs cut at shutdown. */
+  describe(job: Job): string;
   /** Push the lease of a running message forward. */
   renew(job: Job): Promise<void>;
   /** Deliveries that are not `once` (broadcast, live). Returns whether any happened. */
   others(): Promise<boolean>;
+  /** How long `quiesce` waits for running handlers. */
+  readonly shutdownTimeoutMs?: number;
+  /** While handlers run, look for new messages this often (ms). Unset waits to be woken. */
+  readonly idlePollMs?: number;
 }
 
 /** The dispatcher. */
@@ -50,7 +92,13 @@ export interface OncePool {
    * share one run, which looks again for work committed before each call.
    */
   drain(): Promise<void>;
-  /** Stop claiming and resolve when the running handlers have settled. */
+  /** Make a run that is waiting on its handlers look for new messages. */
+  wake(): void;
+  /**
+   * Stop claiming and resolve when the running handlers have settled, or at the
+   * shutdown deadline: handlers still running are aborted and their leases are
+   * left to lapse, so their messages run again.
+   */
   quiesce(): Promise<void>;
   /** Stop claiming and renewing without waiting. */
   close(): void;
@@ -62,7 +110,18 @@ export interface OncePool {
  * @param options - Bus callbacks and limits
  */
 export function createOncePool<Consumer, Job>(options: OncePoolOptions<Consumer, Job>): OncePool {
-  const running = new Set<Promise<void>>();
+  interface Running {
+    readonly job: Job;
+    readonly abort: AbortController;
+  }
+  const running = new Map<Promise<void>, Running>();
+  const shutdownTimeoutMs = resolveSignalShutdownTimeout(options.shutdownTimeoutMs);
+  /** Aborted at the deadline: deliveries that are not `once`. */
+  const othersAbort = new AbortController();
+  let othersBusy = false;
+  let stopping: Promise<void> | undefined;
+  /** Resolves when the deadline has passed, so `drain` callers stop waiting too. */
+  const cut = Promise.withResolvers<void>();
   const heartbeats = new Set<ReturnType<typeof setInterval>>();
   const renewEveryMs = Math.max(5, Math.floor(options.leaseMs / 3));
   let current: Promise<void> | null = null;
@@ -88,8 +147,11 @@ export function createOncePool<Consumer, Job>(options: OncePoolOptions<Consumer,
     }, renewEveryMs);
     heartbeat.unref?.();
     heartbeats.add(heartbeat);
-    const done: Promise<void> = options
-      .run(job, consumer)
+    const abort = new AbortController();
+    abort.signal.addEventListener("abort", () => clearInterval(heartbeat), { once: true });
+    const done: Promise<void> = withAbortSignal(abort.signal, () =>
+      options.run(job, consumer, abort.signal),
+    )
       .catch((error: unknown) => {
         failure ??= { error };
       })
@@ -100,7 +162,7 @@ export function createOncePool<Consumer, Job>(options: OncePoolOptions<Consumer,
         settled += 1;
         wake();
       });
-    running.add(done);
+    running.set(done, { job, abort });
   }
 
   /** Claim until every slot is taken or no subscription has a message. */
@@ -139,7 +201,15 @@ export function createOncePool<Consumer, Job>(options: OncePoolOptions<Consumer,
       }
       const claimed = await fill(MAX_CLAIMS_PER_RUN - claims);
       claims += claimed;
-      const delivered = halted ? false : await options.others();
+      let delivered = false;
+      if (!halted) {
+        othersBusy = true;
+        try {
+          delivered = await withAbortSignal(othersAbort.signal, () => options.others());
+        } finally {
+          othersBusy = false;
+        }
+      }
       if (failure !== undefined) {
         const { error } = failure;
         failure = undefined;
@@ -149,7 +219,50 @@ export function createOncePool<Consumer, Job>(options: OncePoolOptions<Consumer,
       // still saw in flight, so look again before going idle.
       if (claimed > 0 || delivered || calls !== seen || settled !== before) continue;
       if (running.size === 0) return;
-      await next;
+      await untilChanged(next);
+    }
+  }
+
+  async function untilChanged(next: Promise<void>): Promise<void> {
+    if (options.idlePollMs === undefined) return next;
+    const poll = Promise.withResolvers<void>();
+    const timer = setTimeout(poll.resolve, options.idlePollMs);
+    try {
+      await Promise.race([next, poll.promise]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** The deadline passed: abort what still runs and stop waiting for it. */
+  function cutRunning(): void {
+    const jobs = [...running.values()].map((r) => options.describe(r.job));
+    if (othersBusy) jobs.push("a broadcast or live delivery");
+    if (jobs.length === 0) return;
+    console.warn(
+      `oke: signal shutdown deadline (${shutdownTimeoutMs} ms) reached; aborted ${jobs.length} ` +
+        `running job(s), which run again when their lease lapses: ${jobs.join("; ")}`,
+    );
+    const reason = new DOMException("signal shutdown deadline reached", "AbortError");
+    for (const { abort } of running.values()) abort.abort(reason);
+    othersAbort.abort(reason);
+    running.clear();
+    heartbeats.clear();
+    cut.resolve();
+    wake();
+  }
+
+  async function stop(): Promise<void> {
+    const settledAll = (async () => {
+      await current?.catch(() => {});
+      await Promise.all(running.keys());
+    })();
+    const deadline = Promise.withResolvers<boolean>();
+    const timer = setTimeout(() => deadline.resolve(true), shutdownTimeoutMs);
+    try {
+      if (await Promise.race([settledAll.then(() => false), deadline.promise])) cutRunning();
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -157,7 +270,7 @@ export function createOncePool<Consumer, Job>(options: OncePoolOptions<Consumer,
     drain() {
       calls += 1;
       if (current === null) {
-        current = loop().finally(() => {
+        current = Promise.race([loop(), cut.promise]).finally(() => {
           current = null;
         });
       } else {
@@ -165,11 +278,12 @@ export function createOncePool<Consumer, Job>(options: OncePoolOptions<Consumer,
       }
       return current;
     },
-    async quiesce() {
+    wake,
+    quiesce() {
       halted = true;
       wake();
-      await current?.catch(() => {});
-      await Promise.all(running);
+      // Shared, so a second caller does not start a second deadline.
+      return (stopping ??= stop());
     },
     close() {
       halted = true;

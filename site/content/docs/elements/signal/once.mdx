@@ -488,11 +488,28 @@ export const app = oke({
   `concurrency: 1`.
 - Each running job can hold a database connection. The pool has 8 by default, shared with HTTP
   requests, so raise both together.
-- `app.stop()` and `SIGTERM` stop claiming, wait for the running jobs, then release leases. Jobs not
-  yet claimed stay queued for the next process.
+- Every driver follows these rules: `postgres`, `redis`, `memory`, and `nats`.
 
-The option covers the `postgres`, `memory`, and `nats` drivers. The `redis` driver's `once` stream
-carries no ordering key and runs one job at a time per process.
+The `redis` driver looks at the first 10,000 unacknowledged entries of a stream when it picks the
+next job. A backlog on one key longer than that holds back other keys until it shrinks.
+
+## Shutdown
+
+`app.stop()` and `SIGTERM` stop claiming, wait for the running jobs, then release leases. Jobs not
+yet claimed stay queued for the next process. The wait has a deadline of 25 seconds:
+
+```typescript title="src/app.ts"
+import { oke } from "okengine";
+
+export const app = oke({
+  name: "shop",
+  signal: { shutdownTimeoutMs: 10_000 }, // default 25_000
+});
+```
+
+At the deadline the bus stops waiting, aborts each running handler's `fx.signal`, and logs the jobs
+it cut. A cut job is neither completed nor failed: it runs again when its lease lapses (30 s), so it
+can run twice. The attempt it was on still counts against `retries`.
 
 ## Ordering
 
@@ -614,7 +631,7 @@ Lease reclaim and retries mean a handler can run more than once for the same mes
 | --------------------------- | -------------------------------------------------------- |
 | Idempotent `do`             | Side effects are safe to repeat (upsert, set-once flags) |
 | `durable: true` + `fx.step` | Multi-step work that must not double-fire                |
-| Short handlers              | Finish before the 30s lease so reclaim does not overlap  |
+| Honour `fx.signal`          | Stop early when shutdown cuts the job                    |
 
 ```typescript title="src/flows/payments/sync.ts"
 import { on, flow } from "okengine";

@@ -118,21 +118,34 @@ Decision certificates are \`oke decide certify\`.
  *
  * @param options - Manifest path
  */
-export async function runOkeCertify(
-  options: {
-    readonly manifestPath?: string;
-    readonly manifest?: Manifest;
-    readonly root?: string;
-    readonly evaluate?: (input: unknown) => Promise<DecisionResponse>;
-  } = {},
-): Promise<number> {
+export async function runOkeCertify(options: OkeCertifyOptions = {}): Promise<number> {
+  const root = resolve(options.root ?? process.env["OKE_ROOT_DIR"] ?? ".");
+  // The app reads the project root from the environment while it loads. The
+  // value goes back afterwards: left set, every later boot in this process
+  // would extract this project's Manifest.
+  const previous = process.env["OKE_ROOT_DIR"];
+  process.env["OKE_ROOT_DIR"] ??= root;
+  try {
+    return await certifyDecisions(root, options);
+  } finally {
+    if (previous === undefined) delete process.env["OKE_ROOT_DIR"];
+  }
+}
+
+/** Options of {@link runOkeCertify}. */
+interface OkeCertifyOptions {
+  readonly manifestPath?: string;
+  readonly manifest?: Manifest;
+  readonly root?: string;
+  readonly evaluate?: (input: unknown) => Promise<DecisionResponse>;
+}
+
+async function certifyDecisions(root: string, options: OkeCertifyOptions): Promise<number> {
   const { certifySeed } = await import("../elements/ai/decisions/certify.ts");
   const { aiDeciderRegistry, aiDecisionRegistry } = await import("../kernel/element-registries.ts");
   const { DECISION_LOCK_FILENAME, parseDecisionLockfile } =
     await import("../elements/ai/decisions/certificate.ts");
   const { resolveStartEntry } = await import("./start.ts");
-  const root = resolve(options.root ?? process.env["OKE_ROOT_DIR"] ?? ".");
-  process.env["OKE_ROOT_DIR"] ??= root;
   let manifest = options.manifest;
   if (!manifest) {
     try {

@@ -29,6 +29,7 @@ import { maskPiiValue, maskWideEventForConsole, piiFieldNamesFromManifest } from
 import { ConsoleRunsQueryError, RUNS_QUERY_PII_GAP, RUNS_QUERY_TIMEOUT_MS } from "./runs-query.ts";
 import { DuckQueryTimeoutError } from "../../runs/duckdb.ts";
 import { ClockResourceNotFoundError, ScheduleNotOverridableError } from "./clock.ts";
+import { JournalLeaseBusy } from "../../kernel/journal.ts";
 import { isoAt } from "./iso-at.ts";
 import { createFileDiff, emitStructuralDiff } from "./structural.ts";
 import type { ConsoleState } from "./state.ts";
@@ -595,6 +596,7 @@ const ClockNotFound = z.object({
   id: z.string(),
 });
 const ScheduleNotOverridable = z.object({ name: z.string() });
+const ClockRunBusy = z.object({ runId: z.string() });
 
 const CronHealthOut = z.object({
   driftMs: z.number().nullable(),
@@ -2397,7 +2399,7 @@ export function createConsoleBindings(state: ConsoleState): ConsoleBindings {
       http.post("/console/clock/wake-early", {
         in: ClockWakeEarlyIn,
         out: ClockWakeEarlyOut,
-        errors: { AuthFailed, ClockNotFound },
+        errors: { AuthFailed, ClockNotFound, ClockRunBusy },
       }),
       clockWakeEarly,
     ),
@@ -4583,6 +4585,9 @@ function createClockWakeEarly(state: ConsoleState) {
       } catch (err) {
         if (err instanceof ClockResourceNotFoundError) {
           return fail("ClockNotFound", { kind: err.kind, id: err.id });
+        }
+        if (err instanceof JournalLeaseBusy) {
+          return fail("ClockRunBusy", { runId: err.runId });
         }
         throw err;
       }

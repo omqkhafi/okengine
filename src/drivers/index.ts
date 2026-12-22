@@ -138,7 +138,6 @@ export {
   openRedisSignal,
   createSignalRedisFake,
   createBunSignalRedisClient,
-  parseXreadgroupReply,
 } from "./signal-redis.ts";
 
 export { natsSignalDriver, openNatsSignal, createSignalNatsFake } from "./signal-nats.ts";

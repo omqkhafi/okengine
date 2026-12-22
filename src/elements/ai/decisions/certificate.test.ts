@@ -225,6 +225,7 @@ describe("decision certificates", () => {
     const dir = await mkdtemp(join(tmpdir(), "oke-cert-"));
     const seedPath = join(dir, "seed.jsonl");
     await Bun.write(seedPath, seed);
+    const rootEnv = process.env.OKE_ROOT_DIR;
     const code = await runOkeCertify({
       root: dir,
       manifest: {
@@ -256,6 +257,8 @@ describe("decision certificates", () => {
       }),
     });
     expect(code).toBe(0);
+    // The command reads the project root from the env while it runs, and leaves it as it was.
+    expect(process.env.OKE_ROOT_DIR).toBe(rootEnv);
     const loaded = await loadDecisionLockfile(dir);
     expect(loaded?.decisions.triage?.deciders.jev?.questions.team?.[""]?.hash).toBe(
       questionHash(question),

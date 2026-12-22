@@ -44,7 +44,8 @@ export async function releaseInstanceLeases(app: GracefulShutdownApp): Promise<v
   const boot = app.bootResult;
   if (!boot) return;
 
-  // Running signal handlers finish first: they work under the leases released below.
+  // Running signal handlers finish first, up to the signal shutdown deadline: they work under
+  // the leases released below.
   await boot.signal?.bus?.quiesce?.();
 
   const clock = boot.clock;

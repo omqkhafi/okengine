@@ -16,7 +16,7 @@ import { LIVE_RESUME_GAP } from "../kernel/errors-live-resume.ts";
 import type { SignalDelivery } from "../manifest/types.ts";
 import { okid } from "../okid.ts";
 import { createLiveIterable } from "./signal-live-iter.ts";
-import { createOncePool, resolveSignalConcurrency } from "./signal-pool.ts";
+import { createOncePool, describeSignalJob, resolveSignalConcurrency } from "./signal-pool.ts";
 import { liveIdsToPrune, skipAfterId } from "./signal-retention.ts";
 import {
   SIGNAL_DEFAULT_LEASE_MS,
@@ -251,6 +251,8 @@ export interface TableSignalBusOptions {
   readonly pollMs?: number;
   /** `once` handlers this process runs at once. */
   readonly concurrency?: number;
+  /** How long `quiesce` waits for running handlers. */
+  readonly shutdownTimeoutMs?: number;
 }
 
 /** {@link SignalBus} plus enrolment in the caller's transaction. */
@@ -562,14 +564,21 @@ export async function createTableSignalBus<Tx>(
     }
   }
 
-  async function deliverOnce(row: SignalRow, consumer: Consumer): Promise<void> {
+  async function deliverOnce(
+    row: SignalRow,
+    consumer: Consumer,
+    signal: AbortSignal,
+  ): Promise<void> {
     const decl = requireDecl(row.signal);
     const msg = rowToMessage(row);
     try {
       await consumer.handler(msg);
+      // Cut at shutdown: left unsettled, so the lease lapses and it runs again.
+      if (signal.aborted) return;
       await table.settle(msg.id, { status: "delivered" });
       noteDelivered();
     } catch (err) {
+      if (signal.aborted) return;
       const failures = [...msg.failures, failureFromError(err, msg.attempts)];
       if (msg.attempts > decl.retries) {
         await table.settle(msg.id, {
@@ -651,6 +660,8 @@ export async function createTableSignalBus<Tx>(
     run: deliverOnce,
     renew: (row) => table.renewLease(row.id, row.attempts, now() + leaseMs),
     others: drainFanoutPass,
+    describe: (row) => describeSignalJob(row.signal, row.id, row.orderingKey, row.attempts),
+    shutdownTimeoutMs: options.shutdownTimeoutMs,
   });
 
   function drain(): Promise<void> {

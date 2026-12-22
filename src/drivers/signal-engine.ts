@@ -36,7 +36,7 @@ import {
   type LiveSubscribeOptions,
 } from "./signal-types.ts";
 import { createLiveIterable } from "./signal-live-iter.ts";
-import { createOncePool, resolveSignalConcurrency } from "./signal-pool.ts";
+import { createOncePool, describeSignalJob, resolveSignalConcurrency } from "./signal-pool.ts";
 import { liveIdsToPrune, skipAfterId } from "./signal-retention.ts";
 
 /** Internal mutable message. */
@@ -455,15 +455,22 @@ export async function createSignalEngine(
     return null;
   }
 
-  async function deliverOnce(m: MutMessage, consumer: Consumer): Promise<void> {
+  async function deliverOnce(
+    m: MutMessage,
+    consumer: Consumer,
+    signal: AbortSignal,
+  ): Promise<void> {
     const decl = requireDecl(m.signal);
     try {
       await consumer.handler(toPublic(m));
+      // Cut at shutdown: left in flight, so the lease lapses and it runs again.
+      if (signal.aborted) return;
       m.status = "delivered";
       m.lockedBy = null;
       m.leaseExpiresAt = null;
       noteDelivered();
     } catch (err) {
+      if (signal.aborted) return;
       m.failures.push(failureFromError(err, m.attempts));
       m.lockedBy = null;
       m.leaseExpiresAt = null;
@@ -545,8 +552,8 @@ export async function createSignalEngine(
       await persist();
       return m;
     },
-    async run(m, consumer) {
-      await deliverOnce(m, consumer);
+    async run(m, consumer, signal) {
+      await deliverOnce(m, consumer, signal);
       await persist();
     },
     async renew(m) {
@@ -559,6 +566,8 @@ export async function createSignalEngine(
       const live = await drainLive();
       return broadcast || live;
     },
+    describe: (m) => describeSignalJob(m.signal, m.id, m.key, m.attempts),
+    shutdownTimeoutMs: options.shutdownTimeoutMs,
   });
 
   async function drain(): Promise<void> {

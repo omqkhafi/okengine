@@ -872,6 +872,7 @@ export async function openPostgresSignal(options: PostgresSignalOpenOptions): Pr
     lagMs: options.lagMs,
     pollMs: options.pollMs,
     concurrency: options.concurrency,
+    shutdownTimeoutMs: options.shutdownTimeoutMs,
   });
   return Object.assign(bus, { sql });
 }

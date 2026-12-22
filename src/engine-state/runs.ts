@@ -146,13 +146,17 @@ export function createModelRunsStore(
     },
     query(sql: string, options?: RunsQueryOptions): Promise<RunsRow[]> {
       const run = tail.then(async () => {
-        const live = await catchUp();
         clearTimeout(idle);
-        idle = setTimeout(() => {
-          tail = tail.then(drop, drop);
-        }, RUNS_SESSION_IDLE_MS);
-        idle.unref?.();
-        return live.query(sql, options);
+        try {
+          const live = await catchUp();
+          return await live.query(sql, options);
+        } finally {
+          // Idle counts from the end of a query: a slow one must not use up the next one's window.
+          idle = setTimeout(() => {
+            tail = tail.then(drop, drop);
+          }, RUNS_SESSION_IDLE_MS);
+          idle.unref?.();
+        }
       });
       tail = run.catch(() => undefined);
       return run;

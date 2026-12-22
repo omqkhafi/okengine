@@ -7,7 +7,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { createBunRedisClient } from "./redis.ts";
-import { createBunSignalRedisClient, parseXreadgroupReply } from "./signal-redis.ts";
+import { createBunSignalRedisClient } from "./signal-redis.ts";
 
 /** One row in the completeness report. */
 export interface BunNativeGapRow {
@@ -123,22 +123,5 @@ describe("Bun native client completeness", () => {
     expect(typeof client.xadd).toBe("function");
     expect(typeof client.publish).toBe("function");
     expect(typeof client.subscribe).toBe("function");
-  });
-
-  test("parseXreadgroupReply reads nested Redis arrays", () => {
-    const parsed = parseXreadgroupReply([
-      [
-        "oke:signal:order",
-        [
-          ["1-0", ["payload", '{"a":1}', "signal", "order"]],
-          ["1-1", ["payload", "{}", "signal", "order"]],
-        ],
-      ],
-    ]);
-    expect(parsed).toEqual([
-      { id: "1-0", fields: { payload: '{"a":1}', signal: "order" } },
-      { id: "1-1", fields: { payload: "{}", signal: "order" } },
-    ]);
-    expect(parseXreadgroupReply(null)).toEqual([]);
   });
 });

@@ -333,6 +333,10 @@ flow resolver, the run resumes immediately; without it, only the wake time moves
 | Resumed                      | `wakeAt` set to now and `runDurable` continued past the sleep    |
 | Wake time only               | `wakeAt` advanced; scheduler / next claim picks it up            |
 | `ClockResourceNotFoundError` | `run "{id}" not found` — missing id, or status is not `sleeping` |
+| `ClockRunBusy`               | Another process holds the run's lease; nothing was written       |
+
+Wake early writes under the run's lease, the same one the scheduler takes, so it never overwrites a
+run another process is working on and never revives a finished one.
 
 Missing or non-sleeping run id → `ClockResourceNotFoundError` — `run "{id}" not found`.
 

@@ -3,8 +3,17 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { createMemoryJournalStore } from "../../kernel/journal.ts";
+import { engineDb } from "../../engine-state/db.ts";
+import { createModelJournalStore } from "../../engine-state/journal.ts";
+import {
+  createMemoryJournalStore,
+  JournalLeaseBusy,
+  type JournalLeaseStore,
+  type JournalRun,
+  type JournalStore,
+} from "../../kernel/journal.ts";
 import type { Manifest } from "../../manifest/types.ts";
+import { okeModelVariants } from "../../tables/test-helpers.ts";
 import {
   createManifestClockRuntime,
   editCronSchedule,
@@ -13,6 +22,7 @@ import {
   projectWaitingOn,
   ScheduleNotOverridableError,
   wakeEarlyNow,
+  ClockResourceNotFoundError,
 } from "./clock.ts";
 
 const manifest: Manifest = {
@@ -193,6 +203,115 @@ describe("clock actions", () => {
     expect(run?.wakeAt).toBe(now);
   });
 });
+
+/** A run parked until `now + 1h`, as `fx.clock.sleep` leaves it. */
+function sleeper(now: number): JournalRun {
+  return {
+    id: "run_sleep",
+    flow: "x",
+    input: {},
+    status: "sleeping",
+    entries: [{ kind: "sleep", label: "grace", duration: "1h", wakeAt: now + 3_600_000, at: now }],
+    wakeAt: now + 3_600_000,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/** The journal stores a Console can be bound to. */
+const journals: ReadonlyArray<{
+  name: string;
+  open(): Promise<{ journal: JournalStore & JournalLeaseStore; close(): Promise<void> }>;
+}> = [
+  {
+    name: "memory",
+    async open() {
+      const journal = createMemoryJournalStore() as JournalStore & JournalLeaseStore;
+      return { journal, close: async () => {} };
+    },
+  },
+  ...okeModelVariants().map((variant) => ({
+    name: `okmodel (${variant.name})`,
+    async open() {
+      const harness = await variant.open();
+      return {
+        journal: createModelJournalStore(engineDb(harness.db)),
+        close: () => harness.close(),
+      };
+    },
+  })),
+];
+
+for (const variant of journals) {
+  describe(`wake early under the run lease · ${variant.name}`, () => {
+    const now = 10_000;
+
+    test("ends the sleep in the header and the stored entry, and gives the lease back", async () => {
+      const { journal, close } = await variant.open();
+      try {
+        await journal.put(sleeper(now));
+        await wakeEarlyNow(journal, "run_sleep", { now: () => now });
+        const run = (await journal.get("run_sleep"))!;
+        expect(run.wakeAt).toBe(now);
+        expect(run.entries[0]).toMatchObject({ kind: "sleep", wakeAt: now });
+        expect(run.lockedBy).toBeUndefined();
+        const due = await journal.claimDueSleep("scheduler", now, 30_000);
+        expect(due?.id).toBe("run_sleep");
+      } finally {
+        await close();
+      }
+    }, 30_000);
+
+    test("a run another process holds is left as it is", async () => {
+      const { journal, close } = await variant.open();
+      try {
+        await journal.put(sleeper(now));
+        expect(await journal.acquireLease("run_sleep", "other", now, 30_000)).toBe(true);
+        const before = await journal.get("run_sleep");
+        await expect(wakeEarlyNow(journal, "run_sleep", { now: () => now })).rejects.toBeInstanceOf(
+          JournalLeaseBusy,
+        );
+        expect(await journal.get("run_sleep")).toEqual(before!);
+      } finally {
+        await close();
+      }
+    }, 30_000);
+
+    test("a finished run is not revived, also when it finishes after the first read", async () => {
+      const { journal, close } = await variant.open();
+      try {
+        const finished: JournalRun = {
+          ...sleeper(now),
+          status: "completed",
+          wakeAt: undefined,
+          output: 1,
+        };
+        await journal.put(finished);
+        await expect(wakeEarlyNow(journal, "run_sleep", { now: () => now })).rejects.toBeInstanceOf(
+          ClockResourceNotFoundError,
+        );
+        expect((await journal.get("run_sleep"))?.status).toBe("completed");
+
+        // The read saw it sleeping; it completed before the write.
+        const stale: JournalStore = {
+          ...journal,
+          get: async () => sleeper(now),
+          cas: journal.cas.bind(journal),
+          releaseLease: journal.releaseLease.bind(journal),
+        };
+        await expect(wakeEarlyNow(stale, "run_sleep", { now: () => now })).rejects.toBeInstanceOf(
+          ClockResourceNotFoundError,
+        );
+        const run = (await journal.get("run_sleep"))!;
+        expect(run.status).toBe("completed");
+        expect(run.wakeAt).toBeUndefined();
+        expect(run.lockedBy).toBeUndefined();
+      } finally {
+        await close();
+      }
+    }, 30_000);
+  });
+}
 
 describe("projectWaitingOn", () => {
   test("extracts label, step, wake-in", () => {

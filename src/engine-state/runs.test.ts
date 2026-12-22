@@ -3,15 +3,16 @@
  * PostgreSQL when `OKE_TEST_POSTGRES_URL` is set), plus how `bindRuns` binds it.
  */
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { resolve } from "node:path";
 import type { BootOptions } from "../kernel/boot.ts";
 import { bindRuns } from "../kernel/boot-bind/runs.ts";
+import * as memoryRuns from "../runs/drivers/memory.ts";
 import type { RunsStore, WideEvent } from "../runs/types.ts";
 import { okeModelVariants, type OkeTestModel } from "../tables/test-helpers.ts";
 import { jsonbCell } from "./db.ts";
 import { createEngineState } from "./index.ts";
-import { RUNS_PRUNE_BATCH, RUNS_PRUNE_INTERVAL_MS } from "./runs.ts";
+import { RUNS_PRUNE_BATCH, RUNS_PRUNE_INTERVAL_MS, RUNS_SESSION_IDLE_MS } from "./runs.ts";
 
 function event(id: string, flow = "x", startedAt = 1): WideEvent {
   return {
@@ -427,5 +428,45 @@ describe("bindRuns — the postgres driver", () => {
   test("postgres without an engine model stops with OKE1115", async () => {
     const error = await bindRuns(options("postgres"), "dev").catch((caught: unknown) => caught);
     expect((error as { code?: unknown }).code).toBe(1115);
+  });
+});
+
+describe("runs query session idle timer", () => {
+  test("starts once the query has returned, also when it fails", async () => {
+    const model = await okeModelVariants()[0]!.open();
+    const log: string[] = [];
+    const openSession = memoryRuns.openMemoryRunsSession;
+    const opened = spyOn(memoryRuns, "openMemoryRunsSession").mockImplementation(() => {
+      const session = openSession();
+      return {
+        ...session,
+        query: (sql, options) =>
+          session.query(sql, options).finally(() => log.push("query settled")),
+      };
+    });
+    const realSetTimeout = globalThis.setTimeout;
+    const timers = spyOn(globalThis, "setTimeout").mockImplementation(((
+      handler: () => void,
+      ms?: number,
+    ) => {
+      if (ms === RUNS_SESSION_IDLE_MS) log.push("idle timer armed");
+      return realSetTimeout(handler, ms);
+    }) as typeof setTimeout);
+    try {
+      const store = createEngineState(model.db).runs();
+      await store.query("SELECT 1 AS one");
+      await expect(store.query("SELECT * FROM no_such_table")).rejects.toThrow();
+      await store.close();
+      expect(log).toEqual([
+        "query settled",
+        "idle timer armed",
+        "query settled",
+        "idle timer armed",
+      ]);
+    } finally {
+      timers.mockRestore();
+      opened.mockRestore();
+      await model.close();
+    }
   });
 });
