@@ -355,27 +355,40 @@ Thrown by specific subsystems — each names its own cause:
 
 <Accordion title="OKE1903 route path and its shape disagree">
   Cause: a route's `:params` and the path fields its `in` shape reads are not the same list, or an
-  OKModel body shape (`insert`, `update`, `filters`) is on a route that has a `:param`. Fix: read
-  every `:param` with a route shape, for example `PATCH /tasks/:taskId` with
-  `shapes.tasks.updateBy({ taskId: "id" })`; use `key(…)` for GET and DELETE, `insertIn(…)` and
-  `scope(…)` for a parent key.
+  OKModel body shape (`insert`, `update`, `filters`) is on a route that has a `:param`.
+
+Fix: read
+every `:param` with a route shape, for example `PATCH /tasks/:taskId` with
+`shapes.tasks.updateBy({ taskId: "id" })`.
+
+Use `key(…)` for GET and DELETE, `insertIn(…)` and
+`scope(…)` for a parent key.
+
 </Accordion>
 
 <Accordion title="OKE1905 import names no source file (tsconfig alias)">
   Cause: a warning. The compiler followed an import to read a contract (`shapes` from
-  `validators(app)`), a helper that takes `fx`, or a const, and found no source file for it. The
-  import matches a `paths` entry whose target holds no file, or looks like an alias (`@/…`, `~/…`)
-  that no `paths` entry matches, or is a relative path to a file that is not there. The same code is
-  used when `tsconfig.json` (or a config it `extends`) cannot be read. What depends on the import
-  stays `"…"` in the Manifest. Fix: correct the path, or the `paths` / `baseUrl` entry in
-  `tsconfig.json` (targets are relative to `baseUrl`, else to the config that declares `paths`).
+  `validators(app)`), a helper that takes `fx`, or a const, and found no source file for it.
+
+The import matches a `paths` entry whose target holds no file, or looks like an alias (`@/…`, `~/…`)
+that no `paths` entry matches, or is a relative path to a file that is not there. The same code is
+used when `tsconfig.json` (or a config it `extends`) cannot be read.
+
+What depends on the import stays `"…"` in the Manifest.
+
+Fix: correct the path, or the `paths` / `baseUrl` entry in
+`tsconfig.json` (targets are relative to `baseUrl`, else to the config that declares `paths`).
+
 </Accordion>
 
 <Accordion title="OKE1904 selected db.driver is not installed">
   Cause: `oke build` read `db.driver` in `oke.config.ts` (or PGlite as the prod SQL driver) and the
   adapter's package is not in the app's `node_modules`: `postgres` for `postgresjs`, `pg` for `pg`,
-  `@electric-sql/pglite` for `pglite`, `@neondatabase/serverless` for `neon`. Fix: `bun add` the
-  package the message names, or select another `db.driver`. The default `bun` adapter needs nothing.
+  `@electric-sql/pglite` for `pglite`, `@neondatabase/serverless` for `neon`.
+
+Fix: `bun add` the
+package the message names, or select another `db.driver`. The default `bun` adapter needs nothing.
+
 </Accordion>
 
 <Accordion title="OKE1040 pathless HTTP never stamped">
@@ -406,8 +419,9 @@ Thrown by specific subsystems — each names its own cause:
 <Accordion title="OKE1112 / OKE1113 — the result of a write is unknown">
   A connection was lost while a write was in flight and the database could not say whether it
   landed: OKM1401 (the `COMMIT` reply was lost), OKM1402 (a single statement's reply was lost), or
-  OKM1403 (the check that settles a lost commit could not reach the server). The engine answers
-  `503` and never retries the Flow, in HTTP, a signal consumer, a clock tick, or a durable resume.
+  OKM1403 (the check that settles a lost commit could not reach the server).
+
+The engine answers `503` and never retries the Flow, in HTTP, a signal consumer, a clock tick, or a durable resume.
 
 - **With an `Idempotency-Key`** (`OutcomeUnknown`, OKE1112): nothing is stored under the key and
   the claim is released. Retry with the same key and the Flow runs again; make its writes safe to
@@ -416,7 +430,9 @@ Thrown by specific subsystems — each names its own cause:
   write twice, so look at the data first.
 
 `fx.store(db).tx(…)` on an OKModel store already asks the database whether a lost `COMMIT` landed
-(`LostCommit.resolve`). Only a commit that cannot be settled reaches this error. A commit found
+(`LostCommit.resolve`). Only a commit that cannot be settled reaches this error.
+
+A commit found
 rolled back is an ordinary `503 ServiceUnavailable` and the claim is released. The error `data`
 carries `okm`, the OKModel code. See [Idempotency](/docs/reference/idempotency#when-the-result-is-unknown).
 

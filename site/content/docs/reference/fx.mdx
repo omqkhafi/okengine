@@ -197,9 +197,12 @@ const charge = await fx.step("charge", () =>
 
 On the `postgres` driver a store or SQL statement that is running when `fx.signal` aborts is
 cancelled on the server (`query.cancel()`), and the call throws `AbortError`. That covers a client
-that disconnects, an `fx.race` loser, and an `fx.all` sibling that failed. The statement is atomic,
-so it either committed or it did not. A flow that runs several statements outside one transaction
-can stop between them, as it can on a crash. `BEGIN`, `COMMIT`, and `ROLLBACK` are never cancelled,
+that disconnects, an `fx.race` loser, and an `fx.all` sibling that failed.
+
+The statement is atomic, so it either committed or it did not. A flow that runs several statements
+outside one transaction can stop between them, as it can on a crash.
+
+`BEGIN`, `COMMIT`, and `ROLLBACK` are never cancelled,
 and work run detached (a claimed idempotent `do`) keeps running. Engine state (journal, Clock,
 instances) is not cancelled either.
 
@@ -223,7 +226,9 @@ const rows = await fx.using(
 
 `fx.store(db).tx(…)` asks the database whether a `COMMIT` whose reply was lost landed
 (`LostCommit.resolve`) on every adapter that can answer it, so a committed `tx` returns its value and
-publishes its `fx.emit`s, and a rolled-back one throws and drops them. The one that cannot be settled throws
+publishes its `fx.emit`s, and a rolled-back one throws and drops them.
+
+The one that cannot be settled throws
 an `outcome_unknown` error, which no layer retries; at the request boundary it is `503` OKE1112 / OKE1113
 ([Errors](/docs/reference/errors#oke-numeric-codes)). Pass your own `onLostCommit` to `tx` to choose otherwise.
 

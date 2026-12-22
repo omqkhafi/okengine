@@ -181,11 +181,13 @@ send. App projects can ignore these.
 | `PORT`                   | App port in production containers (default `6530`)                                                                    |
 | `NODE_ENV`               | `"production"` switches the Console to its production posture                                                         |
 
-Console operator rows are **not** stored in `.oke/console.sqlite`. With a Postgres
-`DATABASE_URL` (or `OKE_STORE_SQL_URL`) they live in Postgres schema `oke_console` and the
-Console connects with `CONSOLE_DATABASE_URL` (login `oke_console`); without it the Console
-stops with OKE1117. Without any Postgres URL, Console uses PGlite under `.oke/console-pg`
-for local reopen durability.
+Console operator rows are **not** stored in `.oke/console.sqlite`.
+
+- With a Postgres `DATABASE_URL` (or `OKE_STORE_SQL_URL`) they live in Postgres schema
+  `oke_console`. The Console connects with `CONSOLE_DATABASE_URL` (login `oke_console`); without
+  it the Console stops with OKE1117.
+- Without any Postgres URL, Console uses PGlite under `.oke/console-pg` for local reopen
+  durability.
 
 ## Troubleshooting
 
