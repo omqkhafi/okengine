@@ -18,7 +18,7 @@ Follow this order — never skip step 2.
 1. **Read the current page fully.** Salvage what is accurate (consequence examples, good analogies); list what is wrong, missing, or internal-facing.
 2. **Verify the API surface from source.** Docs claims come from code, never from memory or from the old page. Sources of truth:
    - Element declarations: `src/elements/<name>.ts` + `src/elements/<name>/declare.ts`
-   - Runtime handles (what flows actually call): `src/elements/<name>/runtime.ts`, `src/kernel/fx.ts`
+   - Runtime handles (what flows actually call): `src/elements/<name>/runtime.ts`, `src/kernel/fx.ts` + `src/kernel/fx/`
    - Driver id unions: `src/drivers/*-types.ts` (e.g. `ChannelDriverId`, `AiDriverId`)
    - Real default configs: `packages/create-oke/templates/blank/oke.config.ts`
    - Error codes users see: grep the error class name
