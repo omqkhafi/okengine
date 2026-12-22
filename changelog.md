@@ -257,6 +257,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 🐛 Fixed
 
+#### Tests
+
+- The `journal-boot` race test no longer fails now and then on a slow runner: a claimer process exits after the run is committed, not as soon as its step ran. Exiting early killed the journal write, and the other process then re-ran the step, as it should after a crash.
+
 #### Store cache
 
 - Boot waits until each cache `watch()` is listening, so a write right after start is not missed by the instance that booted.
