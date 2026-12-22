@@ -126,11 +126,10 @@ async function startDev(): Promise<{
 describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
   "oke dev on an OKModel app (real PostgreSQL)",
   () => {
-    test("boot pushes with okm; a schema change pushes again; no drizzle.config.ts appears", async () => {
+    test("boot pushes with okm; a schema change pushes again", async () => {
       const { out, watcher } = await startDev();
       expect(out()).toContain("okm push (dev)");
       expect(await columns("notes")).toEqual(["id", "title"]);
-      expect(await Bun.file(join(app.root, "drizzle.config.ts")).exists()).toBe(false);
 
       await app.schema(notesSchema(", pages: t.integer().nullable()", TAGS_TABLE));
       watcher.change("db/schema.ts");

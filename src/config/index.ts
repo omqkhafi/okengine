@@ -323,7 +323,7 @@ export interface OkeConfig {
    */
   readonly runs?: RunsConfig;
   /**
-   * Domain Drizzle schema sync (`oke db …`). Not related to `oke schema`.
+   * Domain schema sync for OKModel apps (`oke db …`). Not related to `oke schema`.
    */
   readonly db?: DbConfig;
   /**

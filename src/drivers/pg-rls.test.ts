@@ -3,7 +3,7 @@ import {
   buildAlterPolicySql,
   buildCreatePolicySql,
   buildRlsIdentityPreludeSql,
-  emitPgPolicySource,
+  emitStoreSchemaPolicySource,
   formatPolicyRole,
   OKE_PG_STAT_STATEMENTS_SQL,
   OKE_RLS_HELPER_STATEMENTS,
@@ -43,7 +43,7 @@ describe("parseSqlPolicySpec", () => {
     expect(spec.withCheck).toBe("true");
   });
 
-  test("accepts Drizzle as/to/for aliases", () => {
+  test("accepts as/to/for aliases", () => {
     const spec = parseSqlPolicySpec({
       name: "gate_read",
       table: "bookings",
@@ -94,24 +94,25 @@ describe("buildAlterPolicySql", () => {
 });
 
 describe("formatPolicyRole", () => {
-  test("leaves Drizzle special roles unquoted", () => {
+  test("leaves special roles unquoted", () => {
     expect(formatPolicyRole("public")).toBe("public");
     expect(formatPolicyRole("current_user")).toBe("current_user");
     expect(formatPolicyRole("member")).toBe('"member"');
   });
 });
 
-describe("emitPgPolicySource", () => {
-  test("emits drizzle pgPolicy with oke helpers", () => {
+describe("emitStoreSchemaPolicySource", () => {
+  test("emits store.schema.policy with oke helpers", () => {
     const spec = parseSqlPolicySpec({
       name: "gate_member_select",
       table: "bookings",
       command: "SELECT",
       using: "oke.gate() = 'member'",
     });
-    expect(emitPgPolicySource(spec)).toContain('pgPolicy("gate_member_select"');
-    expect(emitPgPolicySource(spec)).toContain('for: "select"');
-    expect(emitPgPolicySource(spec)).toContain("oke.gate() = 'member'");
+    const source = emitStoreSchemaPolicySource(spec);
+    expect(source).toContain('store.schema.policy("gate_member_select"');
+    expect(source).toContain('for: "select"');
+    expect(source).toContain("oke.gate() = 'member'");
   });
 });
 

@@ -90,7 +90,7 @@ describe("rlsGatePredicateSql", () => {
 });
 
 describe("rlsPolicyCodeSource", () => {
-  test("emits store.schema.policy and pgPolicy", () => {
+  test("emits store.schema.policy", () => {
     const spec = parseSqlPolicySpec({
       name: "gate_member_select",
       table: "bookings",
@@ -99,7 +99,6 @@ describe("rlsPolicyCodeSource", () => {
     });
     const code = rlsPolicyCodeSource(spec);
     expect(code).toContain("store.schema.policy");
-    expect(code).toContain("pgPolicy");
     expect(code).toContain("oke.gate()");
   });
 });

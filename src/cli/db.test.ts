@@ -47,7 +47,7 @@ describe("oke db", () => {
 
   test("studio and --config are gone", async () => {
     expect(await dbCli(["studio"])).toBe(EXIT_USAGE);
-    expect(await dbCli(["push", "--config", "drizzle.config.ts"])).toBe(EXIT_USAGE);
+    expect(await dbCli(["push", "--config", "orm.config.ts"])).toBe(EXIT_USAGE);
   });
 });
 

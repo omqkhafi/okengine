@@ -82,7 +82,6 @@ bun pm view <name> versions --json   # when on a prerelease / RC line
 
 Known traps (see [pins.md](pins.md)):
 
-- **drizzle-orm** — intentional `1.0.0-rc.*` (tests only); npm `latest` is still `0.x`. Never “upgrade” to 0.x.
 - **@fumadocs/base-ui** — use the real package name with `^`, aligned with `fumadocs-core` (not a `fumadocs-ui` npm alias).
 - **template `okengine`** — always `file:../..` (or whatever the template already uses).
 
@@ -114,7 +113,7 @@ If install pulled an unwanted canary for a pinned RC, reinstall the exact versio
 ### 5. Verify
 
 1. `git diff -- package.json site/package.json packages/**/package.json bun.lock` — only intended bumps.
-2. Smoke: `bun run typecheck` when TS/oxc/drizzle/types moved; site `types:check` when site deps moved. Failures clearly from **pre-existing WIP** → note and continue; failures from the bump → fix or revert that package.
+2. Smoke: `bun run typecheck` when TS/oxc/types moved; site `types:check` when site deps moved. Failures clearly from **pre-existing WIP** → note and continue; failures from the bump → fix or revert that package.
 3. Do not commit unless the user asks.
 
 ### 6. Changelog

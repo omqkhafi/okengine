@@ -121,6 +121,12 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 💥 Breaking Changes
 
+#### Drizzle schema shapes removed from the Manifest
+
+- The compiler no longer reads `createSelectSchema`, `createInsertSchema`, `createUpdateSchema` (`drizzle-orm/zod`) or `tableZod(table).select|insert|update` as a flow's `in` / `out`. Such a flow now has no schema in the Manifest, so clients, MCP tools and the Console see it as untyped. Migration: declare `in` / `out` with OKModel's `validators(app)` or `app.input`, or write the `z.object({…})`.
+- The Console's policy dialog shows `store.schema.policy(…)` source only, not a `pgPolicy(…)` copy, and `emitPgPolicySource` is gone.
+- CI fails on a new Drizzle reference in `src`, `packages`, `examples`, `site`, `README.md` or a `package.json` (`bun run drizzle:check`). The table-map store is the listed exception until it is removed.
+
 #### Drizzle CLI and schema emit removed
 
 - `oke db studio` and the `--config` flag of `oke db` are gone. There is no replacement; point any PostgreSQL client at the `oke_console` URL.

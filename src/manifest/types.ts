@@ -386,9 +386,9 @@ export interface TablePolicy {
 export interface Table {
   columns?: Record<string, DeclaredColumn | ColumnClassification>;
   classifications?: Record<string, ClassificationValue>;
-  /** RLS enabled (`pgTable.withRLS` or any policy). */
+  /** RLS enabled (declared on the table, or implied by any policy). */
   rls?: boolean;
-  /** Policy name → Drizzle-shaped spec. */
+  /** Policy name → spec (`as` / `to` / `for` / `using` / `withCheck`). */
   policies?: Record<string, TablePolicy>;
   /** When `false`, skip fail-loud tenant-policy requirement. */
   tenantScoped?: boolean;

@@ -21,6 +21,7 @@ const CHECKS: readonly Check[] = [
   { label: "Budgets", command: ["bun", "run", "budgets", "--", "--dry-run"] },
   { label: "Format", command: ["bun", "run", "fmt:check"] },
   { label: "Lint", command: ["bun", "run", "lint"] },
+  { label: "No Drizzle", command: ["bun", "run", "drizzle:check"] },
   { label: "Typecheck", command: ["bun", "run", "typecheck"] },
   { label: "Tests", command: ["bun", "run", "test"] },
   { label: "Keel example", command: ["bun", "run", "--cwd", "examples/keel", "test"] },

@@ -55,8 +55,8 @@ jobs:
             sleep $((attempt * 10))
           done
           exit 1
-      - name: Lint, format and dependency check
-        run: bun run lint && bun run fmt:check && bun run deps:check
+      - name: Lint, format, dependency and Drizzle check
+        run: bun run lint && bun run fmt:check && bun run deps:check && bun run drizzle:check
 
   typecheck:
     name: typecheck

@@ -2,7 +2,7 @@
 /**
  * Pre-PR check for a session or a laptop: the cheap half of CI, in minutes.
  *
- * Runs, in order: Bun version, lint, format, dependency check, typecheck, and
+ * Runs, in order: Bun version, lint, format, dependency check, Drizzle check, typecheck, and
  * the unit tests that cover what you changed (test files you touched, plus the
  * `*.test.ts` next to each source file you touched). The full suite, the
  * Postgres jobs, the gate and the site build stay in CI (or `bun run ci`).
@@ -73,6 +73,7 @@ async function main(): Promise<void> {
     { label: "Lint", command: ["bun", "run", "lint"] },
     { label: "Format", command: ["bun", "run", "fmt:check"] },
     { label: "Dependencies", command: ["bun", "run", "deps:check"] },
+    { label: "No Drizzle", command: ["bun", "run", "drizzle:check"] },
     { label: "Typecheck", command: ["bun", "run", "typecheck"] },
     { label: `Tests (${tests.length} files)`, command: ["bun", "test", ...tests] },
   ];
