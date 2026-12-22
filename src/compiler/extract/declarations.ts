@@ -19,13 +19,7 @@ import type {
   Signal,
   SignalDelivery,
 } from "../../manifest/types.ts";
-import {
-  identifierName,
-  resolveCallTarget,
-  stringArg,
-  type AstNode,
-  type CallExpression,
-} from "../effects-infer.ts";
+import { identifierName, stringArg, type AstNode, type CallExpression } from "../effects-infer.ts";
 import type { ProjectScope } from "./types.ts";
 import {
   enclosingConstName,
@@ -574,29 +568,4 @@ export function visitDeclarationCall(
       }
     }
   }
-}
-
-export function agentToolEntry(
-  el: AstNode,
-  scope: ProjectScope,
-): { name: string; approval: boolean } | undefined {
-  if (el.type === "ObjectExpression") {
-    const nameNode = objectProp(el, "name");
-    const raw =
-      (nameNode ? resolveCallTarget(nameNode, scope.bindings) : undefined) ??
-      stringArg(nameNode) ??
-      identifierName(nameNode);
-    if (!raw) return undefined;
-    const name = scope.flowExports.get(raw) ?? scope.bindings.get(raw)?.ref ?? raw;
-    const approvalNode = objectProp(el, "approval");
-    return {
-      name,
-      approval: approvalNode !== undefined && boolProp(el, "approval") !== false,
-    };
-  }
-  const resolved = resolveCallTarget(el, scope.bindings);
-  const raw = resolved ?? identifierName(el) ?? stringArg(el);
-  if (!raw) return undefined;
-  const name = scope.flowExports.get(raw) ?? scope.bindings.get(raw)?.ref ?? raw;
-  return { name, approval: false };
 }

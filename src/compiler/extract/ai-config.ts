@@ -7,6 +7,7 @@
 import type { AiAgent, AiMcpServer } from "../../manifest/types.ts";
 import {
   identifierName,
+  resolveCallTarget,
   stringArg,
   type AstNode,
   type CallExpression,
@@ -23,8 +24,8 @@ import {
   objectProp,
   objectProperties,
   propKey,
+  boolProp,
 } from "./ast.ts";
-import { agentToolEntry } from "./declarations.ts";
 
 export function collectAgent(call: CallExpression, program: AstNode, scope: ProjectScope): void {
   const agentName = stringArg(call.arguments[0]);
@@ -208,4 +209,29 @@ function collectDriverProtocols(node: AstNode, env: string, into: Set<string>): 
       }
     }
   }
+}
+
+function agentToolEntry(
+  el: AstNode,
+  scope: ProjectScope,
+): { name: string; approval: boolean } | undefined {
+  if (el.type === "ObjectExpression") {
+    const nameNode = objectProp(el, "name");
+    const raw =
+      (nameNode ? resolveCallTarget(nameNode, scope.bindings) : undefined) ??
+      stringArg(nameNode) ??
+      identifierName(nameNode);
+    if (!raw) return undefined;
+    const name = scope.flowExports.get(raw) ?? scope.bindings.get(raw)?.ref ?? raw;
+    const approvalNode = objectProp(el, "approval");
+    return {
+      name,
+      approval: approvalNode !== undefined && boolProp(el, "approval") !== false,
+    };
+  }
+  const resolved = resolveCallTarget(el, scope.bindings);
+  const raw = resolved ?? identifierName(el) ?? stringArg(el);
+  if (!raw) return undefined;
+  const name = scope.flowExports.get(raw) ?? scope.bindings.get(raw)?.ref ?? raw;
+  return { name, approval: false };
 }
