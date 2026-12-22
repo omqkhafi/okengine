@@ -297,17 +297,22 @@ export interface SignalOpenOptions {
    */
   readonly pollMs?: number;
   /**
-   * Redis `once` consume via a consumer group (`xreadgroup` / `xack`)
-   * instead of the process-local outbox. Boot sets this for `drivers.signal: redis`.
+   * Redis `once` consume via a consumer group instead of the process-local
+   * outbox. Boot sets this for `drivers.signal: redis`.
    */
   readonly compete?: boolean;
   /** Consumer name inside the redis group. Defaults to `"local"`. */
   readonly consumerId?: string;
   /**
    * `once` handlers this process runs at once, each on a different ordering key.
-   * Defaults to 4. The redis driver with `compete` runs one at a time.
+   * Defaults to 4.
    */
   readonly concurrency?: number;
+  /**
+   * How long {@link SignalBus.quiesce} waits for running handlers (ms). Then
+   * they are aborted and their messages run again after the lease. Default 25 000.
+   */
+  readonly shutdownTimeoutMs?: number;
 }
 
 /**
@@ -322,12 +327,6 @@ export interface SignalRedisClientLike {
     id: string,
     opts?: { mkstream?: boolean },
   ): Promise<void>;
-  xreadgroup(
-    group: string,
-    consumer: string,
-    key: string,
-    count: number,
-  ): Promise<Array<{ id: string; fields: Record<string, string> }>>;
   xack(key: string, group: string, id: string): Promise<number>;
   publish(channel: string, message: string): Promise<number>;
   subscribe(
@@ -399,7 +398,8 @@ export interface SignalBus {
   drain(): Promise<void>;
   /**
    * Stop claiming `once` messages and resolve when the running handlers have
-   * settled. Shutdown calls it before it releases leases and closes stores.
+   * settled, or at `shutdownTimeoutMs`. Shutdown calls it before it releases
+   * leases and closes stores.
    */
   quiesce?(): Promise<void>;
   /**

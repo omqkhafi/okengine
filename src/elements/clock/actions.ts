@@ -6,7 +6,13 @@
  */
 
 import type { AnyFlowDef } from "../../kernel/flow.ts";
-import type { JournalStore } from "../../kernel/journal.ts";
+import {
+  isJournalLeaseBusy,
+  JOURNAL_DEFAULT_LEASE_MS,
+  JournalLeaseBusy,
+  type JournalRun,
+  type JournalStore,
+} from "../../kernel/journal.ts";
 import { runDurable, type DurableResult } from "./durable.ts";
 import type { CronRow, CronStore } from "./reconcile.ts";
 
@@ -112,8 +118,49 @@ export interface WakeEarlyResult {
   readonly durable?: DurableResult;
 }
 
+/** The run with its current sleep ending at `t`. */
+function wokenAt(run: JournalRun, t: number): JournalRun {
+  return {
+    ...run,
+    entries: run.entries.map((e) =>
+      e.kind === "sleep" && e.wakeAt === run.wakeAt ? { ...e, wakeAt: t } : e,
+    ),
+    wakeAt: t,
+    updatedAt: t,
+  };
+}
+
+/**
+ * End a run's sleep under its lease, so the write never lands on a run another
+ * holder has, and never on one that stopped sleeping since it was read. A store
+ * with no lease surface has one writer and takes a plain `put`.
+ */
+async function endSleep(
+  journal: JournalStore,
+  run: JournalRun,
+  instanceId: string,
+  t: number,
+): Promise<void> {
+  if (!journal.cas || !journal.releaseLease) {
+    await journal.put(wokenAt(run, t));
+    return;
+  }
+  let sleeping = false;
+  const outcome = await journal.cas(run.id, instanceId, t, JOURNAL_DEFAULT_LEASE_MS, (current) => {
+    sleeping = current.status === "sleeping";
+    return sleeping ? wokenAt(current, t) : undefined;
+  });
+  if (outcome === "missing") throw new ClockResourceNotFoundError("run", run.id);
+  if (outcome !== "ok") throw new JournalLeaseBusy(run.id);
+  await journal.releaseLease(run.id, instanceId);
+  if (!sleeping) throw new ClockResourceNotFoundError("run", run.id);
+}
+
 /**
  * Wake a sleeping durable run early: set `wakeAt` to now and resume.
+ *
+ * Throws {@link JournalLeaseBusy} when another instance holds the run, and
+ * {@link ClockResourceNotFoundError} when it is not sleeping (or finished).
  *
  * @param options - Journal, run id, optional flow resolver
  */
@@ -125,29 +172,31 @@ export async function wakeEarly(options: WakeEarlyOptions): Promise<WakeEarlyRes
     throw new ClockResourceNotFoundError("run", options.runId);
   }
 
-  const entries = run.entries.map((e) =>
-    e.kind === "sleep" && e.wakeAt === run.wakeAt ? { ...e, wakeAt: t } : e,
-  );
-  await options.journal.put({
-    ...run,
-    entries,
-    wakeAt: t,
-    updatedAt: t,
-  });
+  // A holder of its own, so it never passes for the instance that has the run.
+  const instanceId = `wake-early:${crypto.randomUUID()}`;
+  await endSleep(options.journal, run, instanceId, t);
 
   const flow = options.resolveFlow?.(run.flow);
   if (!flow) {
     return { runId: run.id, wakeAt: t, resumed: false };
   }
 
-  const durable = await runDurable({
-    flow,
-    input: run.input,
-    journalStore: options.journal,
-    runId: run.id,
-    now,
-    fx: options.fx,
-  });
+  let durable: DurableResult;
+  try {
+    durable = await runDurable({
+      flow,
+      input: run.input,
+      journalStore: options.journal,
+      runId: run.id,
+      lease: { instanceId, leaseMs: JOURNAL_DEFAULT_LEASE_MS },
+      now,
+      fx: options.fx,
+    });
+  } catch (err) {
+    // The run is due now, so the scheduler may have taken it first.
+    if (!isJournalLeaseBusy(err)) throw err;
+    return { runId: run.id, wakeAt: t, resumed: false };
+  }
 
   return {
     runId: run.id,

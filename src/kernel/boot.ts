@@ -119,8 +119,10 @@ export interface BootOptions {
   /**
    * Signal element defaults. `concurrency` is how many `once` jobs one process
    * runs at once, each with a different ordering key (default 4).
+   * `shutdownTimeoutMs` is how long shutdown waits for running handlers before
+   * it aborts them and leaves their messages to run again (default 25 000).
    */
-  readonly signal?: { readonly concurrency?: number };
+  readonly signal?: { readonly concurrency?: number; readonly shutdownTimeoutMs?: number };
   /** Named clock declarations. */
   readonly clocks?: readonly ClockDecl[];
   /**

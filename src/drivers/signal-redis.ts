@@ -3,65 +3,141 @@
  *
  * Emit still enrols in a transactional outbox (semantics never regress).
  * After commit, a relay pushes to Redis Streams (`once`) or pub/sub
- * (`broadcast` / `live`). With `compete: true`, `once` delivery is
- * `XREADGROUP` / `XACK`, with `XAUTOCLAIM` reclaim on the same read.
- * Broadcast and live stay on the outbox plus pub/sub.
+ * (`broadcast` / `live`). With `compete: true`, `once` delivery reads a
+ * consumer group and settles with `XACK`; which entry may run is decided by one
+ * script ({@link CLAIM_SCRIPT}), and `signal-pool.ts` runs the claims side by
+ * side, as for postgres. Broadcast and live stay on the outbox plus pub/sub.
  *
  * Production bind: {@link createBunSignalRedisClient} (typed `publish` /
- * `subscribe` / `xadd` / `xreadgroup` / `xack` / `xgroup` on Bun ≥1.4).
+ * `subscribe` / `xadd` / `xgroup` on Bun ≥1.4, scripts through `EVAL`).
  */
 
 import { createSignalEngine } from "./signal-engine.ts";
+import { createOncePool, describeSignalJob, resolveSignalConcurrency } from "./signal-pool.ts";
 import { createLiveIterable } from "./signal-live-iter.ts";
-import type {
-  DeadLetter,
-  LiveEvent,
-  SignalBus,
-  SignalDriver,
-  SignalFailureReason,
-  SignalHandler,
-  SignalMessage,
-  SignalOpenOptions,
-  SignalRedisClientLike,
+import {
+  SIGNAL_DEFAULT_LEASE_MS,
+  type DeadLetter,
+  type LiveEvent,
+  type SignalBus,
+  type SignalDriver,
+  type SignalFailureReason,
+  type SignalHandler,
+  type SignalOpenOptions,
+  type SignalRedisClientLike,
 } from "./signal-types.ts";
-
-/**
- * Minimum idle time before `XAUTOCLAIM` steals a pending `once` entry.
- * A handler that is still running refreshes its lease about every third of this window.
- */
-export const SIGNAL_REDIS_MIN_IDLE_MS = 30_000;
 
 /** Drop group consumers idle at least this long when their PEL is empty. */
 const CONSUMER_IDLE_RETENTION_MS = 86_400_000;
 
 const STREAM_GROUP = "oke";
 
+/**
+ * Unacknowledged entries one claim looks at. Past it, a claim delivers nothing
+ * new, so a backlog of one hot key stays bounded in the pending list.
+ */
+const CLAIM_SCAN_LIMIT = 10_000;
+
+/**
+ * Claim the next `once` entry of a stream, atomically. The rule is the postgres
+ * claim query's: the oldest unsettled entry that nobody holds a live lease on
+ * and whose ordering key no leased entry has. A failed entry keeps its place in
+ * the stream, so its retry stays ahead of the next message of its key.
+ *
+ * Unsettled entries are the group's pending list, then the entries not yet read.
+ *
+ * KEYS: stream, leases (id → lease end), attempts (id → count).
+ * ARGV: group, consumer, now, lease ms, scan limit.
+ * Returns `[id, fields, attempt]`, or nothing.
+ */
+const CLAIM_SCRIPT = `
+local group, consumer = ARGV[1], ARGV[2]
+local now, lease, limit = tonumber(ARGV[3]), tonumber(ARGV[4]), tonumber(ARGV[5])
+local held = {}
+local function claim(id, fields)
+  local key
+  for i = 1, #fields, 2 do
+    if fields[i] == 'orderingKey' then key = fields[i + 1] end
+  end
+  local untilMs = redis.call('HGET', KEYS[2], id)
+  if untilMs and tonumber(untilMs) > now then
+    if key then held[key] = true end
+    return nil
+  end
+  if key and held[key] then return nil end
+  redis.call('HSET', KEYS[2], id, now + lease)
+  redis.call('XCLAIM', KEYS[1], group, consumer, 0, id, 'JUSTID')
+  return { id, fields, redis.call('HINCRBY', KEYS[3], id, 1) }
+end
+local scanned = 0
+local from = '-'
+while true do
+  local page = redis.call('XPENDING', KEYS[1], group, from, '+', 100)
+  for _, pending in ipairs(page) do
+    local id = pending[1]
+    local entry = redis.call('XRANGE', KEYS[1], id, id)[1]
+    if entry then
+      local claimed = claim(id, entry[2])
+      if claimed then return claimed end
+    else
+      redis.call('XACK', KEYS[1], group, id)
+    end
+    scanned = scanned + 1
+  end
+  if #page < 100 then break end
+  from = '(' .. page[#page][1]
+end
+while scanned < limit do
+  local reply = redis.call('XREADGROUP', 'GROUP', group, consumer, 'COUNT', 1, 'STREAMS', KEYS[1], '>')
+  if not reply then break end
+  local entry = reply[1][2][1]
+  if not entry then break end
+  local claimed = claim(entry[1], entry[2])
+  if claimed then return claimed end
+  scanned = scanned + 1
+end
+return false
+`;
+
+/** Push a lease forward while its attempt still holds it. KEYS as above; ARGV: group, consumer, id, attempt, lease end. */
+const RENEW_SCRIPT = `
+if redis.call('HGET', KEYS[3], ARGV[3]) ~= ARGV[4] or redis.call('HEXISTS', KEYS[2], ARGV[3]) == 0 then
+  return 0
+end
+redis.call('HSET', KEYS[2], ARGV[3], ARGV[5])
+redis.call('XCLAIM', KEYS[1], ARGV[1], ARGV[2], 0, ARGV[3], 'JUSTID')
+return 1
+`;
+
+/** Give a failed attempt back: the entry stays where it is, claimable at once. */
+const RELEASE_SCRIPT = `
+if redis.call('HGET', KEYS[3], ARGV[1]) == ARGV[2] then
+  redis.call('HDEL', KEYS[2], ARGV[1])
+end
+return 1
+`;
+
+/**
+ * Acknowledge an entry and forget its lease and attempts, adding the dead
+ * letter in the same step when there is one.
+ *
+ * KEYS: stream, leases, attempts, dead stream. ARGV: group, id, dead-letter field pairs.
+ */
+const SETTLE_SCRIPT = `
+if #ARGV > 2 then redis.call('XADD', KEYS[4], '*', unpack(ARGV, 3)) end
+redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
+redis.call('HDEL', KEYS[2], ARGV[2])
+redis.call('HDEL', KEYS[3], ARGV[2])
+return 1
+`;
+
 /** Bun 1.4 typed stream methods — `@types/bun` may lag the runtime. */
 interface BunRedisStreams {
   xadd(key: string, ...args: (string | number)[]): Promise<unknown>;
-  xreadgroup(...args: (string | number)[]): Promise<unknown>;
-  xautoclaim(
-    key: string,
-    group: string,
-    consumer: string,
-    minIdleTime: number,
-    start: string,
-    ...options: (string | number)[]
-  ): Promise<unknown>;
-  xclaim(
-    key: string,
-    group: string,
-    consumer: string,
-    minIdleTime: number,
-    id: string,
-    ...rest: (string | number)[]
-  ): Promise<unknown>;
   xack(key: string, group: string, id: string): Promise<unknown>;
   xgroup(subcommand: string, ...args: (string | number)[]): Promise<unknown>;
   xrange(key: string, start: string, end: string): Promise<unknown>;
   xinfo(subcommand: string, ...args: (string | number)[]): Promise<unknown>;
-  hincrby(key: string, field: string, increment: number): Promise<number>;
-  hdel(key: string, field: string): Promise<number>;
 }
 
 interface StreamEntry {
@@ -76,38 +152,40 @@ interface RedisConsumerInfo {
   readonly idle: number;
 }
 
+/** A claimed `once` entry. */
+interface ClaimedEntry extends StreamEntry {
+  /** 1-based delivery attempt. */
+  readonly attempt: number;
+}
+
 /**
- * Extra Redis commands the signal bus uses on top of {@link SignalRedisClientLike}.
+ * The commands the signal bus uses on top of {@link SignalRedisClientLike}.
  * Implemented by {@link createBunSignalRedisClient} and {@link createSignalRedisFake}.
  */
 interface SignalRedisWire extends SignalRedisClientLike {
-  xclaim(
-    key: string,
-    group: string,
+  /** {@link CLAIM_SCRIPT}. */
+  claim(
+    signal: string,
     consumer: string,
-    minIdleMs: number,
-    ids: readonly string[],
+    now: number,
+    leaseMs: number,
+  ): Promise<ClaimedEntry | undefined>;
+  /** {@link RENEW_SCRIPT}. */
+  renew(
+    signal: string,
+    consumer: string,
+    id: string,
+    attempt: number,
+    leaseUntil: number,
   ): Promise<void>;
-  hincrby(key: string, field: string, increment: number): Promise<number>;
-  hdel(key: string, field: string): Promise<number>;
+  /** {@link RELEASE_SCRIPT}. */
+  release(signal: string, id: string, attempt: number): Promise<void>;
+  /** {@link SETTLE_SCRIPT}. */
+  settle(signal: string, id: string, deadLetter?: Record<string, string>): Promise<void>;
   xrange(key: string): Promise<StreamEntry[]>;
   xinfoConsumers(key: string, group: string): Promise<RedisConsumerInfo[]>;
   xgroupDelConsumer(key: string, group: string, consumer: string): Promise<void>;
   close(): Promise<void>;
-}
-
-interface InflightBatch {
-  readonly key: string;
-  readonly group: string;
-  readonly consumer: string;
-  readonly ids: Set<string>;
-}
-
-interface PendingEntry {
-  id: string;
-  fields: Record<string, string>;
-  consumer: string;
-  claimedAt: number;
 }
 
 /** Pub/sub body published for `broadcast` / `live`. */
@@ -117,9 +195,6 @@ interface SignalPubEnvelope {
   readonly origin: string;
   readonly payload: unknown;
 }
-
-const inflightByClient = new WeakMap<object, Map<string, InflightBatch>>();
-const heartbeats = new WeakMap<object, Set<ReturnType<typeof setInterval>>>();
 
 function bunStreams(redis: Bun.RedisClient): BunRedisStreams {
   return redis as unknown as BunRedisStreams;
@@ -137,6 +212,10 @@ function attemptsKey(name: string): string {
   return `oke:signal:attempts:${name}`;
 }
 
+function leaseKey(name: string): string {
+  return `oke:signal:lease:${name}`;
+}
+
 function deadKey(name: string): string {
   return `oke:signal:dead:${name}`;
 }
@@ -147,91 +226,6 @@ function bcastChannel(name: string): string {
 
 function liveChannel(name: string): string {
   return `oke:signal:live:${name}`;
-}
-
-function inflightSlot(key: string, consumer: string): string {
-  return `${key}\0${consumer}`;
-}
-
-function markInflight(
-  client: object,
-  key: string,
-  group: string,
-  consumer: string,
-  id: string,
-): void {
-  let batches = inflightByClient.get(client);
-  if (!batches) {
-    batches = new Map();
-    inflightByClient.set(client, batches);
-  }
-  const slot = inflightSlot(key, consumer);
-  let batch = batches.get(slot);
-  if (!batch) {
-    batch = { key, group, consumer, ids: new Set() };
-    batches.set(slot, batch);
-  }
-  batch.ids.add(id);
-}
-
-function unmarkInflight(client: object, key: string, consumer: string, id: string): void {
-  inflightByClient.get(client)?.get(inflightSlot(key, consumer))?.ids.delete(id);
-}
-
-function isInflight(client: object, key: string, consumer: string, id: string): boolean {
-  return inflightByClient.get(client)?.get(inflightSlot(key, consumer))?.ids.has(id) ?? false;
-}
-
-/**
- * `XCLAIM ... JUSTID` for every id this process is still handling.
- *
- * @param client - Redis client that owns the in-flight set
- */
-async function refreshInflight(client: object): Promise<void> {
-  const batches = inflightByClient.get(client);
-  if (!batches) return;
-  const ops = client as SignalRedisWire;
-  for (const batch of batches.values()) {
-    if (batch.ids.size === 0) continue;
-    try {
-      await ops.xclaim(batch.key, batch.group, batch.consumer, 0, [...batch.ids]);
-    } catch {
-      /* Lease refresh is best-effort. */
-    }
-  }
-}
-
-/**
- * Start the idle-reset timer for one bus. Call the returned function on shutdown.
- *
- * @param client - Redis client whose in-flight ids should be refreshed
- */
-function retainHeartbeat(client: object): () => void {
-  const timer = setInterval(
-    () => {
-      void refreshInflight(client);
-    },
-    Math.floor(SIGNAL_REDIS_MIN_IDLE_MS / 3),
-  );
-  if (typeof timer.unref === "function") timer.unref();
-  let timers = heartbeats.get(client);
-  if (!timers) {
-    timers = new Set();
-    heartbeats.set(client, timers);
-  }
-  const bucket = timers;
-  bucket.add(timer);
-  return () => {
-    clearInterval(timer);
-    bucket.delete(timer);
-  };
-}
-
-function clearHeartbeats(client: object): void {
-  const timers = heartbeats.get(client);
-  if (!timers) return;
-  for (const timer of timers) clearInterval(timer);
-  timers.clear();
 }
 
 function parseFields(flat: unknown): Record<string, string> {
@@ -259,67 +253,6 @@ function parseEntryList(entries: unknown): StreamEntry[] {
   for (const entry of entries) {
     const parsed = parseEntry(entry);
     if (parsed) out.push(parsed);
-  }
-  return out;
-}
-
-/** True when `value` is a list of stream entries (`[id, fields][]`), including empty. */
-function isEntryList(value: unknown): boolean {
-  if (!Array.isArray(value)) return false;
-  if (value.length === 0) return true;
-  return Array.isArray(value[0]);
-}
-
-function mergeEntries(
-  groups: readonly (readonly StreamEntry[])[],
-  skip: (id: string) => boolean,
-  count: number,
-): StreamEntry[] {
-  const out: StreamEntry[] = [];
-  const seen = new Set<string>();
-  for (const group of groups) {
-    for (const entry of group) {
-      if (seen.has(entry.id) || skip(entry.id)) continue;
-      seen.add(entry.id);
-      out.push(entry);
-      if (out.length >= count) return out;
-    }
-  }
-  return out;
-}
-
-/**
- * Parse Redis `XREADGROUP` and `XAUTOCLAIM` replies into field maps.
- *
- * Bun returns a stream map `{ "<stream>": [[id, [field, value, ...]], ...] }`
- * for both commands. RESP nested arrays are accepted too: `XREADGROUP`
- * `[[stream, entries], ...]` and `XAUTOCLAIM` `[cursor, entries, deletedIds]`.
- *
- * @param reply - Raw command result
- */
-export function parseXreadgroupReply(reply: unknown): StreamEntry[] {
-  if (reply == null) return [];
-  if (typeof reply === "object" && !Array.isArray(reply)) {
-    const out: StreamEntry[] = [];
-    for (const entries of Object.values(reply)) {
-      out.push(...parseEntryList(entries));
-    }
-    return out;
-  }
-  if (!Array.isArray(reply) || reply.length === 0) return [];
-
-  // XAUTOCLAIM: [nextCursor, [[id, fields], ...], deleted?]
-  if (typeof reply[0] === "string") return parseEntryList(reply[1]);
-
-  const head = reply[0];
-  if (!Array.isArray(head) || head.length < 2) return [];
-  // Bare [[id, [field, value, ...]], ...] — the second slot is a field list, not entries.
-  if (!isEntryList(head[1])) return parseEntryList(reply);
-
-  const out: StreamEntry[] = [];
-  for (const stream of reply) {
-    if (!Array.isArray(stream) || stream.length < 2) continue;
-    out.push(...parseEntryList(stream[1]));
   }
   return out;
 }
@@ -423,9 +356,9 @@ function parseFailures(raw: string | undefined): SignalFailureReason[] {
 /**
  * Bind {@link Bun.RedisClient} to {@link SignalRedisClientLike}.
  *
- * Streams use typed `xadd` / `xgroup` / `xreadgroup` / `xautoclaim` / `xack`
- * (Bun ≥1.4). Pub/sub uses typed `publish` / `subscribe`. `close` stops the
- * idle-reset timer and closes connections this helper opened.
+ * Streams use typed `xadd` / `xgroup` / `xack` (Bun ≥1.4), the claim and settle
+ * steps run as scripts through `EVAL`, and pub/sub uses typed `publish` /
+ * `subscribe`. `close` closes connections this helper opened.
  *
  * @param url - Optional Redis URL. Omit to use the shared `Bun.redis` client.
  */
@@ -443,6 +376,8 @@ export function createBunSignalRedisClient(url?: string): SignalRedisClientLike 
   }
 
   const streams = () => bunStreams(redis);
+  const script = (body: string, keys: readonly string[], args: readonly (string | number)[]) =>
+    redis.send("EVAL", [body, String(keys.length), ...keys, ...args.map(String)]);
 
   const api = {
     async xadd(key: string, id: string, fields: Record<string, string>): Promise<string> {
@@ -466,57 +401,50 @@ export function createBunSignalRedisClient(url?: string): SignalRedisClientLike 
         if (!/BUSYGROUP/i.test(msg)) throw err;
       }
     },
-    async xreadgroup(
-      group: string,
-      consumer: string,
-      key: string,
-      count: number,
-    ): Promise<StreamEntry[]> {
-      const skip = (id: string) => isInflight(api, key, consumer, id);
-      let claimed: StreamEntry[] = [];
-      try {
-        const reply = await streams().xautoclaim(
-          key,
-          group,
-          consumer,
-          SIGNAL_REDIS_MIN_IDLE_MS,
-          "0-0",
-          "COUNT",
-          count,
-        );
-        claimed = parseXreadgroupReply(reply);
-      } catch {
-        /* Idle reclaim is best-effort; same-consumer pending still returns below. */
-      }
-      const pending = parseXreadgroupReply(
-        await streams().xreadgroup("GROUP", group, consumer, "COUNT", count, "STREAMS", key, "0"),
-      );
-      const owned = mergeEntries([claimed, pending], skip, count);
-      if (owned.length > 0) return owned;
-      const fresh = parseXreadgroupReply(
-        await streams().xreadgroup("GROUP", group, consumer, "COUNT", count, "STREAMS", key, ">"),
-      );
-      return mergeEntries([fresh], skip, count);
-    },
     async xack(key: string, group: string, id: string): Promise<number> {
       return Number(await streams().xack(key, group, id));
     },
-    async xclaim(
-      key: string,
-      group: string,
+    async claim(
+      signal: string,
       consumer: string,
-      minIdleMs: number,
-      ids: readonly string[],
+      now: number,
+      leaseMs: number,
+    ): Promise<ClaimedEntry | undefined> {
+      const reply = await script(
+        CLAIM_SCRIPT,
+        [streamKey(signal), leaseKey(signal), attemptsKey(signal)],
+        [STREAM_GROUP, consumer, now, leaseMs, CLAIM_SCAN_LIMIT],
+      );
+      if (!Array.isArray(reply)) return undefined;
+      const entry = parseEntry(reply);
+      return entry === undefined ? undefined : { ...entry, attempt: Number(reply[2]) };
+    },
+    async renew(
+      signal: string,
+      consumer: string,
+      id: string,
+      attempt: number,
+      leaseUntil: number,
     ): Promise<void> {
-      const first = ids[0];
-      if (first === undefined) return;
-      await streams().xclaim(key, group, consumer, minIdleMs, first, ...ids.slice(1), "JUSTID");
+      await script(
+        RENEW_SCRIPT,
+        [streamKey(signal), leaseKey(signal), attemptsKey(signal)],
+        [STREAM_GROUP, consumer, id, attempt, leaseUntil],
+      );
     },
-    async hincrby(key: string, field: string, increment: number): Promise<number> {
-      return Number(await streams().hincrby(key, field, increment));
+    async release(signal: string, id: string, attempt: number): Promise<void> {
+      await script(
+        RELEASE_SCRIPT,
+        [streamKey(signal), leaseKey(signal), attemptsKey(signal)],
+        [id, attempt],
+      );
     },
-    async hdel(key: string, field: string): Promise<number> {
-      return Number(await streams().hdel(key, field));
+    async settle(signal: string, id: string, deadLetter?: Record<string, string>): Promise<void> {
+      await script(
+        SETTLE_SCRIPT,
+        [streamKey(signal), leaseKey(signal), attemptsKey(signal), deadKey(signal)],
+        [STREAM_GROUP, id, ...Object.entries(deadLetter ?? {}).flat()],
+      );
     },
     async xrange(key: string): Promise<StreamEntry[]> {
       return parseEntryList(await streams().xrange(key, "-", "+"));
@@ -548,20 +476,11 @@ export function createBunSignalRedisClient(url?: string): SignalRedisClientLike 
         );
     },
     async close(): Promise<void> {
-      clearHeartbeats(api);
       sub?.close();
       sub = undefined;
       if (dedicated) redis.close();
     },
   };
-
-  if (dedicated) {
-    const previousOnClose = redis.onclose;
-    redis.onclose = function (this: Bun.RedisClient, error: Error): void {
-      clearHeartbeats(api);
-      previousOnClose?.call(this, error);
-    };
-  }
 
   return api;
 }
@@ -569,43 +488,35 @@ export function createBunSignalRedisClient(url?: string): SignalRedisClientLike 
 /**
  * In-memory redis-protocol fake for signal streams + pub/sub.
  *
- * Pending entries carry a claim clock (`now`, default `Date.now`). Another
- * consumer reclaims one only after {@link SIGNAL_REDIS_MIN_IDLE_MS}.
- * `flushIdle` runs the same batched `XCLAIM ... JUSTID` the idle-reset timer uses.
- *
- * @param options - Optional clock for idle / reclaim tests
+ * `claim`, `renew`, `release` and `settle` follow the scripts the Bun client
+ * sends; leases are judged by the `now` the bus passes.
  */
-export function createSignalRedisFake(options?: { now?: () => number }): SignalRedisClientLike & {
+export function createSignalRedisFake(): SignalRedisClientLike & {
   readonly streams: Map<string, Array<{ id: string; fields: Record<string, string> }>>;
   readonly published: Array<{ channel: string; message: string }>;
-  flushIdle(): Promise<void>;
 } {
-  const clock = options?.now ?? (() => Date.now());
   const streams = new Map<string, Array<{ id: string; fields: Record<string, string> }>>();
-  const groups = new Map<string, Set<string>>();
-  const claimed = new Map<string, Set<string>>();
-  const pending = new Map<string, PendingEntry[]>();
-  const consumerSeen = new Map<string, Map<string, number>>();
-  const hashes = new Map<string, Map<string, number>>();
+  /** Per stream: ids not acknowledged yet (a subset of the stream, in stream order). */
+  const acked = new Map<string, Set<string>>();
+  const leases = new Map<string, number>();
+  const attempts = new Map<string, number>();
   const subs = new Map<string, Set<(message: string) => void | Promise<void>>>();
   const published: Array<{ channel: string; message: string }> = [];
   let seq = 0;
 
-  function touchConsumer(gkey: string, consumer: string): void {
-    let names = consumerSeen.get(gkey);
-    if (!names) {
-      names = new Map();
-      consumerSeen.set(gkey, names);
+  function ackedOf(key: string): Set<string> {
+    let set = acked.get(key);
+    if (!set) {
+      set = new Set();
+      acked.set(key, set);
     }
-    names.set(consumer, clock());
+    return set;
   }
+  const slot = (signal: string, id: string): string => `${signal}\0${id}`;
 
   const api = {
     streams,
     published,
-    async flushIdle(): Promise<void> {
-      await refreshInflight(api);
-    },
     async xadd(key: string, id: string, fields: Record<string, string>): Promise<string> {
       let list = streams.get(key);
       if (!list) {
@@ -618,149 +529,71 @@ export function createSignalRedisFake(options?: { now?: () => number }): SignalR
     },
     async xgroupCreate(
       key: string,
-      group: string,
+      _group: string,
       _id: string,
       opts?: { mkstream?: boolean },
     ): Promise<void> {
       if (opts?.mkstream && !streams.has(key)) streams.set(key, []);
-      const gkey = `${key}::${group}`;
-      if (!groups.has(gkey)) groups.set(gkey, new Set());
-      if (!claimed.has(gkey)) claimed.set(gkey, new Set());
-      if (!pending.has(gkey)) pending.set(gkey, []);
     },
-    async xreadgroup(
-      group: string,
-      consumer: string,
-      key: string,
-      count: number,
-    ): Promise<StreamEntry[]> {
-      const gkey = `${key}::${group}`;
-      if (!groups.has(gkey)) {
-        await api.xgroupCreate(key, group, "0", { mkstream: true });
-      }
-      touchConsumer(gkey, consumer);
-      const seen = claimed.get(gkey);
-      const held = pending.get(gkey);
-      if (!seen || !held) return [];
-      const list = streams.get(key) ?? [];
-      const t = clock();
-      const out: StreamEntry[] = [];
-
-      const push = (entry: PendingEntry): boolean => {
-        if (isInflight(api, key, consumer, entry.id)) return false;
-        if (out.some((row) => row.id === entry.id)) return false;
-        out.push({ id: entry.id, fields: { ...entry.fields } });
-        return out.length >= count;
-      };
-
-      let full = false;
-      for (const entry of held) {
-        if (entry.consumer === consumer) continue;
-        if (t - entry.claimedAt < SIGNAL_REDIS_MIN_IDLE_MS) continue;
-        entry.consumer = consumer;
-        entry.claimedAt = t;
-        if (push(entry)) {
-          full = true;
-          break;
-        }
-      }
-      if (!full) {
-        for (const entry of held) {
-          if (entry.consumer !== consumer) continue;
-          if (push(entry)) {
-            full = true;
-            break;
-          }
-        }
-      }
-      if (out.length > 0) return out;
-
-      for (const entry of list) {
-        if (seen.has(entry.id)) continue;
-        seen.add(entry.id);
-        const claimedEntry: PendingEntry = {
-          id: entry.id,
-          fields: { ...entry.fields },
-          consumer,
-          claimedAt: t,
-        };
-        held.push(claimedEntry);
-        if (push(claimedEntry)) break;
-      }
-      return out;
-    },
-    async xack(key: string, group: string, id: string): Promise<number> {
-      const gkey = `${key}::${group}`;
-      const held = pending.get(gkey);
-      if (!held) return 0;
-      const next = held.filter((entry) => entry.id !== id);
-      pending.set(gkey, next);
-      return next.length === held.length ? 0 : 1;
-    },
-    async xclaim(
-      key: string,
-      group: string,
-      consumer: string,
-      minIdleMs: number,
-      ids: readonly string[],
-    ): Promise<void> {
-      const held = pending.get(`${key}::${group}`);
-      if (!held || ids.length === 0) return;
-      const want = new Set(ids);
-      const t = clock();
-      for (const entry of held) {
-        if (!want.has(entry.id)) continue;
-        if (t - entry.claimedAt < minIdleMs) continue;
-        entry.consumer = consumer;
-        entry.claimedAt = t;
-      }
-    },
-    async hincrby(key: string, field: string, increment: number): Promise<number> {
-      let hash = hashes.get(key);
-      if (!hash) {
-        hash = new Map();
-        hashes.set(key, hash);
-      }
-      const next = (hash.get(field) ?? 0) + increment;
-      hash.set(field, next);
-      return next;
-    },
-    async hdel(key: string, field: string): Promise<number> {
-      const hash = hashes.get(key);
-      if (!hash || !hash.has(field)) return 0;
-      hash.delete(field);
+    async xack(key: string, _group: string, id: string): Promise<number> {
+      const set = ackedOf(key);
+      if (set.has(id)) return 0;
+      set.add(id);
       return 1;
+    },
+    async claim(
+      signal: string,
+      _consumer: string,
+      now: number,
+      leaseMs: number,
+    ): Promise<ClaimedEntry | undefined> {
+      const key = streamKey(signal);
+      const done = ackedOf(key);
+      const held = new Set<string>();
+      for (const entry of streams.get(key) ?? []) {
+        if (done.has(entry.id)) continue;
+        const orderingKey = entry.fields.orderingKey;
+        const id = slot(signal, entry.id);
+        if ((leases.get(id) ?? 0) > now) {
+          if (orderingKey !== undefined) held.add(orderingKey);
+          continue;
+        }
+        if (orderingKey !== undefined && held.has(orderingKey)) continue;
+        leases.set(id, now + leaseMs);
+        const attempt = (attempts.get(id) ?? 0) + 1;
+        attempts.set(id, attempt);
+        return { id: entry.id, fields: { ...entry.fields }, attempt };
+      }
+      return undefined;
+    },
+    async renew(
+      signal: string,
+      _consumer: string,
+      id: string,
+      attempt: number,
+      leaseUntil: number,
+    ): Promise<void> {
+      const at = slot(signal, id);
+      if (attempts.get(at) === attempt && leases.has(at)) leases.set(at, leaseUntil);
+    },
+    async release(signal: string, id: string, attempt: number): Promise<void> {
+      const at = slot(signal, id);
+      if (attempts.get(at) === attempt) leases.delete(at);
+    },
+    async settle(signal: string, id: string, deadLetter?: Record<string, string>): Promise<void> {
+      if (deadLetter) await api.xadd(deadKey(signal), "*", deadLetter);
+      await api.xack(streamKey(signal), STREAM_GROUP, id);
+      leases.delete(slot(signal, id));
+      attempts.delete(slot(signal, id));
     },
     async xrange(key: string): Promise<StreamEntry[]> {
       const list = streams.get(key) ?? [];
       return list.map((entry) => ({ id: entry.id, fields: { ...entry.fields } }));
     },
-    async xinfoConsumers(key: string, group: string): Promise<RedisConsumerInfo[]> {
-      const gkey = `${key}::${group}`;
-      const names = consumerSeen.get(gkey);
-      if (!names) return [];
-      const held = pending.get(gkey) ?? [];
-      const t = clock();
-      const out: RedisConsumerInfo[] = [];
-      for (const [name, seenAt] of names) {
-        let pendingCount = 0;
-        for (const entry of held) {
-          if (entry.consumer === name) pendingCount += 1;
-        }
-        out.push({ name, pending: pendingCount, idle: Math.max(0, t - seenAt) });
-      }
-      return out;
+    async xinfoConsumers(): Promise<RedisConsumerInfo[]> {
+      return [];
     },
-    async xgroupDelConsumer(key: string, group: string, consumer: string): Promise<void> {
-      const gkey = `${key}::${group}`;
-      consumerSeen.get(gkey)?.delete(consumer);
-      const held = pending.get(gkey);
-      if (!held) return;
-      pending.set(
-        gkey,
-        held.filter((entry) => entry.consumer !== consumer),
-      );
-    },
+    async xgroupDelConsumer(): Promise<void> {},
     async publish(channel: string, message: string): Promise<number> {
       published.push({ channel, message });
       const set = subs.get(channel);
@@ -781,9 +614,7 @@ export function createSignalRedisFake(options?: { now?: () => number }): SignalR
         set.delete(listener);
       };
     },
-    async close(): Promise<void> {
-      clearHeartbeats(api);
-    },
+    async close(): Promise<void> {},
   };
 
   return api;
@@ -806,6 +637,8 @@ export async function openRedisSignal(options: SignalOpenOptions): Promise<Signa
   const remoteHandlers = new Map<string, SignalHandler[]>();
   const liveEmitters = new Map<string, Set<(event: LiveEvent) => void>>();
   const now = options.now ?? (() => Date.now());
+  const leaseMs = options.leaseMs ?? SIGNAL_DEFAULT_LEASE_MS;
+  const consumerName = options.consumerId ?? "local";
   const origin = options.consumerId ?? crypto.randomUUID();
   const channelUnsubs: Array<() => void | Promise<void>> = [];
 
@@ -823,26 +656,6 @@ export async function openRedisSignal(options: SignalOpenOptions): Promise<Signa
       liveEmitters.set(name, set);
     }
     return set;
-  }
-
-  function streamMessage(
-    name: string,
-    id: string,
-    payload: unknown,
-    attempt: number,
-  ): SignalMessage {
-    const at = now();
-    return {
-      id,
-      signal: name,
-      payload,
-      delivery: "once",
-      attempts: attempt,
-      failures: [],
-      createdAt: at,
-      availableAt: at,
-      status: "inflight",
-    };
   }
 
   async function deliverPub(
@@ -897,8 +710,6 @@ export async function openRedisSignal(options: SignalOpenOptions): Promise<Signa
     }
   }
 
-  const stopHeartbeat = retainHeartbeat(redis);
-
   async function reapIdleConsumers(key: string, selfName: string): Promise<void> {
     try {
       const rows = await wire.xinfoConsumers(key, STREAM_GROUP);
@@ -929,6 +740,7 @@ export async function openRedisSignal(options: SignalOpenOptions): Promise<Signa
         signal: name,
         payload,
         delivery: "once",
+        ...(row.fields.orderingKey !== undefined ? { key: row.fields.orderingKey } : {}),
         attempts: Number(row.fields.attempts ?? 0),
         failures: parseFailures(row.fields.failures),
         createdAt: at,
@@ -939,68 +751,122 @@ export async function openRedisSignal(options: SignalOpenOptions): Promise<Signa
     return out;
   }
 
-  async function drainOnceStreams(): Promise<void> {
-    const consumer = options.consumerId ?? "local";
-    for (const [name, decl] of options.signals) {
-      if (decl.delivery !== "once") continue;
-      const key = streamKey(name);
-      await wire.xgroupCreate(key, STREAM_GROUP, "0", { mkstream: true });
-      const rows = await wire.xreadgroup(STREAM_GROUP, consumer, key, 32);
-      const seen = new Set<string>();
-      for (const row of rows) {
-        if (seen.has(row.id) || isInflight(redis, key, consumer, row.id)) continue;
-        seen.add(row.id);
-        const handler = onceHandlers.get(name)?.[0];
-        if (!handler) continue;
-        let payload: unknown = null;
-        try {
-          payload = JSON.parse(row.fields.payload ?? "null");
-        } catch {
-          payload = null;
-        }
-        markInflight(redis, key, STREAM_GROUP, consumer, row.id);
-        const attempt = await wire.hincrby(attemptsKey(name), row.id, 1);
-        try {
-          await handler(streamMessage(name, row.id, payload, attempt));
-          await wire.xack(key, STREAM_GROUP, row.id);
-          await wire.hdel(attemptsKey(name), row.id);
-        } catch (err) {
-          const retries = decl.retries ?? 3;
-          if (attempt > retries) {
-            const failure: SignalFailureReason = {
-              code: "handler_error",
-              message: err instanceof Error ? err.message : String(err),
-              at: now(),
-              attempt,
-            };
-            if (decl.deadLetter) {
-              await wire.xadd(deadKey(name), "*", {
-                id: row.id,
-                signal: name,
-                payload: JSON.stringify(payload ?? null),
-                attempts: String(attempt),
-                failures: JSON.stringify([failure]),
-                createdAt: String(now()),
-              });
-            }
-            await wire.xack(key, STREAM_GROUP, row.id);
-            await wire.hdel(attemptsKey(name), row.id);
-          }
-        } finally {
-          unmarkInflight(redis, key, consumer, row.id);
-        }
+  /** A claimed entry on its way through the pool. */
+  interface OnceJob extends ClaimedEntry {
+    readonly signal: string;
+  }
+  /** One `subscribe` of a `once` signal. */
+  interface OnceConsumer {
+    readonly signal: string;
+    readonly handler: SignalHandler;
+  }
+
+  async function deliverOnce(
+    job: OnceJob,
+    consumer: OnceConsumer,
+    abort: AbortSignal,
+  ): Promise<void> {
+    const decl = options.signals.get(job.signal)!;
+    let payload: unknown = null;
+    try {
+      payload = JSON.parse(job.fields.payload ?? "null");
+    } catch {
+      payload = null;
+    }
+    const at = now();
+    const key = job.fields.orderingKey;
+    try {
+      await consumer.handler({
+        id: job.id,
+        signal: job.signal,
+        payload,
+        ...(key !== undefined ? { key } : {}),
+        delivery: "once",
+        attempts: job.attempt,
+        failures: [],
+        createdAt: at,
+        availableAt: at,
+        status: "inflight",
+      });
+      // Cut at shutdown: left unacknowledged, so the lease lapses and it runs again.
+      if (abort.aborted) return;
+      await wire.settle(job.signal, job.id);
+    } catch (err) {
+      if (abort.aborted) return;
+      if (job.attempt <= decl.retries) {
+        await wire.release(job.signal, job.id, job.attempt);
+        return;
       }
-      await reapIdleConsumers(key, consumer);
+      const failure: SignalFailureReason = {
+        code: "handler_error",
+        message: err instanceof Error ? err.message : String(err),
+        at: now(),
+        attempt: job.attempt,
+      };
+      await wire.settle(
+        job.signal,
+        job.id,
+        decl.deadLetter
+          ? {
+              id: job.id,
+              signal: job.signal,
+              payload: JSON.stringify(payload ?? null),
+              ...(key !== undefined ? { orderingKey: key } : {}),
+              attempts: String(job.attempt),
+              failures: JSON.stringify([failure]),
+              createdAt: String(now()),
+            }
+          : undefined,
+      );
     }
   }
 
-  async function relayToRedis(signal: string, payload: unknown): Promise<void> {
+  const streamPool = createOncePool<OnceConsumer, OnceJob>({
+    concurrency: resolveSignalConcurrency(options.concurrency),
+    leaseMs,
+    shutdownTimeoutMs: options.shutdownTimeoutMs,
+    // Redis has no wake-up, and a run lasts as long as its handlers do.
+    idlePollMs: options.pollMs ?? 1_000,
+    consumers: () =>
+      [...onceHandlers].flatMap(([name, handlers]) =>
+        handlers.map((handler) => ({ signal: name, handler })),
+      ),
+    async claim({ signal }) {
+      const entry = await wire.claim(signal, consumerName, now(), leaseMs);
+      return entry === undefined ? undefined : { ...entry, signal };
+    },
+    run: deliverOnce,
+    renew: (job) => wire.renew(job.signal, consumerName, job.id, job.attempt, now() + leaseMs),
+    // What the handlers emitted through the outbox (broadcast, live).
+    async others() {
+      await outbox.drain();
+      return false;
+    },
+    describe: (job) =>
+      describeSignalJob(job.signal, job.id, job.fields.orderingKey ?? null, job.attempt),
+  });
+
+  async function drainOnceStreams(): Promise<void> {
+    const names = [...options.signals].filter(([, decl]) => decl.delivery === "once");
+    for (const [name] of names) {
+      await wire.xgroupCreate(streamKey(name), STREAM_GROUP, "0", { mkstream: true });
+    }
+    await streamPool.drain();
+    for (const [name] of names) await reapIdleConsumers(streamKey(name), consumerName);
+  }
+
+  async function relayToRedis(signal: string, payload: unknown, key?: string): Promise<void> {
     const decl = options.signals.get(signal);
     if (!decl) return;
     if (decl.delivery === "once") {
-      const key = streamKey(signal);
-      await wire.xgroupCreate(key, STREAM_GROUP, "0", { mkstream: true });
-      await wire.xadd(key, "*", { payload: JSON.stringify(payload ?? null), signal });
+      const stream = streamKey(signal);
+      await wire.xgroupCreate(stream, STREAM_GROUP, "0", { mkstream: true });
+      await wire.xadd(stream, "*", {
+        payload: JSON.stringify(payload ?? null),
+        signal,
+        ...(key !== undefined && key.length > 0 ? { orderingKey: key } : {}),
+      });
+      streamPool.wake();
       return;
     }
     const body = pubBody(crypto.randomUUID(), origin, payload);
@@ -1015,20 +881,20 @@ export async function openRedisSignal(options: SignalOpenOptions): Promise<Signa
     driverId: "redis",
     async emit(signal, payload, emitOptions) {
       await outbox.emit(signal, payload, emitOptions);
-      await relayToRedis(signal, payload);
+      await relayToRedis(signal, payload, emitOptions?.key);
     },
     async begin() {
-      const staged: Array<{ signal: string; payload: unknown }> = [];
+      const staged: Array<{ signal: string; payload: unknown; key?: string }> = [];
       const tx = await outbox.begin();
       return {
         write: (k, v) => tx.write(k, v),
         async emit(signal, payload, emitOptions) {
-          staged.push({ signal, payload });
+          staged.push({ signal, payload, key: emitOptions?.key });
           await tx.emit(signal, payload, emitOptions);
         },
         async commit() {
           await tx.commit();
-          for (const e of staged) await relayToRedis(e.signal, e.payload);
+          for (const e of staged) await relayToRedis(e.signal, e.payload, e.key);
         },
         rollback: () => tx.rollback(),
       };
@@ -1088,7 +954,10 @@ export async function openRedisSignal(options: SignalOpenOptions): Promise<Signa
       });
     },
     checkLiveResume: (signal, afterId) => outbox.checkLiveResume(signal, afterId),
-    quiesce: () => outbox.quiesce!(),
+    async quiesce() {
+      // Together, so the two share one deadline.
+      await Promise.all([streamPool.quiesce(), outbox.quiesce!()]);
+    },
     async drain() {
       if (compete) await drainOnceStreams();
       await outbox.drain();
@@ -1103,7 +972,7 @@ export async function openRedisSignal(options: SignalOpenOptions): Promise<Signa
     discard: (opts) => outbox.discard(opts),
     getWrite: (k) => outbox.getWrite(k),
     async close() {
-      stopHeartbeat();
+      streamPool.close();
       for (const unsub of channelUnsubs) await unsub();
       if (ownsClient) await wire.close();
       await outbox.close();

@@ -94,6 +94,7 @@ export async function bindSignal(
   const signalId = resolveSignalDriverId(options, env);
   const injectedRedis = options.clients?.signalRedis as SignalRedisClientLike | undefined;
   const concurrency = options.signal?.concurrency;
+  const shutdownTimeoutMs = options.signal?.shutdownTimeoutMs;
 
   let signal: SignalRuntime;
   switch (signalId) {
@@ -102,6 +103,7 @@ export async function bindSignal(
         driver: memorySignalDriver,
         now,
         concurrency,
+        shutdownTimeoutMs,
       });
       break;
     case "redis": {
@@ -113,6 +115,7 @@ export async function bindSignal(
         compete: true,
         consumerId: resolveInstanceId(options.instanceId),
         concurrency,
+        shutdownTimeoutMs,
       });
       break;
     }
@@ -127,6 +130,7 @@ export async function bindSignal(
           now,
           pollMs: 1_000,
           concurrency,
+          shutdownTimeoutMs,
         });
         break;
       }
@@ -151,6 +155,7 @@ export async function bindSignal(
         sql: injected ?? asSignalSql(sharedPostgresClient(url)),
         pollMs: injected ? undefined : 1_000,
         concurrency,
+        shutdownTimeoutMs,
       });
       break;
     }

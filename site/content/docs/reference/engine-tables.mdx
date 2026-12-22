@@ -130,8 +130,9 @@ A caller's own transaction still carries a step when you pass it. Expired KV row
   Only events inside
   [`runs.keep`](/docs/reference/configuration#runs) are read.
 
-The DuckDB session stays open between queries and closes after 30 seconds idle. A query that
-writes to `runs` is discarded before the next one.
+The DuckDB session stays open between queries and closes after 30 seconds idle, counted from the end
+of the last query. The first query of a session loads every retained event, which takes about 2–3
+seconds for 100,000. A query that writes to `runs` is discarded before the next one.
 
 </Callout>
 

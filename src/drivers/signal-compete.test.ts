@@ -14,7 +14,6 @@ import {
   createBunSignalRedisClient,
   createSignalRedisFake,
   openRedisSignal,
-  SIGNAL_REDIS_MIN_IDLE_MS,
 } from "./signal-redis.ts";
 
 /** Process-start URL. A suite that deletes `REDIS_URL` must not skip this file. */
@@ -74,7 +73,7 @@ describe("redis streams competing consumers", () => {
     await b.close();
   });
 
-  test("a failed handler leaves the entry pending for redelivery", async () => {
+  test("a failed handler gets the entry again in the same drain", async () => {
     const redis = createSignalRedisFake();
     const name = "flaky";
     const bus = await openRedisSignal({
@@ -83,44 +82,17 @@ describe("redis streams competing consumers", () => {
       compete: true,
       consumerId: "a",
     });
-    let calls = 0;
-    await bus.subscribe(name, "a", async () => {
-      calls += 1;
-      if (calls === 1) throw new Error("boom");
+    const attempts: number[] = [];
+    await bus.subscribe(name, "a", async (m) => {
+      attempts.push(m.attempts);
+      if (m.attempts === 1) throw new Error("boom");
     });
     await bus.emit(name, { id: "1" });
     await bus.drain();
-    expect(calls).toBe(1);
+    expect(attempts).toEqual([1, 2]);
     await bus.drain();
-    expect(calls).toBe(2);
+    expect(attempts).toEqual([1, 2]);
     await bus.close();
-  });
-
-  test("another consumer reclaims an unacked entry", async () => {
-    let nowMs = 0;
-    const now = () => nowMs;
-    const redis = createSignalRedisFake({ now });
-    const name = "handoff";
-    const shared = { signals: decls(name, 3), redis, compete: true as const, now };
-    const a = await openRedisSignal({ ...shared, consumerId: "a" });
-    const b = await openRedisSignal({ ...shared, consumerId: "b" });
-    let aCalls = 0;
-    const got: string[] = [];
-    await a.subscribe(name, "a", async () => {
-      aCalls += 1;
-      throw new Error("down");
-    });
-    await b.subscribe(name, "b", async () => {
-      got.push("b");
-    });
-    await a.emit(name, { id: "1" });
-    await a.drain();
-    nowMs += SIGNAL_REDIS_MIN_IDLE_MS;
-    await b.drain();
-    expect(aCalls).toBe(1);
-    expect(got).toEqual(["b"]);
-    await a.close();
-    await b.close();
   });
 
   test.skipIf(!redisUrlAtLoad)("REDIS_URL: two clients ack once", async () => {
@@ -263,8 +235,7 @@ describe("channel ledger across instances", () => {
           throw new Error("down");
         });
         await bus.emit(name, { id: "1" });
-        // One attempt per drain: the entry stays pending until it is acked.
-        for (let i = 0; i < 4; i++) await bus.drain();
+        await bus.drain();
 
         expect(attempts).toBe(3);
         const dead = await bus.deadLetters(name);

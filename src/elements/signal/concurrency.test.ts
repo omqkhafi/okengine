@@ -1,21 +1,55 @@
 /**
  * `signal.concurrency` — one process runs several `once` jobs at a time, each on
- * a different ordering key; per-key order, retries, leases and shutdown hold.
+ * a different ordering key; per-key order, retries, leases, shutdown and its
+ * deadline hold on every queue.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 
 import { memorySignalDriver } from "../../drivers/signal-memory.ts";
 import { createOncePool } from "../../drivers/signal-pool.ts";
+import {
+  createBunSignalRedisClient,
+  createSignalRedisFake,
+  openRedisSignal,
+} from "../../drivers/signal-redis.ts";
 import type { SignalBus } from "../../drivers/signal-types.ts";
 import {
   signalVariants,
   type HarnessOpenOptions,
 } from "../../engine-state/signals-test-helpers.ts";
+import { currentAbortSignal } from "../../kernel/abort-scope.ts";
+import { startupRedisUrl } from "../../test/reset-element-registries.ts";
 import { signal } from "./declare.ts";
 
 interface Opened {
   open(options: HarnessOpenOptions): Promise<SignalBus>;
   close(): Promise<void>;
+}
+
+const redisUrlAtLoad = startupRedisUrl();
+
+/** Several buses on one redis are several instances of one app. */
+function redisHarness(
+  redis: ReturnType<typeof createSignalRedisFake> | ReturnType<typeof createBunSignalRedisClient>,
+  dispose: () => Promise<void>,
+): Opened {
+  const buses: SignalBus[] = [];
+  return {
+    async open(options) {
+      const bus = await openRedisSignal({
+        ...options,
+        redis,
+        compete: true,
+        consumerId: `instance-${buses.length}`,
+      });
+      buses.push(bus);
+      return bus;
+    },
+    async close() {
+      for (const bus of buses) await bus.close();
+      await dispose();
+    },
+  };
 }
 
 const implementations: ReadonlyArray<{ name: string; open(): Promise<Opened> }> = [
@@ -36,6 +70,35 @@ const implementations: ReadonlyArray<{ name: string; open(): Promise<Opened> }> 
     },
   },
   ...signalVariants(),
+  {
+    name: "redis (fake)",
+    async open() {
+      return redisHarness(createSignalRedisFake(), async () => {});
+    },
+  },
+  ...(redisUrlAtLoad === undefined
+    ? []
+    : [
+        {
+          name: "redis (server)",
+          async open() {
+            const redis = createBunSignalRedisClient(redisUrlAtLoad);
+            const admin = new Bun.RedisClient(redisUrlAtLoad);
+            // The signal is named the same in every test, so its keys are cleared around each.
+            const clear = async () => {
+              for (const part of ["", "lease:", "attempts:", "dead:"]) {
+                await admin.del(`oke:signal:${part}jobs`);
+              }
+            };
+            await clear();
+            return redisHarness(redis, async () => {
+              await clear();
+              admin.close();
+              await (redis as { close?: () => Promise<void> }).close?.();
+            });
+          },
+        },
+      ]),
 ];
 
 const jobs = signal.once("jobs", { retries: 3 });
@@ -207,6 +270,80 @@ for (const implementation of implementations) {
         expect([...done].sort()).toEqual([0, 1, 2, 3, 4]);
       });
     }, 30_000);
+
+    test("shutdown cuts a handler that never resolves, and the job runs again", async () => {
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        await withBus({ shutdownTimeoutMs: 50 }, async (bus, harness) => {
+          let aborted: AbortSignal | undefined;
+          let started = 0;
+          await bus.subscribe("jobs", "worker", async () => {
+            started += 1;
+            aborted = currentAbortSignal();
+            await new Promise<never>(() => {});
+          });
+          await bus.emit("jobs", { key: "k", n: 0 }, { key: "k" });
+          await Bun.sleep(1);
+          await bus.emit("jobs", { key: "k", n: 1 }, { key: "k" });
+          const draining = bus.drain();
+          await until(() => started === 1);
+          await Promise.all([bus.quiesce!(), bus.quiesce!()]);
+          await draining;
+          expect(aborted?.aborted).toBe(true);
+          expect(started).toBe(1);
+          const logged = warn.mock.calls.map((c) => String(c[0])).join("\n");
+          expect(logged).toContain("aborted 1 running job(s)");
+          expect(logged).toContain("key=k attempt=1");
+
+          // The memory queue lives in the bus, so only a shared one has a next process.
+          if (implementation.name === "memory") return;
+          const ran: Array<[number, number]> = [];
+          let clock = Date.now();
+          const next = await harness.open({ signals, now: () => clock });
+          await next.subscribe("jobs", "worker", async (m) => {
+            ran.push([(m.payload as Job).n, m.attempts]);
+          });
+          // The cut job's lease holds its key until it lapses.
+          await next.drain();
+          expect(ran).toEqual([]);
+          clock += 60_000;
+          await next.drain();
+          await until(() => ran.length === 2);
+          expect(ran).toEqual([
+            [0, 2],
+            [1, 1],
+          ]);
+        });
+      } finally {
+        warn.mockRestore();
+      }
+    }, 30_000);
+
+    test("two instances never run one key at once", async () => {
+      if (implementation.name === "memory") return;
+      await withBus({}, async (bus, harness) => {
+        const other = await harness.open({ signals });
+        const release = Promise.withResolvers<void>();
+        const ran: string[] = [];
+        const handler = (who: string) => async (m: { payload: unknown }) => {
+          const job = m.payload as Job;
+          ran.push(`${who}:${job.n}`);
+          if (job.n === 0) await release.promise;
+        };
+        await bus.subscribe("jobs", "a", handler("a"));
+        await other.subscribe("jobs", "b", handler("b"));
+        await bus.emit("jobs", { key: "k", n: 0 }, { key: "k" });
+        await Bun.sleep(1);
+        await bus.emit("jobs", { key: "k", n: 1 }, { key: "k" });
+        const first = bus.drain();
+        await until(() => ran.length === 1);
+        await other.drain();
+        expect(ran).toEqual(["a:0"]);
+        release.resolve();
+        await first;
+        await until(() => ran.length === 2);
+      });
+    }, 30_000);
   });
 }
 
@@ -230,6 +367,7 @@ test("a job that settles during a claim round is not missed", async () => {
       if (job === 0) firstSettled = true;
     },
     async renew() {},
+    describe: String,
     // Message 0 settles after this round's claims already saw it in flight.
     async others() {
       release.resolve();

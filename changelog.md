@@ -142,9 +142,12 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### Signals
 
-- One process runs `once` jobs in parallel: up to 4 by default, each on a different ordering key, across all `once` signals (`postgres`, `memory`, `nats`; `changed()` flows are `once` jobs, so they run this way too). Per-key order and the one-in-flight-per-key rule are unchanged. Jobs with no key, and jobs of different signals, can now overlap inside one process. Migration: give jobs that must not overlap the same `key`, or set `oke({ signal: { concurrency: 1 } })` for one at a time. The `redis` driver is unchanged.
+- One process runs `once` jobs in parallel: up to 4 by default, each on a different ordering key, across all `once` signals (`postgres`, `redis`, `memory`, `nats`; `changed()` flows are `once` jobs, so they run this way too). Per-key order and the one-in-flight-per-key rule are unchanged. Jobs with no key, and jobs of different signals, can now overlap inside one process. Migration: give jobs that must not overlap the same `key`, or set `oke({ signal: { concurrency: 1 } })` for one at a time.
 - A running job renews its visibility lease, so a handler longer than 30 s is no longer claimed again while its process is alive.
 - `app.stop()` and the `SIGTERM` handler stop claiming, wait for the running jobs, and only then release leases. `SignalBus` has a new optional `quiesce()` that does this.
+
+- The `redis` driver follows the same contract (#160). Its stream entry now carries the ordering key, and different keys run side by side up to `concurrency`. A failed job is retried at once, in its own place, and leases are renewed as on `postgres`. Removed: `SIGNAL_REDIS_MIN_IDLE_MS`, `parseXreadgroupReply`, `SignalRedisClientLike.xreadgroup`, and the `now` option and `flushIdle` of `createSignalRedisFake`. Entries written before the upgrade have no key and run unordered. Migration: stop the old instances before starting the new ones.
+- Shutdown no longer waits for a handler without limit. After `oke({ signal: { shutdownTimeoutMs } })` (default 25 s) the bus stops waiting, aborts the handler's `fx.signal`, and logs the cut jobs; each runs again when its lease lapses.
 
 #### Client
 
@@ -283,7 +286,12 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### Tests
 
+- `runOkeCertify` left `OKE_ROOT_DIR` set in the process, so later tests in the same process read another project's Manifest and seven signal-related tests failed.
 - The `journal-boot` race test no longer fails now and then on a slow runner: a claimer process exits after the run is committed, not as soon as its step ran. Exiting early killed the journal write, and the other process then re-ran the step, as it should after a crash.
+
+#### Clock
+
+- Console wake early writes under the run's lease. Before, it could overwrite a run another process held or revive a finished one, and on the `postgres` store it did not move the sleep the resumed run reads. A held run now answers `ClockRunBusy`.
 
 #### Store cache
 
@@ -330,6 +338,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### Runs
 
+- The first `runs.query` after start or after 30 s idle no longer takes about 30 s for 100,000 events: the DuckDB table is bulk-appended instead of parsed from SQL literals (2.9 s on PGlite, 2.2 s on PostgreSQL 16). The session's idle timer now starts when a query returns.
 - The run record's `principal` is now the Principal's id (`fx.identity.id`) on every surface: `service:<key id>` for an API key call, `system:<handler>` for a worker or Clock job, the user id for an operator acting as a user. Before, it was the signed-in user (or the operator on the operator plane), so a key call showed the key's creator. The record gains `actor` (and a Parquet column) when the Principal has one: the operator for view-as, the creator for an API key. `subjectId` for crypto-shredding is unchanged.
 
 ### 🔒 Security

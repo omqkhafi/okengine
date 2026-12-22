@@ -34,6 +34,8 @@ export interface CreateSignalRuntimeOptions {
   readonly consumerId?: string;
   /** `once` handlers this process runs at once. Forwarded to the driver. */
   readonly concurrency?: number;
+  /** How long shutdown waits for running handlers (ms). Forwarded to the driver. */
+  readonly shutdownTimeoutMs?: number;
 }
 
 /** Signal runtime. */
@@ -118,6 +120,7 @@ export function createSignalRuntime(options: CreateSignalRuntimeOptions): Signal
         compete: options.compete,
         consumerId: options.consumerId,
         concurrency: options.concurrency,
+        shutdownTimeoutMs: options.shutdownTimeoutMs,
       });
       return bus;
     },

@@ -8,9 +8,10 @@
  * not (a new column, a value the column's type would change or round), it
  * rebuilds, as before.
  */
-import type { DuckDBConnection } from "@duckdb/node-api";
+import type { DuckDBAppender, DuckDBConnection } from "@duckdb/node-api";
 
-import { duckLiteral, duckQuery } from "./duckdb.ts";
+import { importOptionalPeer } from "../shared/optional-peer.ts";
+import { duckIdent, duckLiteral, duckQuery } from "./duckdb.ts";
 import { wideEventToRow, type ParquetRow } from "./parquet.ts";
 import type { WideEvent } from "./types.ts";
 
@@ -42,6 +43,145 @@ function kindOf(duckType: string): ColumnKind | undefined {
 }
 
 const INT32_MAX = 2_147_483_647;
+
+type Cell = ParquetRow[string];
+
+/** Puts one non-null cell into the appender's current column. */
+type CellWriter = (appender: DuckDBAppender, value: NonNullable<Cell>) => void;
+
+/** Rows appended between two turns of the event loop: the appender is synchronous. */
+const APPEND_YIELD = 2000;
+
+/** A non-finite number is `NULL`, as {@link duckLiteral} writes it. */
+function cellOf(value: Cell | undefined): Cell {
+  return value === undefined || (typeof value === "number" && !Number.isFinite(value))
+    ? null
+    : value;
+}
+
+/** How to write a cell into a column of `duckType`, when the appender can keep it unchanged. */
+function writerFor(
+  duckType: string,
+  api: typeof import("@duckdb/node-api"),
+): CellWriter | undefined {
+  if (duckType === '"NULL"') return () => undefined; // only NULLs reach such a column
+  if (duckType === "VARCHAR") return (a, v) => a.appendVarchar(v as string);
+  if (duckType === "BOOLEAN") return (a, v) => a.appendBoolean(v as boolean);
+  if (duckType === "INTEGER") return (a, v) => a.appendInteger(v as number);
+  if (duckType === "BIGINT") return (a, v) => a.appendBigInt(BigInt(v as number));
+  if (duckType === "HUGEINT") return (a, v) => a.appendHugeInt(BigInt(v as number));
+  if (duckType === "DOUBLE") return (a, v) => a.appendDouble(v as number);
+  const decimal = DECIMAL.exec(duckType);
+  if (decimal === null) return undefined;
+  const width = Number(decimal[1]);
+  const scale = Number(decimal[2]);
+  return (a, v) => {
+    const [whole = "", fraction = ""] = String(v).split(".");
+    const scaled = BigInt(whole + fraction.padEnd(scale, "0"));
+    a.appendDecimal(new api.DuckDBDecimalValue(scaled, width, scale));
+  };
+}
+
+/**
+ * The part of a number literal DuckDB types it by: sign, digit counts on each
+ * side of the point, and whether it is past a 32-bit integer.
+ */
+function shapeOf(value: number): string {
+  const text = String(value);
+  if (text.includes("e")) return "e";
+  const [whole = "", fraction = ""] = text.split(".");
+  return `${whole.length}.${fraction.length}.${Math.abs(value) > INT32_MAX}`;
+}
+
+/**
+ * The type a `VALUES` list gives column `name` of `rows`, asked of DuckDB with
+ * one literal per shape, in the order they first appear. `undefined` when the
+ * column mixes JavaScript types, which only the literals themselves settle.
+ */
+async function columnType(
+  conn: DuckDBConnection,
+  rows: readonly ParquetRow[],
+  name: string,
+): Promise<string | undefined> {
+  let type: string | undefined;
+  const numbers = new Map<string, number>();
+  for (const row of rows) {
+    const value = cellOf(row[name]);
+    if (value === null) continue;
+    if (type !== undefined && type !== typeof value) return undefined;
+    type = typeof value;
+    if (typeof value === "number") {
+      const shape = shapeOf(value);
+      if (!numbers.has(shape)) numbers.set(shape, value);
+    }
+  }
+  if (type === undefined) return '"NULL"';
+  if (type === "string") return "VARCHAR";
+  if (type === "boolean") return "BOOLEAN";
+  const literals = [...numbers.values()].map((n) => `(${duckLiteral(n)})`).join(", ");
+  const [described] = await duckQuery(
+    conn,
+    `SELECT column_type FROM (DESCRIBE SELECT * FROM (VALUES ${literals}) AS t(v))`,
+  );
+  return String(described!.column_type);
+}
+
+/** Append `rows` to `runs`, one writer per column in the table's order. */
+async function appendRows(
+  conn: DuckDBConnection,
+  names: readonly string[],
+  writers: readonly CellWriter[],
+  rows: readonly ParquetRow[],
+): Promise<void> {
+  const appender = await conn.createAppender("runs");
+  try {
+    for (let i = 0; i < rows.length; i++) {
+      const row = rows[i]!;
+      for (let c = 0; c < names.length; c++) {
+        const value = cellOf(row[names[c]!]);
+        if (value === null) appender.appendNull();
+        else writers[c]!(appender, value);
+      }
+      appender.endRow();
+      if ((i + 1) % APPEND_YIELD === 0) await new Promise((resolve) => setImmediate(resolve));
+    }
+  } finally {
+    appender.closeSync();
+  }
+}
+
+function duckApi(): Promise<typeof import("@duckdb/node-api")> {
+  return importOptionalPeer<typeof import("@duckdb/node-api")>(
+    "@duckdb/node-api",
+    "Runs DuckDB / Parquet queries",
+  );
+}
+
+/**
+ * Create `runs` with the types `VALUES` would have given it and bulk-append the
+ * rows. Parsing every value as a SQL literal took 28 s for 100,000 rows.
+ *
+ * @returns False, leaving no `runs` table, when a column needs the literal path
+ */
+async function bulkLoad(
+  conn: DuckDBConnection,
+  names: readonly string[],
+  rows: readonly ParquetRow[],
+): Promise<boolean> {
+  const api = await duckApi();
+  const columns: string[] = [];
+  const writers: CellWriter[] = [];
+  for (const name of names) {
+    const type = await columnType(conn, rows, name);
+    const writer = type === undefined ? undefined : writerFor(type, api);
+    if (writer === undefined) return false;
+    columns.push(`${duckIdent(name)} ${type}`);
+    writers.push(writer);
+  }
+  await conn.run(`CREATE TABLE runs (${columns.join(", ")})`);
+  await appendRows(conn, names, writers, rows);
+  return true;
+}
 
 /**
  * True when `value` goes into a column of `kind` with the same type and the
@@ -105,12 +245,17 @@ export function createRunsTable(conn: DuckDBConnection): RunsTable {
   let held = 0;
   let columns: ReadonlyMap<string, ColumnKind | undefined> | undefined;
 
+  /** One per column, in order; only read once every column's kind is known. */
+  let writers: CellWriter[] = [];
+
   const rebuild = async (events: readonly WideEvent[]): Promise<"rebuilt"> => {
     columns = undefined; // a build that throws leaves no table to append to
     await materialiseRunsTable(conn, events);
     held = events.length;
     if (events.length === 0) return "rebuilt";
     const described = await duckQuery(conn, `SELECT column_name, column_type FROM (DESCRIBE runs)`);
+    const api = await duckApi();
+    writers = described.map((c) => writerFor(String(c.column_type), api)!);
     columns = new Map(described.map((c) => [String(c.column_name), kindOf(String(c.column_type))]));
     return "rebuilt";
   };
@@ -144,13 +289,8 @@ export function createRunsTable(conn: DuckDBConnection): RunsTable {
           if (kind === undefined || !fits(kind, value)) return rebuild(events);
         }
       }
-      const names = [...columns.keys()];
-      const list = names.map((c) => `"${c.replaceAll('"', '""')}"`).join(", ");
-      const values = rows
-        .map((r) => `(${names.map((c) => duckLiteral(r[c] ?? null)).join(", ")})`)
-        .join(",\n");
       try {
-        await conn.run(`INSERT INTO runs (${list}) VALUES ${values}`);
+        await appendRows(conn, [...columns.keys()], writers, rows);
         held = events.length;
         return "appended";
       } catch {
@@ -176,10 +316,11 @@ export async function materialiseRunsTable(
     await conn.run(`CREATE TABLE runs AS SELECT * FROM (SELECT 1 AS id WHERE FALSE)`);
     return;
   }
-  // VALUES keeps the driver dependency-light; the column types come from the values.
   const rows = events.map(wideEventToRow);
   const cols = unionKeys(rows);
-  const colList = cols.map((c) => `"${c.replaceAll('"', '""')}"`).join(", ");
+  if (await bulkLoad(conn, cols, rows)) return;
+  // A column of mixed types: DuckDB casts the literals themselves, or refuses.
+  const colList = cols.map(duckIdent).join(", ");
   const values = rows
     .map((r) => `(${cols.map((c) => duckLiteral(r[c] ?? null)).join(", ")})`)
     .join(",\n");

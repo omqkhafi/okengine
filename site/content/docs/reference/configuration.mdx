@@ -279,14 +279,15 @@ Unset, the engine store (the `store.sql` that carries `okeTables`) opens with na
 
 These sit on `oke({ ... })`, not in `oke.config.ts`.
 
-| Option               | Default   | Meaning                                                                                                                                                                     |
-| -------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `codeVersion`        | unset     | Opt-in durable stamp `app:<version>`. Unset checks nothing. A stored `0.23.1`-style stamp is compatible and restamped. A different `app:` stamp fails the run with OKE1076. |
-| `maxRequestBodySize` | `1048576` | Body cap in bytes. A route `maxBodySize` overrides it. Bun's listen backstop uses the same number.                                                                          |
-| `cache.maxEntries`   | `10000`   | Auto-cache entry cap.                                                                                                                                                       |
-| `cache.defaultTtlMs` | `60000`   | Auto-cache TTL when the flow does not set `cache: "5m"`.                                                                                                                    |
-| `cache.auto`         | on        | `false` turns automatic caching off. A flow can still opt in.                                                                                                               |
-| `signal.concurrency` | `4`       | `once` jobs one process runs at once, each on a different ordering key. `1` runs one at a time. See [Once · Concurrency](/docs/elements/signal/once#concurrency).           |
+| Option                     | Default   | Meaning                                                                                                                                                                     |
+| -------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `codeVersion`              | unset     | Opt-in durable stamp `app:<version>`. Unset checks nothing. A stored `0.23.1`-style stamp is compatible and restamped. A different `app:` stamp fails the run with OKE1076. |
+| `maxRequestBodySize`       | `1048576` | Body cap in bytes. A route `maxBodySize` overrides it. Bun's listen backstop uses the same number.                                                                          |
+| `cache.maxEntries`         | `10000`   | Auto-cache entry cap.                                                                                                                                                       |
+| `cache.defaultTtlMs`       | `60000`   | Auto-cache TTL when the flow does not set `cache: "5m"`.                                                                                                                    |
+| `cache.auto`               | on        | `false` turns automatic caching off. A flow can still opt in.                                                                                                               |
+| `signal.concurrency`       | `4`       | `once` jobs one process runs at once, each on a different ordering key. `1` runs one at a time. See [Once · Concurrency](/docs/elements/signal/once#concurrency).           |
+| `signal.shutdownTimeoutMs` | `25000`   | How long `app.stop()` and `SIGTERM` wait for running `once` jobs. See [Once · Shutdown](/docs/elements/signal/once#shutdown).                                               |
 
 Postgres broadcast and live poll with `lagMs`, default `30000`. That window is best-effort, not a gap-free cursor.
 

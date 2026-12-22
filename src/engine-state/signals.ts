@@ -346,5 +346,6 @@ export function openModelSignal(
     lagMs: options.lagMs,
     pollMs: options.pollMs,
     concurrency: options.concurrency,
+    shutdownTimeoutMs: options.shutdownTimeoutMs,
   });
 }

@@ -5,7 +5,8 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
-import { duckQuery, openDuckDB, type DuckSession } from "./duckdb.ts";
+import { duckIdent, duckLiteral, duckQuery, openDuckDB, type DuckSession } from "./duckdb.ts";
+import { wideEventToRow } from "./parquet.ts";
 import { createRunsTable, materialiseRunsTable } from "./runs-table.ts";
 import type { WideEvent } from "./types.ts";
 
@@ -140,4 +141,51 @@ describe("incremental runs table", () => {
       await expectSameAsRebuild(table, events);
     }
   });
+});
+
+describe("bulk load", () => {
+  /** The table `VALUES` alone builds: the types and values the bulk load must reproduce. */
+  async function literalBuild(session: DuckSession, events: readonly WideEvent[]) {
+    const rows = events.map(wideEventToRow);
+    const cols = [...new Set(rows.flatMap((row) => Object.keys(row)))];
+    const values = rows
+      .map((row) => `(${cols.map((c) => duckLiteral(row[c] ?? null)).join(", ")})`)
+      .join(", ");
+    await session.conn.run(
+      `CREATE TABLE runs AS SELECT * FROM (VALUES ${values}) AS t(${cols.map(duckIdent).join(", ")})`,
+    );
+  }
+
+  const cases: Record<string, readonly number[]> = {
+    "32-bit integers": [0, -1, 2_147_483_647],
+    "64-bit integers": [1, -2_147_483_648, 1_700_000_000_000],
+    decimals: [0.25, 100, -0.5, 1.125, 99.5],
+    "a decimal beside a large integer": [0.000001, 1_700_000_000_000.25, 7],
+    "exponent forms": [1e-7, 0.5, 1e21],
+    "non-finite": [Number.NaN, Number.POSITIVE_INFINITY, 3],
+  };
+
+  for (const [name, numbers] of Object.entries(cases)) {
+    test(`types and values match the literal build: ${name}`, async () => {
+      const events = numbers.map((n, i) =>
+        event(`e${i}`, {
+          cost: n,
+          tenant: i === 0 ? null : "it's",
+          dimensions: { flow: "f", flag: i % 2 === 0, ...(i > 0 ? { n } : {}) },
+        }),
+      );
+      const mine = await openDuckDB();
+      const theirs = await openDuckDB();
+      try {
+        await materialiseRunsTable(mine.conn, events);
+        await literalBuild(theirs, events);
+        for (const sql of [COLUMNS, SNAPSHOT]) {
+          expect(await duckQuery(mine.conn, sql)).toEqual(await duckQuery(theirs.conn, sql));
+        }
+      } finally {
+        mine.close();
+        theirs.close();
+      }
+    });
+  }
 });
