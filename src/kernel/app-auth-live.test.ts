@@ -23,6 +23,7 @@ import {
   upsertTenantRole,
 } from "../auth/tenants.ts";
 import { gate } from "../elements/gate.ts";
+import { mcpOauth } from "../plugins/mcp-oauth.ts";
 import { oke } from "./app.ts";
 import { flow, resetFlowSeq } from "./flow.ts";
 import { on, resetBindings } from "./on.ts";
@@ -426,3 +427,95 @@ describe("app auth — scopes follow the source", () => {
     expect((await app.call("/who", `Bearer ${inT2.accessToken}`)).status).toBe(200);
   });
 });
+
+describe("app auth — a plugged mcpOauth is the OAuth binding", () => {
+  const now = () => 1_000_000;
+  const issuer = "https://api.example.com";
+  const server = () => mcpOauth({ issuer, resource: RESOURCE, now });
+
+  /** A token of the given Authorization Server stores, as its token endpoint would issue it. */
+  const issue = async (stores: ReturnType<typeof createAsStores>) => {
+    const jti = cryptoId();
+    stores.accessTokens.set(jti, {
+      id: jti,
+      userId: "u1",
+      clientId: "claude",
+      resource: RESOURCE,
+      scope: ["notes:read"],
+      jkt: null,
+      expiresAt: 2_000_000,
+      revokedAt: null,
+      createdAt: 1_000_000,
+    });
+    return signAccessToken(stores.keys, {
+      iss: issuer,
+      sub: "u1",
+      client_id: "claude",
+      aud: RESOURCE,
+      scope: "notes:read",
+      iat: 1_000,
+      exp: 2_000,
+      jti,
+    });
+  };
+
+  function app(explicit?: ReturnType<typeof createAsStores>) {
+    resetBindings();
+    resetFlowSeq();
+    on(http.get("/notes").gate(read), flow("notes", { do: () => ({ ok: true }) }));
+    return oke({
+      name: "app-auth-mcp",
+      gate: {
+        auth: {
+          secret: SECRET,
+          scopes: () => ["notes:read"],
+          ...(explicit ? { oauthResource: { stores: explicit, resource: RESOURCE } } : {}),
+          now,
+          http: false,
+        },
+        policies: [read],
+      },
+      env: "test",
+      startScheduler: false,
+    });
+  }
+
+  async function status(target: ReturnType<typeof app>, token: string): Promise<number> {
+    await target.boot({ env: "test", gates: [read], startScheduler: false });
+    stop = () => target.stop();
+    const request = new Request("http://localhost/notes", {
+      headers: { authorization: `Bearer ${token}` },
+    });
+    return (await target.fetch(request)).status;
+  }
+
+  test("its tokens are accepted with no oauthResource set", async () => {
+    const plugin = server();
+    const target = app().plug(plugin);
+    const { stores } = await plugin.oauthResource!.load();
+    expect(await status(target, await issue(stores as ReturnType<typeof createAsStores>))).toBe(
+      200,
+    );
+  });
+
+  test("an explicit oauthResource wins over the plugin", async () => {
+    const own = createAsStores();
+    const plugin = server();
+    const target = app(own).plug(plugin);
+    const { stores } = await plugin.oauthResource!.load();
+    const theirs = await issue(stores as ReturnType<typeof createAsStores>);
+    expect(await status(target, await issue(own))).toBe(200);
+    expect((await target.fetch(withToken(theirs))).status).toBe(401);
+  });
+
+  test("two installs that name different resources fail with OKE1404", () => {
+    const target = app().plug(server());
+    target.plug(server()); // The same issuer and resource is one binding.
+    expect(() =>
+      target.unit("admin").plug(mcpOauth({ issuer, resource: `${RESOURCE}/other` })),
+    ).toThrow("OKE1404");
+  });
+});
+
+const withToken = (token: string) =>
+  new Request("http://localhost/notes", { headers: { authorization: `Bearer ${token}` } });

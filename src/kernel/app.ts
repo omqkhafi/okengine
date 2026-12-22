@@ -37,6 +37,7 @@ import type { JournalRuntime } from "./boot-bind/journal.ts";
 import { listBindings, resetBindings, type Binding } from "./on.ts";
 import { appPluginScope, applyPlugin, flowPluginScope, unitPluginScope } from "./plug.ts";
 import type { PluginDef } from "./plugin.ts";
+import type { PluginScope } from "./registry.ts";
 import { createPluginRegistry } from "./registry.ts";
 import { createRouter, type Router } from "./router.ts";
 import type { InternalTrigger, SignalAsTrigger, Trigger } from "./triggers.ts";
@@ -200,6 +201,12 @@ export function oke(options: OkeOptions): OkeApp {
   // Phase 1a: mirror tokens into Set-Cookie when gate.auth.cookies.enabled.
   if (gateConfig.auth?.cookies.enabled) mirrorAuthCookies(gateConfig, appHooks);
 
+  /** Attach a plugin; `mcpOauth` also binds its tokens to `gate.auth`. */
+  function attachPlugin(pluginDef: PluginDef, scope: PluginScope): void {
+    wiredAuth?.bindPluginOAuth(pluginDef);
+    applyPlugin(pluginRegistry, pluginDef, scope);
+  }
+
   function flushFlowPlugins(flowDef: AnyFlowDef): void {
     let done = flushedPlugins.get(flowDef);
     if (!done) {
@@ -209,7 +216,7 @@ export function oke(options: OkeOptions): OkeApp {
     for (const p of flowDef.pendingPlugins) {
       if (done.has(p)) continue;
       done.add(p);
-      applyPlugin(pluginRegistry, p, flowPluginScope(flowDef));
+      attachPlugin(p, flowPluginScope(flowDef));
     }
   }
 
@@ -374,7 +381,7 @@ export function oke(options: OkeOptions): OkeApp {
     resumeDurable: (now) => resumeDurable(state, now),
     plug(pluginDef) {
       const before = new Set(pluginRegistry.bindingContributions().map((b) => b.flow.name));
-      applyPlugin(pluginRegistry, pluginDef, appPluginScope);
+      attachPlugin(pluginDef, appPluginScope);
       for (const b of pluginRegistry.bindingContributions()) {
         if (before.has(b.flow.name)) continue;
         adoptBinding(b);
@@ -403,7 +410,7 @@ export function oke(options: OkeOptions): OkeApp {
           return handle;
         },
         plug(pluginDef) {
-          applyPlugin(pluginRegistry, pluginDef, unitPluginScope(name));
+          attachPlugin(pluginDef, unitPluginScope(name));
           return handle as never;
         },
       };

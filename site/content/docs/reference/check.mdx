@@ -19,6 +19,7 @@ It runs the [schema facts step](/docs/reference/schema-facts) first (a child pro
 | Finding                 | Meaning                                                                                                               |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | `catalog-hash-mismatch` | The Manifest file records another catalog hash than the schema has now. Run `oke build`.                              |
+| `catalog-hash-missing`  | The Manifest file has the store with no `okmodel` field: recorded before schema facts. A warning; run `oke build`.    |
 | `missing-table-list`    | The built-in vault is on (`drivers.vault: "vault"`, secrets declared) and no OKModel store declares `okeVaultTables`. |
 | `no-engine-store`       | No OKModel `store.sql` declares all 20 tables of `okeTables`. Engine state stays on the 0.24 tables.                  |
 | `several-engine-stores` | More than one store declares them. The engine needs one.                                                              |

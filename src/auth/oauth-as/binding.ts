@@ -8,3 +8,13 @@ export interface OAuthResourceBinding {
   /** Canonical RFC 8707 resource URI; a token's `aud` must equal it. */
   readonly resource: string;
 }
+
+/**
+ * The binding a plugged `mcpOauth` offers to `gate.auth`. Its stores load with
+ * the Authorization Server, so they arrive through `load`.
+ */
+export interface PluginOAuthResource {
+  readonly issuer: string;
+  readonly resource: string;
+  load(): Promise<OAuthResourceBinding>;
+}

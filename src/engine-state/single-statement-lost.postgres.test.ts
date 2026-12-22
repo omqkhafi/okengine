@@ -3,7 +3,7 @@
  * write landed and the caller hears nothing. On a real PostgreSQL, behind a proxy that
  * drops the reply of the one statement, the engine-state stores that changed for it:
  *
- * - the signal commit of one message looks for its row before it reports a failure
+ * - the signal commit of one message sends the same id again, which inserts nothing
  *   (a failure would make the caller emit again, and a `once` message ran twice);
  * - the idempotency claim writes that give the same answer twice (complete, remove,
  *   attach, renew, forfeit) are sent again.
@@ -79,7 +79,7 @@ describe.skipIf(database === undefined)("single statements that lose their reply
     return engineDb(client);
   };
 
-  test("a lost reply of a single-message signal commit is found by its row, not reported as a failure", async () => {
+  test("a lost reply of a single-message signal commit is sent again with the same id, and is one row", async () => {
     const table = createModelSignalTable(through());
     proxy.arm("lose-statement", "oke_signal_messages");
     await table.commit(new Map(), [message("m1")]);

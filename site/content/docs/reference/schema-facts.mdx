@@ -76,6 +76,8 @@ A store whose schema comes from another module or export gets no tables from the
 - A column's `name` is its SQL name. When the schema declares it under another field key (`projectId` with `casing: "snake"`, or `.sqlName()`), the column also has `field`. OKModel's route shapes (`key`, `updateBy`, `insertIn`, `scope`) and its `insert`, `update` and `row` schemas name fields, so `validators.pathFields` is keyed by field key, and a route shape's `{ param: "field" }` map names a field key too.
 - `validators.pathErrors` appears only when OKModel failed on a field for a reason other than "not a key or foreign key". It holds OKModel's message by field key, and `oke build` warns with it for a route shape that names that field.
 
+A facts file that extraction cannot use (bad JSON, a damaged file, another `version`) warns once with `OKE1906` and reads as missing: OKModel stores get no tables. The next `oke build`, `oke check` or `oke dev` run replaces a damaged or older file.
+
 ### When the schema module throws
 
 A schema that throws mid-edit keeps the last good facts. The step reports the error with the file name (`oke dev` prints one line and keeps the Manifest; `oke build` and `oke check` fail). Runs are numbered: a slow run that finishes after a newer edit started never overwrites newer facts, and starting a newer run stops the older child.
@@ -173,6 +175,7 @@ A flow's `in` and `out` are diffed as any other contract. Raising a limit on `in
 When you boot with a Manifest and a `store.sql` has an OKModel schema, boot compares the live schema with it and warns. Nothing stops the start.
 
 - The Manifest records another catalog hash than the schema now has.
+- The Manifest has the store with no `okmodel` field: it was recorded before schema facts.
 - No OKModel store declares all 20 tables of `okeTables`, or more than one does.
 - The built-in vault is on and no OKModel store declares `okeVaultTables`.
 

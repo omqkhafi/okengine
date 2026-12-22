@@ -168,6 +168,10 @@ export const OKE_ERROR_TEXT: Readonly<Record<string, OkeErrorText>> = {
     cause: "{where} would grant scopes its grantor does not hold: {scopes}.",
     fix: "Grant only scopes you hold yourself. Ask someone who holds them, or drop them from the request.",
   },
+  OAUTH_BINDING_CONFLICT: {
+    cause: "Two mcpOauth plugins disagree: {first} and {second}. gate.auth accepts one.",
+    fix: "Plug mcpOauth once, or give every install the same issuer and resource.",
+  },
   SCOPE_PLANE: {
     cause: 'The scope "{scope}" at {where} breaks the plane rule: {detail}.',
     fix: "Operator scopes (console:…) belong to the operator plane and user scopes to the user plane. Use a scope or role of the plane the work runs on.",

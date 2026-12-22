@@ -13,6 +13,8 @@
  * - Other instances wake on `tx.notify(channel)` / `listen(db, channel, options, fn)`
  *   (`okmodel/pg/listen`, imported on the first bus open). The listener polls when
  *   the connection cannot be pushed to (PGlite), at the interval the bus was opened with.
+ * - A commit whose reply is lost is sent once more with the same message ids; the
+ *   insert skips an id that is there, so a resend never duplicates a message.
  * - An emit takes an optional OKModel `tx`, so the row commits with the
  *   application's own writes, and the wake-up goes out when that transaction
  *   commits.
@@ -117,32 +119,55 @@ export function createModelSignalTable(
    * other instances. One statement: `RETURNING` calls `pg_notify`, and the
    * `NOTIFY` is delivered when the statement commits, on its own or with the
    * transaction it runs in.
+   *
+   * @returns `false` when a row with this id is already there: nothing changed
    */
-  const insertMessage = async (tx: EngineTables, m: NewSignalMessage): Promise<void> => {
-    await raw(
+  const insertMessage = async (tx: EngineTables, m: NewSignalMessage): Promise<boolean> => {
+    const inserted = await raw(
       insertHandle(tx),
       InsertedMessage,
       "write",
-      fragment`INSERT INTO oke_signal_messages (id, signal, payload, ordering_key, delivery, attempts, failures, created_at, available_at, status, locked_by, lease_expires_at, delivered_to, parent_run_id, origin, db_at) VALUES (${m.id}, ${m.signal}, ${m.payload}, ${m.orderingKey}, ${m.delivery}, 0, '[]', ${m.createdAt}, ${m.availableAt}, 'pending', NULL, NULL, '[]', ${m.parentRunId}, ${m.origin}, (extract(epoch from clock_timestamp())*1000)::bigint) RETURNING id, pg_notify(${SIGNAL_CHANNEL}, '')::text AS woke`,
+      fragment`INSERT INTO oke_signal_messages (id, signal, payload, ordering_key, delivery, attempts, failures, created_at, available_at, status, locked_by, lease_expires_at, delivered_to, parent_run_id, origin, db_at) VALUES (${m.id}, ${m.signal}, ${m.payload}, ${m.orderingKey}, ${m.delivery}, 0, '[]', ${m.createdAt}, ${m.availableAt}, 'pending', NULL, NULL, '[]', ${m.parentRunId}, ${m.origin}, (extract(epoch from clock_timestamp())*1000)::bigint) ON CONFLICT (id) DO NOTHING RETURNING id, pg_notify(${SIGNAL_CHANNEL}, '')::text AS woke`,
     );
+    return inserted.length > 0;
   };
 
-  /** Whether a commit of these rows is in the database. A failed look is "no": the original error stands. */
-  const landed = async (
+  /**
+   * Send one commit. Safe to send again with the same message ids: a message
+   * that is there is skipped, and when all of them are, an earlier send landed
+   * with its write markers (the transaction is atomic).
+   *
+   * @param resending - An earlier send of this commit lost its reply
+   */
+  const sendCommit = async (
     writes: ReadonlyMap<string, string>,
     newMessages: readonly NewSignalMessage[],
-  ): Promise<boolean> => {
-    try {
-      const [message] = newMessages;
-      if (message !== undefined) {
-        return (await mapped(() => messages.one({ where: { id: message.id } }))) !== null;
-      }
-      const [key] = writes.keys();
-      if (key === undefined) return false;
-      return (await mapped(() => db.oke_signal_writes.one({ where: { key } }))) !== null;
-    } catch {
-      return false;
+    resending: boolean,
+  ): Promise<void> => {
+    // One message and nothing staged beside it is one statement, no transaction.
+    const [only] = newMessages;
+    if (writes.size === 0 && newMessages.length === 1 && only !== undefined) {
+      await mapped(() => insertMessage(db, only));
+      return;
     }
+    await mapped(() =>
+      db.tx(async (tx) => {
+        let fresh = newMessages.length === 0;
+        for (const m of newMessages) {
+          if (await insertMessage(tx, m)) fresh = true;
+        }
+        if (!fresh) return;
+        // With no message to tell by, a resend asks for the first marker.
+        const [key] = writes.keys();
+        if (resending && newMessages.length === 0 && key !== undefined) {
+          if ((await tx.oke_signal_writes.one({ where: { key } })) !== null) return;
+        }
+        for (const [marker, value] of writes) {
+          await tx.oke_signal_writes.insert({ key: marker, value });
+        }
+        if (newMessages.length === 0) await tx.notify(SIGNAL_CHANNEL);
+      }),
+    );
   };
 
   return {
@@ -191,28 +216,19 @@ export function createModelSignalTable(
       return hit === undefined ? undefined : signalRowFromStored(hit);
     },
     async commit(writes, newMessages) {
-      // One message and nothing staged beside it is one statement, no transaction.
-      const [only] = newMessages;
       try {
-        if (writes.size === 0 && newMessages.length === 1 && only !== undefined) {
-          await mapped(() => insertMessage(db, only));
-          return;
-        }
-        await mapped(() =>
-          db.tx(async (tx) => {
-            for (const [key, value] of writes) {
-              await tx.oke_signal_writes.insert({ key, value });
-            }
-            for (const m of newMessages) await insertMessage(tx, m);
-            if (newMessages.length === 0) await tx.notify(SIGNAL_CHANNEL);
-          }),
-        );
+        await sendCommit(writes, newMessages, false);
       } catch (error) {
+        if (!isOutcomeUnknown(error)) throw error;
         // A lost `COMMIT` (OKM1401), or the lost reply of the one statement (OKM1402), may have
         // landed. A caller that sees a failure emits again, with new message ids, and a `once`
-        // message would be delivered twice; so look for this call's rows first. The transaction
-        // is atomic: one of them is all of them.
-        if (!isOutcomeUnknown(error) || !(await landed(writes, newMessages))) throw error;
+        // message would be delivered twice; so send these ids once more.
+        try {
+          await sendCommit(writes, newMessages, true);
+        } catch {
+          // The first send may have landed, whatever stopped the second: the outcome stays unknown.
+          throw error;
+        }
       }
     },
     async enqueue(tx, newMessages) {

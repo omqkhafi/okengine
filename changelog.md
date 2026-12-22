@@ -6,7 +6,15 @@ it, so a release is only announced once it is written here.
 
 Upcoming work lives under `## Unreleased`. `bun run bump` promotes that
 section into `## v<version> — <YYYY-MM-DD>`. Every bullet belongs to an
-`### ✨ Added` / `### 💥 Breaking Changes` / `### ♻️ Changed` / `### 🐛 Fixed`
+`### ✨ Added` / `### 💥 Breaking Changes` / `### ♻️ Changed` / `### 🐛 Fixed
+
+#### App auth
+
+- A plugged `mcpOauth` is now wired into `gate.auth`: the app accepts the tokens the server issues without `gate.auth.oauthResource` set by hand. An explicit `oauthResource` wins. Two installs that name different issuers or resources fail with OKE1404 instead of a plain plugin-conflict error.
+
+#### Signals
+
+- A signal commit whose reply was lost (OKM1401, OKM1402) is sent once more with the same message ids, and the insert skips an id that is already there (`ON CONFLICT (id) DO NOTHING`). Before, a failed look for the row reported a failure even when it had landed, and the caller's next emit could deliver a `once` message twice. If the second send fails too, the emit still fails as an unknown outcome.
 
 #### Redis
 
@@ -303,6 +311,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### Tooling (Bun built-ins)
 
+- `scripts/check-pack.ts` installs the tarball with `bun add --prefer-offline`, so a warm cache is enough; when a package cannot be downloaded it fails with one line that says the install step needs network.
 - Formatting runs on Bun's built-in `bun fmt` instead of the `oxfmt` package. `bun run fmt`, `bun run format`, and `bun run fmt:check` call it with `--no-script` (the `fmt` script would otherwise be run by `bun fmt` itself). `.oxfmtrc.json` stays: Bun reads it. On the repo, `bun fmt --check` and `oxfmt --check` accept the same 2,311 files, so there is no reformat commit. `oxfmt` leaves the root `devDependencies`.
 - Linting runs on Bun's built-in `bun lint --type-aware` instead of the `oxlint` and `oxlint-tsgolint` packages (`lint:repo`, `lint:fix`). `.oxlintrc.json` stays: Bun reads it, and `bun lint --doctor` reports 204 rules native, none in JavaScript. The effective root config is the same 111 rules at the same levels. The gate (`--quiet`, errors only) gives the same result as before, including on an injected `react/jsx-key` error. Warning counts differ on two rules, because Bun's engine is newer than `oxlint` 1.98: `typescript/no-meaningless-void-operator` 40 → 1 and `jsx-a11y/prefer-tag-over-role` 2 → 10 (827 → 796 warnings in all). The type-aware rules run without the `tsgolint` binary. `oxlint` and `oxlint-tsgolint` leave the root `devDependencies`.
 
@@ -310,6 +319,8 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### Schema facts
 
+- A damaged `.oke/schema-facts.json`, or one of another version, no longer stops `oke dev`, `oke build` or `oke db search-backfill` in Manifest extraction: it warns with OKE1906 and reads as missing. A file from a newer CLI is still never overwritten.
+- A Manifest store with no `okmodel` field (recorded before schema facts) is reported as `catalog-hash-missing`, a warning at boot and in `oke check`. Before, the hash check passed it silently.
 - With `casing: "snake"`, a table whose declared name differs from its SQL name lost its `hidden`, `sensitive`, field, validator, and watch facts.
 - The tenant column a tenancy strategy adds was missing its field name in schema facts.
 

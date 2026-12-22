@@ -282,6 +282,7 @@ string. Custom app codes stay message-less until registered. Full catalogs:
 | `1401` | scope unknown          | A declared scope names a resource, field, action, condition, or operator scope the app does not have: boot stops                                                              | Fix the spelling or add the table or flow; see [Scopes](/docs/elements/gate/scopes#what-a-boot-checks)                                                                  |
 | `1402` | scope plane            | An operator scope on the user plane, or a user scope or role on the operator plane                                                                                            | Use a scope or role of the plane the work runs on; see [Scopes](/docs/elements/gate/scopes#plane-rule)                                                                  |
 | `1403` | scope not held         | A role, API key, or invoke-as asks for a scope its grantor does not hold                                                                                                      | Grant only scopes you hold; see [Delegation](/docs/elements/gate/scopes#delegation)                                                                                     |
+| `1404` | OAuth binding conflict | Two `mcpOauth` plugins name different issuers or resources                                                                                                                    | Plug it once, or give every install the same values; see [OAuth tokens](/docs/elements/gate/auth#oauth-access-tokens)                                                   |
 | `1810` | tenant required        | Tenant-scoped op with no `fx.tenant.id`                                                                                                                                       | `switchTenant`, signed `tid`, or tenant header                                                                                                                          |
 | `1820` | tenant not member      | Client-supplied tenant id is not a membership                                                                                                                                 | Pick from `listTenants` or add the user as a member                                                                                                                     |
 | `1830` | tenant unknown scope   | Tenant role used an invented or `console:*` scope                                                                                                                             | Use a declared application scope                                                                                                                                        |
@@ -378,6 +379,17 @@ What depends on the import stays `"…"` in the Manifest.
 
 Fix: correct the path, or the `paths` / `baseUrl` entry in
 `tsconfig.json` (targets are relative to `baseUrl`, else to the config that declares `paths`).
+
+</Accordion>
+
+<Accordion title="OKE1906 schema facts file unusable">
+  Cause: a warning. `.oke/schema-facts.json` is not valid JSON, is incomplete, or was written by
+  another facts version, so the compiler reads it as missing.
+
+OKModel stores have no tables in that Manifest.
+
+Fix: run `oke build` or `oke check` to write it again. For a file from a newer CLI, upgrade
+`okengine` or delete the file first.
 
 </Accordion>
 

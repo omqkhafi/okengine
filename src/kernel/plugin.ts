@@ -14,6 +14,7 @@
  * @see docs/spec/console.md §9.15
  */
 
+import type { PluginOAuthResource } from "../auth/oauth-as/binding.ts";
 import type { ChannelTemplateDecl } from "../elements/channel/declare.ts";
 import type { TemplateCatalog } from "../elements/channel/runtime.ts";
 import type { ClockDecl } from "../elements/clock/declare.ts";
@@ -302,6 +303,8 @@ export interface PluginDef<D extends Record<string, unknown> = {}> {
    * Distinct from the fluent `.config(schema)` method.
    */
   readonly configSnapshot: unknown;
+  /** Set by `mcpOauth`: the OAuth tokens `gate.auth` should accept. */
+  readonly oauthResource?: PluginOAuthResource;
   /**
    * Registration function. The registry calls this with a builder and
    * records every method invoked — that recording is the capability list.

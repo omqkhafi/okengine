@@ -94,10 +94,11 @@ describe("boot — schema facts against the Manifest", () => {
     }
   });
 
-  test("a store the Manifest has no facts for is not a mismatch", async () => {
+  test("a Manifest recorded before schema facts (no okmodel field) is reported", async () => {
     const manifest = await extractManifest({
       files: [{ path: "a.ts", source: 'store.sql("main");' }],
     });
+    resetStores();
     const findings = await schemaFactsFindings({
       stores: [store.sql("main", { schema: withEngine(notesV1) })],
       manifest,
@@ -105,7 +106,18 @@ describe("boot — schema facts against the Manifest", () => {
       env: "test",
       vault: false,
     });
-    expect(findings.map((f) => f.code)).toEqual([]);
+    expect(findings.map((f) => f.code)).toEqual(["catalog-hash-missing"]);
+  });
+
+  test("a store the Manifest does not have is not a finding", async () => {
+    const findings = await schemaFactsFindings({
+      stores: [store.sql("main", { schema: withEngine(notesV1) })],
+      manifest: { oke: "1.0", app: "x" },
+      config: undefined,
+      env: "test",
+      vault: false,
+    });
+    expect(findings).toEqual([]);
   });
 
   test("missing table list: built-in vault on, no okeVaultTables — names the list and the store", async () => {

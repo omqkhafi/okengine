@@ -22,6 +22,7 @@ import {
   watchPrincipal,
   type AppAuthBinding,
 } from "./auth-resolve.ts";
+import { OkeError, OKE_ERRORS } from "./errors.ts";
 import type { PluginDef } from "./plugin.ts";
 
 /** Result of wiring Gate auth at construction. */
@@ -33,6 +34,14 @@ export interface WiredGateAuth {
   readonly verifyBearerOrApiKey: typeof verifyBearerOrApiKey;
   readonly tokenFromCookieHeader: typeof tokenFromCookieHeader;
   readonly watchPrincipal: typeof watchPrincipal;
+  /**
+   * Accept the tokens of a plugged `mcpOauth`. An explicit
+   * `gate.auth.oauthResource` wins.
+   *
+   * @param plugin - Plugin being attached
+   * @throws OKE1404 when a second `mcpOauth` names another issuer or resource
+   */
+  bindPluginOAuth(plugin: PluginDef): void;
   /** Rebuild binding when boot supplies a clock. */
   rebind(now: () => number): AppAuthBinding;
 }
@@ -113,6 +122,7 @@ export function wireGateAuth(options: WireGateAuthOptions): WiredGateAuth {
     twoFactorVerifications: createVerificationStore(),
   });
 
+  let plugged: PluginDef["oauthResource"];
   return {
     materialization,
     authPlugin: pluginDef,
@@ -121,6 +131,25 @@ export function wireGateAuth(options: WireGateAuthOptions): WiredGateAuth {
     verifyBearerOrApiKey,
     tokenFromCookieHeader,
     watchPrincipal,
+    bindPluginOAuth({ oauthResource }) {
+      if (oauthResource === undefined) return;
+      if (plugged !== undefined) {
+        if (
+          plugged.resource === oauthResource.resource &&
+          plugged.issuer === oauthResource.issuer
+        ) {
+          return;
+        }
+        throw new OkeError(OKE_ERRORS.OAUTH_BINDING_CONFLICT, {
+          first: `${plugged.issuer} → ${plugged.resource}`,
+          second: `${oauthResource.issuer} → ${oauthResource.resource}`,
+        });
+      }
+      plugged = oauthResource;
+      if (auth.oauthResource !== undefined) return;
+      // In place: the app and the method plugins already hold this binding.
+      (authBinding as { oauth?: AppAuthBinding["oauth"] }).oauth = oauthResource;
+    },
     rebind(now) {
       authBinding = createAppAuthBinding({
         secret: authBinding.secret,

@@ -18,7 +18,8 @@
  *      required dependencies, imports every subpath export under Bun. Optional
  *      peers (`zod`, `ajv`, …) must load lazily, so no subpath may need one
  *      just to import. `KNOWN_PEER_EXCEPTIONS` lists any subpath still
- *      blocked by a peer (none today).
+ *      blocked by a peer (none today). The install reads Bun's cache first and
+ *      needs network only for what is not in it.
  *
  * `dist/` is built first, the same way `scripts/publish.ts` builds it before
  * `npm publish`, so the check sees what consumers will install.
@@ -291,13 +292,23 @@ if (failures.length === 0) {
         join(project, "package.json"),
         JSON.stringify({ name: "check-pack-consumer", private: true, type: "module" }),
       );
-      const install = Bun.spawnSync(["bun", "add", join(work, tarball), "--ignore-scripts"], {
-        cwd: project,
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      if (install.exitCode !== 0) {
-        fail(`install check: bun add <tarball> failed\n${install.stderr.toString()}`);
+      // The local cache first: offline, a warm cache is enough.
+      const install = Bun.spawnSync(
+        ["bun", "add", join(work, tarball), "--ignore-scripts", "--prefer-offline"],
+        { cwd: project, stdout: "pipe", stderr: "pipe" },
+      );
+      const stderr = install.stderr.toString();
+      // `error: ConnectionRefused downloading package manifest <name>` and its kin.
+      const unreachable = /error: (\w+) downloading (?:package manifest|tarball) (\S+)/.exec(
+        stderr,
+      );
+      if (install.exitCode !== 0 && unreachable) {
+        fail(
+          `install check: the install step needs network: ${unreachable[2]} is not in Bun's cache ` +
+            `and could not be downloaded (${unreachable[1]})`,
+        );
+      } else if (install.exitCode !== 0) {
+        fail(`install check: bun add <tarball> failed\n${stderr}`);
       } else {
         const subpaths = Object.keys(pkg.exports).filter((k) => !k.includes("*"));
         const results = await Promise.all(
