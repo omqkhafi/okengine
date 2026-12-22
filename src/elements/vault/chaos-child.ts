@@ -489,8 +489,8 @@ if (mode === "set-race") {
       await adapter.set(`${pathPrefix}/${instanceId}-${i}`, `${instanceId}-value-${i}`);
     }
     const line = `${JSON.stringify({ instanceId, count, at: Date.now() })}\n`;
-    const prev = (await Bun.file(donePath).exists()) ? await Bun.file(donePath).text() : "";
-    await Bun.write(donePath, prev + line);
+    // Append, never read-then-write: see `rotate-race`.
+    await appendFile(donePath, line);
     process.exit(0);
   } finally {
     await conn.close();

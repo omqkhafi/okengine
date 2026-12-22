@@ -25,6 +25,7 @@
  *   journal-pg-claim           — boot oke() app; race claimDueSleep; exit 0 on own execution
  */
 
+import { appendFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { createPostgresCronStore } from "../../drivers/clock-postgres.ts";
@@ -356,13 +357,12 @@ if (mode === "tick-loop") {
   process.exit(2);
 }
 
-/** Append one JSON line to the shared step log. */
+/** Append one JSON line to the shared step log; two processes cannot drop each other's line. */
 async function appendStepLog(
   path: string,
   entry: { instanceId: string; step: string; at: number },
 ): Promise<void> {
-  const prev = (await Bun.file(path).exists()) ? await Bun.file(path).text() : "";
-  await Bun.write(path, `${prev}${JSON.stringify(entry)}\n`);
+  await appendFile(path, `${JSON.stringify(entry)}\n`);
 }
 
 /** True when the step log holds `step` executed by `instanceId`. */

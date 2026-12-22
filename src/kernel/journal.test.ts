@@ -15,6 +15,7 @@ import {
   isJournalLeaseBusy,
   isJournalSuspend,
   JOURNAL_DEFAULT_LEASE_MS,
+  type JournalSession,
 } from "./journal.ts";
 import { OkeError } from "./errors.ts";
 
@@ -359,5 +360,64 @@ describe("inStep is per call, not per run", () => {
     const row = await store.get(session.runId);
     const effects = row?.entries.filter((e) => e.kind === "effect") ?? [];
     expect(effects.map((e) => (e.kind === "effect" ? e.resource : ""))).toEqual(["host:b"]);
+  });
+});
+
+describe("journal lease: the last write of a session", () => {
+  async function takenOver(codeVersion = "v1") {
+    let t = 1_000;
+    const store = createMemoryJournalStore();
+    const holder = (instanceId: string) =>
+      createJournal({ store, now: () => t, lease: { instanceId, leaseMs: 100 }, codeVersion });
+    const stale = await holder("a").start("charge");
+    await stale.step("one", () => 1);
+    t = 1_200;
+    await holder("b").resume(stale.runId);
+    return { store, stale };
+  }
+
+  for (const [name, finish] of [
+    ["complete", (s: JournalSession) => s.commit("completed", { output: "stale" })],
+    ["park", (s: JournalSession) => s.sleep("wait", "1h", () => 3_600_000)],
+  ] as const) {
+    test(`a stale holder cannot ${name} a run another instance holds`, async () => {
+      const { store, stale } = await takenOver();
+      await expect(finish(stale)).rejects.toMatchObject({ code: 1074 });
+      const row = await store.get(stale.runId);
+      expect(row?.status).toBe("running");
+      expect(row?.lockedBy).toBe("b");
+    });
+  }
+
+  test("a run that finishes after the status check is not run again", async () => {
+    const store = createMemoryJournalStore();
+    let bodies = 0;
+    const charge = flow("charge", {
+      durable: true,
+      do: () => {
+        bodies += 1;
+        return "ok";
+      },
+    });
+    const first = await runDurable({ flow: charge, input: {}, journalStore: store });
+    expect(bodies).toBe(1);
+    // A second instance read the run while it was still open, then lost the race.
+    const get = store.get.bind(store);
+    let reads = 0;
+    store.get = async (runId) => {
+      const run = await get(runId);
+      reads += 1;
+      return run && reads === 1 ? { ...run, status: "running" } : run;
+    };
+    const second = await runDurable({
+      flow: charge,
+      input: {},
+      journalStore: store,
+      runId: first.runId,
+      lease: { instanceId: "b" },
+    });
+    expect(second).toMatchObject({ status: "failed", error: "journal: run is already completed" });
+    expect(bodies).toBe(1);
+    expect((await get(first.runId))?.lockedBy).toBeUndefined();
   });
 });

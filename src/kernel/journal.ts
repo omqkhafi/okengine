@@ -756,6 +756,17 @@ export interface JournalJobStart {
   readonly tenant?: string | null;
 }
 
+/** {@link Journal.resume} with `unfinished` found the run already finished. */
+export class JournalRunFinished extends Error {
+  readonly run: JournalRun;
+
+  constructor(run: JournalRun) {
+    super(`journal: run is already ${run.status}`);
+    this.name = "JournalRunFinished";
+    this.run = run;
+  }
+}
+
 /** Journal facade. */
 export interface Journal {
   readonly store: JournalStore;
@@ -770,8 +781,10 @@ export interface Journal {
    * Open an existing run for resume / replay.
    *
    * @param runId - Run id
+   * @param options - `unfinished` refuses a `completed` / `failed` run with
+   *   {@link JournalRunFinished}, read under the lease
    */
-  resume(runId: string): Promise<JournalSession>;
+  resume(runId: string, options?: { readonly unfinished?: boolean }): Promise<JournalSession>;
 }
 
 /**
@@ -791,6 +804,7 @@ export function createJournal(options: CreateJournalOptions): Journal {
     let cursor = 0;
     let epoch = 0;
     let leaseHeld = leased;
+    let released = false;
     let registrationPass = false;
     let undoExecution = false;
     /**
@@ -811,7 +825,8 @@ export function createJournal(options: CreateJournalOptions): Journal {
       return { lockedBy: run.lockedBy, leaseToken: run.leaseToken, now: now() };
     }
 
-    async function persist(entry?: JournalEntry): Promise<void> {
+    /** `release` gives the lease up with this write, still fenced on it. */
+    async function persist(entry?: JournalEntry, release = false): Promise<void> {
       if (lostLease) throwOke("JOURNAL_STALE_LEASE", { runId: run.id });
       run.updatedAt = now();
       // Natural heartbeat — a live holder renews on every journal write.
@@ -820,6 +835,9 @@ export function createJournal(options: CreateJournalOptions): Journal {
         run.leaseExpiresAt = now() + (lease.leaseMs ?? JOURNAL_DEFAULT_LEASE_MS);
       }
       const writeFence = fence();
+      // Taken before the release: without it the last write would be unfenced,
+      // and a holder whose lease was reclaimed would overwrite the new one.
+      if (release) releaseLeaseLocally();
       if (entry && options.store.appendEntry) {
         try {
           await options.store.appendEntry(run.id, run.entries.length - 1, entry, writeFence);
@@ -901,6 +919,7 @@ export function createJournal(options: CreateJournalOptions): Journal {
     }
 
     function releaseLeaseLocally(): void {
+      released ||= leaseHeld;
       leaseHeld = false;
       lostLease = false;
       stopHeartbeat();
@@ -987,8 +1006,7 @@ export function createJournal(options: CreateJournalOptions): Journal {
           if (now() < replayed.wakeAt) {
             run.status = "sleeping";
             run.wakeAt = replayed.wakeAt;
-            releaseLeaseLocally();
-            await persist();
+            await persist(undefined, true);
             throw new JournalSuspend(label, replayed.wakeAt);
           }
           return;
@@ -1009,8 +1027,7 @@ export function createJournal(options: CreateJournalOptions): Journal {
         if (now() < wakeAt) {
           run.status = "sleeping";
           run.wakeAt = wakeAt;
-          releaseLeaseLocally();
-          await persist(entry);
+          await persist(entry, true);
           throw new JournalSuspend(label, wakeAt);
         }
         await persist(entry);
@@ -1107,15 +1124,16 @@ export function createJournal(options: CreateJournalOptions): Journal {
         undoExecution = allowed;
       },
       async commit(status, patch) {
+        // The sleep already wrote the park and gave the lease up; another
+        // instance may hold the run by now.
+        if (released && status === "sleeping") return;
         run.status = status;
         if (patch?.wakeAt !== undefined) run.wakeAt = patch.wakeAt;
         if (patch?.output !== undefined) run.output = patch.output;
         if (patch?.error !== undefined) run.error = patch.error;
-        if (status === "completed" || status === "failed") {
-          delete run.wakeAt;
-          releaseLeaseLocally();
-        }
-        await persist();
+        const finished = status === "completed" || status === "failed";
+        if (finished) delete run.wakeAt;
+        await persist(undefined, finished);
       },
     };
   }
@@ -1145,7 +1163,7 @@ export function createJournal(options: CreateJournalOptions): Journal {
       await options.store.put(cloneRun(run));
       return openSession(run, coordinated);
     },
-    async resume(runId) {
+    async resume(runId, resumeOptions) {
       if (coordinated && lease) {
         const t = now();
         const claimed = await options.store.acquireLease!(
@@ -1164,6 +1182,12 @@ export function createJournal(options: CreateJournalOptions): Journal {
           await options.store.releaseLease!(runId, lease.instanceId);
         }
         throw new Error(`journal: run "${runId}" not found`);
+      }
+      if (resumeOptions?.unfinished && (run.status === "completed" || run.status === "failed")) {
+        if (coordinated && lease) {
+          await options.store.releaseLease!(runId, lease.instanceId);
+        }
+        throw new JournalRunFinished(run);
       }
       if (
         codeVersion !== undefined &&

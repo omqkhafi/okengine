@@ -244,6 +244,88 @@ describe("journal boot — shared store, real boot paths (fake SQL)", () => {
     await appC.stop();
   });
 
+  test("a request whose lease was taken answers, and leaves the run to the new holder", async () => {
+    const store = await createPostgresJournalStore({ sql: createPostgresJournalFake() });
+    const slow = flow("slow", {
+      durable: true,
+      do: async () => {
+        const id = (await store.list())[0]!.id;
+        await store.acquireLease(id, "B", Date.now() + 60_000, 60_000);
+        return { ok: true };
+      },
+    });
+    const app = await bootDurableApp({
+      name: "a",
+      journal: journalRuntime(store, "A", 5_000),
+      bindings: [{ trigger: http.post("/slow"), flow: slow as AnyFlowDef }],
+    });
+    const res = await app.fetch(
+      new Request("http://localhost/slow", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }),
+    );
+    expect(res.status).toBe(200);
+    const row = (await store.list())[0]!;
+    expect(row.status).toBe("running");
+    expect(row.lockedBy).toBe("B");
+    await app.stop();
+  });
+
+  test("a tick claim that meets the boot scan's resume of the same run still runs it", async () => {
+    const store = await createPostgresJournalStore({ sql: createPostgresJournalFake() });
+    const confirms: string[] = [];
+    const bindings = [sleeperBinding("30ms", confirms)];
+    const appA = await bootDurableApp({
+      name: "a",
+      journal: journalRuntime(store, "A", 30_000),
+      bindings,
+    });
+    await appA.fetch(
+      new Request("http://localhost/sleep", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      }),
+    );
+    await appA.stop();
+    await Bun.sleep(50);
+
+    // The scan reads the run, the tick claims it, and the scan's lease attempt
+    // then finds the row locked (SKIP LOCKED), which the in-memory SQL cannot show.
+    const scanRead = Promise.withResolvers<void>();
+    const claimDone = Promise.withResolvers<void>();
+    const get = store.get.bind(store);
+    store.get = async (runId) => {
+      const run = await get(runId);
+      scanRead.resolve();
+      await claimDone.promise;
+      return run;
+    };
+    const acquire = store.acquireLease.bind(store);
+    store.acquireLease = async () => {
+      store.acquireLease = acquire;
+      return false;
+    };
+    const appB = await bootDurableApp({
+      name: "b",
+      journal: journalRuntime(store, "B", 30_000),
+      bindings,
+    });
+    await scanRead.promise;
+    const claim = store.claimDueSleep.bind(store);
+    store.claimDueSleep = async (...args) => {
+      const due = await claim(...args);
+      if (due) setTimeout(claimDone.resolve, 0);
+      return due;
+    };
+    await appB.resumeDurable();
+
+    expect(confirms).toEqual(["confirm"]);
+    await appB.stop();
+  });
+
   test("resume uses a live clock: a lease written after the tick sample is not already expired", async () => {
     let clock = 10_000_000;
     const store = await createPostgresJournalStore({ sql: createPostgresJournalFake() });
@@ -407,7 +489,9 @@ describe.skipIf(!LIVE_URL)("chaos — postgres journal multi-process boot", () =
     const dir = await mkdtemp(join(tmpdir(), "oke-journal-pg-race-"));
     const stepLogPath = join(dir, "steps.jsonl");
     const parkedPath = join(dir, "parked.json");
-    const leaseMs = 300;
+    // Longer than the test can run: a claimant that stalls past its lease is
+    // taken over by design, and the second one runs the step again (at least once).
+    const leaseMs = 60_000;
 
     const schema = await createPostgresJournalStore({ url });
     await schema.sql.exec(`DELETE FROM oke_journal_runs WHERE flow LIKE 'chaos.journal.%'`);
