@@ -27,6 +27,14 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### ✨ Added
 
+#### Signals
+
+- `emit(signal, payload, { idempotencyKey })`: calling `emit` again with the same key after an unknown outcome queues the message once. The id is derived from the tenant, principal, signal and key; a second emit is skipped for as long as the first message is stored. `postgres` and `memory` only; `redis` and `nats` throw. The unknown-outcome error of an emit now says whether it is safe to call again.
+
+#### App auth
+
+- `mcpOauth({ userFromRequest })` names the signed-in user at `/oauth/authorize`. The plugin had no way to do so, so it never parked a consent.
+
 #### Database roles
 
 - Three database roles, one per kind of work, declared in `okmodel.config.ts` (`roles`) and created by `okm roles apply`: `oke_migrate` (owns the schema, runs DDL; `MIGRATE_DATABASE_URL`), `oke_app` (the runtime, DML only, always under RLS; `DATABASE_URL`), and `oke_console` (`bypassRls: "Console data admin"`, `memberOf: ["oke_app"]`, no DDL; `CONSOLE_DATABASE_URL`). `oke_console` is the developer team's data tool, not an end-user role. Migrations and `oke migrate` use the migrate URL, the runtime the app URL, the Console the console URL.
@@ -128,6 +136,14 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Tenant isolation is proven on a database that enforces it: `src/kernel/isolation.test.ts` runs the same checks on PGlite and, with `OKE_TEST_POSTGRES_URL`, on real PostgreSQL (the `postgres · <major>` CI job picks it up on its own). It covers `for()` without `with()`, cross-tenant reads and writes, owner and scope policies, settings that end with the transaction and after an error, `oke_app` unable to bypass row-level security, `oke_console` seeing every tenant and running no DDL, and, through `fx` and an HTTP flow, tenant A unable to touch tenant B, a tenant-less worker refused (OKE1840), and `unscoped()` / `trusted()` refused under a user (OKE1850, OKE1852). The raw `SET` of a session setting to spoof a tenant is `test.todo` until the signed context (6g, OKModel 0.12.3).
 
 ### 💥 Breaking Changes
+
+#### Signals
+
+- The old SQL `postgres` signal driver is deleted (`openPostgresSignal`, `postgresSignalDriver`, `createPostgresSignalFake`, `PostgresSignalSql`, `clients.signalSql`, `SignalOpenOptions.sql` / `outboxSql`). `drivers.signal: "postgres"` runs only on an OKModel `store.sql` that carries `okeTables`, and stops with OKE1115 otherwise. No data migration: the tables are the same.
+
+#### App auth
+
+- `mcpOauthConsentFlows` takes the `mcpOauth` plugin instead of a facade you build yourself, so the flows read the plugin's own pending consents.
 
 #### Drizzle schema shapes removed from the Manifest
 

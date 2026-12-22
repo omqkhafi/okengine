@@ -4,13 +4,7 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 
-import {
-  createPostgresSignalFake,
-  memorySignalDriver,
-  postgresSignalDriver,
-  type SignalBus,
-  type SignalDriver,
-} from "../../drivers/index.ts";
+import { memorySignalDriver, type SignalBus, type SignalDriver } from "../../drivers/index.ts";
 import { modelSignalDrivers } from "../../engine-state/signals-test-helpers.ts";
 import { OkeError } from "../../kernel/errors.ts";
 import { signal, type SignalDecl } from "./declare.ts";
@@ -38,11 +32,6 @@ async function openBus(
 
 for (const { label, driver, setup } of [
   { label: "memory", driver: memorySignalDriver, setup: () => ({}) },
-  {
-    label: "postgres",
-    driver: postgresSignalDriver,
-    setup: () => ({ sql: createPostgresSignalFake() }),
-  },
   ...modelSignalDrivers(),
 ] as const) {
   describe(`signal optional emit · ${label}`, () => {

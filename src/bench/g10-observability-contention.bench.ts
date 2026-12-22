@@ -13,13 +13,12 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { openPostgresSignal } from "../drivers/signal-postgres.ts";
 import type { SignalBus } from "../drivers/signal-types.ts";
 import { createMemorySignalConfigStore } from "../elements/signal/reconcile.ts";
 import { signal } from "../elements/signal/declare.ts";
 import { projectSignalsList } from "../console/server/signals.ts";
 import { LIVE_PG } from "./lib/infra.ts";
-import { createBunSignalSql } from "./lib/signal-pg.ts";
+import { openBenchSignalStore, type BenchSignalStore } from "./lib/signal-bus.ts";
 import { DISCLAIMER, HARDWARE, percentile, writeArtifact } from "./lib/report.ts";
 
 const CAL = process.env.OKE_BENCH_CAL === "1";
@@ -71,7 +70,7 @@ async function readReadyPid(proc: Server): Promise<number> {
 async function runArm(
   port: number,
   observers: boolean,
-  sql: ReturnType<typeof createBunSignalSql> | null,
+  store: BenchSignalStore | null,
 ): Promise<{
   pingRps: number;
   durableRps: number;
@@ -136,13 +135,9 @@ async function runArm(
 
     const obsLats: number[] = [];
     let obsQueries = 0;
-    if (observers && sql) {
+    if (observers && store) {
       const decl = signal.once("g10-watch", { optional: true });
-      const consoleBus: SignalBus = await openPostgresSignal({
-        signals: new Map([[decl.name, decl]]),
-        sql,
-        leaseMs: 5_000,
-      });
+      const consoleBus: SignalBus = await store.open(new Map([[decl.name, decl]]), 5_000);
       const config = createMemorySignalConfigStore();
       const observerLoop = async (): Promise<void> => {
         while (!stop) {
@@ -187,9 +182,9 @@ describe.skipIf(!process.env.OKE_BENCH || !LIVE_PG)("G10 — observability conte
       // Arm A: load only.
       const a = await runArm(6677, false, null);
       // Arm B: identical load + observability panel queries.
-      const sql = createBunSignalSql(LIVE_PG!);
-      const b = await runArm(6678, true, sql);
-      await sql.close().catch(() => {});
+      const store = openBenchSignalStore(LIVE_PG!);
+      const b = await runArm(6678, true, store);
+      await store.close().catch(() => {});
 
       const deltaPct = (x: number, y: number): number =>
         x > 0 ? Number((((y - x) / x) * 100).toFixed(1)) : -1;

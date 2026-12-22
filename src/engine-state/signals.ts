@@ -1,8 +1,8 @@
 /**
  * The signal queue on the OKModel client — `oke_signal_messages`,
  * `oke_signal_writes`. The bus (subscriptions, `once` / `broadcast` / `live`
- * delivery, retries, dead letters, replay) is `drivers/signal-table-bus.ts`,
- * shared with the SQL driver; this file is its table.
+ * delivery, retries, dead letters, replay) is `drivers/signal-table-bus.ts`;
+ * this file is its table. It is the only `postgres` signal driver.
  *
  * - `once` rows are claimed with `find({ lock: Lock.update, wait: Wait.skip })`: a
  *   second consumer skips the row the first is claiming, so one row reaches one
@@ -14,7 +14,9 @@
  *   (`okmodel/pg/listen`, imported on the first bus open). The listener polls when
  *   the connection cannot be pushed to (PGlite), at the interval the bus was opened with.
  * - A commit whose reply is lost is sent once more with the same message ids; the
- *   insert skips an id that is there, so a resend never duplicates a message.
+ *   insert skips an id that is there, so a resend never duplicates a message. An
+ *   emit with an `idempotencyKey` derives its id from it, so the caller's own
+ *   retry is skipped the same way.
  * - An emit takes an optional OKModel `tx`, so the row commits with the
  *   application's own writes, and the wake-up goes out when that transaction
  *   commits.
@@ -134,8 +136,9 @@ export function createModelSignalTable(
 
   /**
    * Send one commit. Safe to send again with the same message ids: a message
-   * that is there is skipped, and when all of them are, an earlier send landed
-   * with its write markers (the transaction is atomic).
+   * that is there is skipped. A message can also be there from an earlier emit
+   * with the same `idempotencyKey`, so when every message is skipped the first
+   * write marker tells whether this commit landed (it is atomic).
    *
    * @param resending - An earlier send of this commit lost its reply
    */
@@ -156,10 +159,10 @@ export function createModelSignalTable(
         for (const m of newMessages) {
           if (await insertMessage(tx, m)) fresh = true;
         }
-        if (!fresh) return;
-        // With no message to tell by, a resend asks for the first marker.
+        // Every message skipped, or none to tell by on a resend: ask for the first marker.
         const [key] = writes.keys();
-        if (resending && newMessages.length === 0 && key !== undefined) {
+        const ask = newMessages.length === 0 ? resending : !fresh;
+        if (ask && key !== undefined) {
           if ((await tx.oke_signal_writes.one({ where: { key } })) !== null) return;
         }
         for (const [marker, value] of writes) {
@@ -353,7 +356,7 @@ export function createModelSignalTable(
  */
 export function openModelSignal(
   db: EngineDb,
-  options: Omit<SignalOpenOptions, "sql" | "durablePath"> & { readonly lagMs?: number },
+  options: Omit<SignalOpenOptions, "durablePath"> & { readonly lagMs?: number },
 ): Promise<SignalBus & Pick<TableSignalBus<EngineTx>, "emitInTransaction">> {
   return createTableSignalBus(createModelSignalTable(db, { pollMs: options.pollMs }), {
     signals: options.signals,

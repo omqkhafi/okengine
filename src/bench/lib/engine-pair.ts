@@ -1,11 +1,9 @@
 /**
  * The two engine-state implementations on one database, for the paired benches.
  *
- * The 0.24 stores ("legacy") run their own DDL, so opening them first creates
- * the tables; the OKModel stores then connect to those same tables with a plain
- * client and run no DDL — the arrangement `src/engine-state/compat-0-24.test.ts`
- * proves. Both arms therefore read and write the same physical tables and
- * indexes, and the comparison isolates the code path.
+ * The migration applies the engine tables; the 0.24 SQL stores ("legacy") and
+ * the OKModel stores then read and write those same physical tables and indexes,
+ * so the comparison isolates the code path.
  */
 
 import { connect } from "okmodel/pg/bun";
@@ -14,15 +12,10 @@ import { named } from "okmodel/pg/named";
 import { createPostgresCronStore } from "../../drivers/clock-postgres.ts";
 import { createPostgresJournalStore } from "../../drivers/journal-postgres.ts";
 import { closeSharedPostgresClients, sharedPostgresClient } from "../../drivers/postgres.ts";
-import { openPostgresSignal } from "../../drivers/signal-postgres.ts";
-import type { SignalBus } from "../../drivers/signal-types.ts";
 import { openPostgresChannelLedger } from "../../elements/channel/sql-ledger.ts";
-import type { SignalDecl } from "../../elements/signal/declare.ts";
 import { createEngineState, type EngineState } from "../../engine-state/index.ts";
-import { openModelSignal } from "../../engine-state/signals.ts";
 import { asChannelSql } from "../../kernel/boot-bind/channel.ts";
-import { asSignalSql } from "../../kernel/boot-bind/signal.ts";
-import { okeTestSchema } from "../../tables/test-helpers.ts";
+import { applyEngineTables, okeTestSchema } from "../../tables/test-helpers.ts";
 
 /** What the legacy arm of each engine-state group is built from. */
 export interface LegacyEngine {
@@ -31,8 +24,6 @@ export interface LegacyEngine {
   readonly crons: Awaited<ReturnType<typeof createPostgresCronStore>>;
   /** A fresh channel ledger over the shared pool (loads its rows). */
   channelLedger(): ReturnType<typeof openPostgresChannelLedger>;
-  /** A signal bus over the shared pool. */
-  signal(signals: ReadonlyMap<string, SignalDecl>): Promise<SignalBus>;
 }
 
 /** Both arms on one database. */
@@ -40,18 +31,18 @@ export interface EnginePair {
   readonly legacy: LegacyEngine;
   /** The OKModel stores over `okeTestSchema()`. */
   readonly model: EngineState;
-  /** A signal bus of the OKModel path. */
-  modelSignal(signals: ReadonlyMap<string, SignalDecl>): Promise<SignalBus>;
   close(): Promise<void>;
 }
 
 /**
- * Open the legacy stores, then connect the OKModel client to the tables they made.
+ * Apply the engine tables, open the legacy stores, then connect the OKModel client.
  *
  * @param url - A database made for this bench (`isolatedPostgres`)
  */
 export async function openEnginePair(url: string): Promise<EnginePair> {
   const closers: Array<() => Promise<unknown>> = [];
+  const migration = await applyEngineTables(url);
+  closers.push(() => migration.close());
   const shared = sharedPostgresClient(url);
   const journal = await createPostgresJournalStore({ url });
   closers.push(() => journal.close());
@@ -61,14 +52,7 @@ export async function openEnginePair(url: string): Promise<EnginePair> {
     journal,
     crons,
     channelLedger: () => openPostgresChannelLedger(asChannelSql(shared)),
-    signal: async (signals) => {
-      const bus = await openPostgresSignal({ signals, sql: asSignalSql(shared) });
-      closers.push(() => bus.close());
-      return bus;
-    },
   };
-  // Every legacy store has run its DDL by now except the ones opened per group
-  // (ledger, signal); the model client needs none of them at connect.
   // Named statements, as the engine-state client opens in `elements/store/okmodel.ts`.
   const client = connect(url, { schema: okeTestSchema(), prepared: named() });
   closers.push(() => client.close());
@@ -76,11 +60,6 @@ export async function openEnginePair(url: string): Promise<EnginePair> {
   return {
     legacy,
     model,
-    modelSignal: async (signals) => {
-      const bus = await openModelSignal(model.db, { signals });
-      closers.push(() => bus.close());
-      return bus;
-    },
     async close() {
       for (const close of closers.reverse()) await close().catch(() => {});
       await closeSharedPostgresClients();

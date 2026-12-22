@@ -5,9 +5,7 @@
 
 import { describe, expect, test } from "bun:test";
 
-import { signalPgFromClient } from "../bench/lib/signal-pg.ts";
 import { asChannelSql } from "../kernel/boot-bind/channel.ts";
-import { asSignalSql } from "../kernel/boot-bind/signal.ts";
 import { affectedRows } from "./affected-rows.ts";
 import { createPostgresCronStore, type BunCronClient } from "./clock-postgres.ts";
 import { createPostgresInstanceStore, type BunInstanceClient } from "./instances-postgres.ts";
@@ -104,24 +102,10 @@ describe("postgres exec wrappers", () => {
     }
   });
 
-  test("signal exec reads each Bun shape", async () => {
-    for (const mode of MODES) {
-      const sql = asSignalSql(bunClient(mode, 2));
-      expect((await sql.exec("UPDATE oke_signal_messages SET status = 'pending'")).changes).toBe(2);
-    }
-  });
-
   test("channel ledger exec reads each Bun shape", async () => {
     for (const mode of MODES) {
       const sql = asChannelSql(bunClient(mode, 2));
       expect((await sql.exec("UPDATE oke_channel_receipt SET body = '{}'")).changes).toBe(2);
-    }
-  });
-
-  test("bench signal exec reads each Bun shape", async () => {
-    for (const mode of MODES) {
-      const sql = signalPgFromClient(bunClient(mode, 2));
-      expect((await sql.exec("UPDATE oke_signal_messages SET status = 'pending'")).changes).toBe(2);
     }
   });
 });

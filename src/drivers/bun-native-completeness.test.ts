@@ -77,7 +77,7 @@ export function bunNativeCompletenessReport(): readonly BunNativeGapRow[] {
       surface: "postgres signal",
       capability: "LISTEN / NOTIFY on Bun.SQL",
       status: "bun_limitation",
-      note: "Bun.SQL has no listen/notify API — injectable PostgresSignalSql + fake remain",
+      note: "Bun.SQL has no listen/notify API — the signal bus listens through okmodel/pg/listen",
     },
     {
       surface: "postgres sql",

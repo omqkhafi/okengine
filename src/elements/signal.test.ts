@@ -17,12 +17,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  createPostgresSignalFake,
   createSignalNatsFake,
   createSignalRedisFake,
   memorySignalDriver,
   natsSignalDriver,
-  postgresSignalDriver,
   redisSignalDriver,
   type SignalBus,
   type SignalDriver,
@@ -37,11 +35,6 @@ const drivers: Array<{
   setup?: () => Record<string, unknown>;
 }> = [
   { label: "memory", driver: memorySignalDriver },
-  {
-    label: "postgres",
-    driver: postgresSignalDriver,
-    setup: () => ({ sql: createPostgresSignalFake() }),
-  },
   ...modelSignalDrivers(),
   {
     label: "redis",
@@ -235,10 +228,7 @@ for (const { label, driver, setup } of drivers) {
 describe("postgres transactional emit (dual-write fix)", () => {
   test("fx.emit enrols in the caller's transaction via runtime", async () => {
     const orderPlaced = signal.once("order-placed");
-    const runtime = createSignalRuntime({
-      driver: postgresSignalDriver,
-      sql: createPostgresSignalFake(),
-    });
+    const runtime = createSignalRuntime({ driver: modelSignalDrivers()[0]!.driver });
     runtime.register(orderPlaced);
     const bus = await runtime.start();
     openBuses.push(bus);
@@ -257,28 +247,6 @@ describe("postgres transactional emit (dual-write fix)", () => {
     await fx.emit(orderPlaced, { id: "42" });
     await bus.drain();
     expect(seen).toEqual([{ id: "42" }]);
-  });
-
-  test("LISTEN/NOTIFY wakes drain after commit", async () => {
-    const sql = createPostgresSignalFake();
-    const once = signal.once("order-placed");
-    const bus = await openBus(postgresSignalDriver, [once], { sql });
-    const seen: unknown[] = [];
-    await bus.subscribe("order-placed", "c1", async (m) => {
-      seen.push(m.payload);
-    });
-
-    const notified: string[] = [];
-    if (sql.listen === undefined) throw new Error("postgres fake has no listen");
-    await sql.listen("oke_signal", (p) => {
-      notified.push(p);
-    });
-
-    await bus.emit("order-placed", { id: "n1" });
-    // Give the notify → drainQuiet microtask a tick.
-    await Bun.sleep(5);
-    expect(notified.length).toBeGreaterThan(0);
-    expect(seen).toEqual([{ id: "n1" }]);
   });
 });
 
@@ -513,7 +481,7 @@ describe("chaos — kill process mid-transaction", () => {
 describe("protocol naming", () => {
   test("signal driver ids are protocols, never vendors", () => {
     expect(memorySignalDriver.id).toBe("memory");
-    expect(postgresSignalDriver.id).toBe("postgres");
+    expect(modelSignalDrivers()[0]!.driver.id).toBe("postgres");
     expect(redisSignalDriver.id).toBe("redis");
     expect(natsSignalDriver.id).toBe("nats");
   });

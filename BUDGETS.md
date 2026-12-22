@@ -156,7 +156,6 @@ Core rows are absolute AGENTS caps (plus HTTP-ping samples). Only an absolute ca
 | signal-live-iter          | 408 B    | 699 B    |
 | signal-memory             | 5.90 kB  | 6.02 kB  |
 | signal-nats               | 6.39 kB  | 6.49 kB  |
-| signal-postgres _flag_    | 10.17 kB | 9.83 kB  |
 | signal-redis              | 9.64 kB  | 9.75 kB  |
 | signal-retention          | 578 B    | 867 B    |
 | signal-table-bus          | 6.18 kB  | 6.43 kB  |

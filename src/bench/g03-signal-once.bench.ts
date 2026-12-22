@@ -1,24 +1,21 @@
 /**
  * G3a — competing once-consumer sweep against the live postgres signal driver.
  *
- * Opens a real transactional-outbox bus (`openPostgresSignal`) on live
- * Postgres (pgdog), subscribes N competing consumers on one `once` signal,
+ * Opens the OKModel signal store (`lib/signal-bus.ts`) on live Postgres,
+ * subscribes N competing consumers on one `once` signal,
  * emits M messages, and measures delivery throughput + `throughputPerSec()`
  * from `bus.inspect()` for N ∈ {1, 2, 4, 8, 16}.
  *
- * Honesty note: Bun.SQL has no LISTEN/NOTIFY API, so wakeups are fanned out
- * in-process by `lib/signal-pg.ts` (real SQL outbox + real claims; only the
- * cross-process wakeup path is not exercised).
+ * The database `OKE_TEST_POSTGRES_URL` names must carry the engine tables.
  *
  * Run: OKE_BENCH=1 OKE_TEST_POSTGRES=1 DATABASE_URL=… bun test ./src/bench/g03-signal-once.bench.ts --timeout 180000
  */
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { openPostgresSignal } from "../drivers/signal-postgres.ts";
 import type { SignalBus } from "../drivers/signal-types.ts";
 import { signal } from "../elements/signal/declare.ts";
 import { LIVE_PG } from "./lib/infra.ts";
-import { createBunSignalSql } from "./lib/signal-pg.ts";
+import { openBenchSignalStore, type BenchSignalStore } from "./lib/signal-bus.ts";
 import { DISCLAIMER, HARDWARE, writeArtifact } from "./lib/report.ts";
 
 const CAL = process.env.OKE_BENCH_CAL === "1";
@@ -27,36 +24,23 @@ const MESSAGES_PER_LEVEL = CAL ? 50 : 200;
 const LEVELS = CAL ? [1, 4] : [1, 2, 4, 8, 16];
 const DRAIN_TIMEOUT_MS = 30_000;
 
-let sql: ReturnType<typeof createBunSignalSql>;
+let store: BenchSignalStore;
 let bus: SignalBus;
 
 beforeAll(async () => {
   if (!LIVE_PG) throw new Error("G3 needs live Postgres: set OKE_TEST_POSTGRES=1 + DATABASE_URL");
-  sql = createBunSignalSql(LIVE_PG);
+  store = openBenchSignalStore(LIVE_PG);
   const decl = signal.once(SIGNAL_NAME, { retries: 2, deadLetter: true });
-  bus = await openPostgresSignal({
-    signals: new Map([[decl.name, decl]]),
-    sql,
-    leaseMs: 5_000,
-  });
+  bus = await store.open(new Map([[decl.name, decl]]), 5_000);
 }, 20_000);
 
 afterAll(async () => {
   try {
-    await sql.exec(`DELETE FROM oke_signal_messages WHERE signal LIKE 'g3-%'`);
+    await store.db.oke_signal_messages.delete({ where: { signal: SIGNAL_NAME } });
   } catch {
     /* best-effort cleanup */
   }
-  try {
-    await bus?.close();
-  } catch {
-    /* already closed */
-  }
-  try {
-    await sql.close();
-  } catch {
-    /* best-effort */
-  }
+  await store?.close().catch(() => {});
 });
 
 describe.skipIf(!process.env.OKE_BENCH || !LIVE_PG)("G3a — once-consumer sweep", () => {

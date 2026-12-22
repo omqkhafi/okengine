@@ -889,8 +889,8 @@ export async function openRedisSignal(options: SignalOpenOptions): Promise<Signa
       return {
         write: (k, v) => tx.write(k, v),
         async emit(signal, payload, emitOptions) {
-          staged.push({ signal, payload, key: emitOptions?.key });
           await tx.emit(signal, payload, emitOptions);
+          staged.push({ signal, payload, key: emitOptions?.key });
         },
         async commit() {
           await tx.commit();

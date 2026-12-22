@@ -1,7 +1,7 @@
 /**
  * `postgres` clock driver — multi-host CronStore via SKIP LOCKED + lease reclaim.
  *
- * Same concurrency physics as Signal's `once` delivery (`signal-postgres.ts`):
+ * Same concurrency physics as Signal's `once` delivery (`engine-state/signals.ts`):
  * claim with `FOR UPDATE SKIP LOCKED`; a crashed holder's lease is reclaimed
  * lazily on the next claim attempt (no sweeper).
  */

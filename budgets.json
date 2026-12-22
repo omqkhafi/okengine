@@ -1213,18 +1213,6 @@
       "modules": 14
     },
     {
-      "id": "export:./drivers/signal-postgres",
-      "label": "signal-postgres",
-      "value": 10416,
-      "limit": 10063,
-      "unit": "bytes",
-      "gate": "regression",
-      "group": "drivers",
-      "ok": true,
-      "flagged": true,
-      "modules": 18
-    },
-    {
       "id": "export:./drivers/signal-redis",
       "label": "signal-redis",
       "value": 9867,

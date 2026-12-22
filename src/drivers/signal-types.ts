@@ -65,6 +65,16 @@ export interface SignalEmitOptions {
    */
   readonly key?: string;
   /**
+   * Names the message, so calling `emit` again does not enqueue it twice.
+   *
+   * The message id is derived from the tenant, the principal, the signal, and
+   * this key, and a second emit with the same four is skipped, payload and all.
+   * The skip lasts as long as the first message is stored. Omit it and every
+   * emit is a new message. `postgres` and `memory` only; `redis` and `nats`
+   * throw.
+   */
+  readonly idempotencyKey?: string;
+  /**
    * Producer WideEvent / run id for Console trace chains.
    * Set automatically by `fx.emit` when the emitter has a run id.
    */
@@ -238,7 +248,7 @@ export type LiveHandler = (event: LiveEvent) => void | Promise<void>;
 /**
  * Transaction that enrols store writes and signal emits atomically.
  *
- * Postgres: emit inserts into the outbox on the caller's connection.
+ * Postgres: emit inserts into the outbox table, in the commit's transaction.
  * Redis / NATS: emit still writes the outbox first; relay runs after commit.
  */
 export interface SignalTransaction {
@@ -283,17 +293,13 @@ export interface SignalOpenOptions {
    * When set, committed state survives process death.
    */
   readonly durablePath?: string;
-  /** Injected SQL client / connection for postgres outbox. */
-  readonly sql?: unknown;
   /** Injected redis-protocol client (streams + pub/sub). */
   readonly redis?: SignalRedisClientLike;
   /** Injected NATS / JetStream-like client. */
   readonly nats?: SignalNatsClientLike;
-  /** Outbox SQL for redis/nats relay (defaults to in-process). */
-  readonly outboxSql?: unknown;
   /**
-   * When the SQL client has no `LISTEN`, poll `drain` on this interval (ms).
-   * `0` or omitted with a `listen` client uses notifications only.
+   * Poll `drain` on this interval (ms). The `postgres` bus listens for
+   * notifications and reads this as its longest wait.
    */
   readonly pollMs?: number;
   /**
@@ -445,6 +451,29 @@ export interface SignalDriver {
    * @param options - Declarations and injected clients
    */
   open(options: SignalOpenOptions): Promise<SignalBus>;
+}
+
+/**
+ * The message id of a keyed emit: the same for the same tenant, principal,
+ * signal, and {@link SignalEmitOptions.idempotencyKey}.
+ *
+ * @param signal - Signal name
+ * @param options - Emit options
+ * @returns `undefined` without a key
+ * @throws TypeError when the key is not a non-empty string
+ */
+export function signalIdempotentId(
+  signal: string,
+  options: SignalEmitOptions | undefined,
+): string | undefined {
+  const key: unknown = options?.idempotencyKey;
+  if (key === undefined) return undefined;
+  if (typeof key !== "string" || key.length === 0) {
+    throw new TypeError(`emit "${signal}": idempotencyKey must be a non-empty string`);
+  }
+  const { tenant = null, principal = "" } = options?.origin ?? {};
+  const scope = JSON.stringify([tenant, principal, signal, key]);
+  return `idk_${new Bun.CryptoHasher("sha256").update(scope).digest("base64url")}`;
 }
 
 /**

@@ -448,6 +448,10 @@ A commit found
 rolled back is an ordinary `503 ServiceUnavailable` and the claim is released. The error `data`
 carries `okm`, the OKModel code. See [Idempotency](/docs/reference/idempotency#when-the-result-is-unknown).
 
+An `emit` that fails this way says in its error message whether it had an
+[`idempotencyKey`](/docs/elements/signal#retrying-an-emit). With one, calling `emit` again with the
+same key queues the message once.
+
 </Accordion>
 
 <Accordion title="Unauthorized / Forbidden / RateLimited">

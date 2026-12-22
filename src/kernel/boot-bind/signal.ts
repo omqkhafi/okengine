@@ -4,23 +4,11 @@
 
 import { resolveDriverId, type ConfigEnv } from "../../config/index.ts";
 import { SIGNAL_DEFAULTS } from "../../config/driver-defaults.ts";
-import { affectedRows } from "../../drivers/affected-rows.ts";
-import {
-  sharedPostgresClient,
-  toPostgresParams,
-  withPinnedPostgres,
-} from "../../drivers/postgres.ts";
-import type { PostgresClientLike } from "../../drivers/postgres.ts";
 import { memorySignalDriver } from "../../drivers/signal-memory.ts";
-import type { PostgresSignalSql } from "../../drivers/signal-postgres.ts";
-import {
-  POSTGRES_SIGNAL_DEFAULT_LAG_MS,
-  openPostgresSignal,
-  postgresSignalDriver,
-} from "../../drivers/signal-postgres.ts";
 import { createBunSignalRedisClient, redisSignalDriver } from "../../drivers/signal-redis.ts";
 import type { SignalRedisClientLike } from "../../drivers/signal-types.ts";
 import { createSignalRuntime, type SignalRuntime } from "../../elements/signal.ts";
+import { throwOke } from "../errors.ts";
 import { resolveInstanceId } from "../instance-id.ts";
 import type { BootOptions } from "../boot.ts";
 import { engineStateOf, type EngineModelSource } from "./engine-state.ts";
@@ -47,35 +35,11 @@ function redisUrlFor(docker: boolean): string | undefined {
 }
 
 /**
- * Wrap a Bun.SQL client as the signal driver's query surface.
- * `listen` is omitted — Bun.SQL has no LISTEN/NOTIFY. Boot polls `drain`.
- *
- * @param client - Shared postgres pool
- */
-export function asSignalSql(client: PostgresClientLike): PostgresSignalSql {
-  return {
-    async query(sql, params = []) {
-      const result = await client.unsafe(toPostgresParams(sql, params), [...params]);
-      if (Array.isArray(result)) return result as Record<string, unknown>[];
-      return Array.from(result as ArrayLike<Record<string, unknown>>);
-    },
-    async exec(sql, params = []) {
-      const result = await client.unsafe(toPostgresParams(sql, params), [...params]);
-      return { changes: affectedRows(result) };
-    },
-    begin: (fn) => withPinnedPostgres(client, (tx) => fn(asSignalSql(tx))),
-    async close() {
-      /* Shared pool — boot owns the connection. */
-    },
-  };
-}
-
-/**
  * Construct a Signal runtime, register decls / binding names, start the bus.
  *
  * Supported ids: `memory` · `redis` · `postgres`. The `postgres` queue is the
- * OKModel one (`oke_signal_messages`) when a `store.sql` schema carries the
- * engine tables, and needs no URL then. `nats` fails loud until a
+ * OKModel one (`oke_signal_messages`), so a `store.sql` schema must carry the
+ * engine tables (**OKE1115** otherwise). `nats` fails loud until a
  * native client can be constructed (never silently bind memory).
  *
  * @param options - Boot options
@@ -83,6 +47,8 @@ export function asSignalSql(client: PostgresClientLike): PostgresSignalSql {
  * @param now - Clock
  * @param docker - Docker mode
  * @param source - Store runtime, asked for the engine's OKModel client
+ * @throws OkeError `STORE_ENGINE_TABLES_MISSING` (OKE1115) when `postgres` is
+ *   selected and no OKModel store carries the engine tables
  */
 export async function bindSignal(
   options: BootOptions,
@@ -120,40 +86,18 @@ export async function bindSignal(
       break;
     }
     case "postgres": {
-      const injected = options.clients?.signalSql;
-      const engine = injected ? undefined : await engineStateOf(source);
-      if (engine) {
-        // A `store.sql` schema carries the engine tables: the queue is in
-        // that store, and the wake-ups ride its client.
-        signal = createSignalRuntime({
-          driver: engine.signalDriver(),
-          now,
-          pollMs: 1_000,
-          concurrency,
-          shutdownTimeoutMs,
+      const engine = await engineStateOf(source);
+      if (!engine) {
+        throwOke("STORE_ENGINE_TABLES_MISSING", {
+          what: 'drivers.signal "postgres"',
+          tables: "oke_signal_messages, oke_signal_writes",
         });
-        break;
       }
-      const url = process.env.DATABASE_URL ?? process.env.OKE_STORE_SQL_URL ?? undefined;
-      if (!injected && !url) {
-        throw new Error(
-          env === "dev"
-            ? 'oke boot: signal driver "postgres" needs DATABASE_URL (did `oke dev` write .env.local?)'
-            : 'oke boot: signal driver "postgres" needs DATABASE_URL',
-        );
-      }
+      // The queue is in that store, and the wake-ups ride its client.
       signal = createSignalRuntime({
-        driver: {
-          id: postgresSignalDriver.id,
-          open: (openOptions) =>
-            openPostgresSignal({
-              ...openOptions,
-              lagMs: injected ? undefined : POSTGRES_SIGNAL_DEFAULT_LAG_MS,
-            }),
-        },
+        driver: engine.signalDriver(),
         now,
-        sql: injected ?? asSignalSql(sharedPostgresClient(url)),
-        pollMs: injected ? undefined : 1_000,
+        pollMs: 1_000,
         concurrency,
         shutdownTimeoutMs,
       });

@@ -23,7 +23,6 @@ export interface CreateSignalRuntimeOptions {
   /** Durable path for chaos recovery. */
   readonly durablePath?: string;
   /** Injected clients forwarded to the driver. */
-  readonly sql?: unknown;
   readonly redis?: import("../../drivers/signal-types.ts").SignalRedisClientLike;
   readonly nats?: import("../../drivers/signal-types.ts").SignalNatsClientLike;
   /** Forwarded to the driver. Postgres poll when `listen` is absent. */
@@ -113,7 +112,6 @@ export function createSignalRuntime(options: CreateSignalRuntimeOptions): Signal
         now: options.now,
         leaseMs: options.leaseMs,
         durablePath: options.durablePath,
-        sql: options.sql,
         redis: options.redis,
         nats: options.nats,
         pollMs: options.pollMs,

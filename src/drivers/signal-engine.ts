@@ -15,6 +15,7 @@ import { OkeError, OKE_ERRORS } from "../kernel/errors.ts";
 import { LIVE_RESUME_GAP } from "../kernel/errors-live-resume.ts";
 import {
   SIGNAL_DEFAULT_LEASE_MS,
+  signalIdempotentId,
   validateSignalEmitPayload,
   type DeadLetter,
   type LiveEvent,
@@ -258,8 +259,15 @@ export async function createSignalEngine(
       typeof options?.parentRunId === "string" && options.parentRunId.length > 0
         ? options.parentRunId
         : null;
+    const idempotentId = signalIdempotentId(name, options);
+    // The relay drivers publish past this outbox, so skipping here would not stop a second send.
+    if (idempotentId !== undefined && driverId !== "memory") {
+      throw new Error(
+        `emit "${name}": the "${driverId}" signal driver does not support idempotencyKey (use "postgres" or "memory")`,
+      );
+    }
     stagedMessages.push({
-      id: crypto.randomUUID(),
+      id: idempotentId ?? crypto.randomUUID(),
       signal: name,
       payload: value,
       key,
@@ -296,7 +304,11 @@ export async function createSignalEngine(
         if (done) throw new Error("transaction finished");
         done = true;
         for (const [k, v] of stagedWrites) writes.set(k, v);
-        messages.push(...stagedMessages);
+        for (const m of stagedMessages) {
+          // A keyed emit that is already here is skipped, as the `postgres` insert skips it.
+          if (m.id.startsWith("idk_") && messages.some((other) => other.id === m.id)) continue;
+          messages.push(m);
+        }
         await persist();
         for (const hook of onCommitted) hook();
       },
