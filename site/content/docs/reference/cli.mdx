@@ -186,6 +186,7 @@ Flags after the shared ones:
 | `--json\|-j`                                                                | One JSON document on stdout, nothing else.                                                                                          |
 | `--allow-protected` `--allow-pooler` `--allow-blocking` `--allow-data-loss` | The OKModel flags of the same names (`push`, `migrate`, `check`; `--allow-data-loss` is `push` only).                               |
 | `generate [name]`                                                           | Names the migration. Arguments after `--` go to `okm` as they are.                                                                  |
+| `generate --jsonb-cells`                                                    | Once, for a database with 0.24 rows: the migration that rewrites [JSONB cells](/docs/reference/engine-tables#jsonb-cells).          |
 
 ```bash
 oke db generate init

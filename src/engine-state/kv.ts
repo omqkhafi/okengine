@@ -1,14 +1,15 @@
 /**
  * Durable KV on the OKModel client — `oke_kv`, JSONB values with an optional
- * expiry. Same rows and expiry as `elements/store/kv-sql.ts`; the purge of
- * expired rows runs on {@link KV_PURGE_INTERVAL_MS} instead of before every write.
+ * expiry. Same columns and expiry as `elements/store/kv-sql.ts`, but a cell holds the value
+ * itself, not its JSON text. The purge of expired rows runs on
+ * {@link KV_PURGE_INTERVAL_MS} instead of before every write.
  */
 import { gt, like, lte, or } from "okmodel/pg";
 
 import type { KvNamespace } from "../drivers/types.ts";
 import { parseTtlMs } from "../elements/store/cache.ts";
 import type { SqlKvNamespace } from "../elements/store/kv-sql.ts";
-import { ALL_ROWS, mapped, type EngineDb } from "./db.ts";
+import { ALL_ROWS, jsonbCell, mapped, type EngineDb } from "./db.ts";
 
 /**
  * How long a namespace waits between purges of expired rows (ms), counted on its clock.
@@ -33,22 +34,6 @@ export interface ModelKvOptions {
   readonly now: () => number;
   /** Driver id the handle reports. Default `postgres`. */
   readonly driverId?: "postgres" | "pglite";
-}
-
-/**
- * Decode a stored cell. The 0.24 SQL path wrote `CAST(? AS JSONB)` of JSON text,
- * which Postgres keeps as a JSONB string, so a cell that is a string holds the
- * JSON text of the value.
- *
- * @param stored - Cell value
- */
-function decodeJsonb(stored: unknown): unknown {
-  if (typeof stored !== "string") return stored;
-  try {
-    return JSON.parse(stored) as unknown;
-  } catch {
-    return stored;
-  }
 }
 
 /**
@@ -94,7 +79,7 @@ export async function createModelKvNamespace(options: ModelKvOptions): Promise<S
     driverId: options.driverId ?? "postgres",
     async get(key) {
       const row = await live(key);
-      return row === null ? undefined : decodeJsonb(row.value);
+      return row === null ? undefined : (row.value as unknown);
     },
     async set(key, value, ttl) {
       const t = now();
@@ -103,13 +88,10 @@ export async function createModelKvNamespace(options: ModelKvOptions): Promise<S
         await purge(t);
       }
       const expiresAt = ttlExpiresAt(ttl, t);
-      // The cell holds the JSON text of the value, byte for byte what the 0.24 SQL path wrote,
-      // so a 0.24 instance reads these rows. A value with no JSON form (`undefined`) is left
-      // unset, and the NOT NULL column rejects it with 23502, as the 0.24 path did.
-      const text = JSON.stringify(value);
+      const cell = jsonbCell(value);
       await mapped(() =>
         table.insert(
-          { namespace, key, value: text as never, expiresAt, updatedAt: t },
+          { namespace, key, value: cell, expiresAt, updatedAt: t },
           { onConflict: { on: ["namespace", "key"], update: ["value", "expiresAt", "updatedAt"] } },
         ),
       );

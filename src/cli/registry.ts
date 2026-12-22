@@ -302,6 +302,10 @@ export const OKE_COMMANDS: readonly CliCommand[] = [
           },
           TARGET,
           JSON_FLAG,
+          {
+            long: "--jsonb-cells",
+            summary: "OKModel: once, rewrite 0.24 oke_kv / oke_runs cells",
+          },
           HELP,
         ],
       },

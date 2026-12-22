@@ -81,7 +81,20 @@ The engine picks the one `store.sql` whose OKModel schema declares every table o
 | One                                        | Every store above uses that store's client. No DDL runs. The `postgres` journal, clock, and signal need no URL.                                                   |
 | Two or more                                | The start fails before any client opens with `EngineStateSelectionError`, naming the stores. Keep them in one.                                                    |
 
-Rows written by 0.24.1 are read and written as they are, so a database that already holds engine state needs no data migration, and a 0.24.1 instance and a new one can share it. Behaviour is the same: results, error classes, expiry, leases, and claim semantics. A database failure surfaces with its SQLSTATE in `code`, and the `OkmError` stays on `cause`.
+Rows written by 0.24.1 are read and written as they are, except the two JSONB columns, `oke_kv.value` and `oke_runs.payload`. Behaviour is the same: results, error classes, expiry, leases, and claim semantics. A database failure surfaces with its SQLSTATE in `code`, and the `OkmError` stays on `cause`.
+
+### JSONB cells
+
+The OKModel stores keep the value itself in `oke_kv.value` and `oke_runs.payload`: an object is a JSONB object, so SQL can look inside. 0.24.1 stored a JSONB string holding JSON text. A database with 0.24.1 rows needs one data migration, written once and applied by the migration role:
+
+```bash
+oke db generate --jsonb-cells
+oke db migrate
+```
+
+Stop 0.24.1 instances first: they write string cells again. Do not run it on rows the OKModel stores wrote, where a JSONB string is a value of its own. It rewrites every row in one transaction, so a large `oke_runs` may need a longer `timeouts.statement` in `okmodel.config.ts`.
+
+JSONB does not keep object key order, and it refuses U+0000 and lone surrogates: a KV `set` of such text fails with SQLSTATE `22P05`, and a run event stores U+FFFD in their place. The migration fails, and changes nothing, on a row that already holds one.
 
 ### Instances sharing one database
 

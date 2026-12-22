@@ -159,7 +159,7 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
           expect(res.status).toBe(200);
           expect(
             (await harness.db.oke_kv.one({ where: { namespace: "ledger", key: "k" } }))?.value,
-          ).toBe('{"n":1}'); // the cell holds the JSON text, byte for byte what 0.24 wrote
+          ).toEqual({ n: 1 });
 
           // channel ledger
           booted.channel!.suppression.optOut("a@b.c", "email");

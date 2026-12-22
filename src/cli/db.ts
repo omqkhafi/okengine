@@ -89,6 +89,8 @@ export interface DbOkModelOptions {
   readonly json?: boolean;
   /** `generate [name]`. */
   readonly name?: string;
+  /** `generate --jsonb-cells`. */
+  readonly jsonbCells?: boolean;
   readonly allowProtected?: boolean;
   readonly allowPooler?: boolean;
   readonly allowBlocking?: boolean;
@@ -297,6 +299,7 @@ export async function runDb(sub: DbSubcommand, options: DbOptions = {}): Promise
         ...(ok.json === true ? { json: true } : {}),
         ...(ok.target !== undefined ? { target: ok.target } : {}),
         ...(ok.name !== undefined ? { name: ok.name } : {}),
+        ...(ok.jsonbCells === true ? { jsonbCells: true } : {}),
         flags: {
           allowProtected: ok.allowProtected === true,
           allowPooler: ok.allowPooler === true,
@@ -691,6 +694,9 @@ status and check on OKModel (no drizzle-kit, no run-time DDL):
   --allow-protected --allow-pooler --allow-blocking --allow-data-loss
                        The OKModel flags of the same names (push, migrate, check)
   generate [name]      Name the migration; arguments after \`--\` go to okm as they are
+  generate --jsonb-cells
+                       Once, for a database with 0.24 rows: rewrite the oke_kv and
+                       oke_runs JSONB strings into JSONB values
   Exit codes: 0 done · 1 usage · 2 failed; check: 0 clean · 1 findings · 2 could not run
 `);
     return sub ? EXIT_OK : EXIT_USAGE;
@@ -719,6 +725,7 @@ status and check on OKModel (no drizzle-kit, no run-time DDL):
   let target: string | undefined;
   let json = false;
   let name: string | undefined;
+  let jsonbCells = false;
   const guard = {
     allowProtected: false,
     allowPooler: false,
@@ -766,6 +773,9 @@ status and check on OKModel (no drizzle-kit, no run-time DDL):
     } else if (a === "--json" || a === "-j") {
       json = true;
       onlyOkModel(a);
+    } else if (a === "--jsonb-cells" && sub === "generate") {
+      jsonbCells = true;
+      onlyOkModel(a);
     } else if (a === "--allow-protected") {
       guard.allowProtected = true;
       onlyOkModel(a);
@@ -805,6 +815,7 @@ status and check on OKModel (no drizzle-kit, no run-time DDL):
       ...(target !== undefined ? { target } : {}),
       ...(json ? { json } : {}),
       ...(name !== undefined ? { name } : {}),
+      ...(jsonbCells ? { jsonbCells } : {}),
       ...guard,
       ...(passthrough !== undefined ? { passthrough } : {}),
       legacyRefusals,

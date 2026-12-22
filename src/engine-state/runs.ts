@@ -1,6 +1,6 @@
 /**
  * Wide events of the `postgres` runs driver on the OKModel client —
- * `oke_runs (id, payload)`. Same rows as `runs/drivers/postgres.ts`.
+ * `oke_runs (id, payload)`, the payload a JSONB object.
  *
  * OKModel has no typed door for a SQL string, so `query` runs the Console's
  * `FROM runs` dialect over the stored events with the in-memory driver's
@@ -10,13 +10,20 @@ import { inList } from "okmodel/pg";
 
 import { memoryRunsDriver } from "../runs/drivers/memory.ts";
 import type { RunsQueryOptions, RunsRow, RunsStore, WideEvent } from "../runs/types.ts";
-import { ALL_ROWS, mapped, type EngineDb } from "./db.ts";
+import { ALL_ROWS, jsonbCell, mapped, type EngineDb } from "./db.ts";
 
 /** Idle time after which the query session (a DuckDB instance and its copy of the events) is closed. */
 export const RUNS_SESSION_IDLE_MS = 30_000;
 
 /** Payloads fetched per statement when catching up with new events. */
 const CATCH_UP_CHUNK = 500;
+
+/**
+ * JSONB holds neither U+0000 nor a lone surrogate (22P05). A run event is telemetry, often
+ * carrying request text, so those become U+FFFD instead of losing the event.
+ */
+const storable = (_key: string, value: unknown): unknown =>
+  typeof value === "string" ? value.toWellFormed().replaceAll("\0", "\uFFFD") : value;
 
 /**
  * Runs store over the engine client.
@@ -31,12 +38,9 @@ const CATCH_UP_CHUNK = 500;
  */
 export function createModelRunsStore(db: EngineDb): RunsStore {
   const table = db.oke_runs;
-  const parse = (payload: unknown): WideEvent =>
-    // Postgres keeps the 0.24 driver's `$2::jsonb` of JSON text as a JSONB string.
-    (typeof payload === "string" ? JSON.parse(payload) : payload) as WideEvent;
   const all = async (): Promise<WideEvent[]> => {
     const rows = await mapped(() => table.find({ limit: ALL_ROWS }));
-    return rows.map((row) => parse(row.payload));
+    return rows.map((row) => row.payload as WideEvent);
   };
 
   let session: RunsStore | undefined;
@@ -74,7 +78,7 @@ export function createModelRunsStore(db: EngineDb): RunsStore {
         table.find({ where: { id: inList(chunk) }, limit: chunk.length }),
       );
       for (const row of rows) {
-        await session.append(parse(row.payload));
+        await session.append(row.payload as WideEvent);
         seen.add(row.id);
       }
     }
@@ -84,7 +88,7 @@ export function createModelRunsStore(db: EngineDb): RunsStore {
   return {
     driverId: "postgres",
     async append(event) {
-      await mapped(() => table.insert({ id: event.id, payload: JSON.stringify(event) as never }));
+      await mapped(() => table.insert({ id: event.id, payload: jsonbCell(event, storable) }));
     },
     async flush() {
       /* row-level writes are immediate */

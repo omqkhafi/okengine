@@ -205,3 +205,18 @@ export async function mapped<T>(work: () => Promise<T>): Promise<T> {
     throw asDriverError(error);
   }
 }
+
+/**
+ * A value as a JSONB cell takes it: what `JSON.stringify` keeps of it, so a `Date` is its ISO
+ * string and a `Map` is `{}`. A JSON `null` goes in as an object that serialises to `null`,
+ * because a bare `null` is SQL `NULL`. A value with no JSON form stays `undefined`, and a
+ * `NOT NULL` column refuses it with 23502.
+ *
+ * @param value - Value to store
+ * @param replacer - `JSON.stringify` replacer
+ */
+export function jsonbCell(value: unknown, replacer?: (key: string, value: unknown) => unknown) {
+  const text = JSON.stringify(value, replacer) as string | undefined;
+  if (text === undefined) return undefined as never;
+  return (JSON.parse(text) ?? { toJSON: () => null }) as never;
+}

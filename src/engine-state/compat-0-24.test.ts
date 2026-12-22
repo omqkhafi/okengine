@@ -3,17 +3,14 @@
  * OKModel stores. The tables come from a migration (`applyEngineTables`), never from a store:
  * neither runs DDL. The SQL stores write rows, the OKModel stores read those rows, write more,
  * and the SQL stores read what they wrote — the journal's leases and fencing, idempotency
- * claims, cron leases, and the signal queue included. Skipped without
+ * claims, cron leases, and the signal queue included. The JSONB cells of `oke_kv` and
+ * `oke_runs` are not shared (see `cli/okmodel/jsonb-cells.ts`). Skipped without
  * `OKE_TEST_POSTGRES_URL`.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { connect } from "okmodel/pg/bun";
 
-import {
-  postgresDriver,
-  closeSharedPostgresClients,
-  sharedPostgresClient,
-} from "../drivers/postgres.ts";
+import { closeSharedPostgresClients, sharedPostgresClient } from "../drivers/postgres.ts";
 import { createPostgresInstanceStore } from "../drivers/instances-postgres.ts";
 import { createPostgresCronStore } from "../drivers/clock-postgres.ts";
 import { createPostgresJournalStore } from "../drivers/journal-postgres.ts";
@@ -23,10 +20,7 @@ import type { SignalDecl } from "../elements/signal/declare.ts";
 import { asSignalSql } from "../kernel/boot-bind/signal.ts";
 import { asChannelSql } from "../kernel/boot-bind/channel.ts";
 import { openPostgresChannelLedger } from "../elements/channel/sql-ledger.ts";
-import { openSqlKvNamespace } from "../elements/store/kv-sql.ts";
 import { AgentEventDuplicateSeqError } from "../kernel/agent-event-store.ts";
-import { postgresRunsDriver } from "../runs/drivers/postgres.ts";
-import type { WideEvent } from "../runs/types.ts";
 import { applyEngineTables, isolatedPostgres, okeTestSchema } from "../tables/test-helpers.ts";
 import { createEngineState, type EngineState } from "./index.ts";
 import { openModelSignal } from "./signals.ts";
@@ -144,39 +138,6 @@ describe.skipIf(URL_ === undefined)(
       await model.remove("new-1");
       expect(await old.get("new-1")).toBeUndefined();
       expect((await old.list()).map((r) => r.id).sort()).toEqual(["old-1", "old-2"]);
-    });
-
-    test("oke_kv", async () => {
-      const conn = await postgresDriver.connect({ url: URL_! });
-      cleanups.push(() => conn.close());
-      let t = 1_700_000_000_000;
-      const old = await openSqlKvNamespace({ conn, namespace: "ns", now: () => t });
-      await old.set("obj", { a: 1, nested: [1, "x", null] });
-      await old.set("str", "text");
-      await old.set("nul", null);
-      await old.set("ttl", { live: true }, "1h");
-      await old.set("dead", 1, "1s");
-
-      const model = await openModel().kv("ns", () => t);
-      expect(await model.get("obj")).toEqual({ a: 1, nested: [1, "x", null] });
-      expect(await model.get("str")).toBe("text");
-      expect(await model.get("nul")).toBeNull();
-      expect(await model.ttlMs("ttl")).toBe(3_600_000);
-      expect(await model.list("")).toEqual(["dead", "nul", "obj", "str", "ttl"]);
-      t += 2_000;
-      expect(await model.get("dead")).toBeUndefined();
-      expect(await model.list("")).toEqual(["nul", "obj", "str", "ttl"]);
-
-      await model.set("fresh", { by: "model" });
-      await model.set("fresh-null", null);
-      await model.set("obj", { replaced: true }, "10s");
-      expect(await old.get("fresh")).toEqual({ by: "model" });
-      expect(await old.get("fresh-null")).toBeNull();
-      expect(await old.get("obj")).toEqual({ replaced: true });
-      expect(await old.ttlMs("obj")).toBe(10_000);
-      expect(await old.purgeExpired()).toBe(0); // the model's constructor purge already removed `dead`
-      expect(await model.delete("str")).toBe(true);
-      expect(await old.get("str")).toBeUndefined();
     });
 
     test("oke_channel_consent / bounce / receipt", async () => {
@@ -640,50 +601,5 @@ describe.skipIf(URL_ === undefined)(
       expect(byOld.length).toBeGreaterThan(0);
       expect(byModel.length).toBeGreaterThan(0);
     }, 120_000);
-
-    test("oke_runs", async () => {
-      const raw = new Bun.SQL(URL_!, { max: 2 });
-      cleanups.push(() => raw.close());
-      const client = {
-        async query(sql: string, params: readonly unknown[] = []) {
-          return Array.from(await raw.unsafe(sql, [...params])) as Record<string, unknown>[];
-        },
-        async exec(sql: string, params: readonly unknown[] = []) {
-          await raw.unsafe(sql, [...params]);
-        },
-      };
-      const old = await postgresRunsDriver.open({ client });
-      const event = (id: string, durationMs: number) =>
-        ({
-          id,
-          flow: "f",
-          trigger: "internal",
-          plane: "user",
-          gates: [],
-          cache: "none",
-          effects: [],
-          logs: [],
-          durationMs,
-          startedAt: 1_700_000_000_000,
-          endedAt: 1_700_000_000_001,
-          dimensions: { flow: "f" },
-          error: null,
-        }) as unknown as WideEvent;
-      await old.append(event("e1", 12));
-      await old.append(event("e2", 7));
-
-      const model = openModel().runs();
-      expect((await model.all()).map((e) => e.id).sort()).toEqual(["e1", "e2"]);
-      expect((await model.all()).find((e) => e.id === "e1")).toMatchObject({
-        durationMs: 12,
-        startedAt: 1_700_000_000_000,
-        dimensions: { flow: "f" },
-        error: null,
-      });
-      await model.append(event("e3", 5));
-      expect((await old.all()).map((e) => e.id).sort()).toEqual(["e1", "e2", "e3"]);
-      const rows = await model.query("SELECT count(*) AS n FROM runs");
-      expect(Number(rows[0]?.n)).toBe(3);
-    });
   },
 );

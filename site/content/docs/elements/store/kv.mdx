@@ -440,6 +440,8 @@ export const save = on(
   opening a namespace runs no DDL and stops with OKE1115 when the table is missing. When an
   OKModel `store.sql` declares the engine tables, the namespace uses that store's client instead;
   the table comes from your migrations ([Engine tables](/docs/reference/engine-tables#engine-state-runs-on-your-okmodel-store)).
+  There `value` holds the value itself: object key order is not kept, and text with U+0000 is
+  refused ([JSONB cells](/docs/reference/engine-tables#jsonb-cells)).
 
 | Fact                     | Detail                                                                                                                                                                                                      |
 | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
