@@ -14,6 +14,8 @@ section into `## v<version> — <YYYY-MM-DD>`. Every bullet belongs to an
 
 #### Signals
 
+- `emit(…, { idempotencyKey })` works on the `redis` driver instead of throwing. One Lua script checks the key and does the `XADD` or `PUBLISH`, so a retry from any instance sends nothing for `signal.idempotencyTtlMs` (new, default 24 h). The `nats` driver still refuses a key, now with `OkeError` OKE1241 in place of a plain `Error`.
+- Fan-out on the `postgres` signal driver does less per pass, so `broadcast` delivers about 30–40% faster on PostgreSQL. A poll no longer reads rows this instance already delivered, expired `broadcast` rows are deleted at most once a second, and a bus that declares only `once` signals does not poll for fan-out. `src/bench/g03-signal-fanout.bench.ts` measures it.
 - A signal commit whose reply was lost (OKM1401, OKM1402) is sent once more with the same message ids, and the insert skips an id that is already there (`ON CONFLICT (id) DO NOTHING`). Before, a failed look for the row reported a failure even when it had landed, and the caller's next emit could deliver a `once` message twice. If the second send fails too, the emit still fails as an unknown outcome.
 
 #### Redis
@@ -29,7 +31,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### Signals
 
-- `emit(signal, payload, { idempotencyKey })`: calling `emit` again with the same key after an unknown outcome queues the message once. The id is derived from the tenant, principal, signal and key; a second emit is skipped for as long as the first message is stored. `postgres` and `memory` only; `redis` and `nats` throw. The unknown-outcome error of an emit now says whether it is safe to call again.
+- `emit(signal, payload, { idempotencyKey })`: calling `emit` again with the same key after an unknown outcome queues the message once. The id is derived from the tenant, principal, signal and key; a second emit is skipped for as long as the first message is stored. (`redis` support, and its window, is in the Signals entry under Breaking Changes.) The unknown-outcome error of an emit now says whether it is safe to call again.
 
 #### App auth
 

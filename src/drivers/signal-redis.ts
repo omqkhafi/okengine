@@ -8,15 +8,21 @@
  * script ({@link CLAIM_SCRIPT}), and `signal-pool.ts` runs the claims side by
  * side, as for postgres. Broadcast and live stay on the outbox plus pub/sub.
  *
+ * A keyed emit goes through {@link EMIT_ONCE_SCRIPT}: the send and the record
+ * of the key are one step, so a second emit with the key sends nothing for
+ * `idempotencyTtlMs`, whichever instance it comes from. The local outbox follows
+ * the script's answer.
+ *
  * Production bind: {@link createBunSignalRedisClient} (typed `publish` /
  * `subscribe` / `xadd` / `xgroup` on Bun ≥1.4, scripts through `EVAL`).
  */
 
-import { createSignalEngine } from "./signal-engine.ts";
+import { createSignalEngine, type MutMessage } from "./signal-engine.ts";
 import { createOncePool, describeSignalJob, resolveSignalConcurrency } from "./signal-pool.ts";
 import { createLiveIterable } from "./signal-live-iter.ts";
 import {
   SIGNAL_DEFAULT_LEASE_MS,
+  SIGNAL_IDEMPOTENCY_DEFAULT_TTL_MS,
   type DeadLetter,
   type LiveEvent,
   type SignalBus,
@@ -99,6 +105,26 @@ end
 return false
 `;
 
+/**
+ * Send a keyed message unless its key was sent already, atomically. The key is
+ * recorded last: a script is not rolled back, so a failed send must not leave it.
+ *
+ * KEYS: guard, stream. ARGV: owner, ttl ms, channel (empty for a stream entry),
+ * then the channel body or the stream field pairs.
+ * Returns 1 when it sent, 2 when this owner sent it before, 0 when another did.
+ */
+const EMIT_ONCE_SCRIPT = `
+local owner = redis.call('GET', KEYS[1])
+if owner then return owner == ARGV[1] and 2 or 0 end
+if ARGV[3] == '' then
+  redis.call('XADD', KEYS[2], '*', unpack(ARGV, 4))
+else
+  redis.call('PUBLISH', ARGV[3], ARGV[4])
+end
+redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
+return 1
+`;
+
 /** Push a lease forward while its attempt still holds it. KEYS as above; ARGV: group, consumer, id, attempt, lease end. */
 const RENEW_SCRIPT = `
 if redis.call('HGET', KEYS[3], ARGV[3]) ~= ARGV[4] or redis.call('HEXISTS', KEYS[2], ARGV[3]) == 0 then
@@ -158,11 +184,29 @@ interface ClaimedEntry extends StreamEntry {
   readonly attempt: number;
 }
 
+/** A keyed message for {@link EMIT_ONCE_SCRIPT}. */
+type KeyedSend = {
+  readonly id: string;
+  readonly signal: string;
+  /** Names the bus that sends, to tell its own earlier send from another's. */
+  readonly owner: string;
+  readonly ttlMs: number;
+  readonly now: number;
+} & (
+  | { readonly fields: Record<string, string> }
+  | { readonly channel: string; readonly body: string }
+);
+
+/** Who sent the key: this call, an earlier one of this bus, or another bus. */
+type KeyedSendResult = "sent" | "mine" | "other";
+
 /**
  * The commands the signal bus uses on top of {@link SignalRedisClientLike}.
  * Implemented by {@link createBunSignalRedisClient} and {@link createSignalRedisFake}.
  */
 interface SignalRedisWire extends SignalRedisClientLike {
+  /** {@link EMIT_ONCE_SCRIPT}. */
+  emitOnce(send: KeyedSend): Promise<KeyedSendResult>;
   /** {@link CLAIM_SCRIPT}. */
   claim(
     signal: string,
@@ -218,6 +262,10 @@ function leaseKey(name: string): string {
 
 function deadKey(name: string): string {
   return `oke:signal:dead:${name}`;
+}
+
+function guardKey(id: string): string {
+  return `oke:signal:idem:${id}`;
 }
 
 function bcastChannel(name: string): string {
@@ -299,7 +347,7 @@ function isPubEnvelope(value: unknown): value is SignalPubEnvelope {
 /**
  * Decode a pub/sub body.
  *
- * Own-origin envelopes are skipped (the local outbox already delivered them).
+ * `own` marks an envelope of this instance: the local outbox delivers those.
  * A body with no `__oke_env` is a legacy raw payload.
  *
  * @param raw - Published string
@@ -308,7 +356,7 @@ function isPubEnvelope(value: unknown): value is SignalPubEnvelope {
 function decodePublished(
   raw: string,
   origin: string,
-): { id: string; payload: unknown } | undefined {
+): { id: string; payload: unknown; own?: boolean } | undefined {
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
@@ -316,10 +364,9 @@ function decodePublished(
     return undefined;
   }
   if (isPubEnvelope(parsed)) {
-    if (parsed.origin === origin) return undefined;
     const id =
       typeof parsed.id === "string" && parsed.id.length > 0 ? parsed.id : crypto.randomUUID();
-    return { id, payload: parsed.payload ?? null };
+    return { id, payload: parsed.payload ?? null, own: parsed.origin === origin };
   }
   return { id: crypto.randomUUID(), payload: parsed };
 }
@@ -380,6 +427,18 @@ export function createBunSignalRedisClient(url?: string): SignalRedisClientLike 
     redis.send("EVAL", [body, String(keys.length), ...keys, ...args.map(String)]);
 
   const api = {
+    async emitOnce(send: KeyedSend): Promise<KeyedSendResult> {
+      const message =
+        "channel" in send ? [send.channel, send.body] : ["", ...Object.entries(send.fields).flat()];
+      const reply = Number(
+        await script(
+          EMIT_ONCE_SCRIPT,
+          [guardKey(send.id), streamKey(send.signal)],
+          [send.owner, send.ttlMs, ...message],
+        ),
+      );
+      return reply === 1 ? "sent" : reply === 2 ? "mine" : "other";
+    },
     async xadd(key: string, id: string, fields: Record<string, string>): Promise<string> {
       const pairs: string[] = [];
       for (const [k, v] of Object.entries(fields)) {
@@ -488,8 +547,8 @@ export function createBunSignalRedisClient(url?: string): SignalRedisClientLike 
 /**
  * In-memory redis-protocol fake for signal streams + pub/sub.
  *
- * `claim`, `renew`, `release` and `settle` follow the scripts the Bun client
- * sends; leases are judged by the `now` the bus passes.
+ * `claim`, `renew`, `release`, `settle` and `emitOnce` follow the scripts the
+ * Bun client sends; leases and key windows are judged by the `now` the bus passes.
  */
 export function createSignalRedisFake(): SignalRedisClientLike & {
   readonly streams: Map<string, Array<{ id: string; fields: Record<string, string> }>>;
@@ -502,6 +561,7 @@ export function createSignalRedisFake(): SignalRedisClientLike & {
   const attempts = new Map<string, number>();
   const subs = new Map<string, Set<(message: string) => void | Promise<void>>>();
   const published: Array<{ channel: string; message: string }> = [];
+  const guards = new Map<string, { owner: string; until: number }>();
   let seq = 0;
 
   function ackedOf(key: string): Set<string> {
@@ -517,6 +577,15 @@ export function createSignalRedisFake(): SignalRedisClientLike & {
   const api = {
     streams,
     published,
+    async emitOnce(send: KeyedSend): Promise<KeyedSendResult> {
+      const guard = guards.get(guardKey(send.id));
+      if (guard && guard.until > send.now) return guard.owner === send.owner ? "mine" : "other";
+      // Recorded before the send here, so a listener that emits again sees it.
+      guards.set(guardKey(send.id), { owner: send.owner, until: send.now + send.ttlMs });
+      if ("channel" in send) await api.publish(send.channel, send.body);
+      else await api.xadd(streamKey(send.signal), "*", send.fields);
+      return "sent";
+    },
     async xadd(key: string, id: string, fields: Record<string, string>): Promise<string> {
       let list = streams.get(key);
       if (!list) {
@@ -631,7 +700,14 @@ export async function openRedisSignal(options: SignalOpenOptions): Promise<Signa
   const redis = options.redis ?? createBunSignalRedisClient();
   const wire = asWire(redis);
   const ownsClient = options.redis === undefined;
-  const outbox = await createSignalEngine("redis", options);
+  const idempotencyTtlMs = options.idempotencyTtlMs ?? SIGNAL_IDEMPOTENCY_DEFAULT_TTL_MS;
+  if (!Number.isSafeInteger(idempotencyTtlMs) || idempotencyTtlMs <= 0) {
+    throw new TypeError("signal idempotencyTtlMs must be a positive whole number of milliseconds");
+  }
+  /** Keyed messages whose send got no answer: the outbox does not have them yet. */
+  const unanswered = new Map<string, Readonly<MutMessage>>();
+  const sender = crypto.randomUUID();
+  const outbox = await createSignalEngine("redis", options, { admit: sendKeyed });
   const compete = options.compete === true;
   const onceHandlers = new Map<string, SignalHandler[]>();
   const remoteHandlers = new Map<string, SignalHandler[]>();
@@ -658,6 +734,14 @@ export async function openRedisSignal(options: SignalOpenOptions): Promise<Signa
     return set;
   }
 
+  /** This bus's own unanswered message is out: give it to the local subscribers. */
+  async function recover(id: string): Promise<void> {
+    const message = unanswered.get(id);
+    if (message === undefined) return;
+    unanswered.delete(id);
+    await outbox.accept(message);
+  }
+
   async function deliverPub(
     signalName: string,
     delivery: "broadcast" | "live",
@@ -665,6 +749,7 @@ export async function openRedisSignal(options: SignalOpenOptions): Promise<Signa
   ): Promise<void> {
     const incoming = decodePublished(raw, origin);
     if (!incoming) return;
+    if (incoming.own) return recover(incoming.id);
     if (delivery === "live") {
       const emitters = liveEmitters.get(signalName);
       if (!emitters) return;
@@ -855,17 +940,54 @@ export async function openRedisSignal(options: SignalOpenOptions): Promise<Signa
     for (const [name] of names) await reapIdleConsumers(streamKey(name), consumerName);
   }
 
+  /** Stream fields of a `once` message. */
+  function streamFields(signal: string, payload: unknown, key: string | null | undefined) {
+    return {
+      payload: JSON.stringify(payload ?? null),
+      signal,
+      ...(key ? { orderingKey: key } : {}),
+    };
+  }
+
+  /**
+   * Send a keyed message once for its key.
+   *
+   * @returns Whether the local outbox takes it: it was sent now, or by an
+   *   earlier emit of this bus whose answer never came
+   */
+  async function sendKeyed(message: Readonly<MutMessage>): Promise<boolean> {
+    const { id, signal, delivery } = message;
+    const base = { id, signal, owner: sender, ttlMs: idempotencyTtlMs, now: now() };
+    // Held until an answer: the publish can be heard before the reply, or without one.
+    const unsure = unanswered.has(id);
+    unanswered.set(id, message);
+    let result: KeyedSendResult;
+    if (delivery === "once") {
+      await wire.xgroupCreate(streamKey(signal), STREAM_GROUP, "0", { mkstream: true });
+      result = await wire.emitOnce({
+        ...base,
+        fields: streamFields(signal, message.payload, message.key),
+      });
+    } else {
+      // The message keeps its id on the wire, so this bus knows it when it hears it back.
+      result = await wire.emitOnce({
+        ...base,
+        channel: delivery === "broadcast" ? bcastChannel(signal) : liveChannel(signal),
+        body: pubBody(id, origin, message.payload),
+      });
+    }
+    unanswered.delete(id);
+    if (result === "sent" && delivery === "once") streamPool.wake();
+    return result === "sent" || (result === "mine" && unsure);
+  }
+
   async function relayToRedis(signal: string, payload: unknown, key?: string): Promise<void> {
     const decl = options.signals.get(signal);
     if (!decl) return;
     if (decl.delivery === "once") {
       const stream = streamKey(signal);
       await wire.xgroupCreate(stream, STREAM_GROUP, "0", { mkstream: true });
-      await wire.xadd(stream, "*", {
-        payload: JSON.stringify(payload ?? null),
-        signal,
-        ...(key !== undefined && key.length > 0 ? { orderingKey: key } : {}),
-      });
+      await wire.xadd(stream, "*", streamFields(signal, payload, key));
       streamPool.wake();
       return;
     }
@@ -881,6 +1003,8 @@ export async function openRedisSignal(options: SignalOpenOptions): Promise<Signa
     driverId: "redis",
     async emit(signal, payload, emitOptions) {
       await outbox.emit(signal, payload, emitOptions);
+      // A keyed message was sent by the commit, through `sendKeyed`.
+      if (emitOptions?.idempotencyKey !== undefined) return;
       await relayToRedis(signal, payload, emitOptions?.key);
     },
     async begin() {
@@ -890,6 +1014,7 @@ export async function openRedisSignal(options: SignalOpenOptions): Promise<Signa
         write: (k, v) => tx.write(k, v),
         async emit(signal, payload, emitOptions) {
           await tx.emit(signal, payload, emitOptions);
+          if (emitOptions?.idempotencyKey !== undefined) return;
           staged.push({ signal, payload, key: emitOptions?.key });
         },
         async commit() {

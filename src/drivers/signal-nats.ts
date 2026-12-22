@@ -6,10 +6,13 @@
  * subjects implement `broadcast` / `live`.
  */
 
+import { OkeError } from "../kernel/errors.ts";
+import { SIGNAL_IDEMPOTENCY_UNSUPPORTED } from "../kernel/errors-idempotency-key.ts";
 import { createSignalEngine } from "./signal-engine.ts";
 import type {
   SignalBus,
   SignalDriver,
+  SignalEmitOptions,
   SignalNatsClientLike,
   SignalOpenOptions,
 } from "./signal-types.ts";
@@ -63,6 +66,12 @@ export function createSignalNatsFake(): SignalNatsClientLike & {
   };
 }
 
+/** Refuse a key before anything is staged: nothing here could keep it to one message. */
+function refuseKey(signal: string, options: SignalEmitOptions | undefined): void {
+  if (options?.idempotencyKey === undefined) return;
+  throw new OkeError(SIGNAL_IDEMPOTENCY_UNSUPPORTED, { signal, driver: "nats" });
+}
+
 /**
  * Open a NATS signal bus (outbox + relay).
  *
@@ -88,6 +97,7 @@ export async function openNatsSignal(options: SignalOpenOptions): Promise<Signal
   return {
     driverId: "nats",
     async emit(signal, payload, options) {
+      refuseKey(signal, options);
       await outbox.emit(signal, payload, options);
       await relayToNats(signal, payload);
     },
@@ -97,6 +107,7 @@ export async function openNatsSignal(options: SignalOpenOptions): Promise<Signal
       return {
         write: (k, v) => tx.write(k, v),
         async emit(signal, payload, options) {
+          refuseKey(signal, options);
           await tx.emit(signal, payload, options);
           staged.push({ signal, payload });
         },

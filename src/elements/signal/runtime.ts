@@ -35,6 +35,8 @@ export interface CreateSignalRuntimeOptions {
   readonly concurrency?: number;
   /** How long shutdown waits for running handlers (ms). Forwarded to the driver. */
   readonly shutdownTimeoutMs?: number;
+  /** How long `redis` remembers an `idempotencyKey` (ms). Forwarded to the driver. */
+  readonly idempotencyTtlMs?: number;
 }
 
 /** Signal runtime. */
@@ -119,6 +121,7 @@ export function createSignalRuntime(options: CreateSignalRuntimeOptions): Signal
         consumerId: options.consumerId,
         concurrency: options.concurrency,
         shutdownTimeoutMs: options.shutdownTimeoutMs,
+        idempotencyTtlMs: options.idempotencyTtlMs,
       });
       return bus;
     },

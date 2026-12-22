@@ -5,6 +5,9 @@
 import { describe, expect, test } from "bun:test";
 import { signal } from "../elements/signal.ts";
 import type { SignalDecl } from "../elements/signal/declare.ts";
+import { createTableSignalBus, type SignalTable } from "../drivers/signal-table-bus.ts";
+import type { EngineTx } from "./db.ts";
+import { createModelSignalTable } from "./signals.ts";
 import { signalVariants } from "./signals-test-helpers.ts";
 
 for (const variant of signalVariants()) {
@@ -85,6 +88,75 @@ for (const variant of signalVariants()) {
         await bus.drain();
         await bus.drain();
         expect(got).toEqual([{ n: 1 }]);
+      } finally {
+        await harness.close();
+      }
+    });
+
+    test("a pass reads each delivered row once, and purges at most once a second", async () => {
+      const harness = await variant.open();
+      try {
+        const news = signal.broadcast("news");
+        const table = createModelSignalTable(harness.db);
+        let rows = 0;
+        let purges = 0;
+        const counted: SignalTable<EngineTx> = {
+          ...table,
+          listen: undefined,
+          async readFanout(lower, seen) {
+            const read = await table.readFanout(lower, seen);
+            rows += read.rows.length;
+            return read;
+          },
+          async deleteBroadcastBefore(cutoff) {
+            purges += 1;
+            await table.deleteBroadcastBefore(cutoff);
+          },
+        };
+        const bus = await createTableSignalBus(counted, {
+          signals: new Map([[news.name, news]]),
+        });
+        const got: unknown[] = [];
+        await bus.subscribe("news", "a", async (message) => {
+          got.push(message.payload);
+        });
+        for (let n = 0; n < 3; n++) await bus.emit("news", { n });
+        for (let pass = 0; pass < 5; pass++) await bus.drain();
+        expect(got).toHaveLength(3);
+        expect(rows).toBe(3);
+        expect(purges).toBe(1);
+        await bus.close();
+      } finally {
+        await harness.close();
+      }
+    });
+
+    test("a bus with only once signals never polls for fan-out", async () => {
+      const harness = await variant.open();
+      try {
+        const job = signal.once("job");
+        const table = createModelSignalTable(harness.db);
+        let passes = 0;
+        const bus = await createTableSignalBus(
+          {
+            ...table,
+            listen: undefined,
+            readFanout: (lower, seen) => {
+              passes += 1;
+              return table.readFanout(lower, seen);
+            },
+          } satisfies SignalTable<EngineTx>,
+          { signals: new Map([[job.name, job]]) },
+        );
+        const got: unknown[] = [];
+        await bus.subscribe("job", "a", async (message) => {
+          got.push(message.payload);
+        });
+        await bus.emit("job", { n: 1 });
+        await bus.drain();
+        expect(got).toEqual([{ n: 1 }]);
+        expect(passes).toBe(0);
+        await bus.close();
       } finally {
         await harness.close();
       }

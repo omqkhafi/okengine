@@ -1,6 +1,7 @@
 /**
  * `emit(…, { idempotencyKey })`: the caller's own retry after an unknown outcome
- * queues the message once, on the OKModel store and on the memory bus.
+ * queues the message once, on the OKModel store and on the memory bus. `redis`
+ * is `drivers/signal-redis-idempotency.test.ts`.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -8,7 +9,6 @@ import { OkmError } from "okmodel";
 
 import { memorySignalDriver } from "../drivers/signal-memory.ts";
 import { createSignalNatsFake, natsSignalDriver } from "../drivers/signal-nats.ts";
-import { createSignalRedisFake, redisSignalDriver } from "../drivers/signal-redis.ts";
 import type { SignalBus, SignalEmitOptions } from "../drivers/signal-types.ts";
 import { signal } from "../elements/signal/declare.ts";
 import { createSignalRuntime } from "../elements/signal/runtime.ts";
@@ -190,15 +190,15 @@ describe("emit idempotencyKey through fx and the other drivers", () => {
     });
   }
 
-  test("redis and nats refuse a key instead of ignoring it", async () => {
-    for (const bus of [
-      await redisSignalDriver.open({ signals, redis: createSignalRedisFake() }),
-      await natsSignalDriver.open({ signals, nats: createSignalNatsFake() }),
-    ]) {
-      await expect(bus.emit(placed.name, {}, { idempotencyKey: "k" })).rejects.toThrow(
-        "does not support idempotencyKey",
-      );
-      await bus.close();
-    }
+  test("nats refuses a key with OKE1241 before anything is published", async () => {
+    const nats = createSignalNatsFake();
+    const bus = await natsSignalDriver.open({ signals, nats });
+    const refused = { name: "OkeError", code: 1241 };
+    await expect(bus.emit(placed.name, {}, { idempotencyKey: "k" })).rejects.toMatchObject(refused);
+    const tx = await bus.begin();
+    await expect(tx.emit(placed.name, {}, { idempotencyKey: "k" })).rejects.toMatchObject(refused);
+    await tx.commit();
+    expect(nats.published).toEqual([]);
+    await bus.close();
   });
 });

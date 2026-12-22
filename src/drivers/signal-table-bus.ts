@@ -106,9 +106,11 @@ export interface SignalTable<Tx> {
    * before them, so a cursor taken from it never skips a row.
    *
    * @param lower - Lower bound of `dbAt`
+   * @param seen - Ids already delivered here; their rows are not read again
    */
   readFanout(
     lower: number,
+    seen?: readonly string[],
   ): Promise<{ readonly rows: readonly SignalRow[]; readonly dbNow: number }>;
   /**
    * Claim the next `once` row of a signal for a subscriber — pending, or in
@@ -303,6 +305,10 @@ export async function createTableSignalBus<Tx>(
   // Broadcast retention stays strictly longer than the overlap window.
   // Live retention stays on pruneLive (default unbounded).
   const broadcastTtlMs = lagMs + 1_000;
+  // A purge scans the table, and `LISTEN` can run a pass per commit: at most one per second.
+  const purgeEveryMs = Math.min(1_000, lagMs);
+  let purgedAt = Number.NEGATIVE_INFINITY;
+  const fansOut = [...signals.values()].some((decl) => decl.delivery !== "once");
 
   // Best-effort within lagMs. A transaction that commits more than lagMs
   // after its db_at can be missed. Not gap-free ordering. No persisted cursor table.
@@ -311,10 +317,13 @@ export async function createTableSignalBus<Tx>(
 
   // Start at the current database time so messages committed while this
   // instance was offline are already behind the cursor.
-  const bootSnap = await table.readFanout(Number.MIN_SAFE_INTEGER);
-  fanoutCursor = bootSnap.dbNow;
-  for (const row of bootSnap.rows) {
-    fanoutSeen.set(row.id, bootSnap.dbNow);
+  if (fansOut) {
+    const bootSnap = await table.readFanout(Number.MIN_SAFE_INTEGER);
+    fanoutCursor = bootSnap.dbNow;
+    for (const row of bootSnap.rows) {
+      // An older row is never polled again, so there is nothing to remember about it.
+      if ((row.dbAt ?? 0) >= bootSnap.dbNow - lagMs) fanoutSeen.set(row.id, bootSnap.dbNow);
+    }
   }
 
   interface Consumer {
@@ -607,8 +616,10 @@ export async function createTableSignalBus<Tx>(
   }
 
   async function drainFanoutPass(): Promise<boolean> {
+    // Only `once` signals are declared: there is nothing to poll or to purge.
+    if (!fansOut) return false;
     let progress = false;
-    const snap = await table.readFanout(fanoutCursor - lagMs);
+    const snap = await table.readFanout(fanoutCursor - lagMs, [...fanoutSeen.keys()]);
     const liveSignals = new Set<string>();
     for (const row of snap.rows) {
       const id = row.id;
@@ -657,7 +668,10 @@ export async function createTableSignalBus<Tx>(
       if (seenAt < pruneBefore) fanoutSeen.delete(id);
     }
     fanoutCursor = snap.dbNow;
-    await table.deleteBroadcastBefore(snap.dbNow - broadcastTtlMs);
+    if (snap.dbNow - purgedAt >= purgeEveryMs) {
+      purgedAt = snap.dbNow;
+      await table.deleteBroadcastBefore(snap.dbNow - broadcastTtlMs);
+    }
     for (const name of liveSignals) {
       await pruneLive(name);
     }
