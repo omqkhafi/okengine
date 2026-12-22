@@ -20,8 +20,8 @@ import {
 /** Process-start URL. A suite that deletes `REDIS_URL` must not skip this file. */
 const redisUrlAtLoad = startupRedisUrl();
 
-function decls(name: string, retries = 3) {
-  const decl = signal.once(name, { retries, deadLetter: true });
+function decls(name: string, retries = 3, deadLetter = true) {
+  const decl = signal.once(name, { retries, deadLetter });
   return new Map([[decl.name, decl]]);
 }
 
@@ -244,4 +244,34 @@ describe("channel ledger across instances", () => {
     expect(b.receipts.all()).toHaveLength(1);
     expect(b.receipts.all()[0]?.id).toBe("r1");
   });
+
+  for (const deadLetter of [true, false]) {
+    test.skipIf(!redisUrlAtLoad)(
+      `REDIS_URL: retries run out on the stream (deadLetter: ${deadLetter})`,
+      async () => {
+        const name = `oke-retry-${crypto.randomUUID()}`;
+        const redis = createBunSignalRedisClient(redisUrlAtLoad);
+        const bus = await openRedisSignal({
+          signals: decls(name, 2, deadLetter),
+          redis,
+          compete: true,
+          consumerId: "a",
+        });
+        let attempts = 0;
+        await bus.subscribe(name, "a", async () => {
+          attempts += 1;
+          throw new Error("down");
+        });
+        await bus.emit(name, { id: "1" });
+        // One attempt per drain: the entry stays pending until it is acked.
+        for (let i = 0; i < 4; i++) await bus.drain();
+
+        expect(attempts).toBe(3);
+        const dead = await bus.deadLetters(name);
+        expect(dead.map((row) => row.payload)).toEqual(deadLetter ? [{ id: "1" }] : []);
+        await bus.close();
+        await (redis as { close?: () => unknown }).close?.();
+      },
+    );
+  }
 });

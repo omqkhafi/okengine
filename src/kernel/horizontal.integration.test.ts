@@ -20,17 +20,19 @@ import { join } from "node:path";
 
 import { createPostgresCronStore } from "../drivers/clock-postgres.ts";
 import { createPostgresJournalStore } from "../drivers/journal-postgres.ts";
-import { OKE_TEST_POSTGRES_URL } from "../tables/test-helpers.ts";
+import { applyEngineTables, isolatedPostgres } from "../tables/test-helpers.ts";
 
 const childPath = join(import.meta.dir, "horizontal-child.ts");
 
 const LIVE_REDIS =
   process.env.OKE_TEST_REDIS_URL?.trim() || process.env.REDIS_URL?.trim() || undefined;
 
-const LIVE =
-  OKE_TEST_POSTGRES_URL && LIVE_REDIS
-    ? { pg: OKE_TEST_POSTGRES_URL, redis: LIVE_REDIS }
-    : undefined;
+// This file's own database, with the engine tables a migration would have made:
+// the two processes run no DDL of their own.
+const DB = LIVE_REDIS ? await isolatedPostgres() : undefined;
+if (DB) await applyEngineTables(DB.url);
+
+const LIVE = DB && LIVE_REDIS ? { pg: DB.url, redis: LIVE_REDIS } : undefined;
 
 async function waitForFile(path: string, timeoutMs = 20_000): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;

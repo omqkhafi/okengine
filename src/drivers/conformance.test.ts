@@ -19,6 +19,7 @@ import { PGLITE_DEFAULT_DATADIR, pgliteDriver, resolvePgliteDataDir } from "./pg
 import { pgvectorDriver } from "./pgvector.ts";
 import { createPostgresFakeClient, postgresDriver } from "./postgres.ts";
 import { createRedisFakeClient, redisDriver } from "./redis.ts";
+import { startupRedisUrl } from "../test/reset-element-registries.ts";
 import { createS3FakeClient, s3Driver } from "./s3.ts";
 
 describe("sql conformance", () => {
@@ -45,6 +46,11 @@ describe("kv conformance", () => {
   test("memory", () => runKvConformance(memoryKvDriver));
   test("redis (fake Bun.redis client)", () =>
     runKvConformance(redisDriver, { client: createRedisFakeClient() }));
+
+  const redisUrl = startupRedisUrl();
+  test.skipIf(!redisUrl)("redis (real server)", () =>
+    runKvConformance(redisDriver, { name: `conf-${crypto.randomUUID()}`, url: redisUrl }),
+  );
 });
 
 describe("files conformance", () => {

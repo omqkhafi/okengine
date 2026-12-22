@@ -33,11 +33,21 @@ const SKIPPED =
  * @param root - Repository root
  */
 export async function postgresSuiteFiles(root: string = ROOT): Promise<string[]> {
+  return suiteFilesReading(NEEDS_SERVER, root);
+}
+
+/**
+ * Every test file of this repo whose source matches `needle`. Repo-relative, sorted.
+ *
+ * @param needle - What a file must mention to need the server
+ * @param root - Repository root
+ */
+export async function suiteFilesReading(needle: RegExp, root: string = ROOT): Promise<string[]> {
   const files: string[] = [];
   const glob = new Bun.Glob("**/*.{test,spec}.ts");
   for await (const file of glob.scan({ cwd: root, onlyFiles: true })) {
     if (SKIPPED.test(file)) continue;
-    if (NEEDS_SERVER.test(readFileSync(join(root, file), "utf8"))) files.push(file);
+    if (needle.test(readFileSync(join(root, file), "utf8"))) files.push(file);
   }
   return files.sort();
 }

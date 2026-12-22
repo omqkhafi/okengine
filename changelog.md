@@ -7,6 +7,11 @@ it, so a release is only announced once it is written here.
 Upcoming work lives under `## Unreleased`. `bun run bump` promotes that
 section into `## v<version> — <YYYY-MM-DD>`. Every bullet belongs to an
 `### ✨ Added` / `### 💥 Breaking Changes` / `### ♻️ Changed` / `### 🐛 Fixed`
+
+#### Redis
+
+- Closing a `redis` signal bus no longer raises an unhandled `ERR_REDIS_CONNECTION_CLOSED`. The unsubscribe of a `broadcast` or `live` channel was not awaited before its connection closed.
+
 group (also `### ⚠️ Deprecated` · `### 🔥 Removed` · `### 🔒 Security` when
 needed). Large groups add `####` area headings so the list stays scannable.
 

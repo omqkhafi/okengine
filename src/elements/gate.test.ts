@@ -8,6 +8,7 @@
 import { describe, expect, test } from "bun:test";
 import { memoryKvDriver } from "../drivers/memory.ts";
 import { createRedisFakeClient, redisDriver } from "../drivers/redis.ts";
+import { startupRedisUrl } from "../test/reset-element-registries.ts";
 import type { Manifest } from "../manifest/types.ts";
 import {
   ALL_RATE_STRATEGIES,
@@ -124,6 +125,8 @@ describe("Module:Action derivation", () => {
   });
 });
 
+const redisUrl = startupRedisUrl();
+
 describe("five rate strategies — concurrency", () => {
   for (const strategy of ALL_RATE_STRATEGIES) {
     test(`${strategy} never exceeds max under concurrent takes`, async () => {
@@ -142,6 +145,24 @@ describe("five rate strategies — concurrency", () => {
       const allowed = results.filter((r) => r.allowed).length;
       expect(allowed).toBe(max);
       expect(results.filter((r) => !r.allowed).length).toBe(100 - max);
+      await kv.close();
+    });
+  }
+
+  for (const strategy of ALL_RATE_STRATEGIES) {
+    test.skipIf(!redisUrl)(`${strategy} never exceeds max on a real Redis`, async () => {
+      const kv = await redisDriver.open({ name: `rate-${strategy}`, url: redisUrl });
+      const max = 20;
+      // The server outlives the run, so the subject must not repeat.
+      const subject = crypto.randomUUID();
+
+      const results = await Promise.all(
+        Array.from({ length: 100 }, () =>
+          takeRate(kv, { strategy, max, windowMs: 60_000, subject, nowMs: 1_000_000 }),
+        ),
+      );
+
+      expect(results.filter((r) => r.allowed).length).toBe(max);
       await kv.close();
     });
   }
