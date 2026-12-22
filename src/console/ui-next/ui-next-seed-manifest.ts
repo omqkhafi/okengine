@@ -28,7 +28,7 @@ import {
  * | signal  | `task-created` · `task-completed` · `task-assigned` · `comment-added` · `form-submitted` · `goal-at-risk` · `draft-expired` |
  * | store   | sql spaces…form_submissions + Gate auth / oke_* system · kv drafts/reminders · files keel · index tasks/documents/comments/projects |
  * | clock   | `expire-drafts` every · `watch-overdue` every · `daily-digest` cron |
- * | gate    | member · task:write · project:admin · comment:write |
+ * | gate    | member · tasks:write · projects:write · comments:write |
  * | vault   | keel secrets + public config (origin, API, docs, workspace) |
  * | channel | task-assigned · mention-reply · task-overdue · daily-digest · form-received · goal-at-risk |
  * | ai      | task-suggest · weekly-summary · form-classify · document-summary · planner agent |
@@ -56,7 +56,7 @@ export const UI_NEXT_SEEDED_MANIFEST: Manifest = {
     "tasks.create": {
       trigger: { http: { method: "POST", path: "/tasks" } },
       plane: "user",
-      gates: ["member", "task:write"],
+      gates: ["member", "tasks:write"],
       in: {
         type: "object",
         required: ["title", "spaceKey"],
@@ -105,7 +105,7 @@ export const UI_NEXT_SEEDED_MANIFEST: Manifest = {
     "tasks.update": {
       trigger: { http: { method: "PATCH", path: "/tasks/:id" } },
       plane: "user",
-      gates: ["member", "task:write"],
+      gates: ["member", "tasks:write"],
       effects: {
         reads: ["sql:tasks"],
         writes: ["sql:tasks"],
@@ -124,7 +124,7 @@ export const UI_NEXT_SEEDED_MANIFEST: Manifest = {
     "comments.create": {
       trigger: { http: { method: "POST", path: "/tasks/:id/comments" } },
       plane: "user",
-      gates: ["member", "comment:write"],
+      gates: ["member", "comments:write"],
       effects: {
         reads: ["sql:tasks"],
         writes: ["sql:comments"],
@@ -135,7 +135,7 @@ export const UI_NEXT_SEEDED_MANIFEST: Manifest = {
     "projects.create": {
       trigger: { http: { method: "POST", path: "/projects" } },
       plane: "user",
-      gates: ["member", "project:admin"],
+      gates: ["member", "projects:write"],
       effects: {
         reads: ["sql:goals"],
         writes: ["sql:projects"],
@@ -154,7 +154,7 @@ export const UI_NEXT_SEEDED_MANIFEST: Manifest = {
     "attachments.upload": {
       trigger: { http: { method: "POST", path: "/attachments" } },
       plane: "user",
-      gates: ["member", "task:write"],
+      gates: ["member", "tasks:write"],
       effects: {
         reads: ["sql:tasks"],
         writes: ["files:keel"],
@@ -507,20 +507,20 @@ export const UI_NEXT_SEEDED_MANIFEST: Manifest = {
       kind: "policy",
       description: "Signed-in workspace member",
     },
-    "task:write": {
+    "tasks:write": {
       kind: "policy",
       description: "May create and update tasks",
-      scopes: ["task:write"],
+      scopes: ["tasks:write"],
     },
-    "project:admin": {
+    "projects:write": {
       kind: "policy",
       description: "May create projects, views, and forms",
-      scopes: ["project:admin"],
+      scopes: ["projects:write"],
     },
-    "comment:write": {
+    "comments:write": {
       kind: "policy",
       description: "May edit and resolve comments",
-      scopes: ["comment:write"],
+      scopes: ["comments:write"],
     },
     ...KEEL_SURFACE_GATES,
   },

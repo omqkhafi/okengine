@@ -49,7 +49,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/tasks/:taskId/comments";
-          gates: ["member","task:write","rate:sliding-window-counter:60/1m"];
+          gates: ["member","tasks:write","rate:sliding-window-counter:60/1m"];
         };
         "get": {
           in: { "id": string };
@@ -73,7 +73,7 @@ declare module "okengine/client" {
           errors: {};
           method: "DELETE";
           path: "/comments/:id";
-          gates: ["member","comment:write","rate:sliding-window-counter:120/1m"];
+          gates: ["member","comments:write","rate:sliding-window-counter:120/1m"];
         };
         "resolve": {
           in: { "id": string };
@@ -81,7 +81,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/comments/:id/resolve";
-          gates: ["member","comment:write","rate:sliding-window-counter:120/1m"];
+          gates: ["member","comments:write","rate:sliding-window-counter:120/1m"];
         };
         "update": {
           in: { "id": string; "body": string };
@@ -89,7 +89,7 @@ declare module "okengine/client" {
           errors: {};
           method: "PATCH";
           path: "/comments/:id";
-          gates: ["member","comment:write","rate:sliding-window-counter:120/1m"];
+          gates: ["member","comments:write","rate:sliding-window-counter:120/1m"];
         };
       };
       "digest": {
@@ -189,7 +189,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/forms";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
         "get": {
           in: { "id": string };
@@ -213,7 +213,7 @@ declare module "okengine/client" {
           errors: {};
           method: "DELETE";
           path: "/forms/:id";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
         "submit": {
           in: { "id": string; "title"?: string; "body"?: string; "customerName": string };
@@ -231,7 +231,7 @@ declare module "okengine/client" {
           errors: {};
           method: "PATCH";
           path: "/forms/:id";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
       };
       "github": {
@@ -241,7 +241,7 @@ declare module "okengine/client" {
           errors: {};
           method: "DELETE";
           path: "/integrations/github";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
         "ingest": {
           in: { "title"?: string; "body"?: string; "spaceKey"?: string };
@@ -267,7 +267,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/goals";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
         "get": {
           in: { "id": string };
@@ -291,7 +291,7 @@ declare module "okengine/client" {
           errors: {};
           method: "DELETE";
           path: "/goals/:id";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
         "rollup": {
           in: unknown;
@@ -304,7 +304,7 @@ declare module "okengine/client" {
           errors: {};
           method: "PATCH";
           path: "/goals/:id";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
       };
       "inbox": {
@@ -358,7 +358,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/members/invite";
-          gates: ["member","member:admin"];
+          gates: ["member","members:write"];
         };
         "list": {
           in: { "spaceId"?: string | null | { "eq"?: string | null }; "role"?: string | null | { "eq"?: string | null; "in"?: readonly string[]; "inList"?: readonly string[] }; "name"?: string | null | { "eq"?: string | null; "ilike"?: string }; "sort"?: "name" | "role" | "createdAt"; "limit"?: number; "after"?: string | null };
@@ -374,7 +374,7 @@ declare module "okengine/client" {
           errors: {};
           method: "DELETE";
           path: "/members/:id";
-          gates: ["member","member:admin"];
+          gates: ["member","members:write"];
         };
         "update": {
           in: { "id": string; "spaceId"?: string | null; "name"?: string; "email"?: string; "role"?: string; "createdAt"?: string };
@@ -382,7 +382,7 @@ declare module "okengine/client" {
           errors: {};
           method: "PATCH";
           path: "/members/:id";
-          gates: ["member","member:admin"];
+          gates: ["member","members:write"];
         };
       };
       "my": {
@@ -459,7 +459,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/projects/:projectId/sections";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
         "archive": {
           in: { "id": string };
@@ -467,7 +467,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/projects/:id/archive";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
         "create": {
           in: { "id"?: string; "spaceId": string; "goalId"?: string | null; "name": string; "status"?: string; "leadEmail"?: string | null; "startDate"?: string | null; "targetDate"?: string | null; "color"?: string | null; "createdAt"?: string; "updatedAt"?: string };
@@ -475,7 +475,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/projects";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
         "get": {
           in: { "id": string };
@@ -515,7 +515,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/projects/:projectId/updates";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
         "remove": {
           in: unknown;
@@ -523,7 +523,7 @@ declare module "okengine/client" {
           errors: {};
           method: "DELETE";
           path: "/projects/:id";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
         "update": {
           in: { "id": string; "spaceId"?: string; "goalId"?: string | null; "name"?: string; "status"?: string; "leadEmail"?: string | null; "startDate"?: string | null; "targetDate"?: string | null; "color"?: string | null; "createdAt"?: string; "updatedAt"?: string };
@@ -531,7 +531,7 @@ declare module "okengine/client" {
           errors: {};
           method: "PATCH";
           path: "/projects/:id";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
       };
       "recurring": {
@@ -614,7 +614,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/spaces";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
         "get": {
           in: { "id": string };
@@ -638,7 +638,7 @@ declare module "okengine/client" {
           errors: {};
           method: "DELETE";
           path: "/spaces/:id";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
         "update": {
           in: { "id": string; "key"?: string; "name"?: string; "color"?: string | null; "createdAt"?: string };
@@ -646,7 +646,7 @@ declare module "okengine/client" {
           errors: {};
           method: "PATCH";
           path: "/spaces/:id";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
       };
       "tags": {
@@ -656,7 +656,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/tags";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
         "get": {
           in: { "id": string };
@@ -680,7 +680,7 @@ declare module "okengine/client" {
           errors: {};
           method: "DELETE";
           path: "/tags/:id";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
         "update": {
           in: { "id": string; "name"?: string; "groupName"?: string | null };
@@ -688,7 +688,7 @@ declare module "okengine/client" {
           errors: {};
           method: "PATCH";
           path: "/tags/:id";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
       };
       "tasks": {
@@ -698,7 +698,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/tasks/:id/tags";
-          gates: ["member","task:write","rate:sliding-window-counter:60/1m"];
+          gates: ["member","tasks:write","rate:sliding-window-counter:60/1m"];
         };
         "archive": {
           in: { "id": string };
@@ -706,7 +706,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/tasks/:id/archive";
-          gates: ["member","task:write","rate:sliding-window-counter:60/1m"];
+          gates: ["member","tasks:write","rate:sliding-window-counter:60/1m"];
         };
         "assign": {
           in: { "id": string; "assigneeEmail": string };
@@ -714,7 +714,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/tasks/:id/assign";
-          gates: ["member","task:write","rate:sliding-window-counter:60/1m"];
+          gates: ["member","tasks:write","rate:sliding-window-counter:60/1m"];
         };
         "complete": {
           in: { "id": string };
@@ -722,7 +722,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/tasks/:id/complete";
-          gates: ["member","task:write","rate:sliding-window-counter:60/1m"];
+          gates: ["member","tasks:write","rate:sliding-window-counter:60/1m"];
         };
         "create": {
           in: { "title": string; "spaceKey": string; "description"?: string; "priority"?: number; "projectId"?: string; "sectionId"?: string; "parentId"?: string; "dueDate"?: string; "startDate"?: string; "roleNeeded"?: string; "kind"?: string; "assigneeEmail"?: string };
@@ -732,7 +732,7 @@ declare module "okengine/client" {
           };
           method: "POST";
           path: "/tasks";
-          gates: ["member","task:write","rate:sliding-window-counter:60/1m"];
+          gates: ["member","tasks:write","rate:sliding-window-counter:60/1m"];
         };
         "depend": {
           in: { "id": string; "blocksTaskId": string };
@@ -742,7 +742,7 @@ declare module "okengine/client" {
           };
           method: "POST";
           path: "/tasks/:id/depend";
-          gates: ["member","task:write","rate:sliding-window-counter:60/1m"];
+          gates: ["member","tasks:write","rate:sliding-window-counter:60/1m"];
         };
         "duplicate": {
           in: { "id": string };
@@ -750,7 +750,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/tasks/:id/duplicate";
-          gates: ["member","task:write","rate:sliding-window-counter:60/1m"];
+          gates: ["member","tasks:write","rate:sliding-window-counter:60/1m"];
         };
         "follow": {
           in: { "id": string };
@@ -782,7 +782,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/tasks/:id/move";
-          gates: ["member","task:write","rate:sliding-window-counter:60/1m"];
+          gates: ["member","tasks:write","rate:sliding-window-counter:60/1m"];
         };
         "remove": {
           in: unknown;
@@ -790,7 +790,7 @@ declare module "okengine/client" {
           errors: {};
           method: "DELETE";
           path: "/tasks/:id";
-          gates: ["member","task:write","rate:sliding-window-counter:60/1m"];
+          gates: ["member","tasks:write","rate:sliding-window-counter:60/1m"];
         };
         "unfollow": {
           in: { "id": string };
@@ -806,7 +806,7 @@ declare module "okengine/client" {
           errors: {};
           method: "PATCH";
           path: "/tasks/:id";
-          gates: ["member","task:write","rate:sliding-window-counter:60/1m"];
+          gates: ["member","tasks:write","rate:sliding-window-counter:60/1m"];
         };
       };
       "views": {
@@ -824,7 +824,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/views";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
         "get": {
           in: { "id": string };
@@ -848,7 +848,7 @@ declare module "okengine/client" {
           errors: {};
           method: "DELETE";
           path: "/views/:id";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
         "update": {
           in: { "id": string; "projectId"?: string; "name"?: string; "kind"?: "list" | "board" | "timeline" | "calendar"; "filtersJson"?: string | null; "ownerEmail"?: string | null; "createdAt"?: string };
@@ -856,7 +856,7 @@ declare module "okengine/client" {
           errors: {};
           method: "PATCH";
           path: "/views/:id";
-          gates: ["member","project:admin","rate:token-bucket:40/1m"];
+          gates: ["member","projects:write","rate:token-bucket:40/1m"];
         };
       };
       "webhooks": {
@@ -866,7 +866,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/webhooks";
-          gates: ["member","webhook:admin"];
+          gates: ["member","webhooks:create"];
         };
         "list": {
           in: { "q"?: string; "search"?: string; "limit"?: number; "order"?: string; "orderBy"?: string; "select"?: string; "or"?: string; "and"?: string; "offset"?: number; "cursor"?: string };
@@ -874,7 +874,7 @@ declare module "okengine/client" {
           errors: {};
           method: "GET";
           path: "/webhooks";
-          gates: ["member","webhook:admin"];
+          gates: ["member","webhooks:create"];
         };
         "remove": {
           in: unknown;
@@ -882,7 +882,7 @@ declare module "okengine/client" {
           errors: {};
           method: "DELETE";
           path: "/webhooks/:id";
-          gates: ["member","webhook:admin"];
+          gates: ["member","webhooks:create"];
         };
         "rotate": {
           in: { "id": string };
@@ -890,7 +890,7 @@ declare module "okengine/client" {
           errors: {};
           method: "POST";
           path: "/webhooks/:id/rotate";
-          gates: ["member","webhook:admin"];
+          gates: ["member","webhooks:create"];
         };
       }
       };

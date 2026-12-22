@@ -17,12 +17,12 @@ import type { Manifest } from "../../manifest/types.ts";
  */
 export const KEEL_SCOPES = [
   "member",
-  "task:write",
-  "comment:write",
-  "files:write",
-  "project:admin",
-  "member:admin",
-  "webhook:admin",
+  "tasks:write",
+  "comments:write",
+  "file_objects:write",
+  "projects:write",
+  "members:write",
+  "webhooks:create",
 ] as const;
 
 /** One seeded development identity. */
@@ -75,18 +75,24 @@ export const KEEL_LADDER_GRANTS: Readonly<Record<KeelLadderRole, readonly string
   admin: KEEL_SCOPES,
   workspace_admin: [
     "member",
-    "task:write",
-    "comment:write",
-    "files:write",
-    "project:admin",
-    "member:admin",
+    "tasks:write",
+    "comments:write",
+    "file_objects:write",
+    "projects:write",
+    "members:write",
   ],
-  project_manager: ["member", "task:write", "comment:write", "files:write", "project:admin"],
-  lead: ["member", "task:write", "comment:write", "project:admin"],
-  developer: ["member", "task:write", "comment:write", "files:write"],
-  contributor: ["member", "task:write", "comment:write"],
+  project_manager: [
+    "member",
+    "tasks:write",
+    "comments:write",
+    "file_objects:write",
+    "projects:write",
+  ],
+  lead: ["member", "tasks:write", "comments:write", "projects:write"],
+  developer: ["member", "tasks:write", "comments:write", "file_objects:write"],
+  contributor: ["member", "tasks:write", "comments:write"],
   member: ["member"],
-  commenter: ["member", "comment:write"],
+  commenter: ["member", "comments:write"],
   guest: [],
 };
 

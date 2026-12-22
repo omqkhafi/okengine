@@ -30,7 +30,7 @@ export const routes = {
     create: {
       method: "POST",
       path: "/tasks/:taskId/comments",
-      gates: ["member", "task:write", "rate:sliding-window-counter:60/1m"] as const,
+      gates: ["member", "tasks:write", "rate:sliding-window-counter:60/1m"] as const,
     },
     get: {
       method: "GET",
@@ -45,17 +45,17 @@ export const routes = {
     remove: {
       method: "DELETE",
       path: "/comments/:id",
-      gates: ["member", "comment:write", "rate:sliding-window-counter:120/1m"] as const,
+      gates: ["member", "comments:write", "rate:sliding-window-counter:120/1m"] as const,
     },
     resolve: {
       method: "POST",
       path: "/comments/:id/resolve",
-      gates: ["member", "comment:write", "rate:sliding-window-counter:120/1m"] as const,
+      gates: ["member", "comments:write", "rate:sliding-window-counter:120/1m"] as const,
     },
     update: {
       method: "PATCH",
       path: "/comments/:id",
-      gates: ["member", "comment:write", "rate:sliding-window-counter:120/1m"] as const,
+      gates: ["member", "comments:write", "rate:sliding-window-counter:120/1m"] as const,
     },
   },
   digest: {
@@ -115,7 +115,7 @@ export const routes = {
     create: {
       method: "POST",
       path: "/forms",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
     get: {
       method: "GET",
@@ -130,7 +130,7 @@ export const routes = {
     remove: {
       method: "DELETE",
       path: "/forms/:id",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
     submit: {
       method: "POST",
@@ -140,14 +140,14 @@ export const routes = {
     update: {
       method: "PATCH",
       path: "/forms/:id",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
   },
   github: {
     disconnect: {
       method: "DELETE",
       path: "/integrations/github",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
     ingest: {
       method: "POST",
@@ -164,7 +164,7 @@ export const routes = {
     create: {
       method: "POST",
       path: "/goals",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
     get: {
       method: "GET",
@@ -179,13 +179,13 @@ export const routes = {
     remove: {
       method: "DELETE",
       path: "/goals/:id",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
     rollup: {},
     update: {
       method: "PATCH",
       path: "/goals/:id",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
   },
   inbox: {
@@ -221,7 +221,7 @@ export const routes = {
     invite: {
       method: "POST",
       path: "/members/invite",
-      gates: ["member", "member:admin"] as const,
+      gates: ["member", "members:write"] as const,
     },
     list: {
       method: "GET",
@@ -231,12 +231,12 @@ export const routes = {
     remove: {
       method: "DELETE",
       path: "/members/:id",
-      gates: ["member", "member:admin"] as const,
+      gates: ["member", "members:write"] as const,
     },
     update: {
       method: "PATCH",
       path: "/members/:id",
-      gates: ["member", "member:admin"] as const,
+      gates: ["member", "members:write"] as const,
     },
   },
   my: {
@@ -268,17 +268,17 @@ export const routes = {
     addSection: {
       method: "POST",
       path: "/projects/:projectId/sections",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
     archive: {
       method: "POST",
       path: "/projects/:id/archive",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
     create: {
       method: "POST",
       path: "/projects",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
     get: {
       method: "GET",
@@ -303,17 +303,17 @@ export const routes = {
     postUpdate: {
       method: "POST",
       path: "/projects/:projectId/updates",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
     remove: {
       method: "DELETE",
       path: "/projects/:id",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
     update: {
       method: "PATCH",
       path: "/projects/:id",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
   },
   recurring: {
@@ -353,7 +353,7 @@ export const routes = {
     create: {
       method: "POST",
       path: "/spaces",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
     get: {
       method: "GET",
@@ -368,19 +368,19 @@ export const routes = {
     remove: {
       method: "DELETE",
       path: "/spaces/:id",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
     update: {
       method: "PATCH",
       path: "/spaces/:id",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
   },
   tags: {
     create: {
       method: "POST",
       path: "/tags",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
     get: {
       method: "GET",
@@ -395,49 +395,49 @@ export const routes = {
     remove: {
       method: "DELETE",
       path: "/tags/:id",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
     update: {
       method: "PATCH",
       path: "/tags/:id",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
   },
   tasks: {
     addTag: {
       method: "POST",
       path: "/tasks/:id/tags",
-      gates: ["member", "task:write", "rate:sliding-window-counter:60/1m"] as const,
+      gates: ["member", "tasks:write", "rate:sliding-window-counter:60/1m"] as const,
     },
     archive: {
       method: "POST",
       path: "/tasks/:id/archive",
-      gates: ["member", "task:write", "rate:sliding-window-counter:60/1m"] as const,
+      gates: ["member", "tasks:write", "rate:sliding-window-counter:60/1m"] as const,
     },
     assign: {
       method: "POST",
       path: "/tasks/:id/assign",
-      gates: ["member", "task:write", "rate:sliding-window-counter:60/1m"] as const,
+      gates: ["member", "tasks:write", "rate:sliding-window-counter:60/1m"] as const,
     },
     complete: {
       method: "POST",
       path: "/tasks/:id/complete",
-      gates: ["member", "task:write", "rate:sliding-window-counter:60/1m"] as const,
+      gates: ["member", "tasks:write", "rate:sliding-window-counter:60/1m"] as const,
     },
     create: {
       method: "POST",
       path: "/tasks",
-      gates: ["member", "task:write", "rate:sliding-window-counter:60/1m"] as const,
+      gates: ["member", "tasks:write", "rate:sliding-window-counter:60/1m"] as const,
     },
     depend: {
       method: "POST",
       path: "/tasks/:id/depend",
-      gates: ["member", "task:write", "rate:sliding-window-counter:60/1m"] as const,
+      gates: ["member", "tasks:write", "rate:sliding-window-counter:60/1m"] as const,
     },
     duplicate: {
       method: "POST",
       path: "/tasks/:id/duplicate",
-      gates: ["member", "task:write", "rate:sliding-window-counter:60/1m"] as const,
+      gates: ["member", "tasks:write", "rate:sliding-window-counter:60/1m"] as const,
     },
     follow: {
       method: "POST",
@@ -457,12 +457,12 @@ export const routes = {
     move: {
       method: "POST",
       path: "/tasks/:id/move",
-      gates: ["member", "task:write", "rate:sliding-window-counter:60/1m"] as const,
+      gates: ["member", "tasks:write", "rate:sliding-window-counter:60/1m"] as const,
     },
     remove: {
       method: "DELETE",
       path: "/tasks/:id",
-      gates: ["member", "task:write", "rate:sliding-window-counter:60/1m"] as const,
+      gates: ["member", "tasks:write", "rate:sliding-window-counter:60/1m"] as const,
     },
     unfollow: {
       method: "POST",
@@ -472,7 +472,7 @@ export const routes = {
     update: {
       method: "PATCH",
       path: "/tasks/:id",
-      gates: ["member", "task:write", "rate:sliding-window-counter:60/1m"] as const,
+      gates: ["member", "tasks:write", "rate:sliding-window-counter:60/1m"] as const,
     },
   },
   views: {
@@ -484,7 +484,7 @@ export const routes = {
     create: {
       method: "POST",
       path: "/views",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
     get: {
       method: "GET",
@@ -499,34 +499,34 @@ export const routes = {
     remove: {
       method: "DELETE",
       path: "/views/:id",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
     update: {
       method: "PATCH",
       path: "/views/:id",
-      gates: ["member", "project:admin", "rate:token-bucket:40/1m"] as const,
+      gates: ["member", "projects:write", "rate:token-bucket:40/1m"] as const,
     },
   },
   webhooks: {
     create: {
       method: "POST",
       path: "/webhooks",
-      gates: ["member", "webhook:admin"] as const,
+      gates: ["member", "webhooks:create"] as const,
     },
     list: {
       method: "GET",
       path: "/webhooks",
-      gates: ["member", "webhook:admin"] as const,
+      gates: ["member", "webhooks:create"] as const,
     },
     remove: {
       method: "DELETE",
       path: "/webhooks/:id",
-      gates: ["member", "webhook:admin"] as const,
+      gates: ["member", "webhooks:create"] as const,
     },
     rotate: {
       method: "POST",
       path: "/webhooks/:id/rotate",
-      gates: ["member", "webhook:admin"] as const,
+      gates: ["member", "webhooks:create"] as const,
     },
   },
 } as const;

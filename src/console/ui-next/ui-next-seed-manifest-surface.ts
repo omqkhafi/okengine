@@ -64,12 +64,12 @@ const OK = {
 } as const satisfies JsonSchema;
 
 const MEMBER = ["member"] as const;
-const TASK_WRITE = ["member", "task:write"] as const;
-const COMMENT_WRITE = ["member", "comment:write"] as const;
-const PROJECT_ADMIN = ["member", "project:admin"] as const;
-const FILES_WRITE = ["member", "task:write", "files:write"] as const;
-const MEMBER_ADMIN = ["member", "member:admin"] as const;
-const WEBHOOK_ADMIN = ["member", "webhook:admin"] as const;
+const TASK_WRITE = ["member", "tasks:write"] as const;
+const COMMENT_WRITE = ["member", "comments:write"] as const;
+const PROJECT_ADMIN = ["member", "projects:write"] as const;
+const FILES_WRITE = ["member", "tasks:write", "file_objects:write"] as const;
+const MEMBER_ADMIN = ["member", "members:write"] as const;
+const WEBHOOK_ADMIN = ["member", "webhooks:create"] as const;
 
 /**
  * Compact HTTP flow for the keel seed surface.
@@ -838,20 +838,20 @@ export const KEEL_SURFACE_CLOCKS: NonNullable<Manifest["clocks"]> = {};
  * Extra gates for the expanded write surface.
  */
 export const KEEL_SURFACE_GATES: NonNullable<Manifest["gates"]> = {
-  "files:write": {
+  "file_objects:write": {
     kind: "policy",
     description: "May replace or delete attachments",
-    scopes: ["files:write"],
+    scopes: ["file_objects:write"],
   },
-  "member:admin": {
+  "members:write": {
     kind: "policy",
     description: "May invite and remove members",
-    scopes: ["member:admin"],
+    scopes: ["members:write"],
   },
-  "webhook:admin": {
+  "webhooks:create": {
     kind: "policy",
     description: "May manage outbound webhooks",
-    scopes: ["webhook:admin"],
+    scopes: ["webhooks:create"],
   },
 };
 

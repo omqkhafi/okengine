@@ -12,7 +12,7 @@ describe("bootUiNextSeedInvoke", () => {
     try {
       const principal = userPrincipal({
         userId: "user_demo",
-        scopes: ["task:write", "files:write"],
+        scopes: ["tasks:write", "file_objects:write"],
         verified: true,
       });
       const listed = await host.invokeUserFlow({

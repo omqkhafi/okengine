@@ -175,7 +175,7 @@ describe("ui-next seed", () => {
     expect(UI_NEXT_SEEDED_MANIFEST.signals?.["task-assigned"]?.delivery).toBe("live");
     expect(UI_NEXT_SEEDED_MANIFEST.clocks?.["daily-digest"]?.cron).toBe("0 8 * * *");
     expect(UI_NEXT_SEEDED_MANIFEST.vault?.["WEBHOOK_SECRET"]).toBeDefined();
-    expect(UI_NEXT_SEEDED_MANIFEST.gates?.["comment:write"]?.kind).toBe("policy");
+    expect(UI_NEXT_SEEDED_MANIFEST.gates?.["comments:write"]?.kind).toBe("policy");
 
     const featured = [
       "github.ingest",
@@ -207,7 +207,7 @@ describe("ui-next seed", () => {
     expect(run.unit).toBe("tasks");
     expect(run.parentId).toBe(UI_NEXT_SEED_INGEST_RUN_ID);
     expect(run.tenant).toBe("ws_keel");
-    expect(run.gates).toContain("task:write");
+    expect(run.gates).toContain("tasks:write");
     expect(run.effects.some((e) => e.kind === "emit" && e.resource === "task-created")).toBe(true);
     expect(run.logs.length).toBeGreaterThan(0);
     expect(run.input).toEqual({

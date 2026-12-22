@@ -1,12 +1,12 @@
 /**
- * Keel's OKModel schema — the 23 workspace tables plus the engine's own.
+ * Keel's OKModel schema — the 23 workspace tables plus the engine's own (core and vault).
  *
  * `okmodel.config.ts` points `okm` here. Field keys are camelCase (`spaceId`);
  * `casing: "snake"` writes the SQL columns as `space_id`. The engine tables are
  * global engine state, so the schema carries column tenancy for them; Keel
  * itself is one workspace, so its own tables are `global()`.
  */
-import { okeTables } from "okengine/tables";
+import { okeTables, okeVaultTables } from "okengine/tables";
 import { schema } from "okmodel/pg";
 import { columnTenancy } from "okmodel/tenancy";
 
@@ -66,6 +66,8 @@ export const appSchema = schema({
   defaults: { bigint: "number" },
   tables: [
     ...okeTables,
+    // The built-in vault (`drivers.vault.dev` in `oke.config.ts`).
+    ...okeVaultTables,
     activity,
     comments,
     custom_field_values,
