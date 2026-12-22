@@ -129,20 +129,22 @@ export async function runCheck(options: CheckOptions = {}): Promise<number> {
     ...tableListFindings(modelStores, { vault: vaultOn }, schemaFile),
   ];
 
+  // Reported, but not a failure: nothing says the recorded Manifest is wrong.
+  const stale: { code: string; message: string }[] = [];
   const manifestPath = await findManifest(root, options.manifestPath);
   if (manifestPath !== undefined) {
     const recorded = (await loadManifest(manifestPath)).stores ?? {};
-    findings.unshift(
-      ...hashFindings(
-        Object.fromEntries(
-          modelStores.map((s) => [s.name, manifest.stores![s.name]!.okmodel!.catalogHash]),
-        ),
-        Object.fromEntries(
-          Object.entries(recorded).map(([name, s]) => [name, s.okmodel?.catalogHash]),
-        ),
-        relative(root, manifestPath),
+    const compared = hashFindings(
+      Object.fromEntries(
+        modelStores.map((s) => [s.name, manifest.stores![s.name]!.okmodel!.catalogHash]),
       ),
+      Object.fromEntries(
+        Object.entries(recorded).map(([name, s]) => [name, s.okmodel?.catalogHash]),
+      ),
+      relative(root, manifestPath),
     );
+    stale.push(...compared.filter((f) => f.code === "catalog-hash-missing"));
+    findings.unshift(...compared.filter((f) => f.code !== "catalog-hash-missing"));
   }
 
   // `--database`: the findings of `okm check` (lint, and the database compared with the schema).
@@ -174,7 +176,14 @@ export async function runCheck(options: CheckOptions = {}): Promise<number> {
     })),
     minPostgres: facts.minPostgres,
     extensions,
-    ...(okmWarnings !== undefined ? { warnings: okmWarnings } : {}),
+    ...(okmWarnings !== undefined || stale.length > 0
+      ? {
+          warnings: [
+            ...stale.map(({ code, message }) => ({ code, message })),
+            ...(okmWarnings ?? []),
+          ],
+        }
+      : {}),
   };
   if (json) {
     write(`${JSON.stringify(report, null, 2)}\n`);

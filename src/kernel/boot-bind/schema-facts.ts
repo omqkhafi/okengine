@@ -49,7 +49,8 @@ export async function schemaFactsFindings(
   const recorded: Record<string, string | undefined> = {};
   const stores = Object.entries(facts).map(([name, f]) => {
     live[name] = f.catalogHash;
-    recorded[name] = options.manifest.stores?.[name]?.okmodel?.catalogHash;
+    const store = options.manifest.stores?.[name];
+    if (store !== undefined) recorded[name] = store.okmodel?.catalogHash;
     return { name, engineTables: f.tables.filter((t) => t.engine).map((t) => t.name) };
   });
   return [

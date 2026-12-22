@@ -308,6 +308,8 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### Schema facts
 
+- A damaged `.oke/schema-facts.json`, or one of another version, no longer stops `oke dev`, `oke build` or `oke db search-backfill` in Manifest extraction: it warns with OKE1906 and reads as missing. A file from a newer CLI is still never overwritten.
+- A Manifest store with no `okmodel` field (recorded before schema facts) is reported as `catalog-hash-missing`, a warning at boot and in `oke check`. Before, the hash check passed it silently.
 - With `casing: "snake"`, a table whose declared name differs from its SQL name lost its `hidden`, `sensitive`, field, validator, and watch facts.
 - The tenant column a tenancy strategy adds was missing its field name in schema facts.
 

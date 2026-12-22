@@ -9,7 +9,8 @@
 import { parseSync } from "oxc-parser";
 import type { Manifest } from "../manifest/types.ts";
 import type { AstNode } from "./effects-infer.ts";
-import { readSchemaFacts } from "../schema-facts/read.ts";
+import { readSchemaFacts, SchemaFactsError } from "../schema-facts/read.ts";
+import type { SchemaFacts } from "../schema-facts/types.ts";
 import { buildFxIndex } from "./fx-index.ts";
 import { readTsconfig } from "./module-resolver.ts";
 import { applySchemaFacts } from "./okmodel-store.ts";
@@ -100,7 +101,7 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
   const schemaFacts =
     options.schemaFacts ??
     (options.rootDir !== undefined && (scope.modelRefs.length > 0 || usesValidators)
-      ? { file: await readSchemaFacts(options.rootDir) }
+      ? { file: await readUsableFacts(options.rootDir) }
       : undefined);
   if (schemaFacts !== undefined) {
     scope.schemaFacts = schemaFacts;
@@ -201,6 +202,24 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
   assertSearchConfig(manifest);
 
   return manifest;
+}
+
+/**
+ * The facts file, or nothing when it cannot be used: a damaged file, or one of
+ * another version, warns and reads as missing, so the next facts step writes it.
+ *
+ * @param rootDir - App root
+ */
+async function readUsableFacts(rootDir: string): Promise<SchemaFacts | undefined> {
+  try {
+    return await readSchemaFacts(rootDir);
+  } catch (error) {
+    if (!(error instanceof SchemaFactsError)) throw error;
+    console.warn(
+      `[oke extract] warn: OKE1906 ${error.message.replace(/^oke: /, "")} Continuing without it: OKModel stores have no tables in this Manifest.`,
+    );
+    return undefined;
+  }
 }
 
 /**

@@ -103,6 +103,20 @@ describe("oke check", () => {
     expect(report.findings[0]!.message).toContain("deadbeefdead");
   });
 
+  test("a Manifest store with no okmodel field is a warning, not a failure", async () => {
+    await Bun.write(join(root, "db/schema.ts"), schemaModule({ engine: true }));
+    await Bun.write(join(root, "src/app.ts"), appSource());
+    await Bun.write(
+      join(root, "oke.manifest.json"),
+      JSON.stringify({ oke: "1.0", app: "x", stores: { main: { facet: "sql" } } }),
+    );
+    const { code, report } = await check();
+    expect(code).toBe(CHECK_EXIT.clean);
+    expect(report.findings).toEqual([]);
+    expect(report.warnings).toEqual([expect.objectContaining({ code: "catalog-hash-missing" })]);
+    expect(report.warnings![0]!.message).toContain('store "main"');
+  });
+
   test("a Manifest that matches is clean; --manifest picks another file", async () => {
     await Bun.write(join(root, "db/schema.ts"), schemaModule({ engine: true }));
     await Bun.write(join(root, "src/app.ts"), appSource());

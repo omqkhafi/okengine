@@ -381,6 +381,17 @@ Fix: correct the path, or the `paths` / `baseUrl` entry in
 
 </Accordion>
 
+<Accordion title="OKE1906 schema facts file unusable">
+  Cause: a warning. `.oke/schema-facts.json` is not valid JSON, is incomplete, or was written by
+  another facts version, so the compiler reads it as missing.
+
+OKModel stores have no tables in that Manifest.
+
+Fix: run `oke build` or `oke check` to write it again. For a file from a newer CLI, upgrade
+`okengine` or delete the file first.
+
+</Accordion>
+
 <Accordion title="OKE1904 selected db.driver is not installed">
   Cause: `oke build` read `db.driver` in `oke.config.ts` (or PGlite as the prod SQL driver) and the
   adapter's package is not in the app's `node_modules`: `postgres` for `postgresjs`, `pg` for `pg`,

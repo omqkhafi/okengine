@@ -10,6 +10,7 @@ import { VAULT_DEFAULTS } from "../config/driver-defaults.ts";
 /** What went wrong with the OKModel stores. */
 export type SchemaFindingCode =
   | "catalog-hash-mismatch"
+  | "catalog-hash-missing"
   | "missing-table-list"
   | "no-engine-store"
   | "several-engine-stores";
@@ -134,9 +135,13 @@ export function tableListFindings(
 
 /**
  * A Manifest that records another catalog hash than the live schema is stale.
+ * So is one that has the store with no `okmodel` field: it was recorded before
+ * schema facts.
  *
  * @param live - Hash of each store's schema now
- * @param recorded - Hash the Manifest records, by store
+ * @param recorded - Hash the Manifest records, by store: a key whose value is
+ *   `undefined` is a store without `okmodel`, a missing key a store the
+ *   Manifest does not have
  * @param file - File that holds the Manifest, when it is one
  */
 export function hashFindings(
@@ -146,8 +151,20 @@ export function hashFindings(
 ): SchemaFinding[] {
   const out: SchemaFinding[] = [];
   for (const [store, hash] of Object.entries(live)) {
+    if (!Object.hasOwn(recorded, store)) continue;
     const was = recorded[store];
-    if (was === undefined || was === hash) continue;
+    if (was === hash) continue;
+    if (was === undefined) {
+      out.push({
+        code: "catalog-hash-missing",
+        message:
+          `store "${store}": the Manifest has no \`okmodel\` field, so it was recorded before schema ` +
+          "facts and cannot be compared. Run `oke build` to refresh the Manifest.",
+        store,
+        ...(file !== undefined ? { file } : {}),
+      });
+      continue;
+    }
     out.push({
       code: "catalog-hash-mismatch",
       message:

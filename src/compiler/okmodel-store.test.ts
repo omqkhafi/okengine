@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -267,24 +267,35 @@ describe("facts file on disk", () => {
     }
   });
 
-  test("another facts version is a clear error naming the CLI that wrote it", async () => {
-    const root = await mkdtemp(join(tmpdir(), "oke-facts-ver-"));
-    try {
-      await mkdir(join(root, "src"), { recursive: true });
-      await mkdir(join(root, ".oke"), { recursive: true });
-      await Bun.write(
-        join(root, "src/app.ts"),
-        'import { store } from "okengine"; import { s } from "./s.ts"; store.sql("main", { schema: s });',
-      );
-      await Bun.write(
-        join(root, ".oke/schema-facts.json"),
-        JSON.stringify({ version: 3, generator: "okengine@9.9.9" }),
-      );
-      await expect(extractManifest({ rootDir: root })).rejects.toThrow(
-        /version 3, written by okengine@9\.9\.9/,
-      );
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
+  for (const [name, content, says] of [
+    ["bad JSON", "{ not json", /not valid JSON/],
+    [
+      "another facts version",
+      JSON.stringify({ version: 3, generator: "okengine@9.9.9" }),
+      /version 3, written by okengine@9\.9\.9/,
+    ],
+  ] as const) {
+    test(`${name}: extract warns once with OKE1906 and reads the facts as missing`, async () => {
+      const root = await mkdtemp(join(tmpdir(), "oke-facts-ver-"));
+      const warn = spyOn(console, "warn").mockImplementation(() => undefined);
+      try {
+        await mkdir(join(root, "src"), { recursive: true });
+        await mkdir(join(root, ".oke"), { recursive: true });
+        await Bun.write(
+          join(root, "src/app.ts"),
+          'import { store } from "okengine"; import { s } from "./s.ts"; store.sql("main", { schema: s });',
+        );
+        await Bun.write(join(root, ".oke/schema-facts.json"), content);
+        const manifest = await extractManifest({ rootDir: root });
+        expect(manifest.stores?.["main"]?.facet).toBe("sql");
+        expect(manifest.stores?.["main"]?.okmodel).toBeUndefined();
+        const lines = warn.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("OKE1906"));
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toMatch(says);
+      } finally {
+        warn.mockRestore();
+        await rm(root, { recursive: true, force: true });
+      }
+    });
+  }
 });
