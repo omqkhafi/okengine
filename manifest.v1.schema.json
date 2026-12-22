@@ -906,18 +906,6 @@
         }
       }
     },
-    "PluginTable": {
-      "description": "Optional metadata for a plugin-contributed table.",
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "plane": { "type": "string", "minLength": 1 },
-        "description": {
-          "description": "Optional human description; consumers fall back to the table name.",
-          "type": "string"
-        }
-      }
-    },
     "Plugin": {
       "type": "object",
       "additionalProperties": false,
@@ -938,12 +926,6 @@
           "type": "array",
           "items": { "type": "string", "minLength": 1 },
           "uniqueItems": true
-        },
-        "tables": {
-          "description": "Optional metadata for table:* contributions.",
-          "type": "object",
-          "propertyNames": { "type": "string", "minLength": 1 },
-          "additionalProperties": { "$ref": "#/$defs/PluginTable" }
         }
       }
     },

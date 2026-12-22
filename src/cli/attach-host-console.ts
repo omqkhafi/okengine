@@ -12,7 +12,7 @@ import { pathToFileURL } from "node:url";
 import { bindHostInvokeUserFlow } from "../console/server/invoke-user-flow.ts";
 import { bindAiRuntime, type ConsoleState } from "../console/server/state.ts";
 import type { OkeApp } from "../kernel/app.ts";
-import { findAppWithPlugins } from "../elements/store/load-plugin-tables.ts";
+import { findAppWithPlugins } from "./app-entry.ts";
 import type { RunsConsoleBridgeTarget } from "../runs/bridge-to-console.ts";
 
 /** Stop handle for the in-process host boot. */

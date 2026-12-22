@@ -45,7 +45,6 @@ import type {
   JsonSchema,
   Manifest,
   RateStrategy,
-  ResourceRef,
   SecretContract,
   Signal,
   SignalDelivery,
@@ -54,7 +53,6 @@ import type {
   TablePolicy,
   Trigger,
 } from "../manifest/types.ts";
-import { sqlTableRef } from "../manifest/sql-resource.ts";
 import {
   effectsMissingFromDeclaration,
   identifierName,
@@ -88,11 +86,7 @@ import {
   pathFromFlowFile,
   toPosixPath,
 } from "./flow-path.ts";
-import {
-  defaultListInSchema,
-  jsonSchemaFromAst,
-  type SchemaExpandContext,
-} from "./schema-from-ast.ts";
+import { jsonSchemaFromAst, type SchemaExpandContext } from "./schema-from-ast.ts";
 
 /** One source file for extraction. */
 export interface SourceFile {
@@ -2413,11 +2407,6 @@ function collectFlows(file: SourceFile, program: AstNode, scope: ProjectScope): 
       });
       return;
     }
-
-    // bindNamedTableCrud / bindCrud({ unit, path, table }) — expand the five CRUD flows.
-    if (callee === "bindNamedTableCrud" || callee === "bindCrud") {
-      registerNamedTableCrud(call, file, scope);
-    }
   });
 }
 
@@ -2519,7 +2508,7 @@ function registerFlow(args: {
   if (!opts) return;
 
   // `flow(\`${unit}.list\`)` inside a helper — name is only known at the
-  // call site (`bindNamedTableCrud`). Do not register as `list` / `create`.
+  // call site. Do not register as `list` / `create`.
   if (isInterpolatedTemplate(args.flowCall.arguments[0])) return;
 
   const trigger = args.triggerNode
@@ -2801,116 +2790,6 @@ function registerLiveHttpMount(
   if (parsed.gates && parsed.gates.length > 0) flow.gates = parsed.gates;
   putFlow(scope, name, flow);
   return true;
-}
-
-/**
- * Expand `bindNamedTableCrud` / `bindCrud({ unit, path, table })` into the
- * five CRUD flows. The helper builds `flow(\`${unit}.list\`)` at runtime;
- * statically we register the same names + inferred table effects so
- * docker/prod can stamp tokens without a hand-declared `effects` object.
- *
- * @param call - The `bindNamedTableCrud` / `bindCrud(…)` call
- * @param file - Source file
- * @param scope - Project scope
- */
-function registerNamedTableCrud(call: CallExpression, file: SourceFile, scope: ProjectScope): void {
-  const opts = objectArg(call.arguments[0]);
-  if (!opts) return;
-  const unit = stringProp(opts, "unit");
-  const path = stringProp(opts, "path");
-  if (!unit || !path) return;
-
-  const tableId = identifierName(objectProp(opts, "table"));
-  const tableBinding = tableId ? scope.bindings.get(tableId) : undefined;
-  const tableName = tableBinding?.kind === "table" ? tableBinding.ref : tableId;
-  const storeRef: ResourceRef | undefined = tableName ? sqlTableRef(tableName) : undefined;
-  const both: Effects | undefined = storeRef
-    ? { reads: [storeRef], writes: [storeRef] }
-    : undefined;
-  const idPath = `${path}/:id`;
-  const line = lineAt(file.source, call.start ?? 0);
-  const skipCreate = boolProp(opts, "skipCreate") === true;
-  const ctx = schemaExpandContext(scope, file.path);
-  const createIn = jsonSchemaFromAst(objectProp(opts, "createIn"), ctx);
-  const itemOut = jsonSchemaFromAst(objectProp(opts, "out"), ctx);
-  const updateIn = jsonSchemaFromAst(objectProp(opts, "updateIn"), ctx) ?? createIn;
-  const idSchema: JsonSchema = {
-    type: "object",
-    properties: { id: { type: "string" } },
-    required: ["id"],
-  };
-  const okSchema: JsonSchema = {
-    type: "object",
-    properties: { ok: { const: true, type: "boolean" } },
-    required: ["ok"],
-  };
-
-  const verbs: readonly {
-    readonly op: string;
-    readonly method: string;
-    readonly p: string;
-    readonly eff: Effects | undefined;
-    readonly in?: JsonSchema;
-    readonly out?: JsonSchema;
-  }[] = [
-    {
-      op: "list",
-      method: "GET",
-      p: path,
-      eff: storeRef ? { reads: [storeRef] } : undefined,
-      in: defaultListInSchema(),
-      ...(itemOut ? { out: { type: "array", items: itemOut } } : {}),
-    },
-    ...(skipCreate
-      ? []
-      : [
-          {
-            op: "create",
-            method: "POST",
-            p: path,
-            eff: storeRef ? { writes: [storeRef] } : undefined,
-            ...(createIn ? { in: createIn } : {}),
-            out: idSchema,
-          },
-        ]),
-    {
-      op: "get",
-      method: "GET",
-      p: idPath,
-      eff: storeRef ? { reads: [storeRef] } : undefined,
-      in: idSchema,
-      ...(itemOut ? { out: itemOut } : {}),
-    },
-    {
-      op: "update",
-      method: "PATCH",
-      p: idPath,
-      eff: both,
-      in: updateIn ? mergeIdIntoSchema(updateIn) : idSchema,
-      out: idSchema,
-    },
-    {
-      op: "delete",
-      method: "DELETE",
-      p: idPath,
-      eff: storeRef ? { reads: [storeRef], writes: [storeRef] } : undefined,
-      in: idSchema,
-      out: okSchema,
-    },
-  ];
-
-  for (const v of verbs) {
-    const name = `${unit}.${v.op}`;
-    const flow: Flow = {
-      trigger: { http: { method: v.method as never, path: v.p } },
-      ...(v.eff ? { effects: v.eff as Effects } : {}),
-      ...(v.in !== undefined ? { in: v.in } : {}),
-      ...(v.out !== undefined ? { out: v.out } : {}),
-      source: `${file.path}:${line}`,
-    };
-    scope.flows[name] = flow;
-    scope.bindings.set(name, { kind: "flow", ref: name });
-  }
 }
 
 interface ParsedTrigger {
@@ -3493,24 +3372,6 @@ function assertRouteShapePath(
     shape,
   );
   if (message !== undefined) throw new Error(`${message} (flow "${flowName}")`);
-}
-
-function mergeIdIntoSchema(schema: JsonSchema): JsonSchema {
-  if (typeof schema === "string") {
-    return {
-      type: "object",
-      properties: { id: { type: "string" } },
-      required: ["id"],
-    };
-  }
-  const properties = {
-    ...((schema.properties as Record<string, unknown> | undefined) ?? {}),
-    id: { type: "string" },
-  };
-  const required = [
-    ...new Set([...(Array.isArray(schema.required) ? (schema.required as string[]) : []), "id"]),
-  ];
-  return { ...schema, type: "object", properties, required };
 }
 
 function schemaProp(

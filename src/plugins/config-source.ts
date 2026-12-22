@@ -11,10 +11,8 @@
 
 import type { KvStoreDecl, SqlStoreDecl } from "../elements/store/declare.ts";
 import type { KvStoreFxHandle } from "../elements/store/runtime.ts";
-import { field } from "../elements/store/schema-decl.ts";
 import type { SqlStoreHandle } from "../elements/store/sql-session.ts";
 import { flow, type AnyFlowDef } from "../kernel/flow.ts";
-import type { PluginDef } from "../kernel/plugin.ts";
 
 /** Resource refs a config sync flow may touch. */
 type StoreRef = `kv:${string}` | `sql:${string}`;
@@ -26,8 +24,8 @@ export interface ConfigSourceDb {
   /** `store.sql` binding owned by the app. */
   readonly store: SqlStoreDecl;
   /**
-   * Config table name. Default `<plugin-id>_config` (kebab → snake). The
-   * owning plugin contributes this table (`oke db push` creates it).
+   * Config table name. Default `<plugin-id>_config` (kebab → snake). Declare it
+   * in the store's `schema` with a text primary key `key` and a text `value`.
    */
   readonly table?: string;
 }
@@ -67,7 +65,7 @@ export interface ConfigSource<T extends object> {
   readonly plugin: string;
   /** The static `code` config — used as the plugin identity snapshot. */
   readonly codeConfig: T;
-  /** Config table name when DB-backed (the owning plugin contributes it). */
+  /** Config table name when DB-backed (the app declares it in the store schema). */
   readonly table?: string;
   /** Current merged config (code ← DB overrides). */
   current(): T;
@@ -188,21 +186,4 @@ export function resolvePluginOptions<T extends object>(value: T | ConfigSource<T
  */
 export function pluginConfigSnapshot<T extends object>(value: T | ConfigSource<T>): T {
   return isConfigSource<T>(value) ? value.codeConfig : value;
-}
-
-/**
- * Contribute the plugin's config table when its options are a DB-backed
- * ConfigSource. Chain last on the builder.
- *
- * @param def - Plugin builder
- * @param value - Options or source passed to the factory
- */
-export function withConfigTable<D extends PluginDef>(def: D, value: unknown): D {
-  if (isConfigSource(value) && value.table !== undefined) {
-    def.table(value.table, {
-      key: field.text().primaryKey(),
-      value: field.text().notNull(),
-    });
-  }
-  return def;
 }

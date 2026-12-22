@@ -16,7 +16,6 @@ import { memoryDrivers } from "../../drivers/memory.ts";
 import { pgliteDriver } from "../../drivers/pglite.ts";
 import type { DbDriverId } from "../../config/index.ts";
 import {
-  engineTablesDir,
   okeModelVariants,
   okeTestSchema,
   openOkeTestModel,
@@ -208,20 +207,16 @@ for (const variant of okeModelVariants()) {
       }
     });
 
-    test("without an engine store a durable namespace keeps the SQL path", async () => {
+    test("without an engine store a durable namespace stops with OKE1115", async () => {
       const harness = await variant.open();
-      // The SQL path finds `oke_kv` where a migration made it: it runs no DDL of its own.
-      const copy = await engineTablesDir();
       try {
         const ledger = store.kv("ledger", { durable: true });
-        const runtime = runtimeFor(harness, [ledger], { sqlUrl: copy.dir });
-        const handle = (await runtime.open(ledger, ctx)) as KvStoreFxHandle;
-        await handle.set("idemp", { orderId: "o1" });
-        expect(await harness.db.oke_kv.count()).toBe(0);
+        const runtime = runtimeFor(harness, [ledger]);
+        const error = await runtime.open(ledger, ctx).catch((caught: unknown) => caught);
+        expect((error as { code?: unknown }).code).toBe(1115);
         await runtime.close();
       } finally {
         await harness.close();
-        copy.remove();
       }
     });
   });

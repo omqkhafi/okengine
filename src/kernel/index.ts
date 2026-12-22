@@ -304,9 +304,6 @@ export {
   type PluginIdentity,
   type PluginOptions,
   type PluginRegistration,
-  type TableContribution,
-  type PluginTableMeta,
-  type PluginTableOptions,
 } from "./plugin.ts";
 
 export {

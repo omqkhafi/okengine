@@ -19,7 +19,6 @@ import { createPluginRegistry } from "../kernel/registry.ts";
 import { http } from "../kernel/triggers.ts";
 import { configSource, resolvePluginOptions } from "./config-source.ts";
 import { maintenanceMode } from "./maintenance-mode.ts";
-import { headers } from "./headers.ts";
 
 beforeEach(() => {
   resetBindings();
@@ -166,23 +165,6 @@ describe("configSource — plugin wiring", () => {
     const seeded = kvFx("kv:cfg", { "oke:plugin-config:maintenance-mode": { enabled: true } });
     await source.sync().do(undefined, seeded);
     expect((await app.fetch(new Request("http://localhost/x"))).status).toBe(503);
-  });
-
-  test("DB-backed sources contribute their config table; static options do not", () => {
-    const db = store.sql("cfgdb");
-    const source = configSource({
-      plugin: "headers",
-      code: {},
-      db: { store: db },
-    });
-
-    const registry = createPluginRegistry();
-    const registration = registry.plug(headers(source), { kind: "app" });
-    expect(registration?.tables.map((t) => t.name)).toEqual(["headers_config"]);
-
-    const staticRegistry = createPluginRegistry();
-    const staticRegistration = staticRegistry.plug(headers({}), { kind: "app" });
-    expect(staticRegistration?.tables).toEqual([]);
   });
 
   test("the identity snapshot is the code config, not the live box", async () => {

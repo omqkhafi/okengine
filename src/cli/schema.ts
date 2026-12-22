@@ -1,5 +1,5 @@
 /**
- * `oke schema generate` — core + auth + plugin tables → `.oke/schema/oke.ts`.
+ * `oke schema generate` — core + auth tables → `.oke/schema/oke.ts`.
  *
  * Domain Drizzle lives under `src/db/` (`oke db …`). This file is the
  * generated system/stub catalogue — kept under `.oke/` so it never lands

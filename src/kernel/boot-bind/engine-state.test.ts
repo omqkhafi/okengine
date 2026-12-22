@@ -411,27 +411,5 @@ for (const variant of okeModelVariants()) {
         await harness.close();
       }
     });
-
-    test("runs: an injected client or a table name keeps the driver's own path", async () => {
-      const harness = await variant.open();
-      try {
-        const source = { engineModel: async () => harness.db };
-        const config = { config: { drivers: { runs: { dev: "postgres" } } } } as never;
-        const named = await bindRuns(config, "dev", { name: "audit_runs" }, source);
-        await named.append(wideEvent("e1"));
-        const files = await bindRuns(
-          { config: { drivers: { runs: { dev: "memory" } } } } as never,
-          "dev",
-          undefined,
-          source,
-        );
-        await files.append(wideEvent("e2"));
-        expect(await harness.db.oke_runs.count()).toBe(0);
-        await named.close();
-        await files.close();
-      } finally {
-        await harness.close();
-      }
-    });
   });
 }

@@ -233,7 +233,7 @@ Runs retention and redaction — **not** the same key as `drivers.runs`.
 What `keep` does depends on [`drivers.runs`](#drivers):
 
 - `files`: deletes Parquet partitions older than the window.
-- `postgres` (on the store that carries [`okeTables`](/docs/reference/engine-tables)): `runs.query` and `runs.all` read only rows whose `oke_runs.at` is inside the window, and the scheduler tick deletes older rows, 5,000 per statement and one statement per tick. With nothing left to delete it looks again after a minute. An injected client or a custom table name gets no pruning.
+- `postgres` (on the store that carries [`okeTables`](/docs/reference/engine-tables)): `runs.query` and `runs.all` read only rows whose `oke_runs.at` is inside the window, and the scheduler tick deletes older rows, 5,000 per statement and one statement per tick. With nothing left to delete it looks again after a minute.
 
 A process with no scheduler (`startScheduler: false`, the default in `test`) reads the window but deletes nothing.
 
@@ -244,7 +244,7 @@ Domain schema sync for `oke db push | generate | migrate`, run on OKModel (`okm`
 | Option     | Default      | Meaning                                                                            |
 | ---------- | ------------ | ---------------------------------------------------------------------------------- |
 | `autoPush` | `true`       | Auto-run `db push` on schema change under `oke dev`; forced off in `prod`          |
-| `entry`    | `src/app.ts` | App entry for collecting plugin table contributions                                |
+| `entry`    | `src/app.ts` | App entry `oke db seed` boots                                                      |
 | `driver`   | `"bun"`      | OKModel adapter for a `store.sql`: `bun` · `postgresjs` · `pg` · `pglite` · `neon` |
 | `prepared` | see below    | Named prepared statements for the OKModel clients: `"named"` · `"unnamed"`         |
 

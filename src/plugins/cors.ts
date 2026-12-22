@@ -6,13 +6,7 @@
  */
 
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
-import {
-  pluginConfigSnapshot,
-  resolvePluginOptions,
-  withConfigTable,
-  isConfigSource,
-  type ConfigSource,
-} from "./config-source.ts";
+import { pluginConfigSnapshot, resolvePluginOptions, type ConfigSource } from "./config-source.ts";
 import { appendVary, withHeaders } from "./response-headers.ts";
 
 /** Options for {@link cors}. */
@@ -158,5 +152,5 @@ export function cors(options: CorsOptions | ConfigSource<CorsOptions> = {}): Plu
       });
     });
 
-  return isConfigSource(options) ? withConfigTable(def, options) : def;
+  return def;
 }

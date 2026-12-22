@@ -28,8 +28,6 @@ export function isDomainSchemaWatchPath(filename: string | null | undefined): bo
   if (base === "schema.ts" || base === "schema.tsx") return true;
   if (base === "schema.decl.ts" || base === "schema.decl.tsx") return true;
   if (base === "drizzle.config.ts" || base === "drizzle.config.js") return true;
-  // App entry / plugins — `.plug()` table contributions feed emit.
-  if (base === "app.ts" || base === "app.tsx") return true;
   // Nested domain schemas commonly live under src/**/schema.ts (not emit output).
   if (/(^|\/)schema(\.decl)?\.tsx?$/.test(normalized)) return true;
   // Split declare modules: `src/db/schema/links.ts` next to `schema/index.ts`.

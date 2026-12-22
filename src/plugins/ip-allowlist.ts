@@ -5,13 +5,7 @@
 
 import { fail } from "../kernel/errors.ts";
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
-import {
-  isConfigSource,
-  pluginConfigSnapshot,
-  resolvePluginOptions,
-  withConfigTable,
-  type ConfigSource,
-} from "./config-source.ts";
+import { pluginConfigSnapshot, resolvePluginOptions, type ConfigSource } from "./config-source.ts";
 
 /** Options for {@link ipAllowlist}. */
 export interface IpAllowlistOptions {
@@ -125,5 +119,5 @@ export function ipAllowlist(
     }
   });
 
-  return isConfigSource(options) ? withConfigTable(def, options) : def;
+  return def;
 }

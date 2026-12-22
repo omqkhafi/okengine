@@ -247,7 +247,6 @@ export {
   SHREDDED,
   filesRunsDriver,
   memoryRunsDriver,
-  postgresRunsDriver,
   clickhouseRunsDriver,
   wrapRunsForConsoleIngest,
   resolveRunsConsoleBridge,

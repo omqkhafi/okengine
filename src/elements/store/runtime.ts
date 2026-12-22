@@ -48,7 +48,7 @@ import type {
   SqlStoreDecl,
   StoreDecl,
 } from "./declare.ts";
-import { openSqlKvNamespace } from "./kv-sql.ts";
+import { throwOke } from "../../kernel/errors.ts";
 import { selectEngineStore } from "./engine-model.ts";
 import type {
   LostCommitPolicy,
@@ -612,9 +612,14 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
   }
 
   /**
-   * Durable KV — JSONB table on the shared SQL connection.
+   * Durable KV — `oke_kv` through the engine's OKModel client.
+   *
+   * The in-process `memory` SQL driver keeps nothing across restarts, so there a
+   * durable namespace is a process-local map (boot warns outside `test`).
    *
    * @param name - Namespace
+   * @throws OkeError `STORE_ENGINE_TABLES_MISSING` (OKE1115) when no OKModel store
+   *   carries the engine tables
    */
   async function openDurableKv(name: string): Promise<KvNamespace> {
     const engine = await runtime.engineModel();
@@ -624,14 +629,14 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
         options.modelAdapter ?? (options.drivers.sql?.id === "pglite" ? "pglite" : "bun");
       return createEngineState(engine).kv(name, now, adapter === "pglite" ? "pglite" : "postgres");
     }
-    const sqlDriver = options.drivers.sql;
-    if (!sqlDriver) {
-      throw new Error("oke store: durable store.kv needs a configured sql driver");
+    if (options.drivers.sql?.id === "memory") {
+      const { memoryKvDriver } = await import("../../drivers/memory.ts");
+      return memoryKvDriver.open({ name, nowMs: now });
     }
-    const firstSql = Object.values(options.sql ?? [])[0];
-    const url = options.sqlUrl ?? firstSql?.primary.url;
-    const conn = await sharedSqlConn(sqlDriver, "primary", { url });
-    return openSqlKvNamespace({ conn, namespace: name, now });
+    throwOke("STORE_ENGINE_TABLES_MISSING", {
+      what: `durable store.kv "${name}"`,
+      tables: "oke_kv",
+    });
   }
 
   async function openKv(decl: KvStoreDecl): Promise<KvStoreFxHandle> {

@@ -2,11 +2,11 @@
  * Runs runtime — append wide events from flow executions, query, erase.
  */
 
+import { throwOke } from "../kernel/errors.ts";
 import { collectWideEvent, type CollectWideEventInput } from "./collect.ts";
 import { clickhouseRunsDriver } from "./drivers/clickhouse.ts";
 import { filesRunsDriver } from "./drivers/files.ts";
 import { memoryRunsDriver } from "./drivers/memory.ts";
-import { postgresRunsDriver } from "./drivers/postgres.ts";
 import { explainOutliers, type ExplainOutliersOptions, type OutlierFinding } from "./outlier.ts";
 import { archiveFields, eraseSubject, revealArchived, type SubjectKeyVault } from "./shred.ts";
 import type {
@@ -100,10 +100,10 @@ export interface RunsRuntime {
   close(): Promise<void>;
 }
 
-const DRIVER_BY_ID: Record<RunsDriverId, RunsDriver> = {
+/** `postgres` has no entry: it runs on the engine's OKModel client, which boot binds. */
+const DRIVER_BY_ID: Partial<Record<RunsDriverId, RunsDriver>> = {
   files: filesRunsDriver,
   memory: memoryRunsDriver,
-  postgres: postgresRunsDriver,
   clickhouse: clickhouseRunsDriver,
 };
 
@@ -116,6 +116,12 @@ export function resolveRunsDriver(driver?: RunsDriverId | RunsDriver): RunsDrive
   if (!driver) return filesRunsDriver;
   if (typeof driver === "string") {
     const d = DRIVER_BY_ID[driver];
+    if (driver === "postgres") {
+      throwOke("STORE_ENGINE_TABLES_MISSING", {
+        what: "the postgres runs driver",
+        tables: "oke_runs",
+      });
+    }
     if (!d) throw new Error(`unknown runs driver: ${driver}`);
     return d;
   }
@@ -212,4 +218,4 @@ export function createRunsRuntime(options: CreateRunsRuntimeOptions = {}): RunsR
   };
 }
 
-export { filesRunsDriver, memoryRunsDriver, postgresRunsDriver, clickhouseRunsDriver };
+export { filesRunsDriver, memoryRunsDriver, clickhouseRunsDriver };

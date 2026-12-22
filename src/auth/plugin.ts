@@ -8,8 +8,6 @@ import type { PasswordHashOptions } from "../runtime/types.ts";
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
 import type { BreachCheckFn } from "./breach-check.ts";
 import type { PasswordPolicyOptions } from "./password-policy.ts";
-import { AUTH_TABLES } from "./tables.ts";
-import { AUTH_TENANT_TABLES } from "./tenant-tables.ts";
 
 /** Session knobs beyond raw access/refresh TTLs. */
 export interface AuthSessionOptions {
@@ -80,25 +78,7 @@ export function sessionCryptoFromAuthOptions(options: AuthPluginOptions): {
  * @param options - Session crypto / password policy options
  */
 export function auth(options: AuthPluginOptions = {}): PluginDef {
-  let builder = plugin("auth", { version: "0.0.1", config: options }).hook("onAuth", (_ctx) => {
+  return plugin("auth", { version: "0.0.1", config: options }).hook("onAuth", (_ctx) => {
     /* principals resolved by session / API key middleware at runtime */
   });
-
-  const tables: readonly string[] = [
-    ...Object.values(AUTH_TABLES),
-    ...Object.values(AUTH_TENANT_TABLES),
-  ];
-  for (const name of tables) {
-    builder = builder.table(name, undefined, {
-      plane: name.includes("operator")
-        ? "operator"
-        : name.includes("identit") ||
-            name === AUTH_TABLES.credentials ||
-            name === AUTH_TABLES.verifications
-          ? "user"
-          : "shared",
-    });
-  }
-
-  return builder.needs("store.sql");
 }

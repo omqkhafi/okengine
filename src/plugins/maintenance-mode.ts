@@ -4,13 +4,7 @@
  */
 
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
-import {
-  isConfigSource,
-  pluginConfigSnapshot,
-  resolvePluginOptions,
-  withConfigTable,
-  type ConfigSource,
-} from "./config-source.ts";
+import { pluginConfigSnapshot, resolvePluginOptions, type ConfigSource } from "./config-source.ts";
 
 /** Options for {@link maintenanceMode}. */
 export interface MaintenanceModeOptions {
@@ -81,5 +75,5 @@ export function maintenanceMode(
     );
   });
 
-  return isConfigSource(options) ? withConfigTable(def, options) : def;
+  return def;
 }

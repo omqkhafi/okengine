@@ -75,11 +75,11 @@ The engine stores read and write their tables through the OKModel client of your
 
 The engine picks the one `store.sql` whose OKModel schema declares every table of `okeTables` (all 22), and uses that store's client. Spreading `okeTables` into the schema is enough. That client opens with named prepared statements (`prepared: named()` from `okmodel/pg/named`) by default only with `db.driver: "bun"` (the default), so the engine's repeated typed statements are planned once per connection. [`db.prepared`](/docs/reference/configuration#dbprepared) switches it: `"unnamed"` turns them off, and `"named"` turns them on for every OKModel store, on `bun` only. Bun.sql names only proven key lookups and one-row writes, keeps calls inside `tx()` unnamed, caps at 512 shapes, and falls back with one warning behind a transaction-mode pooler; the named statements run on a second client of up to four connections. `postgresjs`, `pg` and `neon` name every parameterised statement with no cap and no pooler fallback, so they stay unnamed (`db.prepared: "named"` is refused at config load there), and so does PGlite. Other `store.sql` clients keep OKModel's default.
 
-| Declared stores carrying the engine tables | Result                                                                                                                                                            |
-| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| None                                       | Every store keeps its 0.24 SQL implementation over `DATABASE_URL`, and finds the same tables there. It runs no DDL: a missing table stops the start with OKE1115. |
-| One                                        | Every store above uses that store's client. No DDL runs. The `postgres` journal, clock, and signal need no URL.                                                   |
-| Two or more                                | The start fails before any client opens with `EngineStateSelectionError`, naming the stores. Keep them in one.                                                    |
+| Declared stores carrying the engine tables | Result                                                                                                                                                                                                                         |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| None                                       | The journal, clock, signal, ledger and agent stores use their SQL implementation over `DATABASE_URL`; a missing table stops the start with OKE1115. Durable KV and the `postgres` runs driver have none and stop with OKE1115. |
+| One                                        | Every store above uses that store's client. No DDL runs. The `postgres` journal, clock, and signal need no URL.                                                                                                                |
+| Two or more                                | The start fails before any client opens with `EngineStateSelectionError`, naming the stores. Keep them in one.                                                                                                                 |
 
 Rows written by 0.24.1 are read and written as they are, except the two JSONB columns, `oke_kv.value` and `oke_runs.payload`. Behaviour is the same: results, error classes, expiry, leases, and claim semantics. A database failure surfaces with its SQLSTATE in `code`, and the `OkmError` stays on `cause`.
 
@@ -126,8 +126,8 @@ A signal emitted on one instance wakes the others through `NOTIFY` when the conn
 A caller's own transaction still carries a step when you pass it. Expired KV rows are never visible, so purging them only reclaims space: a namespace purges when it opens, then from the first `set` after each second, not before every write.
 
 <Callout type="warn" title="Runs query dialect">
-  On the OKModel path `runs.query` reads the stored events and runs DuckDB over them as `FROM runs`.
-  The 0.24 PostgreSQL path accepted `FROM oke_runs`. Only events inside
+  `runs.query` reads the stored events and runs DuckDB over them as `FROM runs`.
+  Only events inside
   [`runs.keep`](/docs/reference/configuration#runs) are read.
 
 The DuckDB session stays open between queries and closes after 30 seconds idle. A query that

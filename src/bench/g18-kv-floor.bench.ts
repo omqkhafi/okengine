@@ -12,7 +12,6 @@
  *               `unprepared − same` is what giving up cached named statements costs
  *   bare        the OKModel client's own `one()` / `delete()`, no okengine code around it:
  *               `bare − unprepared` is the client's own code
- *   legacy      the 0.24 SQL path (`elements/store/kv-sql.ts`)
  *   okmodel     okengine's KV adapter on the OKModel client (`engine-state/kv.ts`):
  *               `okmodel − bare` is okengine's adapter (error mapping, live-row check, decode)
  *
@@ -35,7 +34,7 @@ const CAL = process.env.OKE_BENCH_CAL === "1";
 const RUNS = CAL ? 3 : 10;
 const OPS = CAL ? 200 : 2_000;
 const TENANTS = 8;
-const ARMS = ["raw", "same", "unprepared", "bare", "legacy", "okmodel"] as const;
+const ARMS = ["raw", "same", "unprepared", "bare", "okmodel"] as const;
 type Arm = (typeof ARMS)[number];
 
 const iso = ENABLED ? await isolatedPostgres(LIVE_PG) : undefined;
@@ -62,7 +61,6 @@ function record(label: string, result: ManyResult<Arm>): void {
   metrics[`${label}.sameOverRaw`] = over("same", "raw");
   metrics[`${label}.unpreparedOverSame`] = over("unprepared", "same");
   metrics[`${label}.bareOverUnprepared`] = over("bare", "unprepared");
-  metrics[`${label}.legacyOverRaw`] = over("legacy", "raw");
   console.log(`[G18c] ${label}: ${parts.join(" · ")}`);
 }
 
@@ -94,7 +92,6 @@ describe.skipIf(!ENABLED)("G18c — durable KV against a raw Bun.SQL floor", () 
   test("get hit, get miss, delete", async () => {
     const now = () => Date.now();
     const kv = {
-      legacy: await pair.legacy.kv("floor-legacy", now),
       okmodel: await pair.model.kv("floor-okmodel", now),
     };
     const bare = pair.model.db.oke_kv;
@@ -104,7 +101,6 @@ describe.skipIf(!ENABLED)("G18c — durable KV against a raw Bun.SQL floor", () 
 
     // The same rows on every arm's namespace: key(i) for every i any arm will read.
     for (let i = 0; i < total; i++) {
-      await kv.legacy.set(key(i), { v: i });
       await kv.okmodel.set(key(i), { v: i });
       for (const namespace of ["floor-raw", "floor-same", "floor-unprepared", "floor-bare"]) {
         await raw.unsafe(
@@ -132,7 +128,6 @@ describe.skipIf(!ENABLED)("G18c — durable KV against a raw Bun.SQL floor", () 
             hit(i, (await unprepared.unsafe(clientSelect, ["floor-unprepared", key(i)]))[0]),
           bare: async (i) =>
             hit(i, (await bare.one({ where: { namespace: "floor-bare", key: key(i) } }))?.value),
-          legacy: async (i) => hit(i, await kv.legacy.get(key(i))),
           okmodel: async (i) => hit(i, await kv.okmodel.get(key(i))),
         },
         options,
@@ -147,7 +142,6 @@ describe.skipIf(!ENABLED)("G18c — durable KV against a raw Bun.SQL floor", () 
           same: (i) => raw.unsafe(clientSelect, ["floor-same", `missing-${i}`]),
           unprepared: (i) => unprepared.unsafe(clientSelect, ["floor-unprepared", `missing-${i}`]),
           bare: (i) => bare.one({ where: { namespace: "floor-bare", key: `missing-${i}` } }),
-          legacy: (i) => kv.legacy.get(`missing-${i}`),
           okmodel: (i) => kv.okmodel.get(`missing-${i}`),
         },
         options,
@@ -166,7 +160,6 @@ describe.skipIf(!ENABLED)("G18c — durable KV against a raw Bun.SQL floor", () 
           same: (i) => raw.unsafe(clientDelete, ["floor-same", key(i)]),
           unprepared: (i) => unprepared.unsafe(clientDelete, ["floor-unprepared", key(i)]),
           bare: (i) => bare.delete({ where: { namespace: "floor-bare", key: key(i) } }),
-          legacy: (i) => kv.legacy.delete(key(i)),
           okmodel: (i) => kv.okmodel.delete(key(i)),
         },
         options,

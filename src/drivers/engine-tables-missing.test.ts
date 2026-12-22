@@ -11,7 +11,6 @@ import { bindHostIdentitySql } from "../auth/identity-sql.ts";
 import { createIdentityStore } from "../auth/identity.ts";
 import { openConsolePersistence } from "../console/server/operator-db.ts";
 import { openPostgresChannelLedger } from "../elements/channel/sql-ledger.ts";
-import { openSqlKvNamespace } from "../elements/store/kv-sql.ts";
 import { createBuiltinVaultAdapter } from "../elements/vault/builtin-adapter.ts";
 import { requireVaultTables } from "../elements/vault/storage.ts";
 import { createPostgresAgentEventStore } from "../kernel/agent-event-store.ts";
@@ -72,12 +71,6 @@ const cases: ReadonlyArray<readonly [string, string, Parameters<typeof stoppedWi
     (sql) => openPostgresSignal({ sql: sql as never, signals: new Map() }),
   ],
   ["instances", "oke_instances", (sql) => createPostgresInstanceStore({ sql: sql as never })],
-  [
-    "durable KV",
-    "oke_kv",
-    (sql) =>
-      openSqlKvNamespace({ conn: sql as unknown as SqlConnection, namespace: "n", now: Date.now }),
-  ],
   ["channel ledger", "oke_channel_receipt", (sql) => openPostgresChannelLedger(sql as never)],
   ["agent events", "oke_agent_event", (sql) => createPostgresAgentEventStore(sql as never)],
   [

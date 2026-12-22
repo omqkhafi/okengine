@@ -42,9 +42,8 @@ describe("isDomainSchemaWatchPath", () => {
     expect(isDomainSchemaWatchPath(undefined)).toBe(false);
   });
 
-  test("matches app entry (plugin .table contributions)", () => {
-    expect(isDomainSchemaWatchPath("app.ts")).toBe(true);
-    expect(isDomainSchemaWatchPath("src/app.ts")).toBe(true);
+  test("ignores the app entry", () => {
+    expect(isDomainSchemaWatchPath("src/app.ts")).toBe(false);
   });
 });
 

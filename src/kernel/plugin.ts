@@ -105,40 +105,6 @@ export type EdgeHandler = (
   info: { readonly method: string; readonly path: string },
 ) => undefined | Response | Promise<undefined | Response>;
 
-/** Table / DB schema contribution. */
-export interface TableContribution {
-  /** Table name — conflict namespace shared across plugins. */
-  readonly name: string;
-  /**
-   * Abstract column map from `field.*` builders (merged into domain schema emit).
-   * Omit when the plugin only claims a name (DDL stays hand-written).
-   */
-  readonly columns?: Readonly<Record<string, unknown>>;
-  /**
-   * Non-column metadata (e.g. data plane). Prefer this over stuffing `plane`
-   * into the column map.
-   */
-  readonly options?: PluginTableOptions;
-  /**
-   * Opaque schema descriptor (legacy). Prefer {@link columns} + {@link options}.
-   * Still set for plane-only contributions so older readers keep working.
-   */
-  readonly schema?: unknown;
-}
-
-/** Options for {@link PluginApi.table} / {@link PluginDef.table}. */
-export interface PluginTableOptions {
-  readonly plane?: "operator" | "user" | "shared" | string;
-  /** Optional human description for Console / docs (falls back to the table name). */
-  readonly description?: string;
-}
-
-/** Per-table metadata captured on {@link PluginCapabilities} / Manifest Plugin. */
-export interface PluginTableMeta {
-  readonly plane?: string;
-  readonly description?: string;
-}
-
 /** Driver contribution. */
 export interface DriverContribution {
   /** Driver id (protocol-named) — conflict namespace shared across plugins. */
@@ -218,22 +184,6 @@ export interface PluginApi {
    */
   image(role: string, recipe: string): PluginApi;
   /**
-   * Contribute a DB table / schema fragment.
-   *
-   * Plugins may declare **whole tables** (with optional `field.*` columns)
-   * merged into the generated domain schema. Extending an existing app-owned
-   * table with plugin columns is not supported — contribute a separate table.
-   *
-   * @param name - Table name
-   * @param columns - Abstract column map, or legacy `{ plane }` options
-   * @param options - Plane / metadata (preferred over embedding `plane` in columns)
-   */
-  table(
-    name: string,
-    columns?: Readonly<Record<string, unknown>>,
-    options?: PluginTableOptions,
-  ): PluginApi;
-  /**
    * Contribute an HTTP (or other) Binding into the app router + adopted set.
    * Required for auth method plugins — registry `flows[]` alone does not route.
    *
@@ -310,8 +260,6 @@ export interface PluginCapabilities {
   readonly intercepts: readonly string[];
   /** Declared dependencies from `.needs()`. */
   readonly needs: readonly string[];
-  /** Optional metadata for contributed tables (description / plane). */
-  readonly tables?: Readonly<Record<string, PluginTableMeta>>;
 }
 
 /** Snapshot of everything a registration requested. */
@@ -321,7 +269,6 @@ export interface PluginRegistration {
   readonly edges: readonly EdgeHandler[];
   readonly decorations: Readonly<Record<string, unknown>>;
   readonly elements: readonly PluginElement[];
-  readonly tables: readonly TableContribution[];
   readonly drivers: readonly DriverContribution[];
   readonly panels: readonly ConsolePanelContribution[];
   readonly cli: readonly CliContribution[];
@@ -427,20 +374,6 @@ export interface PluginDef<D extends Record<string, unknown> = {}> {
    * @param recipe - Recipe id
    */
   image(role: string, recipe: string): PluginDef<D>;
-  /**
-   * Queue a table / schema contribution.
-   *
-   * Whole tables only — no column injection into app-owned tables (v1).
-   *
-   * @param name - Table name
-   * @param columns - Abstract column map, or legacy `{ plane }` options
-   * @param options - Plane / metadata
-   */
-  table(
-    name: string,
-    columns?: Readonly<Record<string, unknown>>,
-    options?: PluginTableOptions,
-  ): PluginDef<D>;
   /**
    * Queue a Binding contribution (joins router + adopted on app.plug).
    *
@@ -572,12 +505,6 @@ export function plugin(name: string, options: PluginOptions): PluginDef {
     image(role, recipe) {
       steps.push((api) => {
         api.image(role, recipe);
-      });
-      return def;
-    },
-    table(tableName, columns, options) {
-      steps.push((api) => {
-        api.table(tableName, columns, options);
       });
       return def;
     },

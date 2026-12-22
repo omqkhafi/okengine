@@ -80,7 +80,7 @@ oke db generate         # versioned SQL under migrations/
 oke db migrate          # apply migrations (prod)
 oke db status           # OKModel: pending migrations, drift inputs
 oke db check            # OKModel: lint the schema, compare with the database
-oke schema generate     # core + plugin stub → .oke/schema/oke.ts
+oke schema generate     # core + auth stub → .oke/schema/oke.ts
 ```
 
 **Consequence:** `oke schema generate` is not `oke db generate`. The first writes the
@@ -132,7 +132,7 @@ Override app / console / mcp listen ports in `oke.config.ts` `ports` — see
 | `doctor`     | Secrets · ports · schema drift · OKModel database checks       | `--manifest`, `--env`, `--target`, `--diff`, `--before`, `--after`, `--base`, `--json`                                                                    |
 | `check`      | OKModel schema checks (offline; `--database` adds `okm check`) | `--manifest`, `--env`, `--database`, `--target`, `--json`; exit `0` clean · `1` findings · `2` could not run                                              |
 | `stack`      | Preview images / tags / ports (writes nothing)                 | `--config`, `--json`                                                                                                                                      |
-| `schema`     | Core + plugin tables → `.oke/schema/oke.ts`                    | `generate` (`--check`, `--manifest`, `--out`)                                                                                                             |
+| `schema`     | Core + auth tables → `.oke/schema/oke.ts`                      | `generate` (`--check`, `--manifest`, `--out`)                                                                                                             |
 | `db`         | Domain schema                                                  | `push` · `generate` · `migrate` · `status` · `check` · `seed` · `studio` · `search-backfill`                                                              |
 | `client`     | Ambient types for a separate frontend repo                     | `add <url>` (`--out`)                                                                                                                                     |
 | `vault`      | Secrets                                                        | `set` · `list` · `import` · `key` · `init` · `status` · `seal` · `unseal` · `rotate` · `rotate-master` · `audit` · `purge-expired` · `backup` · `restore` |
@@ -330,7 +330,7 @@ inside the project (`o1`), not the parent `oke` directory.
 </Accordion>
 
 <Accordion title="Confusion: oke schema generate vs oke db generate">
-  `oke schema generate` emits framework / plugin stub tables under `.oke/schema/`. `oke db generate`
+  `oke schema generate` emits framework / auth stub tables under `.oke/schema/`. `oke db generate`
   emits versioned domain SQL via OKModel. Use `db` for your app tables; use `schema` when the stub
   drifted after a plugin change.
 </Accordion>

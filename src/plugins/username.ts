@@ -453,7 +453,6 @@ export function username(opts: UsernamePluginOptions = {}): PluginDef {
 
   return plugin("username", { version: "0.0.1", config: { method: "username" } })
     .needs("auth")
-    .table("oke_usernames", undefined, { plane: "user", description: "Username credentials" })
     .binding(bindPublicAuth("/sign-up/username", signUp, "signUp", signUpContract))
     .binding(bindPublicAuth("/sign-in/username", signIn, "signIn", signInContract));
 }

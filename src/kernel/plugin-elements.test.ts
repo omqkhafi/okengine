@@ -28,9 +28,7 @@ describe("plugin element contributions", () => {
       .vault(otpSecret)
       .clock(expire)
       .signal(bus)
-      .gate(member)
-      .table("otp_codes")
-      .needs("store.sql");
+      .gate(member);
 
     on(http.get("/ok").public(), flow("ok", { do: () => ({ ok: true }) }));
 

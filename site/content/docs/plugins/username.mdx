@@ -6,7 +6,7 @@ source: "docs/spec/unified-theory.md"
 ---
 
 `username()` lets people register and sign in with a username instead of email. It adds two public
-Flows under `/auth` and contributes the `oke_usernames` table.
+Flows under `/auth`.
 
 <Callout title="The one rule">
   Enable `gate.auth` first, then `.plug(username())`. The plugin `.needs("auth")` and joins the HTTP

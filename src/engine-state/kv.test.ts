@@ -1,22 +1,17 @@
 /**
- * Durable KV on `oke_kv` JSONB — round-trip, TTL purge, cache Redis unchanged.
+ * Durable KV on `oke_kv` JSONB — round-trip, TTL purge, and what a runtime does without the engine tables.
  */
 
 import { describe, expect, test } from "bun:test";
 import { OkmError } from "okmodel";
-import { pgliteDriver } from "../../drivers/pglite.ts";
-import { createRedisFakeClient, redisDriver } from "../../drivers/redis.ts";
-import { memoryDrivers } from "../../drivers/memory.ts";
-import { createEngineState } from "../../engine-state/index.ts";
-import {
-  engineTablesDir,
-  okeModelVariants,
-  pgliteWithEngineTables,
-} from "../../tables/test-helpers.ts";
-import { store } from "./declare.ts";
-import { openSqlKvNamespace, type SqlKvNamespace } from "./kv-sql.ts";
-import { sqlErrorToFailure } from "./sql-errors.ts";
-import { createStoreRuntime, type KvStoreFxHandle } from "./runtime.ts";
+import { pgliteDriver } from "../drivers/pglite.ts";
+import { memoryDrivers } from "../drivers/memory.ts";
+import { createEngineState } from "./index.ts";
+import type { SqlKvNamespace } from "./kv.ts";
+import { okeModelVariants } from "../tables/test-helpers.ts";
+import { store } from "../elements/store/declare.ts";
+import { sqlErrorToFailure } from "../elements/store/sql-errors.ts";
+import { createStoreRuntime, type KvStoreFxHandle } from "../elements/store/runtime.ts";
 
 const ctx = { effects: {} };
 
@@ -34,41 +29,21 @@ interface KvFixture {
   close(): Promise<void>;
 }
 
-const kvImpls: KvImpl[] = [
-  {
-    name: "legacy (SQL on PGlite)",
-    driverId: "pglite",
-    async open() {
-      const { conn, close } = await pgliteWithEngineTables();
-      return {
-        ns: (namespace, now) => openSqlKvNamespace({ conn, namespace, now }),
-        async stored(namespace, key) {
-          const rows = await conn.query(`SELECT key FROM oke_kv WHERE namespace = ? AND key = ?`, [
-            namespace,
-            key,
-          ]);
-          return rows.length > 0;
-        },
-        close,
-      };
-    },
+const kvImpls: KvImpl[] = okeModelVariants().map((variant): KvImpl => ({
+  name: `OKModel (${variant.name})`,
+  driverId: "postgres",
+  async open() {
+    const model = await variant.open();
+    const state = createEngineState(model.db);
+    return {
+      ns: (namespace, now) => state.kv(namespace, now),
+      async stored(namespace, key) {
+        return (await model.db.oke_kv.one({ where: { namespace, key } })) !== null;
+      },
+      close: () => model.close(),
+    };
   },
-  ...okeModelVariants().map((variant): KvImpl => ({
-    name: `OKModel (${variant.name})`,
-    driverId: "postgres",
-    async open() {
-      const model = await variant.open();
-      const state = createEngineState(model.db);
-      return {
-        ns: (namespace, now) => state.kv(namespace, now),
-        async stored(namespace, key) {
-          return (await model.db.oke_kv.one({ where: { namespace, key } })) !== null;
-        },
-        close: () => model.close(),
-      };
-    },
-  })),
-];
+}));
 
 for (const impl of kvImpls) {
   describe(`oke_kv JSONB durable namespace — ${impl.name}`, () => {
@@ -76,7 +51,6 @@ for (const impl of kvImpls) {
       const fixture = await impl.open();
       try {
         const ns = await fixture.ns("ledger", () => 1_000_000);
-        if (impl.driverId === "pglite") expect(ns.driverId).toBe("pglite");
         await ns.set("idemp", { orderId: "o1", n: 2 });
         expect(await ns.get("idemp")).toEqual({ orderId: "o1", n: 2 });
         expect(await ns.list("id")).toEqual(["idemp"]);
@@ -333,34 +307,30 @@ describe("oke_kv — OKModel error mapping", () => {
 });
 
 describe("oke_kv durable namespace — runtime", () => {
-  test("non-durable namespace stays on redis; durable uses pglite", async () => {
-    const fake = createRedisFakeClient();
-    const copy = await engineTablesDir();
-    const sessions = store.kv("sessions");
-    const ledger = store.kv("ledger", { durable: true });
+  const ledger = store.kv("ledger", { durable: true });
+  const runtimeOn = (sql: (typeof memoryDrivers)["sql"]) => {
     const runtime = createStoreRuntime({
-      drivers: {
-        sql: pgliteDriver,
-        kv: redisDriver,
-        files: memoryDrivers.files,
-        index: memoryDrivers.index,
-      },
-      sqlUrl: copy.dir,
-      kv: { sessions: { url: "redis://cache", client: fake } },
+      drivers: { ...memoryDrivers, sql },
       now: () => 1_000_000,
     });
-    runtime.register(sessions);
     runtime.register(ledger);
-    const cache = (await runtime.open(sessions, ctx)) as KvStoreFxHandle;
-    const durable = (await runtime.open(ledger, ctx)) as KvStoreFxHandle;
-    expect(cache.driverId).toBe("redis");
-    expect(durable.driverId).toBe("pglite");
-    await cache.set("sid", { user: "a" });
-    await durable.set("idemp", { orderId: "o1" });
-    expect(await cache.get("sid")).toEqual({ user: "a" });
-    expect(await durable.get("idemp")).toEqual({ orderId: "o1" });
-    expect([...fake.data.keys()].some((k) => k.includes("idemp"))).toBe(false);
+    return runtime;
+  };
+
+  test("without engine tables a database driver stops with OKE1115", async () => {
+    const runtime = runtimeOn(pgliteDriver);
+    const error = await runtime.open(ledger, ctx).catch((caught: unknown) => caught);
+    expect((error as { code?: unknown }).code).toBe(1115);
     await runtime.close();
-    copy.remove();
+  });
+
+  test("on the memory sql driver it is a process-local namespace on the runtime clock", async () => {
+    const runtime = runtimeOn(memoryDrivers.sql);
+    const durable = (await runtime.open(ledger, ctx)) as KvStoreFxHandle;
+    expect(durable.driverId).toBe("memory");
+    await durable.set("idemp", { orderId: "o1" }, "1m");
+    expect(await durable.get("idemp")).toEqual({ orderId: "o1" });
+    expect(await durable.ttlMs("idemp")).toBe(60_000);
+    await runtime.close();
   });
 });

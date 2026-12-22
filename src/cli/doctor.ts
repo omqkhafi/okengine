@@ -377,7 +377,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
       findings.push({
         code: "schema_drift",
         severity: "error",
-        message: ".oke/schema/oke.ts missing — run `oke schema generate` (core/plugin stubs)",
+        message: ".oke/schema/oke.ts missing — run `oke schema generate` (core/auth stubs)",
       });
     }
   }

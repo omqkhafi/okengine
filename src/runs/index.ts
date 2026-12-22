@@ -78,7 +78,6 @@ export {
   resolveRunsDriver,
   filesRunsDriver,
   memoryRunsDriver,
-  postgresRunsDriver,
   clickhouseRunsDriver,
   type CreateRunsRuntimeOptions,
   type RunsRuntime,
@@ -112,5 +111,4 @@ export {
   type OtlpRunMetric,
 } from "./export-otlp.ts";
 
-export { createRunsPostgresFake } from "./drivers/postgres.ts";
 export { createRunsClickHouseFake } from "./drivers/clickhouse.ts";

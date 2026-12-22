@@ -376,28 +376,8 @@ describe("memory driver — lazy DuckDB", () => {
 });
 
 describe("optional drivers", () => {
-  test("postgres driver appends and queries", async () => {
-    const runs = createRunsRuntime({ driver: "postgres" });
-    await runs.open();
-    const t = Date.now();
-    await runs.append({
-      id: "pg1",
-      flow: "x",
-      trigger: "internal",
-      plane: "user",
-      gates: [],
-      cache: "none",
-      effects: [],
-      logs: [],
-      durationMs: 1,
-      startedAt: t,
-      endedAt: t + 1,
-      dimensions: { flow: "x" },
-      error: null,
-    });
-    const rows = await runs.query("SELECT count(*) AS count FROM oke_runs");
-    expect(Number(rows[0]!.count)).toBe(1);
-    await runs.close();
+  test("the postgres driver has no store of its own without the engine tables", () => {
+    expect(() => createRunsRuntime({ driver: "postgres" })).toThrow(/oke_runs/);
   });
 
   test("clickhouse driver appends and queries", async () => {

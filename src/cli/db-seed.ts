@@ -14,10 +14,7 @@ import {
   type SeedFn,
   type UpsertStatus,
 } from "../elements/store.ts";
-import {
-  findAppWithPlugins,
-  resolveAppEntryForPluginTables,
-} from "../elements/store/load-plugin-tables.ts";
+import { findAppWithPlugins, resolveAppEntry } from "./app-entry.ts";
 import { createFx, type Fx } from "../kernel/fx.ts";
 import type { OkeApp } from "../kernel/app.ts";
 import { applyComposeEnvToProcess, resolveDrizzleKitEnv } from "./drizzle-env.ts";
@@ -230,7 +227,7 @@ export async function bootSeedFx(
     await applyComposeEnvToProcess(cwd);
     if (process.env.OKE_DOCKER === undefined) process.env.OKE_DOCKER = "1";
   }
-  const entryAbs = await resolveAppEntryForPluginTables(cwd, entry ?? config?.db?.entry);
+  const entryAbs = await resolveAppEntry(cwd, entry ?? config?.db?.entry);
   if (!entryAbs) {
     throw new Error(
       "oke db seed: no app entry found — pass --entry or set package.json okengine.entry",

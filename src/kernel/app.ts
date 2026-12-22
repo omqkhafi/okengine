@@ -1621,10 +1621,7 @@ export function oke(options: OkeOptions): OkeApp {
     const stores = overrides?.stores ?? effectiveStores;
     const available = buildAvailableNeedTokens({
       elements: {
-        storeSql:
-          elementNeeds.store ||
-          stores.some((s) => s.facet === "sql") ||
-          pluginRegistry.tableContributions().length > 0,
+        storeSql: elementNeeds.store || stores.some((s) => s.facet === "sql"),
         storeKv:
           elementNeeds.store ||
           stores.some((s) => s.facet === "kv") ||

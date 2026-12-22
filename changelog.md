@@ -121,6 +121,15 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 💥 Breaking Changes
 
+#### Old SQL path leftovers
+
+- Removed the plugin builder's `.table()` and `PluginRegistry.tableContributions()`, the exported types `TableContribution`, `PluginTableMeta` and `PluginTableOptions`, and `plugins.*.tables` in the Manifest and `manifest.v1.schema.json`. `oke db push` and `oke db generate` no longer emit plugin tables.
+- A plugin's `configSource` table is no longer contributed for you. Declare `<plugin>_config` in your store schema with a text primary key `key` and a text column `value`.
+- `auth()` no longer declares `.needs("store.sql")`, and a plugin's own `.table()` no longer satisfies that need: the app has to declare a `store.sql`.
+- The compiler no longer expands `bindCrud` or `bindNamedTableCrud` calls into Flows. Write the routes with `on(http.*, flow(...))`.
+- Durable `store.kv` needs `okeTables` on an OKModel `store.sql`; the old `oke_kv` driver over `DATABASE_URL` is gone, and boot stops with OKE1115. On the `memory` SQL driver it is a process-local map.
+- `drivers.runs: "postgres"` needs `okeTables` on an OKModel `store.sql` and always uses it; an injected `client` or table `name` is ignored. Removed exports: `postgresRunsDriver` (`okengine/runs`, `okengine/full`) and `createRunsPostgresFake` (`okengine/runs`).
+
 #### Runs retention
 
 - `runs.keep` now applies to `drivers.runs: "postgres"`. `oke_runs` kept every event forever; with the default window (`7d` in `dev`, `30d` in `prod`), `runs.query`, `runs.all`, and the Console now see only events inside it, and the scheduler deletes older rows, 5,000 per statement, one statement per tick. To keep everything, set `runs: { keep: "forever" }`.
