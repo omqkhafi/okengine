@@ -341,12 +341,11 @@ if (failures.length === 0) {
           }
         }
         const total = results.length;
+        const blocked = total - importable.length;
+        const peers = [...new Set(Object.values(KNOWN_PEER_EXCEPTIONS))].join(", ");
         console.log(
           `check-pack: ${importable.length}/${total} subpaths import with only required dependencies` +
-            total ===
-            importable.length
-            ? ""
-            : ` (${total - importable.length} blocked by known peers: ${Object.keys(KNOWN_PEER_EXCEPTIONS).join(", ")})`,
+            (blocked === 0 ? "" : ` (${blocked} blocked by known peers: ${peers})`),
         );
       }
     }
