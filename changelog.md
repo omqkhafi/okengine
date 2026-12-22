@@ -14,6 +14,7 @@ section into `## v<version> — <YYYY-MM-DD>`. Every bullet belongs to an
 
 #### Signals
 
+- Fan-out on the `postgres` signal driver does less per pass, so `broadcast` delivers about 30–40% faster on PostgreSQL. A poll no longer reads rows this instance already delivered, expired `broadcast` rows are deleted at most once a second, and a bus that declares only `once` signals does not poll for fan-out. `src/bench/g03-signal-fanout.bench.ts` measures it.
 - A signal commit whose reply was lost (OKM1401, OKM1402) is sent once more with the same message ids, and the insert skips an id that is already there (`ON CONFLICT (id) DO NOTHING`). Before, a failed look for the row reported a failure even when it had landed, and the caller's next emit could deliver a `once` message twice. If the second send fails too, the emit still fails as an unknown outcome.
 
 #### Redis

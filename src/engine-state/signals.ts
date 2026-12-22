@@ -174,15 +174,16 @@ export function createModelSignalTable(
   };
 
   return {
-    async readFanout(lower) {
+    async readFanout(lower, seen = []) {
       // One statement, rows and clock together, as the 0.24 path read them. The
-      // `LEFT JOIN` returns the clock even when no row matches.
+      // `LEFT JOIN` returns the clock even when no row matches. Rows already
+      // delivered here stay in the overlap window; `seen` keeps them off the wire.
       const found = await mapped(() =>
         raw(
           readHandle,
           FanoutRow,
           "read",
-          fragment`SELECT m.id AS id, m.signal AS signal, m.payload AS payload, m.ordering_key AS "orderingKey", m.delivery AS delivery, m.attempts AS attempts, m.failures AS failures, m.created_at AS "createdAt", m.available_at AS "availableAt", m.status AS status, m.locked_by AS "lockedBy", m.lease_expires_at AS "leaseExpiresAt", m.delivered_to AS "deliveredTo", m.parent_run_id AS "parentRunId", m.origin AS origin, m.db_at AS "dbAt", clock.db_now AS db_now FROM (SELECT (extract(epoch from clock_timestamp())*1000)::bigint AS db_now) AS clock LEFT JOIN oke_signal_messages m ON m.delivery IN ('broadcast', 'live') AND m.db_at >= ${lower}::bigint ORDER BY m.db_at ASC`,
+          fragment`SELECT m.id AS id, m.signal AS signal, m.payload AS payload, m.ordering_key AS "orderingKey", m.delivery AS delivery, m.attempts AS attempts, m.failures AS failures, m.created_at AS "createdAt", m.available_at AS "availableAt", m.status AS status, m.locked_by AS "lockedBy", m.lease_expires_at AS "leaseExpiresAt", m.delivered_to AS "deliveredTo", m.parent_run_id AS "parentRunId", m.origin AS origin, m.db_at AS "dbAt", clock.db_now AS db_now FROM (SELECT (extract(epoch from clock_timestamp())*1000)::bigint AS db_now) AS clock LEFT JOIN oke_signal_messages m ON m.delivery IN ('broadcast', 'live') AND m.db_at >= ${lower}::bigint AND m.id NOT IN (SELECT json_array_elements_text(${JSON.stringify(seen)}::text::json)) ORDER BY m.db_at ASC`,
         ),
       );
       const first = found[0];
