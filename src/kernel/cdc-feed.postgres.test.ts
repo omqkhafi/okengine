@@ -5,7 +5,7 @@
  * Insert, update, delete and truncate each run the flow once. A write from a
  * plain OKModel client and one from raw SQL both run it. A throwing flow retries
  * without holding up other keys, two app instances run each change once, and one
- * key keeps its order while other keys run side by side.
+ * key keeps its order while other keys run side by side, in one instance or two.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { schema, table, t } from "okmodel/pg";
@@ -209,50 +209,49 @@ describe.skipIf(!LIVE_PG)("changed() flows from the change feed, PostgreSQL", ()
     });
   }, 40_000);
 
-  test("one key keeps its order and runs one at a time; keys run side by side on two instances", async () => {
-    const inflight = new Map<string, number>();
-    let overlapSameKey = false;
-    let running = 0;
-    let maxRunning = 0;
-    // One instance drains one job at a time, so side by side needs a second instance.
-    await withInstances(
-      2,
-      async (payload) => {
-        const id = String(payload.key["id"]);
-        const n = (inflight.get(id) ?? 0) + 1;
-        inflight.set(id, n);
-        if (n > 1) overlapSameKey = true;
-        running += 1;
-        maxRunning = Math.max(maxRunning, running);
-        await Bun.sleep(40);
-        running -= 1;
-        inflight.set(id, n - 1);
-      },
-      async (seen) => {
-        const keys = ["p", "q", "r", "s"];
-        for (const id of keys) await plain.notes.insert({ id, body: "0" });
-        for (let round = 1; round <= 3; round++) {
-          for (const id of keys) {
-            await plain.notes.update({ where: { id }, set: { body: String(round) } });
+  test.each([1, 2])(
+    "one key keeps its order while keys run side by side, %i instance(s)",
+    async (count) => {
+      const inflight = new Map<string, number>();
+      let overlapSameKey = false;
+      let running = 0;
+      let maxRunning = 0;
+      await withInstances(
+        count,
+        async (payload) => {
+          const id = String(payload.key["id"]);
+          const n = (inflight.get(id) ?? 0) + 1;
+          inflight.set(id, n);
+          if (n > 1) overlapSameKey = true;
+          running += 1;
+          maxRunning = Math.max(maxRunning, running);
+          await Bun.sleep(40);
+          running -= 1;
+          inflight.set(id, n - 1);
+        },
+        async (seen) => {
+          const keys = ["p", "q", "r", "s"];
+          for (const id of keys) await plain.notes.insert({ id, body: "0" });
+          for (let round = 1; round <= 3; round++) {
+            for (const id of keys) {
+              await plain.notes.update({ where: { id }, set: { body: String(round) } });
+            }
           }
-        }
-        for (const id of keys) await plain.notes.delete({ where: { id } });
-        const total = keys.length * 5;
-        await until(() => seen.length >= total, 20_000);
-        await Bun.sleep(500);
-        expect(seen.length).toBe(total);
-        for (const id of keys) {
-          expect(seen.filter((s) => s.payload.key["id"] === id).map((s) => s.payload.op)).toEqual([
-            "insert",
-            "update",
-            "update",
-            "update",
-            "delete",
-          ]);
-        }
-        expect(overlapSameKey).toBe(false);
-        expect(maxRunning).toBeGreaterThan(1);
-      },
-    );
-  }, 60_000);
+          for (const id of keys) await plain.notes.delete({ where: { id } });
+          const total = keys.length * 5;
+          await until(() => seen.length >= total, 20_000);
+          await Bun.sleep(500);
+          expect(seen.length).toBe(total);
+          for (const id of keys) {
+            expect(seen.filter((s) => s.payload.key["id"] === id).map((s) => s.payload.op)).toEqual(
+              ["insert", "update", "update", "update", "delete"],
+            );
+          }
+          expect(overlapSameKey).toBe(false);
+          expect(maxRunning).toBeGreaterThan(1);
+        },
+      );
+    },
+    60_000,
+  );
 });

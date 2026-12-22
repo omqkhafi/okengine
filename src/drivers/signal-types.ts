@@ -303,6 +303,11 @@ export interface SignalOpenOptions {
   readonly compete?: boolean;
   /** Consumer name inside the redis group. Defaults to `"local"`. */
   readonly consumerId?: string;
+  /**
+   * `once` handlers this process runs at once, each on a different ordering key.
+   * Defaults to 4. The redis driver with `compete` runs one at a time.
+   */
+  readonly concurrency?: number;
 }
 
 /**
@@ -389,6 +394,11 @@ export interface SignalBus {
    * Process pending work until idle (deterministic tests).
    */
   drain(): Promise<void>;
+  /**
+   * Stop claiming `once` messages and resolve when the running handlers have
+   * settled. Shutdown calls it before it releases leases and closes stores.
+   */
+  quiesce?(): Promise<void>;
   /**
    * Inspect dead-letter queue for a signal.
    *

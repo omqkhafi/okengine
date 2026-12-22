@@ -346,9 +346,14 @@ if (mode === "tick-loop") {
   const deadline = Date.now() + 15_000;
   for (;;) {
     await app.resumeDurable();
-    if (await logHasStep(stepLogPath!, "confirm", instanceId!)) process.exit(0);
     const row = (await app.bootResult!.journal!.store.list())[0];
-    if (row?.status === "completed") process.exit(3); // someone else claimed it
+    // Exit only once the run is committed. The boot orphan scan may still be
+    // running it when `resumeDurable` returns, and exiting on the step's side
+    // effect kills the journal write, so the other instance rightly re-runs it.
+    if (row?.status === "completed") {
+      // 3: someone else claimed it.
+      process.exit((await logHasStep(stepLogPath!, "confirm", instanceId!)) ? 0 : 3);
+    }
     if (Date.now() > deadline) process.exit(3);
     await Bun.sleep(25);
   }

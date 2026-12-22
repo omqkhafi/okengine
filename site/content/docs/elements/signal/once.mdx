@@ -435,6 +435,7 @@ A run started before 0.25 has no stored origin and resumes as it did.
 | Concept          | Default                                        | Meaning                                      |
 | ---------------- | ---------------------------------------------- | -------------------------------------------- |
 | Visibility lease | `30_000` ms                                    | How long an inflight claim holds the message |
+| Renewal          | every third of the lease                       | A running handler keeps its claim            |
 | Reclaim          | next claim after expiry                        | Another worker may take the same message     |
 | Status path      | `pending` → `inflight` → `delivered` \| `dead` | Operator inspect / Console                   |
 
@@ -451,8 +452,9 @@ A run started before 0.25 has no stored origin and resumes as it did.
 
 <Accordion title="Reclaim">
   There is no timeout daemon. After the lease expires, the next drain/claim may hand the same
-  message to another (or the same) worker. Slow handlers that outlive the lease can overlap with a
-  reclaim — keep side effects short or journal them.
+  message to another (or the same) worker. A running handler renews its lease, so a slow one is not
+  reclaimed. A process that stops renewing (killed, or its event loop blocked past the lease) loses
+  the claim, and the message can run again.
 </Accordion>
 
 <Accordion title="Status path">
@@ -466,6 +468,31 @@ A run started before 0.25 has no stored origin and resumes as it did.
 </Accordion>
 
 </Accordions>
+
+## Concurrency
+
+One process runs up to **4** `once` jobs at a time, across all its `once` signals. Set it on the
+app:
+
+```typescript title="src/app.ts"
+import { oke } from "okengine";
+
+export const app = oke({
+  name: "shop",
+  signal: { concurrency: 8 }, // default 4; 1 runs one job at a time
+});
+```
+
+- Jobs of one `key` never run together, and keep their order. A slow key holds back only itself.
+- Jobs with no `key` run side by side. A handler that relied on one job at a time needs a `key` or
+  `concurrency: 1`.
+- Each running job can hold a database connection. The pool has 8 by default, shared with HTTP
+  requests, so raise both together.
+- `app.stop()` and `SIGTERM` stop claiming, wait for the running jobs, then release leases. Jobs not
+  yet claimed stay queued for the next process.
+
+The option covers the `postgres`, `memory`, and `nats` drivers. The `redis` driver's `once` stream
+carries no ordering key and runs one job at a time per process.
 
 ## Ordering
 
@@ -644,8 +671,8 @@ See [Durable Workflows](/docs/elements/flow/workflows).
 </Accordion>
 
 <Accordion title="Messages stuck inflight">
-  Wait for the 30s lease and the next drain/claim. There is no separate timeout daemon. A handler
-  still running past the lease can overlap with a reclaim — shorten the work or journal it.
+  A message left by a killed process waits for its 30s lease and the next drain/claim. There is no
+  separate timeout daemon. A handler that is still running renews its lease.
 </Accordion>
 
 <Accordion title="OKE1250 on emit">

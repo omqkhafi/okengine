@@ -211,6 +211,9 @@ describe.skipIf(database === undefined)("a lost COMMIT on real PostgreSQL", () =
         expect(retry.headers.get("idempotent-replayed")).toBeNull();
         expect(runs).toBe(2);
         expect(await rows(`r-${label}`)).toBe(1);
+        // Deliver it here: stopping the app claims nothing new, so it would reach the next test.
+        await settle();
+        expect(published).toEqual([`r-${label}`]);
       }
     }, 30_000);
 
@@ -241,6 +244,8 @@ describe.skipIf(database === undefined)("a lost COMMIT on real PostgreSQL", () =
         expect(retry.headers.get("idempotent-replayed")).toBeNull();
         expect(retry.status).toBe(200);
         expect(runs).toBe(2);
+        await settle();
+        expect(published).toEqual([`u-${label}`]);
       }
     }, 30_000);
   }

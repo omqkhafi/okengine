@@ -120,6 +120,12 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 - On an OKModel store, `oke_kv.value` and `oke_runs.payload` hold the value as JSONB, not a JSONB string of JSON text, so SQL can look inside and a read parses once. A 0.24.1 instance can no longer share these two tables. Migration: stop the old instances, then `oke db generate --jsonb-cells` and `oke db migrate`. Object key order is no longer kept, and a KV `set` of text with U+0000 or a lone surrogate fails with SQLSTATE `22P05` (a run event stores U+FFFD instead). See [JSONB cells](/docs/reference/engine-tables#jsonb-cells).
 
+#### Signals
+
+- One process runs `once` jobs in parallel: up to 4 by default, each on a different ordering key, across all `once` signals (`postgres`, `memory`, `nats`; `changed()` flows are `once` jobs, so they run this way too). Per-key order and the one-in-flight-per-key rule are unchanged. Jobs with no key, and jobs of different signals, can now overlap inside one process. Migration: give jobs that must not overlap the same `key`, or set `oke({ signal: { concurrency: 1 } })` for one at a time. The `redis` driver is unchanged.
+- A running job renews its visibility lease, so a handler longer than 30 s is no longer claimed again while its process is alive.
+- `app.stop()` and the `SIGTERM` handler stop claiming, wait for the running jobs, and only then release leases. `SignalBus` has a new optional `quiesce()` that does this.
+
 #### Client
 
 - `useLiveQuery` takes live-read frames. It reads a route that returns `fx.live(table, { query })`, and each frame replaces the rows: `useLiveQuery({ api, path: "/tasks/live", query })`. `listFlow`, `listPath`, `live`, `idOf`, `versionOf`, `pkOf` and `pkFromResult` are gone, and no list request is made. An optimistic patch is a pure function over the rows, shown until the first frame that arrives after the mutation's response, and removed when the mutation fails. Migration: serve the list as a live read, pass its path, and drop the PK and version options.
@@ -250,6 +256,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Linting runs on Bun's built-in `bun lint --type-aware` instead of the `oxlint` and `oxlint-tsgolint` packages (`lint:repo`, `lint:fix`). `.oxlintrc.json` stays: Bun reads it, and `bun lint --doctor` reports 204 rules native, none in JavaScript. The effective root config is the same 111 rules at the same levels. The gate (`--quiet`, errors only) gives the same result as before, including on an injected `react/jsx-key` error. Warning counts differ on two rules, because Bun's engine is newer than `oxlint` 1.98: `typescript/no-meaningless-void-operator` 40 → 1 and `jsx-a11y/prefer-tag-over-role` 2 → 10 (827 → 796 warnings in all). The type-aware rules run without the `tsgolint` binary. `oxlint` and `oxlint-tsgolint` leave the root `devDependencies`.
 
 ### 🐛 Fixed
+
+#### Tests
+
+- The `journal-boot` race test no longer fails now and then on a slow runner: a claimer process exits after the run is committed, not as soon as its step ran. Exiting early killed the journal write, and the other process then re-ran the step, as it should after a crash.
 
 #### Store cache
 

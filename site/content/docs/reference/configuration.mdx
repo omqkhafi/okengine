@@ -279,6 +279,7 @@ These sit on `oke({ ... })`, not in `oke.config.ts`.
 | `cache.maxEntries`   | `10000`   | Auto-cache entry cap.                                                                                                                                                       |
 | `cache.defaultTtlMs` | `60000`   | Auto-cache TTL when the flow does not set `cache: "5m"`.                                                                                                                    |
 | `cache.auto`         | on        | `false` turns automatic caching off. A flow can still opt in.                                                                                                               |
+| `signal.concurrency` | `4`       | `once` jobs one process runs at once, each on a different ordering key. `1` runs one at a time. See [Once · Concurrency](/docs/elements/signal/once#concurrency).           |
 
 Postgres broadcast and live poll with `lagMs`, default `30000`. That window is best-effort, not a gap-free cursor.
 
