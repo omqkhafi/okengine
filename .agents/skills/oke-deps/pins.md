@@ -4,22 +4,19 @@ Read from [SKILL.md](SKILL.md) when a bump looks suspicious. Update this file wh
 
 ## Intentional pins
 
-| Package               | Where                   | Pin / form                            | Why                                                                                 |
-| --------------------- | ----------------------- | ------------------------------------- | ----------------------------------------------------------------------------------- |
-| `drizzle-orm`         | root, templates, keel   | `1.0.0-rc.5-5935859` (npm `rc5`)      | Framework targets Drizzle 1 RC; npm `latest` is `0.45.x`. There is no `1.0.0-rc.5`. |
-| `okengine`            | template                | `file:../..`                          | Local workspace link for scaffold tests                                             |
-| `@types/bun`          | root, create-oke        | `"latest"`                            | Track Bun types with the toolchain                                                  |
-| `@fumadocs/base-ui`   | site                    | `^` aligned with core                 | Real package name (not `fumadocs-ui` npm alias)                                     |
-| `fumadocs-core`       | site                    | exact or `^` aligned with ui          | Pair with `@fumadocs/base-ui` version                                               |
-| peer optional drivers | root `peerDependencies` | ranges like `>=0.5.0`                 | Widen only when supported floor changes                                             |
-| `oxc-parser`          | root `dependencies`     | `^` aligned with `@oxc-project/types` | Hard dep — `oke dev` / boot Manifest extract needs it (not optional peer)           |
+| Package               | Where                   | Pin / form                            | Why                                                                       |
+| --------------------- | ----------------------- | ------------------------------------- | ------------------------------------------------------------------------- |
+| `okengine`            | template                | `file:../..`                          | Local workspace link for scaffold tests                                   |
+| `@types/bun`          | root, create-oke        | `"latest"`                            | Track Bun types with the toolchain                                        |
+| `@fumadocs/base-ui`   | site                    | `^` aligned with core                 | Real package name (not `fumadocs-ui` npm alias)                           |
+| `fumadocs-core`       | site                    | exact or `^` aligned with ui          | Pair with `@fumadocs/base-ui` version                                     |
+| peer optional drivers | root `peerDependencies` | ranges like `>=0.5.0`                 | Widen only when supported floor changes                                   |
+| `oxc-parser`          | root `dependencies`     | `^` aligned with `@oxc-project/types` | Hard dep — `oke dev` / boot Manifest extract needs it (not optional peer) |
 
 ## Reject defaults for bulk `ncu`
 
-When bulk-updating and Drizzle must not move off the RC line:
-
 ```bash
---reject drizzle-orm,okengine
+--reject okengine
 ```
 
 Add more to `--reject` for any package the user said to leave alone.

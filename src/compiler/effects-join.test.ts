@@ -14,7 +14,6 @@ describe("extractManifest — joins", () => {
       `,
       "src/flows/orders.ts": `
         import { on, flow, http, store, field } from "okengine";
-        import { eq, count } from "drizzle-orm";
 
         export const db = store.sql("db");
         export const orders = store.schema.table("orders", {

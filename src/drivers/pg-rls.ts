@@ -1,6 +1,6 @@
 /**
  * Postgres row-level security — identifiers, `CREATE POLICY` SQL,
- * Drizzle emit, and Gate identity helpers (`oke.gate` / `oke.user` / `oke.has_scope`).
+ * `store.schema.policy` emit, and Gate identity helpers (`oke.gate` / `oke.user` / `oke.has_scope`).
  */
 
 import { isDuplicateRelation, PG_DDL_LOCK } from "./pg-ddl.ts";
@@ -35,7 +35,7 @@ export type SqlPolicyAlterSpec = {
 const POLICY_COMMANDS = new Set<string>(["ALL", "SELECT", "INSERT", "UPDATE", "DELETE"]);
 const POLICY_BEHAVIORS = new Set<string>(["PERMISSIVE", "RESTRICTIVE"]);
 
-/** Drizzle / Postgres `TO` targets that must not be quoted. */
+/** Postgres `TO` targets that must not be quoted. */
 const SPECIAL_POLICY_ROLES = new Set(["public", "current_role", "current_user", "session_user"]);
 
 /** Drivers that honor `SET LOCAL row_security` + `oke.*` GUCs. */
@@ -300,7 +300,7 @@ export function parseSqlPolicyRoles(raw: string): readonly string[] | null {
 }
 
 /**
- * True when `name` is `public`, a Drizzle special role, or a simple identifier.
+ * True when `name` is `public`, a special role, or a simple identifier.
  *
  * @param name - Role token
  */
@@ -461,32 +461,6 @@ function rolesField(raw: unknown): string {
 }
 
 /**
- * Drizzle `pgPolicy(...)` source for emit / Console copy-as-code.
- *
- * @param spec - Validated policy
- */
-export function emitPgPolicySource(spec: SqlPolicySpec): string {
-  const to =
-    spec.roles.length === 1
-      ? JSON.stringify(formatEmitRole(spec.roles[0]!))
-      : `[${spec.roles.map((role) => JSON.stringify(formatEmitRole(role))).join(", ")}]`;
-  const lines = [
-    `pgPolicy(${JSON.stringify(spec.name)}, {`,
-    `  as: ${JSON.stringify(spec.behavior.toLowerCase())},`,
-    `  to: ${to},`,
-    `  for: ${JSON.stringify(spec.command.toLowerCase())},`,
-  ];
-  if (spec.using !== undefined && spec.using.trim() !== "") {
-    lines.push(`  using: sql\`${escapeSqlTemplate(spec.using.trim())}\`,`);
-  }
-  if (spec.withCheck !== undefined && spec.withCheck.trim() !== "") {
-    lines.push(`  withCheck: sql\`${escapeSqlTemplate(spec.withCheck.trim())}\`,`);
-  }
-  lines.push(`})`);
-  return lines.join("\n");
-}
-
-/**
  * `store.schema.policy(...)` source for Console copy-as-code.
  *
  * @param spec - Validated policy
@@ -514,10 +488,6 @@ export function emitStoreSchemaPolicySource(spec: SqlPolicySpec): string {
 
 function formatEmitRole(role: string): string {
   return SPECIAL_POLICY_ROLES.has(role.toLowerCase()) ? role.toLowerCase() : role;
-}
-
-function escapeSqlTemplate(expr: string): string {
-  return expr.replaceAll("\\", "\\\\").replaceAll("`", "\\`");
 }
 
 /** One statement in the RLS identity prelude (never a multi-command batch). */

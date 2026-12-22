@@ -115,8 +115,6 @@ function schemaExpandContext(scope: ProjectScope, filePath: string): SchemaExpan
       if (local) return { node: local, file: fromFile };
       return scope.uniqueConstInits.get(name);
     },
-    bindings: scope.bindings,
-    tableColumns: (name) => scope.schemaTables.get(name)?.columns,
     ...(scope.validators
       ? {
           validators: (node, file) => {

@@ -402,7 +402,7 @@ describe("oke dev schema facts decide the path", () => {
         ...over,
       }) as RefreshFactsResult;
 
-  test("a config whose schema is not an OKModel schema leaves the app on drizzle", async () => {
+  test("a config whose schema is not an OKModel schema takes the app off the OKModel path", async () => {
     const fixture = await app();
     const dev = createDevSchemaFacts(fixture.root, () => {}, facts());
     expect(dev.okmodel()).toBe(true); // before the first run, the config is the only evidence

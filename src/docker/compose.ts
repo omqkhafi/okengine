@@ -478,7 +478,7 @@ export function buildStackEnv(
     }
   }
   // When PgDog sits in front of Postgres, apps talk to the pooler — wire-protocol
-  // transparent; zero application changes (Bun.SQL / Drizzle / any Postgres client).
+  // transparent; zero application changes (Bun.SQL / any Postgres client).
   const sqlSpec = specs.find((s) => s.role === "store.sql");
   const pgdogSpec = specs.find((s) => s.role === "pgdog");
   if (sqlSpec && pgdogSpec) {

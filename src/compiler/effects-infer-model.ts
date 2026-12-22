@@ -122,7 +122,7 @@ const INERT = new Set(["close", "connected", "capabilities", "statements"]);
 
 /**
  * Methods of the old `SqlStoreHandle`. A store whose schema is not an OKModel
- * schema (a namespace of Drizzle tables) is also marked `model`, so these are
+ * schema (a namespace of table-map tables) is also marked `model`, so these are
  * left to the chain walk instead of being read as unknown client calls.
  */
 const HANDLE_METHODS = new Set([

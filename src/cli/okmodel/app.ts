@@ -4,7 +4,7 @@
  *
  * An app is on the OKModel path when it has an `okmodel.config.ts` whose schema
  * module exports an OKModel schema (the facts step says so). Every other app
- * keeps the Drizzle path. Nothing here loads `okmodel`, the schema module, or a
+ * is off it. Nothing here loads `okmodel`, the schema module, or a
  * child process unless the app has the config file.
  */
 import { existsSync, readFileSync } from "node:fs";

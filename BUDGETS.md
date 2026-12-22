@@ -120,7 +120,6 @@ Core rows are absolute AGENTS caps (plus HTTP-ping samples). Only an absolute ca
 | channel-webpush           | 899 B    | 1.17 kB  |
 | clock-postgres _flag_     | 4.79 kB  | 3.75 kB  |
 | clock-rows                | 724 B    | 980 B    |
-| drizzle-dialect           | 264 B    | 559 B    |
 | external                  | 225 B    | 518 B    |
 | fs                        | 641 B    | 930 B    |
 | instances-postgres _flag_ | 2.78 kB  | 2.04 kB  |

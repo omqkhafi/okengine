@@ -813,17 +813,6 @@
       "modules": 2
     },
     {
-      "id": "export:./drivers/drizzle-dialect",
-      "label": "drizzle-dialect",
-      "value": 264,
-      "limit": 559,
-      "unit": "bytes",
-      "gate": "regression",
-      "group": "drivers",
-      "ok": true,
-      "modules": 2
-    },
-    {
       "id": "export:./drivers/external",
       "label": "external",
       "value": 225,

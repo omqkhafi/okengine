@@ -1,15 +1,10 @@
 /**
  * Expand flow `in` / `out` AST into Manifest JSON Schema.
  *
- * Covers handwritten `z.object({…})` and `drizzle-orm/zod`
- * (`createSelectSchema` / `createInsertSchema` / `createUpdateSchema`,
- * plus Keel's `tableZod(table).select|insert|update`). Opaque identifiers
- * stay `"…"` at the call site.
- *
- * @see https://orm.drizzle.team/docs/zod
+ * Covers handwritten `z.object({…})` and OKModel `validators(app)`. Opaque
+ * identifiers stay `"…"` at the call site.
  */
 
-import type { DeclaredColumn } from "../manifest/types.ts";
 import type { ValidatorResolution } from "./validators-schema.ts";
 import {
   identifierName,
@@ -17,12 +12,8 @@ import {
   type AstNode,
   type CallExpression,
   type Identifier,
-  type InferBinding,
   type Literal,
 } from "./effects-infer.ts";
-
-/** Table columns already extracted from `store.schema.table`. */
-export type SchemaTableColumns = Record<string, DeclaredColumn>;
 
 /** One `const Name = <init>` and the file it was declared in. */
 export type ConstInit = {
@@ -42,14 +33,6 @@ export interface SchemaExpandContext {
    * @param fromFile - File of the referring expression
    */
   readonly resolveConst: (name: string, fromFile: string) => ConstInit | undefined;
-  /** Store / table bindings (`spaces` → table name). */
-  readonly bindings: ReadonlyMap<string, InferBinding>;
-  /**
-   * Columns for a table binding or SQL name.
-   *
-   * @param name - Binding (`spaces`) or table (`spaces`)
-   */
-  readonly tableColumns: (name: string) => SchemaTableColumns | undefined;
   /**
    * Reads an expression built from OKModel's `validators(app)` (schema facts).
    * `undefined` when the expression is not one; a hit that is `unresolved`
@@ -60,14 +43,6 @@ export interface SchemaExpandContext {
    */
   readonly validators?: (node: AstNode, file: string) => ValidatorResolution | undefined;
 }
-
-const DRIZZLE_SCHEMA_FNS = {
-  createSelectSchema: "select",
-  createInsertSchema: "insert",
-  createUpdateSchema: "update",
-} as const;
-
-type DrizzleShape = (typeof DRIZZLE_SCHEMA_FNS)[keyof typeof DRIZZLE_SCHEMA_FNS];
 
 const LIST_IN_PROPERTIES: Record<string, Record<string, unknown>> = {
   q: { type: "string" },
@@ -89,40 +64,13 @@ const MAX_DEPTH = 24;
  * when the node is opaque (fixture placeholder, unknown helper).
  *
  * @param node - `in` / `out` AST
- * @param ctx - Const inits + table columns
+ * @param ctx - Const inits + OKModel validators
  */
 export function jsonSchemaFromAst(
   node: AstNode | undefined,
   ctx: SchemaExpandContext,
 ): Record<string, unknown> | undefined {
   return expand(node, ctx, new Set(), 0);
-}
-
-/**
- * JSON Schema object for a `store.schema.table` under drizzle-orm/zod rules.
- *
- * - **select** — every column; `notNull` columns are required
- * - **insert** — omit generated primary keys; required = not-null without default
- * - **update** — every mutable column, all optional
- *
- * @param columns - Declared columns
- * @param shape - drizzle-orm/zod factory
- */
-export function jsonSchemaFromTableColumns(
-  columns: SchemaTableColumns,
-  shape: DrizzleShape,
-): Record<string, unknown> {
-  const properties: Record<string, Record<string, unknown>> = {};
-  const required: string[] = [];
-  for (const [name, col] of Object.entries(columns)) {
-    if (shape !== "select" && isGeneratedPrimaryKey(col)) continue;
-    properties[name] = columnToProperty(col);
-    if (shape === "select" && col.nullable === false) required.push(name);
-    if (shape === "insert" && col.nullable === false && !columnHasDefault(col)) {
-      required.push(name);
-    }
-  }
-  return objectSchema(properties, required);
 }
 
 function expand(
@@ -150,8 +98,6 @@ function expand(
   if (unwrapped.type === "MemberExpression") {
     const member = unwrapped as AstNode & { object: AstNode; property: AstNode };
     const prop = identifierName(member.property);
-    const drizzle = drizzleShapeFromMember(member, ctx, seen, depth);
-    if (drizzle) return drizzle;
     if (prop === "shape" || prop === "def") {
       return expand(member.object, ctx, seen, depth + 1);
     }
@@ -171,16 +117,6 @@ function expandCall(
   const callee = unwrapTsExpr(call.callee);
   const fnName = identifierName(callee);
 
-  if (fnName && fnName in DRIZZLE_SCHEMA_FNS) {
-    const shape = DRIZZLE_SCHEMA_FNS[fnName as keyof typeof DRIZZLE_SCHEMA_FNS];
-    return expandDrizzleFactory(call, shape, ctx, seen, depth);
-  }
-  if (fnName === "tableZod") {
-    const table = resolveTableName(call.arguments[0], ctx);
-    if (!table) return undefined;
-    const cols = ctx.tableColumns(table);
-    return cols ? jsonSchemaFromTableColumns(cols, "select") : undefined;
-  }
   if (fnName === "listIn") return expandListIn(call, ctx, seen, depth);
   if (fnName === "pageOut" || fnName === "listPage") {
     const items = expand(call.arguments[0], ctx, seen, depth + 1);
@@ -302,93 +238,6 @@ function applyZodMethod(
   return schema;
 }
 
-function expandDrizzleFactory(
-  call: CallExpression,
-  shape: DrizzleShape,
-  ctx: SchemaExpandContext,
-  seen: Set<string>,
-  depth: number,
-): Record<string, unknown> | undefined {
-  const table = resolveTableName(call.arguments[0], ctx);
-  if (!table) return undefined;
-  const cols = ctx.tableColumns(table);
-  if (!cols) return undefined;
-  const base = jsonSchemaFromTableColumns(cols, shape);
-  const refine = objectArg(call.arguments[1]);
-  if (!refine) return base;
-  return applyDrizzleRefinements(base, refine, ctx, seen, depth);
-}
-
-/**
- * Second-arg refinements: a Zod schema overwrites the field (docs);
- * a callback is ignored (we cannot apply `.max()` without the inner schema).
- */
-function applyDrizzleRefinements(
-  base: Record<string, unknown>,
-  refine: AstNode,
-  ctx: SchemaExpandContext,
-  seen: Set<string>,
-  depth: number,
-): Record<string, unknown> {
-  const properties = { ...((base.properties as Record<string, Record<string, unknown>>) ?? {}) };
-  const required = Array.isArray(base.required) ? [...(base.required as string[])] : [];
-  for (const prop of objectProperties(refine)) {
-    const key = propKey(prop);
-    const value = (prop as AstNode & { value?: AstNode }).value;
-    if (!key || !value) continue;
-    if (value.type === "ArrowFunctionExpression" || value.type === "FunctionExpression") {
-      continue;
-    }
-    const overwritten = expand(value, ctx, seen, depth + 1);
-    if (!overwritten) continue;
-    properties[key] = overwritten;
-    if (!("const" in overwritten) && overwritten.type !== undefined && !required.includes(key)) {
-      // Overwrite replaces nullability (docs) — keep required if the replacement
-      // is a non-optional object field we cannot see `.optional()` on.
-    }
-  }
-  return objectSchema(
-    properties,
-    required.filter((name) => name in properties),
-  );
-}
-
-function drizzleShapeFromMember(
-  member: AstNode & { object: AstNode; property: AstNode },
-  ctx: SchemaExpandContext,
-  seen: Set<string>,
-  depth: number,
-): Record<string, unknown> | undefined {
-  const prop = identifierName(member.property);
-  if (prop !== "select" && prop !== "insert" && prop !== "update") return undefined;
-  const table = tableZodTable(member.object, ctx, seen, depth);
-  if (!table) return undefined;
-  const cols = ctx.tableColumns(table);
-  return cols ? jsonSchemaFromTableColumns(cols, prop) : undefined;
-}
-
-function tableZodTable(
-  node: AstNode,
-  ctx: SchemaExpandContext,
-  seen: Set<string>,
-  depth: number,
-): string | undefined {
-  const unwrapped = unwrapTsExpr(node);
-  if (unwrapped.type === "Identifier") {
-    const name = (unwrapped as Identifier).name;
-    if (seen.has(`zod:${name}`)) return undefined;
-    const init = ctx.resolveConst(name, ctx.filePath);
-    if (!init) return undefined;
-    const next = new Set(seen);
-    next.add(`zod:${name}`);
-    return tableZodTable(init.node, { ...ctx, filePath: init.file }, next, depth + 1);
-  }
-  if (unwrapped.type !== "CallExpression") return undefined;
-  const call = unwrapped as CallExpression;
-  if (identifierName(call.callee) !== "tableZod") return undefined;
-  return resolveTableName(call.arguments[0], ctx);
-}
-
 function expandListIn(
   call: CallExpression,
   ctx: SchemaExpandContext,
@@ -440,38 +289,6 @@ function isOptionalExpr(node: AstNode): boolean {
     break;
   }
   return false;
-}
-
-function resolveTableName(node: AstNode | undefined, ctx: SchemaExpandContext): string | undefined {
-  const id = identifierName(node ? unwrapTsExpr(node) : undefined);
-  if (!id) return undefined;
-  const binding = ctx.bindings.get(id);
-  if (binding?.kind === "table") return binding.ref;
-  if (ctx.tableColumns(id)) return id;
-  return undefined;
-}
-
-function columnToProperty(col: DeclaredColumn): Record<string, unknown> {
-  const type = col.type === "integer" ? "integer" : "string";
-  return {
-    type,
-    ...(col.description !== undefined ? { description: col.description } : {}),
-    ...(col.pii ? { pii: true } : {}),
-    ...(col.sensitive ? { sensitive: true } : {}),
-    ...(col.primaryKey ? { primaryKey: true } : {}),
-    ...(col.unique ? { unique: true } : {}),
-    ...(col.references ? { references: col.references } : {}),
-  };
-}
-
-function isGeneratedPrimaryKey(col: DeclaredColumn): boolean {
-  // OKE `field.text().primaryKey().defaultFn(id)` — same as drizzle
-  // `generatedAlwaysAsIdentity()`: omitted from insert / update.
-  return col.primaryKey === true;
-}
-
-function columnHasDefault(col: DeclaredColumn): boolean {
-  return col.default !== undefined;
 }
 
 function pickOmit(

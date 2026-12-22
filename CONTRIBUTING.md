@@ -107,7 +107,7 @@ Before opening a pull request, run the quick check. It takes minutes and needs t
 bun run ci:quick
 ```
 
-It runs lint, format, `bun run deps:check` (every imported package, adapter drivers included, is in `package.json`), typecheck, and the unit tests next to the files you changed. Timing measurements do not belong in test files CI gates on; put them in a `*.bench.ts` file (mitata, see the `perf-bench` skill) and list it in [`PERF.md`](PERF.md) if it covers a hot path. `bun run bench` runs the benches by hand; the report-only `perf-report` job runs the one a pull request's hot path needs.
+It runs lint, format, `bun run deps:check` (every imported package, adapter drivers included, is in `package.json`), `bun run drizzle:check`, typecheck, and the unit tests next to the files you changed. Timing measurements do not belong in test files CI gates on; put them in a `*.bench.ts` file (mitata, see the `perf-bench` skill) and list it in [`PERF.md`](PERF.md) if it covers a hot path. `bun run bench` runs the benches by hand; the report-only `perf-report` job runs the one a pull request's hot path needs.
 
 One local pre-push gate from the repo root (Bun `>=1.5.0`):
 

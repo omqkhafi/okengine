@@ -1,7 +1,7 @@
 /**
  * `oke schema generate` — core + auth tables → `.oke/schema/oke.ts`.
  *
- * Domain Drizzle lives under `src/db/` (`oke db …`). This file is the
+ * The domain schema belongs to the app (`oke db …`). This file is the
  * generated system/stub catalogue — kept under `.oke/` so it never lands
  * at the project root next to app source.
  */
@@ -222,7 +222,7 @@ export async function schemaCli(args: readonly string[]): Promise<number> {
       console.log(`oke schema generate [--check|-c] [--out|-o .oke/schema/oke.ts]
 
 Emit core auth columns + Manifest store tables into \`.oke/schema/oke.ts\`
-(system stubs — not domain Drizzle under src/db/). Use --check in CI to fail on drift.
+(system stubs — not your app's domain schema). Use --check in CI to fail on drift.
 Re-run after adding plugins / auth tables so the stub catalogue stays current.
 `);
       return 0;

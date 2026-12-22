@@ -121,6 +121,7 @@
     "lint:repo": "bun lint --type-aware --quiet --no-script",
     "lint:fix": "bun lint --type-aware --fix --no-script",
     "deps:check": "bun scripts/check-deps.ts",
+    "drizzle:check": "bun scripts/check-no-drizzle.ts",
     "fmt": "bun fmt --no-script",
     "format": "bun fmt --no-script",
     "fmt:check": "turbo run fmt:check:repo",

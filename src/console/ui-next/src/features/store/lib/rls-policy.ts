@@ -14,7 +14,6 @@ import {
   parseSqlPolicySpec,
   quotePgIdent,
   formatPolicyRole,
-  emitPgPolicySource,
   emitStoreSchemaPolicySource,
   type SqlPolicyBehavior,
   type SqlPolicyCommand,
@@ -22,7 +21,7 @@ import {
 } from "../../../../../../drivers/pg-rls.ts";
 import { fkColumnStem } from "./schema-graph.ts";
 
-export { emitPgPolicySource, emitStoreSchemaPolicySource };
+export { emitStoreSchemaPolicySource };
 
 export type { SqlPolicyBehavior, SqlPolicyCommand, SqlPolicySpec };
 export { buildCreatePolicySql, buildRowSecuritySql, parseSqlPolicySpec };
@@ -269,18 +268,12 @@ export function rlsGateActionsForMode(mode: RlsGateMode): readonly string[] {
 }
 
 /**
- * Build CREATE POLICY (+ optional ENABLE RLS) for the review pane.
- *
- * @param spec - Policy fields
- * @param enableRls - Also enable RLS on the table
- */
-/**
- * Code-dock sources: `store.schema.policy` plus Drizzle `pgPolicy`.
+ * Code-dock source: `store.schema.policy`.
  *
  * @param spec - Policy fields
  */
 export function rlsPolicyCodeSource(spec: SqlPolicySpec): string {
-  return `${emitStoreSchemaPolicySource(spec)}\n\n${emitPgPolicySource(spec)}`;
+  return emitStoreSchemaPolicySource(spec);
 }
 
 /**
@@ -298,6 +291,12 @@ export function rlsGatePredicateSql(gates: readonly string[]): string {
     .join(" OR ");
 }
 
+/**
+ * Build CREATE POLICY (+ optional ENABLE RLS) for the review pane.
+ *
+ * @param spec - Policy fields
+ * @param enableRls - Also enable RLS on the table
+ */
 export function rlsPolicyPreviewSql(spec: SqlPolicySpec, enableRls: boolean): string {
   const create = formatCreatePolicyPreview(spec);
   if (!enableRls) return `${create};`;

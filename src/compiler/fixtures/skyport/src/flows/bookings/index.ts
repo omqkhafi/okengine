@@ -1,5 +1,4 @@
 import { on, flow, http } from "okengine";
-import { eq } from "drizzle-orm";
 import { db } from "../../core.ts";
 import { book, member } from "../../gates.ts";
 import { bookings } from "../../schema.ts";
@@ -10,6 +9,7 @@ const BookingOut = { name: "BookingOut" };
 const FlightFull = { name: "FlightFull" };
 
 // Padding so `flow(` lands on line 18 (spec excerpt source path).
+void 0;
 void 0;
 void 0;
 
@@ -38,12 +38,7 @@ export const create = on(
 export const mine = on(
   http.get("/bookings").gate(member),
   flow("bookings.mine", {
-    do: (_, fx) =>
-      fx
-        .store(db)
-        .select()
-        .from(bookings)
-        .where(eq(bookings.userId as never, fx.auth.userId)),
+    do: (_, fx) => fx.store(db).select().from(bookings).where({ userId: fx.auth.userId }),
   }),
 );
 

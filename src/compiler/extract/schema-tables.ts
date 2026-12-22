@@ -117,7 +117,7 @@ export function attachSchemaOption(
 
   // schema: appSchema (identifier). Its shape is unknown here: an OKModel
   // schema takes its tables from schema facts (see applySchemaFacts); a
-  // namespace import of Drizzle tables keeps none, as before.
+  // namespace import of table-map tables keeps none, as before.
   if (schemaNode.type === "Identifier") {
     scope.modelRefs.push({
       store: storeName,
