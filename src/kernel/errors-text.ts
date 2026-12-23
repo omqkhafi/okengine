@@ -147,6 +147,10 @@ export const OKE_ERROR_TEXT: Readonly<Record<string, OkeErrorText>> = {
     cause: "{problem}.",
     fix: "{fix}",
   },
+  STORE_SQL_PLACEHOLDERS: {
+    cause: "The SQL statement cannot be bound: {problem}.",
+    fix: "Write one `?` per value. Write the jsonb key-exists operator as `??` or jsonb_exists(), and do not mix `?` with `$n`.",
+  },
   STORE_LIVE_READ_LIMIT: {
     cause: "The {scope} already has {max} open live reads.",
     fix: "Close a live read before opening another, or raise `{key}` in oke.config.ts.",

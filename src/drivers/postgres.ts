@@ -5,9 +5,12 @@
  */
 
 import { affectedRows } from "./affected-rows.ts";
+import { toPostgresParams } from "./postgres-params.ts";
 import type { SqlConnectOptions, SqlConnection, SqlDriver, SqlRole, SqlRow } from "./types.ts";
 import { hostFromUrl } from "./external.ts";
 import { abortError, currentAbortSignal } from "../kernel/abort-scope.ts";
+
+export { toPostgresParams };
 
 /** Bun.SQL client checked out via {@link PostgresClientLike.reserve}. */
 export interface PostgresReservedClient extends PostgresClientLike {
@@ -418,20 +421,6 @@ export async function withPinnedPostgres<T>(
     return client.begin(fn);
   }
   throw new Error("postgres client needs reserve() or begin() to pin a transaction");
-}
-
-/**
- * Convert `?` placeholders to Postgres `$1…$n`.
- * Leaves SQL unchanged when there are no bound values so operators
- * like `jsonb ? key` are not rewritten.
- *
- * @param sql - SQL with `?` placeholders
- * @param values - Bound values (empty skips conversion)
- */
-export function toPostgresParams(sql: string, values: readonly unknown[] = []): string {
-  if (values.length === 0) return sql;
-  let i = 0;
-  return sql.replace(/\?/g, () => `$${++i}`);
 }
 
 /**

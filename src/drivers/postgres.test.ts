@@ -18,6 +18,7 @@ import {
   sharedPostgresClient,
   toPostgresParams,
 } from "./postgres.ts";
+import { connectPglite } from "./pglite.ts";
 
 afterEach(async () => {
   resumeSharedPostgresClients();
@@ -32,6 +33,58 @@ describe("toPostgresParams", () => {
     expect(toPostgresParams("INSERT INTO t (a, b) VALUES (?, ?)", [1, 2])).toBe(
       "INSERT INTO t (a, b) VALUES ($1, $2)",
     );
+  });
+
+  test.each([
+    ["a string literal", "'why? it''s ?'"],
+    ["an E string", "E'a\\'? b''?' "],
+    ["a lowercase e string", "e'\\\\' || e'\\'?'"],
+    ["a dollar-quoted body", "$$ ? ' $$"],
+    ["a tagged dollar-quoted body", "$q$ ? $$ ? $q$"],
+    ["a quoted identifier", '"a?""b?"'],
+    ["a line comment", "1 -- ? '\n"],
+    ["a nested block comment", "1 /* ? /* ? */ ? ' */"],
+  ])("skips %s", (_name, skipped) => {
+    expect(toPostgresParams(`SELECT ${skipped}, ? AS v`, [1])).toBe(`SELECT ${skipped}, $1 AS v`);
+  });
+
+  test("an identifier ending in E or holding $ does not open a special string", () => {
+    expect(toPostgresParams("SELECT type'\\', a$b$, ?", [1])).toBe("SELECT type'\\', a$b$, $1");
+  });
+
+  test("keeps the ?| ?& @? operators and turns ?? into ?", () => {
+    expect(
+      toPostgresParams("d ?| ? AND d ?& ? AND d @? '$.a' AND d ?? 'k' AND e = ?", [1, 2, 3]),
+    ).toBe("d ?| $1 AND d ?& $2 AND d @? '$.a' AND d ? 'k' AND e = $3");
+    expect(toPostgresParams("d ?? 'k??'")).toBe("d ? 'k??'");
+  });
+
+  test("a placeholder glued to ||, &&, <@ or @@ is still a placeholder", () => {
+    expect(toPostgresParams("?||'%', ?&&tags, a<@?, t@@?", [1, 2, 3, 4])).toBe(
+      "$1||'%', $2&&tags, a<@$3, t@@$4",
+    );
+  });
+
+  test("mixes literals and placeholders without shifting", () => {
+    expect(
+      toPostgresParams("UPDATE t SET a = 'x?', b = ? -- ?\nWHERE \"c?\" = ?", ["b", "c"]),
+    ).toBe("UPDATE t SET a = 'x?', b = $1 -- ?\nWHERE \"c?\" = $2");
+  });
+
+  test("throws OKE1120 on a count mismatch or mixed styles", () => {
+    for (const [sql, values] of [
+      ["d ? 'k' AND e = ?", [1]],
+      ["a = ? AND b = ?", [1]],
+      ["a = ?", [1, 2]],
+      ["a = $1 AND b = ?", [1]],
+    ] as const) {
+      expect(() => toPostgresParams(sql, values)).toThrow(expect.objectContaining({ code: 1120 }));
+    }
+  });
+
+  test("leaves $n SQL with values alone", () => {
+    const sql = "SELECT '?' WHERE id = $1";
+    expect(toPostgresParams(sql, [1])).toBe(sql);
   });
 
   test("leaves jsonb ? operators unchanged when there are no values", () => {
@@ -273,5 +326,21 @@ describe.skipIf(LIVE_URL === undefined)("query cancel on a live Postgres", () =>
     );
     expect(active?.n).toBe(0);
     expect(await conn.query("SELECT 1 AS ok")).toEqual([{ ok: 1 }]);
+  });
+});
+
+describe("placeholders on PGlite", () => {
+  test("a jsonb operator, a string with ? and bound values round-trip together", async () => {
+    const db = await connectPglite({ url: "memory://" });
+    try {
+      const rows = await db.query(
+        `SELECT 'why?' AS q, ?::jsonb ?| array['a'] AS has_any, ?::jsonb ?? 'b' AS has_b, ?::text AS v`,
+        ['{"a":1}', '{"b":2}', "z"],
+      );
+      expect(rows).toEqual([{ q: "why?", has_any: true, has_b: true, v: "z" }]);
+      await db.exec(`SELECT '{"a":1}'::jsonb ?? 'a'`);
+    } finally {
+      await db.close();
+    }
   });
 });

@@ -456,6 +456,20 @@ A `tx` in a Flow also asks the database what became of a `COMMIT` whose reply wa
 
 The Manifest lists each call on its table. Inference follows the client through `const s = fx.store(db)`, destructuring, `tx` callbacks and local helpers. A call it cannot place on a table (a computed key, a client passed to a function it cannot resolve, a destructured `tx`) is declared as a read and a write of `sql:<store>`, and `oke check` and `oke build` warn with OKE1902 and the call site.
 
+## Raw SQL placeholders
+
+SQL text given to `SqlConnection.query` / `exec` (`okengine/drivers`) on `postgres` and `pglite` writes each bound value as `?`. The driver numbers them `$1…$n`.
+
+| In the statement                                              | Read as                                                            |
+| ------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `?` in `'…'`, `E'…'`, `$tag$…$tag$`, `"…"`, `-- …`, `/* … */` | Text, left as written                                              |
+| `?\|`, `?&`, `@?`                                             | The jsonb and jsonpath operators                                   |
+| `??`                                                          | A literal `?`: the jsonb key-exists operator (or `jsonb_exists()`) |
+| Any other `?`, with values bound                              | A placeholder                                                      |
+| Any other `?`, with no values                                 | Left as written                                                    |
+
+A statement whose placeholder count is not the number of values, or that mixes `?` with `$n`, throws OKE1120 before it is sent. A statement written only with `$n` is not checked.
+
 ## Live reads
 
 `fx.live(table, { query })` streams a read as Server-Sent Events: a frame at start, and another
