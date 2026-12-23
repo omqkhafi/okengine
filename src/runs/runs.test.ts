@@ -255,7 +255,7 @@ describe("crypto-shredding erasure", () => {
     const bytesBefore = await bucket.get(keysBefore[0]!);
     expect(bytesBefore).toBeTruthy();
 
-    const result = privacyErase({ subjectId, subjectKeys: keys, write: () => {} });
+    const result = await privacyErase({ subjectId, subjectKeys: keys, write: () => {} });
     expect(result.deleted).toBe(true);
     expect(keys.has(subjectKeyName(subjectId))).toBe(false);
 

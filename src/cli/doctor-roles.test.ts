@@ -1,4 +1,4 @@
-/** `oke doctor`: the three database URLs and the role each connects as. */
+/** `oke doctor`: the database URLs and the role each connects as. */
 import { describe, expect, test } from "bun:test";
 
 import type { LoginRole } from "../drivers/pg-roles.ts";
@@ -58,6 +58,21 @@ describe("rolesReport", () => {
       "MIGRATE_DATABASE_URL  connects as oke_migrate (owns tables · can run DDL)",
       "CONSOLE_DATABASE_URL  connects as oke_console (BYPASSRLS)",
     ]);
+  });
+
+  test("the built-in vault needs VAULT_DATABASE_URL, and only then", async () => {
+    const env = reader({
+      DATABASE_URL: "postgres://app/db",
+      MIGRATE_DATABASE_URL: "postgres://mig/db",
+      CONSOLE_DATABASE_URL: "postgres://con/db",
+    });
+    const report = await rolesReport({ env, probe, builtinVault: true });
+    expect(report?.lines.at(-1)).toBe("VAULT_DATABASE_URL    not set");
+    expect(report?.findings).toHaveLength(1);
+    expect(report?.findings[0]?.severity).toBe("error");
+    expect(report?.findings[0]?.message).toContain("OKE1121");
+    expect(report?.findings[0]?.message).toContain("oke_vault");
+    expect((await rolesReport({ env, probe }))?.lines).toHaveLength(3);
   });
 
   test("without CONSOLE_DATABASE_URL: the Console does not start, and how to set it", async () => {

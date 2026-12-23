@@ -36,7 +36,7 @@ export interface SeedKeelVaultOptions {
   readonly write?: (text: string) => void;
   /**
    * Pre-opened adapter (tests). Caller closes it.
-   * When omitted, opens from `DATABASE_URL` / `OKE_STORE_SQL_URL`.
+   * When omitted, opens from `VAULT_DATABASE_URL` (`DATABASE_URL` without Postgres).
    */
   readonly opened?: OpenedBuiltinVault;
   /** Env map for the master key and stack URLs. Defaults to `process.env`. */

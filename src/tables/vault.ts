@@ -2,14 +2,17 @@
  * Vault tables: encrypted secrets, wrapped keys, the audit chain, the master
  * record, and the singleton status row. Spread `okeVaultTables` only when the
  * app enables the built-in vault driver.
+ *
+ * Only the built-in vault touches them, as `oke_vault` (`VAULT_DATABASE_URL`): `oke_app` and
+ * `oke_console` are granted nothing here, and `oke_vault` the privileges listed per table.
  */
 import { index, sql, table, t } from "okmodel/pg";
 import { sequence } from "okmodel/seq";
 
-import { engineTable, ms } from "./engine.ts";
+import { ms, vaultOnlyTable } from "./engine.ts";
 
 /** Encrypted secret versions. One row per `(path, version)`. */
-// app grant: versions are written, soft-deleted, and purged.
+// vault grant: versions are written, soft-deleted, and purged.
 const secrets = table(
   "oke_vault_secrets",
   {
@@ -30,7 +33,7 @@ const secrets = table(
     tenantId: t.text().nullable().sqlName("tenant_id"),
   },
   {
-    ...engineTable("write"),
+    ...vaultOnlyTable("write"),
     unique: { oke_vault_secrets_path_version_key: ["path", "version"] },
     indexes: (c) => [
       index(c.path)
@@ -45,7 +48,7 @@ const secrets = table(
 );
 
 /** Per-secret wrapped data keys. */
-// app grant: wrapped keys are inserted and re-wrapped; they go with their secret by cascade.
+// vault grant: wrapped keys are inserted and re-wrapped; they go with their secret by cascade.
 const keys = table(
   "oke_vault_keys",
   {
@@ -64,7 +67,7 @@ const keys = table(
     rotatedAt: t.timestamptz().nullable().sqlName("rotated_at"),
   },
   {
-    ...engineTable(["select", "insert", "update"]),
+    ...vaultOnlyTable(["select", "insert", "update"]),
     indexes: (c) => [
       index(c.secretId).name("oke_vault_keys_secret_idx"),
       index(c.kekVersion).name("oke_vault_keys_kek_version_idx"),
@@ -73,12 +76,13 @@ const keys = table(
 );
 
 /** Tamper-evident operation log. `seq` defines chain order. */
-// app grant: the chain is appended and read; only retention deletes; never updated.
+// vault grant: the chain is appended and read; only retention deletes; never updated.
 const audit = table(
   "oke_vault_audit",
   {
     id: t.id(),
-    seq: sequence("oke_vault_audit_seq_seq").column(),
+    // An insert draws from the sequence, so it follows the table: the vault login only.
+    seq: sequence("oke_vault_audit_seq_seq", { grants: { app: [], vault: ["usage"] } }).column(),
     action: t.text(),
     path: t.text().nullable(),
     actorType: t.text().default("unknown").sqlName("actor_type"),
@@ -92,7 +96,7 @@ const audit = table(
     createdAt: t.timestamptz().defaultNow().sqlName("created_at"),
   },
   {
-    ...engineTable(["select", "insert", "delete"]),
+    ...vaultOnlyTable(["select", "insert", "delete"]),
     indexes: (c) => [
       index(c.seq).name("oke_vault_audit_seq_idx"),
       index(c.createdAt, c.id).name("oke_vault_audit_created_idx"),
@@ -102,7 +106,7 @@ const audit = table(
 );
 
 /** Master-key record. Holds a verification hash, never the key. */
-// app grant: the master record is created and re-keyed; never deleted.
+// vault grant: the master record is created and re-keyed; never deleted.
 const master = table(
   "oke_vault_master",
   {
@@ -114,11 +118,11 @@ const master = table(
     createdAt: t.timestamptz().defaultNow().sqlName("created_at"),
     updatedAt: t.timestamptz().defaultNow().sqlName("updated_at"),
   },
-  engineTable(["select", "insert", "update"]),
+  vaultOnlyTable(["select", "insert", "update"]),
 );
 
 /** Singleton operational state (`id = 1`). */
-// app grant: the singleton row is created and updated; never deleted.
+// vault grant: the singleton row is created and updated; never deleted.
 const status = table(
   "oke_vault_status",
   {
@@ -137,7 +141,7 @@ const status = table(
     updatedAt: t.timestamptz().defaultNow().sqlName("updated_at"),
   },
   {
-    ...engineTable(["select", "insert", "update"]),
+    ...vaultOnlyTable(["select", "insert", "update"]),
     // 0.24.1 names this check `oke_vault_status_singleton`; OKModel appends `_check`.
     checks: { singleton: (c) => sql`${c.id} = 1` },
   },

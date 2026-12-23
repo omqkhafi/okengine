@@ -7,10 +7,13 @@
  * `open` it unseals with `OKE_VAULT_MASTER_KEY`, snapshots every live secret
  * into a bag, and keeps the adapter around for write-through.
  *
- * Boot must never die because the operator has not run `oke vault init` yet,
- * so an uninitialized, sealed, or unreachable backend degrades to the seed
- * bag — the Vault runtime then reports the missing contracts as ordinary
- * gaps, with the same message every other driver produces.
+ * Boot must not die because the operator has not run `oke vault init` yet: a vault
+ * that is not initialized, or sealed, degrades to the seed bag and the Vault runtime
+ * reports the missing contracts as ordinary gaps. Every other failure (permission
+ * denied, a refused login, an unreachable database) is reported as itself.
+ *
+ * On Postgres the vault has its own login, `oke_vault` (`VAULT_DATABASE_URL`): the app
+ * login holds no grant on the vault tables.
  */
 
 import {
@@ -19,6 +22,8 @@ import {
   type BuiltinVaultAdapter,
 } from "../elements/vault/builtin-adapter.ts";
 import { isVaultError } from "../elements/vault/errors.ts";
+import { throwOke } from "../kernel/errors.ts";
+import { isPostgresUrl, OKE_DB_ROLES, OKE_DB_URL_ENV } from "./pg-roles.ts";
 import type { SqlConnection } from "./types.ts";
 import type { VaultBag, VaultDriver, VaultOpenOptions } from "./vault-types.ts";
 
@@ -30,7 +35,7 @@ export const VAULT_BAG_ADAPTER = Symbol.for("oke.vault.bagAdapter");
 
 /** Options for {@link openBuiltinVaultAdapter}. */
 export interface OpenBuiltinVaultOptions {
-  /** Postgres URL. Falls back to `DATABASE_URL` / `OKE_STORE_SQL_URL`, then PGlite. */
+  /** SQL URL. Falls back to {@link resolveVaultSqlUrl}, then PGlite. */
   readonly url?: string;
   /** Pre-opened SQL connection — wins over `url`. */
   readonly connection?: SqlConnection;
@@ -55,6 +60,30 @@ export interface OpenedBuiltinVault {
 }
 
 /**
+ * The URL the built-in vault connects to: `VAULT_DATABASE_URL`, or — only when the app has
+ * no Postgres URL — the non-Postgres URL it configured (PGlite), or nothing. Never the app
+ * login: it holds no grant on the vault tables.
+ *
+ * @param env - Environment to read
+ * @throws OkeError `STORE_VAULT_URL_MISSING` (OKE1121) when the app's URL is Postgres and the vault URL is not set
+ */
+export function resolveVaultSqlUrl(
+  env: Readonly<Record<string, string | undefined>>,
+): string | undefined {
+  const vaultUrl = env[OKE_DB_URL_ENV.vault]?.trim();
+  if (vaultUrl !== undefined && vaultUrl !== "") return vaultUrl;
+  const appUrl = (env.DATABASE_URL ?? env.OKE_STORE_SQL_URL)?.trim();
+  if (appUrl !== undefined && isPostgresUrl(appUrl)) {
+    throwOke("STORE_VAULT_URL_MISSING", {
+      url: OKE_DB_URL_ENV.vault,
+      vault: OKE_DB_ROLES.vault,
+      app: OKE_DB_ROLES.app,
+    });
+  }
+  return appUrl === "" ? undefined : appUrl;
+}
+
+/**
  * Open the built-in Vault adapter over SQL, unsealing when a master key is
  * available.
  *
@@ -67,12 +96,10 @@ export async function openBuiltinVaultAdapter(
   options: OpenBuiltinVaultOptions = {},
 ): Promise<OpenedBuiltinVault> {
   const env = options.env ?? process.env;
-  const url = options.url ?? env.DATABASE_URL ?? env.OKE_STORE_SQL_URL;
-
   let owned: SqlConnection | undefined;
   let connection = options.connection;
   if (!connection) {
-    owned = await connectVaultSql(url);
+    owned = await connectVaultSql(options.url ?? resolveVaultSqlUrl(env));
     connection = owned;
   }
 
@@ -87,7 +114,12 @@ export async function openBuiltinVaultAdapter(
 
   const masterKey = options.masterKey ?? env[VAULT_MASTER_KEY_ENV];
   if (masterKey !== undefined && masterKey.trim().length > 0) {
-    await adapter.unseal(masterKey);
+    try {
+      await adapter.unseal(masterKey);
+    } catch (error) {
+      await owned?.close().catch(() => undefined);
+      throw error;
+    }
   }
 
   return {
@@ -111,33 +143,28 @@ export const builtinVaultDriver: VaultDriver = {
     );
 
     const env = options.env ?? process.env;
-    const url = options.url ?? env.DATABASE_URL ?? env.OKE_STORE_SQL_URL;
+    const url =
+      options.connection === undefined ? (options.url ?? resolveVaultSqlUrl(env)) : undefined;
 
     let opened: OpenedBuiltinVault | undefined;
     // With no SQL configured there is nothing to snapshot, and spinning up a
     // throwaway PGlite instance would cost every boot ~1s for an empty bag.
     if (options.connection !== undefined || url !== undefined) {
+      // Opened sealed, so a failed unseal still leaves an adapter whose writes say why.
+      opened = await openBuiltinVaultAdapter({
+        env,
+        masterKey: "",
+        ...(options.connection !== undefined ? { connection: options.connection } : { url }),
+        ...(options.audit === undefined ? {} : { audit: options.audit }),
+        ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
+      });
       try {
-        opened = await openBuiltinVaultAdapter({
-          env,
-          ...(options.connection !== undefined ? { connection: options.connection } : { url }),
-          ...(options.audit === undefined ? {} : { audit: options.audit }),
-          ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
-        });
-        if (opened.adapter.getUnsealer() !== null) {
-          for (const entry of await opened.adapter.list()) {
-            const secret = await opened.adapter.get(entry.path);
-            if (secret) map.set(entry.path, secret.value);
-          }
-        }
+        await snapshot(opened.adapter, env[VAULT_MASTER_KEY_ENV], map);
       } catch (err) {
-        // A bad audit sink is a config error — do not hide it behind the
-        // uninitialized-backend fallback.
-        if (isVaultError(err, "MISSING_PEER")) throw err;
-        // Uninitialized / sealed / unreachable: fall back to the seed bag so
-        // boot reports missing contracts instead of a driver stack trace.
-        await opened?.close().catch(() => undefined);
-        opened = undefined;
+        if (!isVaultError(err, "NOT_INITIALIZED") && !isVaultError(err, "SEALED")) {
+          await opened.close().catch(() => undefined);
+          throw err;
+        }
       }
     }
 
@@ -151,32 +178,59 @@ export const builtinVaultDriver: VaultDriver = {
       names() {
         return [...map.keys()];
       },
-      set(name, value) {
+      async set(name, value) {
+        // The store first: a refused write must not leave the value looking saved.
+        await adapter?.set(name, value);
         map.set(name, value);
-        if (adapter && adapter.getUnsealer() !== null) {
-          void adapter.set(name, value).catch(() => undefined);
-        }
       },
-      delete(name) {
-        const had = map.delete(name);
-        if (adapter && adapter.getUnsealer() !== null) {
-          void adapter.delete(name).catch(() => undefined);
-        }
-        return had;
+      async delete(name) {
+        const removed = (await adapter?.delete(name)) ?? false;
+        return map.delete(name) || removed;
       },
       async close() {
         // Auto-seal on bag close (app stop / SIGTERM → bootResult.close → vault.close).
         // Clears the in-memory master key before the SQL connection drops.
-        try {
-          await adapter?.seal();
-        } catch {
-          // Already sealed / never unsealed — ignore.
+        if (adapter !== undefined && adapter.getUnsealer() !== null) {
+          try {
+            await adapter.seal();
+          } catch {
+            // The key is already cleared from memory; only the status row was not written.
+          }
         }
         await opened?.close();
       },
     } as VaultBag;
   },
 };
+
+/**
+ * Unseal when a master key is held and copy every live secret into `map`. Without a
+ * key, read the status, so a refused or unreachable database is still reported.
+ *
+ * @param adapter - Sealed adapter
+ * @param masterKey - `OKE_VAULT_MASTER_KEY`, when set
+ * @param map - Seed bag to fill
+ */
+async function snapshot(
+  adapter: BuiltinVaultAdapter,
+  masterKey: string | undefined,
+  map: Map<string, string>,
+): Promise<void> {
+  if (masterKey === undefined || masterKey.trim().length === 0) {
+    await adapter.status();
+    return;
+  }
+  await adapter.unseal(masterKey);
+  for (const entry of await adapter.list()) {
+    try {
+      const secret = await adapter.get(entry.path);
+      if (secret) map.set(entry.path, secret.value);
+    } catch (err) {
+      // One expired secret is a gap in its own contract, not a broken store.
+      if (!isVaultError(err, "EXPIRED")) throw err;
+    }
+  }
+}
 
 /**
  * Open the SQL connection backing the built-in Vault.
@@ -189,7 +243,8 @@ export const builtinVaultDriver: VaultDriver = {
 async function connectVaultSql(url: string | undefined): Promise<SqlConnection> {
   if (url !== undefined && /^postgres(ql)?:\/\//.test(url)) {
     const { connectPostgres } = await import("./postgres.ts");
-    return connectPostgres({ url });
+    // One connection of its own: the adapter runs one statement or transaction at a time.
+    return connectPostgres({ url, pool: { max: 1 } });
   }
   const { connectPglite } = await import("./pglite.ts");
   return connectPglite(url === undefined ? {} : { url });

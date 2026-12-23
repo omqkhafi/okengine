@@ -139,6 +139,20 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 💥 Breaking Changes
 
+#### Vault
+
+- The built-in vault has its own database login, `oke_vault`, in `VAULT_DATABASE_URL`. A Postgres app on `drivers.vault: "vault"` without it does not boot (OKE1121); there is no fallback to `DATABASE_URL`. Declare `vault: { name: "oke_vault", env: "VAULT_DATABASE_URL" }` in `okmodel.config.ts` `roles`, run `oke db generate` and `oke migrate`, then `okm roles apply`. PGlite is unchanged.
+- `oke_app` and `oke_console` hold nothing on the five vault tables; before, any SQL on the app login could rewrite wrapped keys, the master record, or the audit chain. A schema that spreads `okeVaultTables` now needs the `vault` role (OKM1910).
+- The `oke.*` helper install no longer adds row-level security to `oke_vault_secrets`. A database it ran on keeps a policy that hides tenant rows from `oke_vault`. Remove it, as the migration role:
+
+  ```sql
+  DROP POLICY IF EXISTS oke_vault_secrets_tenant ON oke_vault_secrets;
+  ALTER TABLE oke_vault_secrets DISABLE ROW LEVEL SECURITY;
+  ```
+
+- `VaultRuntime.put()` / `delete()`, `VaultBag.set` / `delete`, `SubjectKeyVault.put` / `delete`, `RunsRuntime.erase()`, `privacyErase()` and `runPrivacyErase()` return promises. A write the backend refuses rejects, and the value in memory does not change. Managed providers report it at the call, no longer at `close()`.
+- Opening the built-in vault falls back to the other layers only when it is not initialized or sealed. A refused login, a missing grant, an unreachable database, or a wrong `OKE_VAULT_MASTER_KEY` now stops the boot.
+
 #### OKModel 0.12.3
 
 - **OKModel 0.12.3.** `okmodel` is `^0.12.3` and Bun 1.5.0 is its floor too (`okmodel/pg/bun` refuses an older Bun, OKM1947). Upgrade: run `oke db generate`, apply it with `oke db migrate` before the new version starts, and run `oke db migrate` once even when nothing is pending, so `okm_meta` records the schema's tenancy (it then holds 2 rows: a query of your own that assumes one needs `where id = 'head'`). The catalog hash of a schema with `watch.feed` changes. `close()` now ends what is still open after 5 s: a read rejects with OKM1805 and a sent write with OKM1402 (outcome unknown), so a statement that used to finish during shutdown can be cut. See OKModel's changelog for the rest of its breaking changes.
@@ -352,6 +366,11 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Linting runs on Bun's built-in `bun lint --type-aware` instead of the `oxlint` and `oxlint-tsgolint` packages (`lint:repo`, `lint:fix`). `.oxlintrc.json` stays: Bun reads it, and `bun lint --doctor` reports 204 rules native, none in JavaScript. The effective root config is the same 111 rules at the same levels. The gate (`--quiet`, errors only) gives the same result as before, including on an injected `react/jsx-key` error. Warning counts differ on two rules, because Bun's engine is newer than `oxlint` 1.98: `typescript/no-meaningless-void-operator` 40 → 1 and `jsx-a11y/prefer-tag-over-role` 2 → 10 (827 → 796 warnings in all). The type-aware rules run without the `tsgolint` binary. `oxlint` and `oxlint-tsgolint` leave the root `devDependencies`.
 
 ### 🐛 Fixed
+
+#### Vault
+
+- On PostgreSQL the vault wrote no audit rows and `rotate-master` could not take its lease: `BEGIN` on the shared pool fails (`ERR_POSTGRES_UNSAFE_TRANSACTION`), and the audit append swallowed it. The vault now uses one connection of its own.
+- A secret version and its wrapped key are written in one transaction. An expired secret no longer drops every built-in vault value at boot.
 
 #### Store
 

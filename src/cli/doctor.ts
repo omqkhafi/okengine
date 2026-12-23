@@ -339,6 +339,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
     const compose = configEnv === "dev" ? await readComposeEnv(cwd) : new Map<string, string>();
     roles = await rolesReport({
       env: (name) => env(name) ?? compose.get(name),
+      builtinVault: driverRefId(effectiveDrivers.vault[configEnv]) === "vault",
       ...(options.loginProbe !== undefined ? { probe: options.loginProbe } : {}),
     });
     if (roles !== undefined) findings.push(...roles.findings);

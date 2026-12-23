@@ -1,11 +1,12 @@
 /**
- * The three database roles — one per kind of database work.
+ * The four database roles — one per kind of database work.
  *
  * | Role          | URL                     | Does                                       |
  * | ------------- | ----------------------- | ------------------------------------------ |
  * | `oke_migrate` | `MIGRATE_DATABASE_URL`  | owns the schema, runs DDL (`oke migrate`)  |
  * | `oke_app`     | `DATABASE_URL`          | the runtime: DML only, always under RLS    |
  * | `oke_console` | `CONSOLE_DATABASE_URL`  | the developer team's data tool: `BYPASSRLS`, no DDL |
+ * | `oke_vault`   | `VAULT_DATABASE_URL`    | the built-in vault: DML on the vault tables only    |
  *
  * The roles are declared in the app's `okmodel.config.ts` (`roles`) and created
  * by `okm roles apply`. This module holds their names and URL variables, the
@@ -18,9 +19,10 @@ export const OKE_DB_ROLES = {
   migrate: "oke_migrate",
   app: "oke_app",
   console: "oke_console",
+  vault: "oke_vault",
 } as const;
 
-/** One of the three kinds of database work. */
+/** One of the four kinds of database work. */
 export type OkeDbRoleKey = keyof typeof OKE_DB_ROLES;
 
 /** The environment variable that holds each role's URL. */
@@ -28,6 +30,7 @@ export const OKE_DB_URL_ENV = {
   migrate: "MIGRATE_DATABASE_URL",
   app: "DATABASE_URL",
   console: "CONSOLE_DATABASE_URL",
+  vault: "VAULT_DATABASE_URL",
 } as const satisfies Record<OkeDbRoleKey, string>;
 
 /** Why the Console role has `BYPASSRLS` (`bypassRls` in the OKModel config). */
@@ -136,7 +139,7 @@ export function urlAs(adminUrl: string, user: string, password: string): string 
 }
 
 /**
- * Passwords `oke dev` gives the three roles on the local database. Long enough
+ * Passwords `oke dev` gives the four roles on the local database. Long enough
  * for `okm roles apply`'s password floor; they protect a throwaway local database
  * only, never a deployed one.
  */
@@ -144,13 +147,14 @@ export const OKE_DEV_PASSWORDS = {
   migrate: "oke-dev-migrate-password",
   app: "oke-dev-app-password-local",
   console: "oke-dev-console-password",
+  vault: "oke-dev-vault-password-local",
 } as const satisfies Record<OkeDbRoleKey, string>;
 
 /**
- * The three role URLs for a local database.
+ * The four role URLs for a local database.
  *
  * @param adminUrl - A URL for the database (any login; host, port, name are kept)
- * @param names - Login names (default: the three `oke_*` roles; a suite on a shared server passes its own)
+ * @param names - Login names (default: the four `oke_*` roles; a suite on a shared server passes its own)
  */
 export function devRoleUrls(
   adminUrl: string,

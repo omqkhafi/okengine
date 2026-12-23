@@ -22,17 +22,19 @@ const login = (over: Partial<LoginRole>): LoginRole => ({
   ...over,
 });
 
-describe("the three roles", () => {
+describe("the four roles", () => {
   test("names and URL variables", () => {
     expect(OKE_DB_ROLES).toEqual({
       migrate: "oke_migrate",
       app: "oke_app",
       console: "oke_console",
+      vault: "oke_vault",
     });
     expect(OKE_DB_URL_ENV).toEqual({
       migrate: "MIGRATE_DATABASE_URL",
       app: "DATABASE_URL",
       console: "CONSOLE_DATABASE_URL",
+      vault: "VAULT_DATABASE_URL",
     });
   });
 
@@ -67,6 +69,8 @@ describe("the three roles", () => {
           "memberOf",
           "name",
         ]);
+        // Nothing is a member of the vault role, and it is a member of nothing.
+        expect(config.roles.vault).toEqual({ name: "oke_vault", env: "VAULT_DATABASE_URL" });
       }
     } finally {
       process.env.DATABASE_URL = saved.DATABASE_URL;
@@ -95,18 +99,20 @@ describe("URLs", () => {
     expect(url).toBe("postgres://oke_app:pw-1@127.0.0.1:5433/mydb?sslmode=disable");
   });
 
-  test("devRoleUrls gives the three roles distinct long dev passwords", () => {
+  test("devRoleUrls gives the four roles distinct long dev passwords", () => {
     const urls = devRoleUrls("postgres://oke:secret@127.0.0.1:5433/mydb");
     expect(Object.keys(urls).sort()).toEqual([
       "CONSOLE_DATABASE_URL",
       "DATABASE_URL",
       "MIGRATE_DATABASE_URL",
+      "VAULT_DATABASE_URL",
     ]);
     expect(new URL(urls.DATABASE_URL).username).toBe("oke_app");
     expect(new URL(urls.MIGRATE_DATABASE_URL).username).toBe("oke_migrate");
     expect(new URL(urls.CONSOLE_DATABASE_URL).username).toBe("oke_console");
+    expect(new URL(urls.VAULT_DATABASE_URL).username).toBe("oke_vault");
     const passwords = Object.values(urls).map((u) => new URL(u).password);
-    expect(new Set(passwords).size).toBe(3);
+    expect(new Set(passwords).size).toBe(4);
     for (const password of passwords) expect(password.length).toBeGreaterThanOrEqual(16);
     for (const url of Object.values(urls)) expect(url).toContain("127.0.0.1:5433/mydb");
   });

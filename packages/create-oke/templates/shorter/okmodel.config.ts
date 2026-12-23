@@ -4,8 +4,8 @@ import { defineConfig } from "okmodel/migrate";
  * `okm` config — `oke db`, `oke dev` and `okm generate | migrate | check` read it,
  * and so does the schema-facts step of `oke build` / `oke dev` (its `schema` path).
  *
- * Three database roles, one per kind of work. Each URL is in its own variable;
- * the config holds names, never a password. `oke dev` creates the three on the local
+ * Four database roles, one per kind of work. Each URL is in its own variable;
+ * the config holds names, never a password. `oke dev` creates the four on the local
  * database; for any other database run `okm roles apply --admin-env <NAME>` once.
  *
  * | Role          | Variable               | Does                                            |
@@ -13,6 +13,7 @@ import { defineConfig } from "okmodel/migrate";
  * | `oke_migrate` | `MIGRATE_DATABASE_URL` | owns the schema, runs DDL (`oke migrate`)       |
  * | `oke_app`     | `DATABASE_URL`         | the runtime: DML only, always under RLS         |
  * | `oke_console` | `CONSOLE_DATABASE_URL` | the team's Console data tool: bypasses RLS, no DDL |
+ * | `oke_vault`   | `VAULT_DATABASE_URL`   | the built-in vault: the vault tables, nothing else |
  */
 export default defineConfig({
   schema: "./src/db/schema.ts",
@@ -35,5 +36,8 @@ export default defineConfig({
       bypassRls: "Console data admin",
       memberOf: ["app"],
     },
+    // The built-in vault's own login: DML on the vault tables and nothing else. The app
+    // and Console roles hold nothing there, and no role is a member of this one.
+    vault: { name: "oke_vault", env: "VAULT_DATABASE_URL" },
   },
 });

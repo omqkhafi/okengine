@@ -129,14 +129,16 @@ export interface VaultRuntime {
    *
    * @param name - Secret name
    * @param value - Cleartext
+   * @throws when the backend did not take the value; nothing changes in memory
    */
-  put(name: string, value: string): void;
+  put(name: string, value: string): Promise<void>;
   /**
    * Delete a secret (crypto-shred). Returns whether a key was removed.
    *
    * @param name - Secret name
+   * @throws when a backend did not take the delete; the value stays loaded
    */
-  delete(name: string): boolean;
+  delete(name: string): Promise<boolean>;
   /**
    * Fingerprint for Console / traces (never the value).
    * Always defined for loaded secrets; `undefined` if not loaded.
@@ -292,7 +294,7 @@ export function createVaultRuntime(options: CreateVaultRuntimeOptions = {}): Vau
       lastReads.set(name, now());
       return value;
     },
-    put(name, value) {
+    async put(name, value) {
       if (!booted) {
         throw new Error(`vault: put("${name}") before boot`);
       }
@@ -301,7 +303,7 @@ export function createVaultRuntime(options: CreateVaultRuntimeOptions = {}): Vau
         throw new Error("vault: no mutable bag for put()");
       }
       const writable = bags[idx];
-      writable?.set?.(name, value);
+      await writable?.set?.(name, value);
       merged.set(name, value);
       const source = layerSources[idx] ?? "driver";
       markPresent(presence, name, source);
@@ -311,13 +313,13 @@ export function createVaultRuntime(options: CreateVaultRuntimeOptions = {}): Vau
         .map(([, v]) => v);
       redactor = createSecretRedactor(sensitiveValues);
     },
-    delete(name) {
+    async delete(name) {
       if (!booted) {
         throw new Error(`vault: delete("${name}") before boot`);
       }
       let deleted = false;
       for (const bag of bags) {
-        if (typeof bag.delete === "function" && bag.delete(name)) {
+        if (typeof bag.delete === "function" && (await bag.delete(name))) {
           deleted = true;
         }
       }

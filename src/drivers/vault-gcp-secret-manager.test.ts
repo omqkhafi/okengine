@@ -89,7 +89,7 @@ describe("gcp secret manager bag", () => {
   test("set writes through and close settles it", async () => {
     const calls: Call[] = [];
     const bag = await openGcpSecretManagerBag({ client: fakeClient({ A: "1" }, calls) });
-    bag.set?.("A", "2");
+    await bag.set?.("A", "2");
     await bag.close?.();
     expect(calls).toContainEqual({ op: "put", name: "A", value: "2" });
   });

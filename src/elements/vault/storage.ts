@@ -11,7 +11,7 @@
 
 import { AUDIT_GENESIS_HASH, computeAuditRowHash, toAuditHashPayload } from "./audit.ts";
 import type { AuditAction, AuditEntry, AuditWriter } from "./audit.ts";
-import { VaultError } from "./errors.ts";
+import { isVaultError, VaultError } from "./errors.ts";
 import type { VaultErrorCode } from "./errors.ts";
 import type { VaultActorType } from "./types.ts";
 import { requireEngineTables } from "../../drivers/pg-ddl.ts";
@@ -43,6 +43,63 @@ export interface SqlExec {
    * @param fn - Work that must see a single snapshot under row locks
    */
   begin?<T>(fn: (tx: SqlExec) => Promise<T>): Promise<T>;
+}
+
+/**
+ * A database failure as a {@link VaultError}: the reason by SQLSTATE, never the
+ * statement, its parameters, or the server's message.
+ *
+ * @param error - Whatever the SQL surface threw
+ */
+export function toVaultSqlError(error: unknown): unknown {
+  if (isVaultError(error) || (error instanceof Error && error.name === "OkeError")) return error;
+  const row = (error ?? {}) as { code?: unknown; errno?: unknown };
+  // Bun.SQL puts the SQLSTATE in `errno` and its own `ERR_POSTGRES_*` in `code`; PGlite uses `code`.
+  const code = typeof row.code === "string" ? row.code : "";
+  const state = typeof row.errno === "string" ? row.errno : code;
+  if (state === "42501") {
+    return new VaultError(
+      "PERMISSION_DENIED",
+      "vault: permission denied — VAULT_DATABASE_URL must log in as the vault role (oke_vault)",
+    );
+  }
+  if (state === "28000" || state === "28P01") {
+    return new VaultError(
+      "PERMISSION_DENIED",
+      "vault: the database refused the login in VAULT_DATABASE_URL",
+    );
+  }
+  if (/^(08|57P|3D000)/.test(state) || /CONNECTION|ECONN|ENOTFOUND|ETIMEDOUT/.test(code)) {
+    return new VaultError("BACKEND_ERROR", "vault: cannot reach the database");
+  }
+  const reason = /^[0-9A-Z]{5}$/.test(state) ? ` (SQLSTATE ${state})` : "";
+  return new VaultError("BACKEND_ERROR", `vault: the database refused a statement${reason}`);
+}
+
+/**
+ * A SQL surface whose failures are {@link toVaultSqlError}.
+ *
+ * @param db - SQL surface (retries, if any, stay inside it)
+ */
+export function withVaultErrors(db: SqlExec): SqlExec {
+  const settle = async <T>(work: () => Promise<T>): Promise<T> => {
+    try {
+      return await work();
+    } catch (error) {
+      throw toVaultSqlError(error);
+    }
+  };
+  const begin = db.begin?.bind(db);
+  return {
+    query: <T>(sql: string, params?: unknown[]) => settle(() => db.query<T>(sql, params)),
+    execute: (sql, params) => settle(() => db.execute(sql, params)),
+    ...(begin === undefined
+      ? {}
+      : {
+          begin: <T>(fn: (tx: SqlExec) => Promise<T>) =>
+            settle(() => begin((tx) => fn(withVaultErrors(tx)))),
+        }),
+  };
 }
 
 /**
@@ -97,8 +154,8 @@ export async function requireVaultTables(db: SqlExec): Promise<void> {
   );
   try {
     await db.execute(`INSERT INTO oke_vault_status (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
-  } catch {
-    // Never surface the driver error verbatim: it can echo row contents.
+  } catch (error) {
+    if (isVaultError(error)) throw error;
     throw new VaultError("BACKEND_ERROR", "vault: failed to seed the vault status row");
   }
 }
@@ -121,7 +178,8 @@ export async function purgeAuditBefore(db: SqlExec, before: Date): Promise<numbe
       [before],
     );
     return rows.length;
-  } catch {
+  } catch (error) {
+    if (isVaultError(error)) throw error;
     throw new VaultError("BACKEND_ERROR", "vault: failed to purge audit rows");
   }
 }
@@ -164,7 +222,8 @@ export async function purgeExpiredSecrets(
         );
     const paths = [...new Set(rows.map((r) => r.path))].sort();
     return { count: rows.length, paths };
-  } catch {
+  } catch (error) {
+    if (isVaultError(error)) throw error;
     throw new VaultError("BACKEND_ERROR", "vault: failed to purge expired secrets");
   }
 }
@@ -235,7 +294,8 @@ export async function readAuditPage(
        ORDER BY seq DESC LIMIT $${params.length}`,
       params,
     );
-  } catch {
+  } catch (error) {
+    if (isVaultError(error)) throw error;
     throw new VaultError("BACKEND_ERROR", "vault: failed to read audit rows");
   }
 
@@ -257,7 +317,8 @@ export async function readAuditRow(db: SqlExec, id: string): Promise<VaultAuditR
        FROM oke_vault_audit WHERE id = $1`,
       [id],
     );
-  } catch {
+  } catch (error) {
+    if (isVaultError(error)) throw error;
     throw new VaultError("BACKEND_ERROR", "vault: failed to read audit row");
   }
   const row = rows[0];
@@ -329,7 +390,8 @@ export async function verifyAuditChain(db: SqlExec): Promise<AuditChainResult> {
       `SELECT id, action, path, actor_type, actor_id, success, error_code, error_message, request_id, prev_hash, row_hash, created_at
        FROM oke_vault_audit ORDER BY seq ASC`,
     );
-  } catch {
+  } catch (error) {
+    if (isVaultError(error)) throw error;
     throw new VaultError("BACKEND_ERROR", "vault: failed to read audit rows");
   }
 

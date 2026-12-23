@@ -160,6 +160,11 @@ export const OKE_ERROR_TEXT: Readonly<Record<string, OkeErrorText>> = {
       "The Console operator store needs {url}, the {console} login, and it is not set. The app login ({app}) has no grant on the Console tables.",
     fix: "Set {url} to the {console} login. `oke dev` creates it and writes it to .env.local; elsewhere `okm roles apply` creates it from okmodel.config.ts. `oke doctor` shows the three role URLs.",
   },
+  STORE_VAULT_URL_MISSING: {
+    cause:
+      "The built-in vault needs {url}, the {vault} login, and it is not set. The app login ({app}) has no grant on the vault tables.",
+    fix: "Set {url} to the {vault} login, and declare `roles.vault` in okmodel.config.ts. `oke dev` creates it and writes it to .env.local; elsewhere `okm roles apply` creates it. `oke doctor` shows the role URLs.",
+  },
   SCOPE_INVALID: {
     cause: 'The scope "{scope}" at {where} is not valid: {reason}.',
     fix: "Write it as resource:action, resource:action:own, resource.field:action, or console:name[:action]. See /docs/elements/gate/scopes.",

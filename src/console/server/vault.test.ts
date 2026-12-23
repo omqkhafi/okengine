@@ -363,7 +363,7 @@ describe("set / rotate", () => {
   test("set updates fingerprint and never returns value", async () => {
     const rt = await runtime();
     const before = rt.fingerprint("STRIPE_KEY");
-    const result = setVaultValue(rt, {
+    const result = await setVaultValue(rt, {
       name: "STRIPE_KEY",
       value: "sk_rotated_value_xyz",
     });
@@ -375,7 +375,7 @@ describe("set / rotate", () => {
 
   test("rotate is the same write path", async () => {
     const rt = await runtime();
-    const result = rotateVaultValue(rt, {
+    const result = await rotateVaultValue(rt, {
       name: "STRIPE_KEY",
       value: "sk_new",
     });
