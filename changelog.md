@@ -139,6 +139,11 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 💥 Breaking Changes
 
+#### Vault
+
+- A tenant can no longer write the shared vault secrets. The single `FOR ALL` policy `oke_vault_secrets_tenant` on `oke_vault_secrets` is replaced by one policy per command: a login held to row-level security reads its own tenant's rows and the global ones (`tenant_id IS NULL`), and inserts, updates, and deletes its own tenant's rows only. Before, SQL running as `oke_app` under any tenant could add, change, or delete a global row.
+- Migration: global rows are written by the table owner only. The next helper install by the owner drops the old policy and creates the new ones. Where row-level security is on and `DATABASE_URL` is not the owner, `oke vault set` of a global secret is now refused; pass the owner's URL with `--url`.
+
 #### Signals
 
 - The old SQL `postgres` signal driver is deleted (`openPostgresSignal`, `postgresSignalDriver`, `createPostgresSignalFake`, `PostgresSignalSql`, `clients.signalSql`, `SignalOpenOptions.sql` / `outboxSql`). `drivers.signal: "postgres"` runs only on an OKModel `store.sql` that carries `okeTables`, and stops with OKE1115 otherwise. No data migration: the tables are the same.
