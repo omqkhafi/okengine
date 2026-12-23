@@ -13,9 +13,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { and, desc, eq, like, lt, or } from "drizzle-orm";
 import { integer, pgTable, text } from "drizzle-orm/pg-core";
+import { memorySqlDriver } from "../../drivers/memory.ts";
 import { pgliteDriver } from "../../drivers/pglite.ts";
 import type { SqlConnection } from "../../drivers/types.ts";
+import { createFxContext } from "../../kernel/fx.ts";
 import { isFlowFailure } from "../../kernel/hooks.ts";
+import { store } from "../store.ts";
+import type { StoreRuntime } from "./runtime.ts";
 import { createSqlStoreHandle, type SqlStoreHandle } from "./sql-session.ts";
 
 const posts = pgTable("posts", {
@@ -271,5 +275,57 @@ describe("SqlStoreHandle — SQL constraints become typed failures", () => {
     if (isFlowFailure(fk)) {
       expect(fk.error.code).toBe("ForeignKey");
     }
+  });
+});
+
+describe("run(builder) passes $n SQL through", () => {
+  /** A builder as `run()` sees one: only `toSQL()`. */
+  const built = (sql: string, ...params: unknown[]) => ({ toSQL: () => ({ sql, params }) });
+
+  test("round trip: $1 in literals and comments, reused and out-of-order params", async () => {
+    const decl = store.sql("app");
+    const { fx } = createFxContext({
+      flow: "posts.run",
+      effects: { reads: ["sql:app"], writes: ["sql:app"] },
+      storeRuntime: { open: async () => sharedHandle } as unknown as StoreRuntime,
+    });
+    const db = fx.store(decl);
+
+    await db.run(
+      built(
+        `INSERT INTO "posts" ("id", "title", "created_at") VALUES ($2, $1, $3) -- $4`,
+        "costs $1 ?",
+        "p1",
+        7,
+      ),
+    );
+    const rows = await db.run(
+      built(
+        `SELECT "title", 'was $1' AS "lit", $q$ $2 $q$ AS "body", $1::text AS "again" /* $9 */
+         FROM "posts" WHERE "id" = $1`,
+        "p1",
+      ),
+    );
+    expect(rows).toEqual([{ title: "costs $1 ?", lit: "was $1", body: " $2 ", again: "p1" }]);
+  });
+
+  test("a $n beyond the params is refused, not bound as null", async () => {
+    await expect(sharedHandle.run(built("SELECT $1::text, $2::text", "a"))).rejects.toThrow();
+  });
+
+  test("memory converts $n for a filtered builder", async () => {
+    const conn = await memorySqlDriver.connect({ role: "primary" });
+    const handle = createSqlStoreHandle("sql:app", {
+      connection: conn,
+      classifications: new Map(),
+      routedRole: "primary",
+    });
+    await handle.insert(posts).values({ id: "p1", title: "costs $1", createdAt: 7 });
+    expect(await handle.run(built(`SELECT "title" FROM "posts" WHERE "id" = $1`, "p1"))).toEqual([
+      { title: "costs $1" },
+    ]);
+    await expect(
+      handle.run(built(`SELECT "title" FROM "posts" WHERE "id" = $2`, "p1")),
+    ).rejects.toMatchObject({ code: 1120 });
   });
 });

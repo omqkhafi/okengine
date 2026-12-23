@@ -358,8 +358,9 @@ const OKE_ERROR_ROWS = {
    */
   STORE_LIVE_READ_LIMIT: { code: 1119, domain: "store" },
   /**
-   * A SQL statement's `?` placeholders cannot be bound: their count is not the value count,
-   * or `?` and `$n` are mixed. Refused before the statement is sent.
+   * A SQL statement's placeholders cannot be bound: the `?` count is not the value count,
+   * `?` and `$n` are mixed, or (`memory` driver) a `$n` has no value. Refused before the
+   * statement is sent.
    */
   STORE_SQL_PLACEHOLDERS: { code: 1120, domain: "store" },
   /**

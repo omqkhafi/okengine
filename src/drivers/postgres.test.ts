@@ -19,6 +19,7 @@ import {
   toPostgresParams,
 } from "./postgres.ts";
 import { connectPglite } from "./pglite.ts";
+import { fromPostgresParams } from "./postgres-params.ts";
 
 afterEach(async () => {
   resumeSharedPostgresClients();
@@ -91,6 +92,43 @@ describe("toPostgresParams", () => {
     const sql = "SELECT current_setting('oke.scopes', true)::jsonb ? p_scope";
     expect(toPostgresParams(sql)).toBe(sql);
     expect(toPostgresParams(sql, [])).toBe(sql);
+  });
+});
+
+describe("fromPostgresParams", () => {
+  test.each([
+    ["a string", "'costs $1'"],
+    ["an E string", String.raw`E'\' $1'`],
+    ["a dollar-quoted body", "$tag$ $1 $tag$"],
+    ["a quoted identifier", '"$1"'],
+    ["a line comment", "1 -- $1\n"],
+    ["a block comment", "1 /* $1 /* $2 */ $3 */"],
+  ])("leaves $1 in %s alone", (_name, skipped) => {
+    expect(fromPostgresParams(`SELECT ${skipped}, $1 AS v`, ["x"])).toEqual({
+      sql: `SELECT ${skipped}, ? AS v`,
+      params: ["x"],
+    });
+  });
+
+  test("repeats a reused value and follows out-of-order numbers", () => {
+    expect(fromPostgresParams("SELECT $2, $1, $2", ["a", "b"])).toEqual({
+      sql: "SELECT ?, ?, ?",
+      params: ["b", "a", "b"],
+    });
+  });
+
+  test("returns SQL with no $n as written", () => {
+    const sql = "SELECT '$1', a$1 FROM t WHERE id = ?";
+    expect(fromPostgresParams(sql, ["a"])).toEqual({ sql, params: ["a"] });
+  });
+
+  test.each([
+    ["SELECT $2", ["a"]],
+    ["SELECT $0", ["a"]],
+    ["SELECT $1", []],
+    ["SELECT $1, ?", ["a"]],
+  ])("OKE1120 for %s with %p", (sql, values) => {
+    expect(() => fromPostgresParams(sql, values)).toThrow(expect.objectContaining({ code: 1120 }));
   });
 });
 

@@ -470,6 +470,11 @@ SQL text given to `SqlConnection.query` / `exec` (`okengine/drivers`) on `postgr
 
 A statement whose placeholder count is not the number of values, or that mixes `?` with `$n`, throws OKE1120 before it is sent. A statement written only with `$n` is not checked.
 
+`fx.store(db).run(builder)` passes the SQL from `toSQL()` on with its `$n` placeholders, so a `$1`
+inside a string or comment stays text, and `$n` may be reused or out of order. PostgreSQL rejects a
+`$n` that has no value. The `memory` driver, which binds only `?`, converts `$n` itself and throws
+OKE1120 for that.
+
 ## Live reads
 
 `fx.live(table, { query })` streams a read as Server-Sent Events: a frame at start, and another

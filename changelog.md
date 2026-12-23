@@ -335,6 +335,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 🐛 Fixed
 
+#### Store
+
+- `fx.store(db).run(builder)` no longer rewrites every `$<digits>` in the builder's SQL to `?`. A `$1` inside a string, quoted identifier, comment or dollar-quoted body was rewritten too, which shifted the values or broke the statement, and a `$n` with no value was bound as null. The SQL and its params now reach `postgres` and `pglite` as compiled. The `memory` driver converts `$n` itself, skipping the same text, and throws OKE1120 for a `$n` with no value.
+
 #### Schema facts
 
 - A damaged `.oke/schema-facts.json`, or one of another version, no longer stops `oke dev`, `oke build` or `oke db search-backfill` in Manifest extraction: it warns with OKE1906 and reads as missing. A file from a newer CLI is still never overwritten.

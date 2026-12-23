@@ -13,6 +13,7 @@ import {
   PG_MEMORY_STALE_VERSIONS,
   type PgExtensionInfo,
 } from "./pg-extensions.ts";
+import { fromPostgresParams } from "./postgres-params.ts";
 import type {
   FilesBucket,
   FilesDriver,
@@ -43,15 +44,17 @@ function stripTrailingSemicolons(sql: string): string {
 
 /**
  * Console DML is typed with literals; the session compiler binds `?`.
- * Only rewrite when the caller sent no params so compiled SQL stays intact.
+ * Literals are only rewritten when the caller sent no params so compiled SQL
+ * stays intact. `$n` SQL (a query builder through `run()`) becomes `?` first.
  */
 function prepareSql(
   sql: string,
   params: readonly unknown[],
 ): { readonly text: string; readonly params: readonly unknown[] } {
-  const text = stripTrailingSemicolons(sql);
-  if (params.length > 0 || !/^(INSERT|UPDATE|DELETE|SELECT)\b/i.test(text)) {
-    return { text, params };
+  const bound = fromPostgresParams(stripTrailingSemicolons(sql), params);
+  const text = bound.sql;
+  if (bound.params.length > 0 || !/^(INSERT|UPDATE|DELETE|SELECT)\b/i.test(text)) {
+    return { text, params: bound.params };
   }
   return rewriteSqlLiterals(text);
 }
