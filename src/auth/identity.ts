@@ -7,7 +7,7 @@ import { createBunCrypto } from "../runtime/primitives.ts";
 import { assertNotBreached, type BreachCheckFn } from "./breach-check.ts";
 import { assertPasswordPolicy, type PasswordPolicyOptions } from "./password-policy.ts";
 import { revokePrincipalSessions, type SessionStore } from "./sessions.ts";
-import { okid } from "../okid.ts";
+import { newId } from "../kernel/new-id.ts";
 
 /** User-plane identity row (logical). */
 export interface UserIdentityRow {
@@ -100,7 +100,7 @@ export async function ensureUserByEmail(
     const existing = store.users.get(existingId);
     if (existing) return existing;
   }
-  const id = okid();
+  const id = newId();
   const user: UserIdentityRow = {
     id,
     email,
@@ -142,7 +142,7 @@ export async function createUserWithPassword(
   const crypto = createBunCrypto();
   const now = options.now ?? (() => Date.now());
   const t = now();
-  const id = options.id ?? okid();
+  const id = options.id ?? newId();
   const user: UserIdentityRow = {
     id,
     email,
@@ -153,7 +153,7 @@ export async function createUserWithPassword(
     updatedAt: t,
     extra: { ...(options.extra ?? {}) },
   };
-  const accountId = okid();
+  const accountId = newId();
   const account: UserAccountRow = {
     id: accountId,
     userId: id,
@@ -279,7 +279,7 @@ export async function linkOrProvision(
   }
 
   const t = now();
-  const userId = options.currentUserId ?? okid();
+  const userId = options.currentUserId ?? newId();
   const existingUser = store.users.get(userId);
   const user: UserIdentityRow = existingUser ?? {
     id: userId,
@@ -292,7 +292,7 @@ export async function linkOrProvision(
     extra: {},
   };
   const account: UserAccountRow = {
-    id: okid(),
+    id: newId(),
     userId,
     provider,
     providerAccountId,
@@ -405,7 +405,7 @@ export async function completeVerifiedEmailSignIn(
     let created = false;
     if (!account) {
       account = {
-        id: okid(),
+        id: newId(),
         userId: user.id,
         provider: options.provider,
         providerAccountId,
@@ -428,7 +428,7 @@ export async function completeVerifiedEmailSignIn(
   }
 
   // 3. Fresh provision — verified from the start.
-  const userId = okid();
+  const userId = newId();
   const user: UserIdentityRow = {
     id: userId,
     email,
@@ -440,7 +440,7 @@ export async function completeVerifiedEmailSignIn(
     extra: {},
   };
   const account: UserAccountRow = {
-    id: okid(),
+    id: newId(),
     userId,
     provider: options.provider,
     providerAccountId,

@@ -3,7 +3,7 @@
  * and the fleet registry.
  */
 
-import { okid } from "../okid.ts";
+import { newId } from "./new-id.ts";
 
 /** Prefix for process instance ids minted at boot. */
 export const INSTANCE_ID_PREFIX = "inst-";
@@ -12,7 +12,7 @@ export const INSTANCE_ID_PREFIX = "inst-";
  * Mint a process instance id (`inst-<okid>`).
  */
 export function mintInstanceId(): string {
-  return okid({ prefix: INSTANCE_ID_PREFIX });
+  return `${INSTANCE_ID_PREFIX}${newId()}`;
 }
 
 /**

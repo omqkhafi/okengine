@@ -11,7 +11,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { schema, table, t } from "okmodel/pg";
 import { open as openBun } from "okmodel/pg/bun";
-import { watch } from "okmodel/pg/watch";
+import { watch, type WatchWake } from "okmodel/pg/watch";
 import { columnTenancy, global } from "okmodel/tenancy";
 import { testing } from "okmodel/testing";
 
@@ -47,16 +47,23 @@ const legacy = table(
 
 describe("watchCachedTables", () => {
   const fakeClient = () => {
-    const handlers = new Map<string, () => unknown>();
+    const handlers = new Map<string, (wake: WatchWake) => unknown>();
+    const state: { now: "push" | "poll" } = { now: "poll" };
     const stopped: string[] = [];
     const api = (name: string) => ({
-      watch: (_options: unknown, handler: () => unknown) => {
+      watch: (_options: unknown, handler: (wake: WatchWake) => unknown) => {
         handlers.set(name, handler);
-        return { stop: async () => void stopped.push(name) };
+        return {
+          get state() {
+            return state.now;
+          },
+          stop: async () => void stopped.push(name),
+        };
       },
     });
     return {
       handlers,
+      state,
       stopped,
       client: { notes: api("notes"), quiet: api("quiet"), legacy: api("legacy") },
     };
@@ -75,9 +82,29 @@ describe("watchCachedTables", () => {
     expect(watches.watched).toEqual(["notes"]);
     expect(watches.ttlOnly).toEqual(["quiet", "legacy"]);
     expect([...fake.handlers.keys()]).toEqual(["notes"]);
-    fake.handlers.get("notes")!();
-    fake.handlers.get("notes")!();
+    fake.handlers.get("notes")!({ cause: "start" });
+    fake.handlers.get("notes")!({ cause: "notify" });
     expect(dropped).toEqual([["sql:app"], ["sql:app"]]);
+  });
+
+  test("a floor run drops nothing while the watch pushes, and drops while it polls", () => {
+    const fake = fakeClient();
+    let drops = 0;
+    watchCachedTables({
+      store: "app",
+      schema: built,
+      client: fake.client,
+      acceptRemote: () => void drops++,
+    });
+    const wake = fake.handlers.get("notes")!;
+    fake.state.now = "push";
+    wake({ cause: "floor" });
+    expect(drops).toBe(0);
+    for (const cause of ["start", "notify", "reconnect"] as const) wake({ cause });
+    expect(drops).toBe(3);
+    fake.state.now = "poll";
+    wake({ cause: "floor" });
+    expect(drops).toBe(4);
   });
 
   test("asks an unscoped client when the schema has tenancy", async () => {

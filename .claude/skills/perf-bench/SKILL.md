@@ -35,7 +35,7 @@ Prefer a count over a time. `bun run perf:l1` gives gzip bytes and the build-gra
 
 ### 3. Write the bench with mitata
 
-Put it in a `*.bench.ts` file (never `*.test.ts`) and list it in PERF.md. [mitata](https://github.com/evanwashere/mitata) runs on Bun. See [templates/example.bench.ts](templates/example.bench.ts) and the real one, `src/okid.bench.ts`.
+Put it in a `*.bench.ts` file (never `*.test.ts`) and list it in PERF.md. [mitata](https://github.com/evanwashere/mitata) runs on Bun. See [templates/example.bench.ts](templates/example.bench.ts) and the real one, `src/kernel/ids.bench.ts`.
 
 - **Absolute first.** Measure ns per call on a **representative workload** (the call shape callers use, a batch the way a row insert makes one). A good ratio alone does not prove good real-world speed.
 - **Platform baseline second.** The closest built-in doing similar work: `crypto.randomUUID()` for ids, `JSON.parse` for parsers, `TextDecoder` for codecs, a raw `Bun.SQL` or socket call for drivers. Put it in the same group with `.baseline(true)` so mitata prints the ratio.

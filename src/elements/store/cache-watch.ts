@@ -7,13 +7,16 @@
  * table of an OKModel `store.sql` and drops the store's cache entries
  * (`sql:<store>`, the resource a flow's read effect names) on each run.
  *
- * OKModel runs the handler at start, on each wake, after a reconnect of its
- * listen connection, and at least every `maxLag`. It passes no payload and no
- * cause, so every run invalidates: a wake missed while the connection was down
- * is covered by the run after the reconnect, and a client that cannot receive
- * pushes (PGlite, a transaction pooler) still invalidates on the `maxLag`
- * floor. A table without `watch()` stays TTL-only across instances.
+ * OKModel runs the handler at start, on each notification, after a reconnect of
+ * its listen connection, and on the `maxLag` floor, and names which in
+ * `wake.cause`. A floor run while the watch is pushing drops nothing: the
+ * notification already did, and a wake missed while the connection was down is
+ * covered by the `reconnect` run. A watch that is not pushing (`state: "poll"`)
+ * invalidates on the floor. A table without `watch()` stays TTL-only across
+ * instances.
  */
+
+import type { WatchWake } from "okmodel/pg/watch";
 
 import type { ResourceRef } from "../../manifest/types.ts";
 import { isEngineTable } from "./engine-model.ts";
@@ -21,6 +24,8 @@ import type { OkModelSchemaLike } from "./okmodel-schema.ts";
 
 /** The part of an OKModel `WatchSubscription` the store keeps. */
 export interface CacheWatchSubscription {
+  /** `"poll"` until a delivery self-test succeeds, then `"push"`. */
+  readonly state?: "push" | "poll";
   /** Resolves after the first run, once the watch hears writes (or is polling). */
   run?(): Promise<void>;
   /** Stops the watch, waiting for a handler that is running. */
@@ -99,9 +104,12 @@ export function watchCachedTables(options: CacheWatchOptions): CacheWatches {
       continue;
     }
     try {
-      const subscription = api.watch(
+      const subscription: CacheWatchSubscription = api.watch(
         { onError: (error: unknown) => onError(error, name) },
-        () => void options.acceptRemote([resource]),
+        (wake: WatchWake) => {
+          if (wake.cause === "floor" && subscription.state === "push") return;
+          void options.acceptRemote([resource]);
+        },
       );
       subscriptions.push(subscription);
       // `watch()` returns before LISTEN is in place; a write in between is lost.

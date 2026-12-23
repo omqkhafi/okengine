@@ -9,7 +9,11 @@
  * row's changes run in order and no other key waits on it (one in-flight message
  * per ordering key is a database rule: `oke_signal_messages_key_inflight`).
  *
- * The job carries `{ table, op, key }` and the Flow reads the row itself. When the
+ * The job carries `{ table, op, key }` and the Flow reads the row itself. A change
+ * of a tenant table also carries the row's tenant, in the job's origin: the Flow
+ * runs inside it, so `fx.store(db)` is `db.for(change.tenant)`. A truncate and a
+ * table with no tenant carry none. The feed runs wherever OKModel's named watch
+ * does: PostgreSQL over any connection, and PGlite. When the
  * signal queue lives in the same database as the feed (the engine store), the jobs
  * are written in the same transaction that moves the feed cursor, so a crash
  * neither loses nor repeats an enqueue. Otherwise the enqueue and the cursor move
@@ -22,8 +26,9 @@
 
 import type { SignalDecl } from "../elements/signal/declare.ts";
 import { isOkModelSchema, type OkModelSchemaLike } from "../elements/store/okmodel-schema.ts";
-import type { SignalBus, SignalEmitOptions } from "../drivers/signal-types.ts";
+import type { SignalBus, SignalEmitOptions, SignalOrigin } from "../drivers/signal-types.ts";
 import type { CdcPayload } from "./cdc-payload.ts";
+import { newId } from "./new-id.ts";
 import type { Binding } from "./on.ts";
 import type { CdcTrigger } from "./triggers.ts";
 
@@ -116,6 +121,8 @@ export function cdcOrderingKey(table: string, key: Readonly<Record<string, unkno
 interface FeedItem {
   readonly op: CdcPayload["op"];
   readonly key: Readonly<Record<string, unknown>>;
+  /** The row's tenant, as `db.for()` takes it. Absent on a truncate and on a table with no tenant. */
+  readonly tenant?: Readonly<Record<string, string | number>>;
 }
 
 /** The part of an OKModel table entry the checks read. */
@@ -132,6 +139,8 @@ export interface CdcPlanEntry {
   readonly store: string;
   readonly table: string;
   readonly flows: readonly string[];
+  /** The tenancy key of a tenant table: the field of `FeedChange.tenant` the Flow runs in. */
+  readonly tenantKey?: string;
 }
 
 const FEED_FIX =
@@ -157,7 +166,10 @@ export function planCdcFeeds(
       isOkModelSchema(s.schema),
   );
   const problems: string[] = [];
-  const byTable = new Map<string, { store: string; table: string; flows: string[] }>();
+  const byTable = new Map<
+    string,
+    { store: string; table: string; flows: string[]; tenantKey?: string }
+  >();
   for (const target of targets) {
     const named =
       target.store === undefined ? models : models.filter((s) => s.name === target.store);
@@ -190,17 +202,22 @@ export function planCdcFeeds(
       );
       continue;
     }
-    // Until 7-7: the feed item carries the tenant, but a flow here does not run as it.
-    if (store.schema.tenancy !== undefined && entry.options?.tenancy?.kind !== "global") {
+    const tenancy = entry.options?.tenancy?.kind === "global" ? undefined : store.schema.tenancy;
+    if (tenancy?.strategy === "composite") {
       problems.push(
-        `${where} (store "${store.name}"), which is a tenant table. CDC on a tenant table is not supported yet: ` +
-          `a changed() flow on it would run with no tenant. Mark the table global with tenancy: global("<reason>"), ` +
-          `or follow it from a Flow that writes it until tenant CDC lands.`,
+        `${where} (store "${store.name}"), which is a table with composite tenancy. ` +
+          `A flow runs in one tenant id, so it cannot run inside (${tenancy.keys?.join(", ")}). ` +
+          `Use column tenancy, or mark the table tenancy: global("<reason>").`,
       );
       continue;
     }
     const key = `${store.name}\u0000${target.table}`;
-    const planned = byTable.get(key) ?? { store: store.name, table: target.table, flows: [] };
+    const planned = byTable.get(key) ?? {
+      store: store.name,
+      table: target.table,
+      flows: [],
+      ...(tenancy?.key !== undefined ? { tenantKey: tenancy.key } : {}),
+    };
     if (!planned.flows.includes(target.flow)) planned.flows.push(target.flow);
     byTable.set(key, planned);
   }
@@ -226,8 +243,9 @@ export interface CdcFeedOptions {
    *
    * @param flow - Flow name
    * @param payload - The change
+   * @param origin - The job's origin: its `tenant` is the changed row's, or `null`
    */
-  readonly run: (flow: string, payload: CdcPayload) => Promise<void>;
+  readonly run: (flow: string, payload: CdcPayload, origin?: SignalOrigin) => Promise<void>;
   /** Receives a failure of a feed pass after boot. Default: `console.error`. */
   readonly onError?: (error: unknown, table: string) => void;
 }
@@ -260,28 +278,17 @@ function codeOf(error: unknown): string | undefined {
 }
 
 /**
- * Turn a failure to start a feed into the boot error that names the fix.
+ * Turn a failure to start a feed into a boot error that names the table.
  *
  * @param error - What the subscription raised
  * @param store - Store name
  * @param table - Table name
  */
 function startFailure(error: unknown, store: string, table: string): Error {
-  const where = `the change feed of table "${table}" (store "${store}")`;
   const message = error instanceof Error ? error.message : String(error);
-  if (codeOf(error) === "OKM1936") {
-    return new Error(
-      `oke boot: ${where} cannot hold its cursor and its jobs in one transaction on this connection: ` +
-        `the URL is a transaction pooler (OKM1936). Fix: point the store at a direct or a session-mode URL ` +
-        `(not a transaction pooler such as PgBouncer in transaction mode), ` +
-        `or give the pooled app URL a direct one with connect({ listen }).`,
-      { cause: error },
-    );
-  }
   return new Error(
-    `oke boot: ${where} did not start (${codeOf(error) ?? "error"}): ${message} ` +
-      `CDC needs a named OKModel feed on PostgreSQL over a direct or a session connection; ` +
-      `PGlite and a transaction pooler cannot run it.`,
+    `oke boot: the change feed of table "${table}" (store "${store}") did not start ` +
+      `(${codeOf(error) ?? "error"}): ${message}`,
     { cause: error },
   );
 }
@@ -311,7 +318,7 @@ export async function startCdcFeed(options: CdcFeedOptions): Promise<CdcFeed> {
       if (subscribed.has(flow)) continue;
       subscribed.add(flow);
       await bus.subscribe(cdcSignalName(flow), cdcConsumerId(flow), async (message) => {
-        await options.run(flow, message.payload as CdcPayload);
+        await options.run(flow, message.payload as CdcPayload, message.origin);
       });
     }
   }
@@ -357,8 +364,15 @@ export async function startCdcFeed(options: CdcFeedOptions): Promise<CdcFeed> {
                 op: change.op,
                 key: JSON.parse(JSON.stringify(change.key, jsonSafe)) as CdcPayload["key"],
               };
+              const tenant =
+                entry.tenantKey === undefined ? undefined : change.tenant?.[entry.tenantKey];
               return emit(cdcSignalName(flow), payload, {
                 key: cdcOrderingKey(entry.table, change.key),
+                ...(tenant === undefined
+                  ? {}
+                  : {
+                      origin: { principal: "system:cdc", tenant: String(tenant), request: newId() },
+                    }),
               });
             }),
           ),
@@ -394,7 +408,7 @@ export async function startCdcFeed(options: CdcFeedOptions): Promise<CdcFeed> {
         },
       );
       subscriptions.push(sub);
-      // `run()` returns after the first pass, so a refusal (pooler, PGlite) is a boot error.
+      // `run()` returns after the first pass, so a feed that cannot start is a boot error.
       try {
         await sub.run();
       } catch (error) {

@@ -38,7 +38,7 @@ function fakeOkm(
 const ok = {
   schema: "okm.cli/1",
   command: "roles apply",
-  okmVersion: "0.12.2",
+  okmVersion: "0.12.3",
   ok: true,
   exit: 0,
   data: { text: "created oke_migrate\ncreated oke_app\ncreated oke_console" },

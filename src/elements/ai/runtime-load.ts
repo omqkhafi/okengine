@@ -21,11 +21,6 @@ export function loadApprovalHttp(): typeof import("./approval-http.ts") {
   return lazyRequire(import.meta.dir, ["approval", "http"].join("-"));
 }
 
-/** Run ids. The extended okid table stays off this graph. */
-export function loadOkid(): typeof import("../../okid.ts") {
-  return lazyRequire(`${import.meta.dir}/../..`, ["ok", "id"].join(""));
-}
-
 /** SSE id stamp for a followed event. */
 export function loadSseId(): typeof import("../../kernel/sse-id.ts") {
   return lazyRequire(`${import.meta.dir}/../../kernel`, ["sse", "id"].join("-"));

@@ -11,7 +11,7 @@
     "@duckdb/node-api": "^2.0.1-r.2",
     "oxc-parser": "^0.163.0",
     "zod": "^4.6.7",
-    "okmodel": "^0.12.2"
+    "okmodel": "^0.12.3"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",

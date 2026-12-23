@@ -3,7 +3,6 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { OKID_ALPHABET } from "../okid-shared.ts";
 import { createClient } from "./create.ts";
 import { IDEMPOTENCY_KEY_ALPHABET } from "./transport.ts";
 import type { AppOf } from "./types.ts";
@@ -139,9 +138,10 @@ describe("transport — retry", () => {
     expect(keys).toEqual(["form-key-0123456789"]);
   });
 
-  test("inlined idempotency alphabet matches OKID_ALPHABET", () => {
-    expect(IDEMPOTENCY_KEY_ALPHABET).toBe(OKID_ALPHABET);
-    expect(IDEMPOTENCY_KEY_ALPHABET).toHaveLength(64);
+  test("the inlined idempotency alphabet is the 64 URL-safe characters of OKID", () => {
+    expect(IDEMPOTENCY_KEY_ALPHABET).toBe(
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_",
+    );
   });
 
   test("missing crypto sends no idempotency key", async () => {

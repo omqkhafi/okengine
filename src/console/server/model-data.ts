@@ -179,7 +179,7 @@ async function clientFor(
   const tenancy = decl.schema.tenancy;
   const tenant = access.tenant ?? rowTenant;
   if (tenancy === undefined) return root as unknown as Client;
-  if (tenant !== undefined && typeof tenancy.key === "string") {
+  if (tenant !== undefined && tenancy.strategy !== "composite" && tenancy.key !== undefined) {
     return root.for!({
       [tenancy.key]: tenantValue(tenancy.type, tenant),
     }) as unknown as Client;

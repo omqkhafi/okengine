@@ -32,7 +32,7 @@ import {
   z,
   type AuthMethodOptions,
 } from "./auth/shared.ts";
-import { okid } from "../okid.ts";
+import { newId } from "../kernel/new-id.ts";
 import { lazySchema } from "../shared/zod.ts";
 
 const DEFAULT_TTL_MS = 10 * 60 * 1000;
@@ -129,10 +129,10 @@ export function magicLink(opts: MagicLinkOptions = {}): PluginDef {
     do: async (input, fx) => {
       const email = normalizeEmail(input.email);
       if (!email.includes("@")) return fail("AuthFailed", { reason: "invalid_email" });
-      const token = `ml_${okid()}`;
+      const token = `ml_${newId()}`;
       const now = runtime.now();
       putVerification(verifications, {
-        id: okid(),
+        id: newId(),
         identifier: `magic:${email}`,
         value: await hashChallenge(token),
         expiresAt: now + ttlMs,

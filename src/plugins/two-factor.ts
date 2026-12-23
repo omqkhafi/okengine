@@ -49,7 +49,7 @@ import {
   z,
   type AuthMethodOptions,
 } from "./auth/shared.ts";
-import { okid } from "../okid.ts";
+import { newId } from "../kernel/new-id.ts";
 
 /** Per-user TOTP / email-OTP + recovery state. */
 export interface TwoFactorRow {
@@ -154,7 +154,7 @@ export function twoFactor(opts: TwoFactorOptions = {}): PluginDef {
     invalidateVerifications(verifications, identifier, now);
     const sealed = await sealOtp(secret, otpCode);
     putVerification(verifications, {
-      id: okid(),
+      id: newId(),
       identifier,
       value: await hashChallenge(otpCode),
       expiresAt: now + 10 * 60 * 1000,

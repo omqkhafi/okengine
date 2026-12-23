@@ -27,7 +27,7 @@ import { createVaultSurface } from "./vault.ts";
 import { createRunsSurface } from "./runs.ts";
 import { createMessagingMethods } from "./messaging.ts";
 import { createAiMethods } from "./ai.ts";
-import { okid } from "../../okid.ts";
+import { newId } from "../new-id.ts";
 import { fxJson } from "./json.ts";
 import type { FxAuthIdentity } from "../fx-auth-keys.ts";
 
@@ -198,7 +198,7 @@ export function createFxContext(options: CreateFxOptions): FxContext {
     locale,
     lastEventId: options.lastEventId,
     id() {
-      return okid();
+      return newId();
     },
     auth,
     operator,

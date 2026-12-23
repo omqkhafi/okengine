@@ -35,7 +35,6 @@ import { flow, resetFlowSeq } from "./flow.ts";
 import { createFx } from "./fx.ts";
 import { clearJournalHeartbeats } from "./journal.ts";
 import { on, resetBindings } from "./on.ts";
-import { tenantOfRecord } from "./principal-tenant.ts";
 import type { Principal } from "./principal.ts";
 import type { AnyFlowDef } from "./flow.ts";
 import type { Binding } from "./on.ts";
@@ -225,16 +224,6 @@ describe("a CDC flow", () => {
     // No grants declared: it holds none.
     expect(byId["system:plans.watch"]?.scopes).toEqual([]);
     expect(Object.keys(byId)).toHaveLength(3);
-  });
-
-  test("takes the tenant from the change record's tenant column", () => {
-    const db = store.sql("db", { schema: appSchema });
-    expect(tenantOfRecord(db, "notes", null, { id: 1, tenantId: "acme" })).toBe("acme");
-    // A database row image is snake case.
-    expect(tenantOfRecord(db, "notes", { id: 1, tenant_id: "acme" }, null)).toBe("acme");
-    // A global table's rows carry no tenant; nor does a record that has no value.
-    expect(tenantOfRecord(db, "plans", null, { id: 1, tenantId: "acme" })).toBeNull();
-    expect(tenantOfRecord(db, "notes", null, { id: 1 })).toBeNull();
   });
 
   test("the Manifest lists its grants, on the trigger and on the flow", async () => {

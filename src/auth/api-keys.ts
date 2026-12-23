@@ -14,7 +14,7 @@ import { assertAttenuated } from "./attenuation.ts";
 import { emitAuthChange, SCOPE_CACHE_TTL_MS } from "./live-scopes.ts";
 import type { AuthPlane } from "./planes.ts";
 import type { ApiKeyRow } from "./tables.ts";
-import { okid } from "../okid.ts";
+import { newId } from "../kernel/new-id.ts";
 
 /** Capability / Manifest resource for `fx.auth` key methods. */
 export const AUTH_API_KEYS_RESOURCE = "auth:api-keys";
@@ -154,7 +154,7 @@ export async function createApiKey(
   assertAttenuated(options.creatorScopes, options.scopes, "api key");
 
   const now = options.now ?? (() => Date.now());
-  const id = options.id ?? okid();
+  const id = options.id ?? newId();
   const secret = options.secret ?? `oke_${id.replace(/-/g, "")}_${randomSecret()}`;
   const pepper = options.pepper ?? store.pepper ?? DEFAULT_PEPPER;
   const hash = options.hash ?? (await hashApiKeySecret(secret, pepper));

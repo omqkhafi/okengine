@@ -18,7 +18,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { schema, table, t } from "okmodel/pg";
 import { connect } from "okmodel/pg/bun";
 
-import { okid } from "../okid.ts";
+import { newId } from "../kernel/new-id.ts";
 import { isolatedPostgres } from "../tables/test-helpers.ts";
 import { LIVE_PG } from "./lib/infra.ts";
 import { runPhase } from "./lib/phase.ts";
@@ -65,7 +65,7 @@ describe.skipIf(!ENABLED)("G19 — store CRUD, bare OKModel client", () => {
   });
 
   test("insert / update / one / find / page / mixed", async () => {
-    const ids = Array.from({ length: OPS }, () => `bench-g19-${okid()}`);
+    const ids = Array.from({ length: OPS }, () => `bench-g19-${newId()}`);
     const metrics: Record<string, number> = {};
     const phase = (label: string, op: (i: number) => Promise<unknown>) =>
       runPhase(metrics, "[G19]", label, OPS, op);

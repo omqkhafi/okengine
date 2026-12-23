@@ -8,7 +8,8 @@ import { currentAbortSignal } from "../../../kernel/abort-scope.ts";
 import { isJournalSuspend } from "../../../kernel/journal-suspend.ts";
 import { AiDurableRequiredError } from "../approval.ts";
 import { createEventQueue, type AgentEventEmit, type AgUiEvent } from "../events.ts";
-import { loadOkid, loadSseId } from "../runtime-load.ts";
+import { newId } from "../../../kernel/new-id.ts";
+import { loadSseId } from "../runtime-load.ts";
 import {
   AI_DEFAULT_MAX_STEPS,
   AgentLoopHalt,
@@ -38,7 +39,7 @@ export function streamAgentRun(
   const { agents, models, eventLog, agentRuns, now, noteAppendFailure, clientFor } = ctx;
   const queue = createEventQueue();
   const signal = currentAbortSignal();
-  const threadId = runOpts.threadId ?? loadOkid().okid();
+  const threadId = runOpts.threadId ?? newId();
   let skipLoggedStart = false;
   let runId = runOpts.runId ?? "";
   let appendChain: Promise<unknown> = Promise.resolve();
@@ -84,7 +85,7 @@ export function streamAgentRun(
         const prior = await eventLog.read(runId, 0);
         skipLoggedStart = prior.some((row) => row.event.type === "RUN_STARTED");
       } else {
-        runId = runOpts.runId ?? loadOkid().okid();
+        runId = runOpts.runId ?? newId();
         runOpts.onRunId?.(runId);
       }
       emit({ type: "RUN_STARTED", threadId, runId });

@@ -48,7 +48,7 @@ import { flow, type AnyFlowDef } from "../kernel/flow.ts";
 import type { Binding } from "../kernel/on.ts";
 import { http } from "../kernel/triggers.ts";
 import { installGracefulShutdown } from "../kernel/graceful-shutdown.ts";
-import { okid } from "../okid.ts";
+import { newId } from "../kernel/new-id.ts";
 import { createBunRuntime } from "../runtime/bun.ts";
 
 const mode = process.argv[2];
@@ -176,7 +176,7 @@ const rlsWrite = flow("bench.rls", {
         .store(db)
         .insert(benchTable)
         .values({
-          id: okid(),
+          id: newId(),
           tenant_id: body.tenantId ?? `tenant-${i}`,
           instance_id: instanceId,
           at: Date.now(),
@@ -251,7 +251,7 @@ const channelBulk = flow("bench.channel-bulk", {
     let sent = 0;
     for (let i = 0; i < count; i++) {
       const r = await channelRt.send(WELCOME.name, {
-        to: `bench-${okid()}@example.test`,
+        to: `bench-${newId()}@example.test`,
         data: { i },
       });
       if (r.ok) sent++;

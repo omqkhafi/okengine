@@ -98,7 +98,7 @@ const api = createClient<App>("http://localhost:6530");
 const { data, error } = await api.main.health({});
 ```
 
-Native ids: import `okid` from `okengine/okid` — compact, URL-safe, cryptographically random (`okid()`, `okid(16)`, `okid({ sortable: true })`).
+Native ids: import `okid` from `okengine/okid` (the generators of `okmodel/ids`) — compact, URL-safe, cryptographically random: `.default(okid({ prefix: "usr_" }))` on a column, or `okid()()` to mint one.
 
 Full walkthrough: [Basic usage](https://oke.omqkhafi.dev/docs/get-started/basic-usage).
 

@@ -14,7 +14,7 @@ import { OkeError, OKE_ERRORS } from "../kernel/errors.ts";
 import { LIVE_RESUME_GAP } from "../kernel/errors-live-resume.ts";
 import { isOutcomeUnknown } from "../kernel/outcome-unknown.ts";
 import type { SignalDelivery } from "../manifest/types.ts";
-import { okid } from "../okid.ts";
+import { newId } from "../kernel/new-id.ts";
 import { createLiveIterable } from "./signal-live-iter.ts";
 import { createOncePool, describeSignalJob, resolveSignalConcurrency } from "./signal-pool.ts";
 import { liveIdsToPrune, skipAfterId } from "./signal-retention.ts";
@@ -425,7 +425,7 @@ export async function createTableSignalBus<Tx>(
     const decl = requireDecl(signal);
     const t = now();
     return {
-      id: signalIdempotentId(signal, emitOptions) ?? okid(),
+      id: signalIdempotentId(signal, emitOptions) ?? newId(),
       signal,
       payload: JSON.stringify(payload ?? null),
       orderingKey:

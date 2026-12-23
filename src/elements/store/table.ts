@@ -6,7 +6,7 @@
  */
 
 import type { ColumnClassification } from "../../manifest/types.ts";
-import { okid } from "../../okid.ts";
+import { newId } from "../../kernel/new-id.ts";
 
 /** Column descriptor with optional classification. */
 export interface ColumnDef {
@@ -421,7 +421,7 @@ export function classificationsFromTable(table: TableHandle): Record<string, Col
  * `$defaultFn(id)` in schemas.
  */
 export function id(): string {
-  return okid();
+  return newId();
 }
 
 /**

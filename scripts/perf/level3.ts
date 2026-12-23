@@ -17,7 +17,7 @@ const ROOT = resolve(import.meta.dir, "../..");
 
 /** Profile targets: a mitata script, or a `bun test` bench file. */
 const TARGETS = {
-  okid: { file: "src/okid.bench.ts", runner: "script" },
+  okid: { file: "src/kernel/ids.bench.ts", runner: "script" },
   "cold-start": { file: "src/runtime/cold-start.bench.ts", runner: "test" },
   routing: { file: "src/kernel/routing-budget.bench.ts", runner: "test" },
   aot: { file: "src/compiler/aot.bench.ts", runner: "test" },

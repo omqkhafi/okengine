@@ -14,7 +14,7 @@ import type { Fx } from "./interface.ts";
 import type { ResourceRef } from "../../manifest/types.ts";
 import type { FxStubStoreHandle, FxStoreHandle } from "./handles.ts";
 import { touchDryRunStore, isDryRun, DryRunWriteIsolationError } from "../dry-run.ts";
-import { okid } from "../../okid.ts";
+import { newId } from "../new-id.ts";
 import type {
   StoreRuntime,
   SqlStoreDecl,
@@ -89,7 +89,7 @@ export function createStoreSurface(
       },
       insert(row: Record<string, unknown>): Promise<{ id: string }> {
         return gated("write", ref, () => {
-          const id = typeof row.id === "string" ? row.id : okid();
+          const id = typeof row.id === "string" ? row.id : newId();
           table().set(id, { ...row, id });
           return { id };
         });

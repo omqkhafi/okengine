@@ -43,7 +43,7 @@ export interface FxRetryOptions {
 /**
  * Default retry filter — skip abort, durable-sleep park, an unknown outcome
  * (the write may have happened, so running it again may do it twice), and a
- * database refusal (SQLSTATE 42501: the same grant or policy refuses it again).
+ * database refusal (OKModel `forbidden`: the same grant or policy refuses it again).
  *
  * @param err - Thrown value
  */

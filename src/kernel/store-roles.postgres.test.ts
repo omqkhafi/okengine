@@ -87,7 +87,7 @@ export default defineConfig({
   roles: {
     migration: { name: "${names.migrate}", env: "MIGRATE_DATABASE_URL" },
     app: { name: "${names.app}", env: "DATABASE_URL" },
-    console: { name: "${names.console}", env: "CONSOLE_DATABASE_URL", bypassRls: "Console data admin", memberOf: ["${names.app}"] },
+    console: { name: "${names.console}", env: "CONSOLE_DATABASE_URL", bypassRls: "Console data admin", memberOf: ["app"] },
   },
 });
 `;

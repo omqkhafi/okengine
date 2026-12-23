@@ -4,6 +4,7 @@
  * @module
  */
 
+import type { SignalOrigin } from "../../drivers/signal-types.ts";
 import type { JobVia } from "../principal.ts";
 import type { AnyFlowDef } from "../flow.ts";
 import type { Binding } from "../on.ts";
@@ -35,15 +36,23 @@ export function grantsOfJob(
 
 /**
  * Run one `changed()` flow for one change. It runs as `system:<flow>` with the
- * grants of its registration, and no tenant (a tenant table is refused at boot).
+ * grants of its registration, inside the changed row's tenant when the origin
+ * carries one.
  */
 export function runCdcFlow(
   state: AppState,
   binding: Binding,
   payload: CdcPayload,
+  origin?: SignalOrigin,
 ): Promise<ExecuteResult> {
   const via: JobVia = { kind: "cdc", name: payload.table };
   return state.execute(binding.flow, payload, binding.trigger as CdcTrigger, {
-    job: { handler: binding.flow.name, grants: grantsOfJob(state, binding.flow, via), via },
+    ...(origin !== undefined ? { tenant: { id: origin.tenant } } : {}),
+    job: {
+      handler: binding.flow.name,
+      grants: grantsOfJob(state, binding.flow, via),
+      via,
+      ...(origin !== undefined ? { origin } : {}),
+    },
   });
 }

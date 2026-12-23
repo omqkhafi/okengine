@@ -69,38 +69,6 @@ export function isTenantTable(decl: { readonly schema?: unknown }, table: unknow
   return entry === undefined || (entry[1] as { tenantScoped?: boolean }).tenantScoped !== false;
 }
 
-/** `tenantId` → `tenant_id`. */
-const snake = (key: string): string => key.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
-
-/**
- * The tenant a change record belongs to, read from the row itself.
- *
- * Only an OKModel store with column or RLS tenancy declares which column holds
- * the tenant (`schema.tenancy.key`); a `global` table has none. The row image
- * is a database row, so the key is read as written and in snake case.
- * Anything else (a table map, a composite key, a missing or empty value) is
- * `null`: the job then has no tenant, and OKE1840 guards its tenant tables.
- *
- * @param decl - `store.sql` declaration of the changed table
- * @param table - Changed table
- * @param before - Row before the change
- * @param after - Row after the change
- */
-export function tenantOfRecord(
-  decl: { readonly schema?: unknown },
-  table: string,
-  before: Readonly<Record<string, unknown>> | null,
-  after: Readonly<Record<string, unknown>> | null,
-): string | null {
-  const schema = decl.schema;
-  if (!isOkModelSchema(schema) || typeof schema.tenancy?.key !== "string") return null;
-  if (!isTenantTable(decl, table)) return null;
-  const row = after ?? before;
-  if (row === null) return null;
-  const value = row[schema.tenancy.key] ?? row[snake(schema.tenancy.key)];
-  return typeof value === "string" || typeof value === "number" ? String(value) : null;
-}
-
 /**
  * Names a client of an OKModel store exposes its tenant tables under: each
  * table's name and its camel-case form. Empty for a store with no tenancy.

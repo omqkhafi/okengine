@@ -40,7 +40,7 @@ import { http } from "./triggers.ts";
 import { GATE_KV_NAMESPACE } from "./boot-bind/gate.ts";
 import { createBunRuntime } from "../runtime/bun.ts";
 import { installGracefulShutdown } from "./graceful-shutdown.ts";
-import { okid } from "../okid.ts";
+import { newId } from "./new-id.ts";
 
 const mode = process.argv[2];
 if (mode !== "serve") {
@@ -183,7 +183,7 @@ try {
   const write = flow("horizontal.write", {
     effects: { writes: ["sql:db"] },
     do: async (_input, fx) => {
-      const id = okid();
+      const id = newId();
       await fx
         .store(db)
         .insert(writesTable)
