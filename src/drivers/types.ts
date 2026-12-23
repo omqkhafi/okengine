@@ -56,15 +56,16 @@ export interface SqlConnection {
   /**
    * Run a parameterised query and return rows.
    *
-   * @param sql - SQL text with `?` placeholders. A `?` in a string, quoted
-   * identifier or comment is not one; write the jsonb `?` operator as `??`.
+   * @param sql - SQL text with `?` placeholders, or only `$n` ones (a query
+   * builder through `run()`). A `?` in a string, quoted identifier or comment is
+   * not one; write the jsonb `?` operator as `??`.
    * @param params - Bound parameters
    */
   query(sql: string, params?: readonly unknown[]): Promise<SqlRow[]>;
   /**
    * Execute a statement (DDL / DML) and return change count when known.
    *
-   * @param sql - SQL text with `?` placeholders
+   * @param sql - SQL text with `?` placeholders, or only `$n` ones
    * @param params - Bound parameters
    */
   exec(sql: string, params?: readonly unknown[]): Promise<{ changes: number }>;

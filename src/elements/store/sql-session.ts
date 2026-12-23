@@ -705,25 +705,6 @@ export function createSqlStoreHandle(
     return withSchemaGuard(() => withRlsStamp((conn) => conn.exec(sql, params), sql));
   }
 
-  /**
-   * Rewrite Drizzle `$1` placeholders to the connection's `?` form.
-   *
-   * @param sql - Dialect SQL
-   * @param params - Bindings in `$n` order (1-based)
-   */
-  function fromDialect(
-    sql: string,
-    params: readonly unknown[],
-  ): { sql: string; params: unknown[] } {
-    if (!sql.includes("$")) return { sql, params: [...params] };
-    const ordered: unknown[] = [];
-    const text = sql.replace(/\$(\d+)/g, (_match, index: string) => {
-      ordered.push(params[Number(index) - 1]);
-      return "?";
-    });
-    return { sql: text, params: ordered };
-  }
-
   async function withRlsStamp<T>(fn: (conn: SqlConnection) => Promise<T>, sql: string): Promise<T> {
     if (!rls || !RLS_CONTEXT_DRIVERS.has(connection.driverId)) return fn(activeConnection());
     if (isRlsStampExemptSql(sql)) return fn(activeConnection());
@@ -1417,13 +1398,13 @@ export function createSqlStoreHandle(
     async run<T extends SqlRow = SqlRow>(builder: {
       toSQL(): { readonly sql: string; readonly params: readonly unknown[] };
     }): Promise<T[]> {
+      // Passed on as compiled: postgres and pglite bind `$n`, `memory` converts it.
       const compiled = builder.toSQL();
-      const dialect = fromDialect(compiled.sql, compiled.params);
-      if (isSqlDml(dialect.sql)) {
-        await exec(dialect.sql, dialect.params);
+      if (isSqlDml(compiled.sql)) {
+        await exec(compiled.sql, compiled.params);
         return [];
       }
-      return query(dialect.sql, dialect.params) as Promise<T[]>;
+      return query(compiled.sql, compiled.params) as Promise<T[]>;
     },
 
     async ensureTable(table: TableHandle) {
