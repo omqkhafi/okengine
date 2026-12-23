@@ -366,6 +366,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### Runtime
 
+- The `postgres` and `pglite` drivers number only real `?` placeholders. A `?` in a string, a quoted identifier or a comment, or in `?|`, `?&` and `@?`, was numbered too whenever values were bound, so values went to the wrong slots. `??` now writes the jsonb key-exists operator, and a statement whose `?` count is not its value count, or that mixes `?` with `$n`, throws OKE1120 (`STORE_SQL_PLACEHOLDERS`).
 - Durable runs: the write that completes, fails, or parks a run now carries the holder's lease token. It was sent after the lease was dropped locally, so a holder that had been taken over could overwrite the new holder's run and clear its lease, letting a third instance resume it. It is now refused with `JOURNAL_STALE_LEASE`; a request whose flow had already returned still answers and logs `journal.lease.lost`.
 - Durable runs: a run that another instance finishes between a resume's status check and its lease claim is no longer run again. The status is read a second time under the lease.
 - Durable runs: a due sleep claimed by the scheduler while the same instance's boot scan was resuming that run could be left with nobody running it until the lease lapsed (30 s by default). The scan's lease attempt met the claim's row lock and gave up, and the tick skipped the run as already in flight. The tick now waits for that attempt and then resumes the run.

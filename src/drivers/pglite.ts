@@ -99,7 +99,7 @@ export async function connectPglite(options: SqlConnectOptions = {}): Promise<Sq
       // Prepared `query` rejects multi-command scripts (`BEGIN; SET; …`).
       // Param-less SQL uses simple-protocol `exec` (helpers, BEGIN, SET).
       if (params.length === 0) {
-        const results = await db.exec(sql);
+        const results = await db.exec(toPostgresParams(sql));
         const last = results[results.length - 1];
         return { changes: last?.affectedRows ?? 0 };
       }

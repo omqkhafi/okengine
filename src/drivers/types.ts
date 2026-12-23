@@ -56,7 +56,8 @@ export interface SqlConnection {
   /**
    * Run a parameterised query and return rows.
    *
-   * @param sql - SQL text with `?` placeholders
+   * @param sql - SQL text with `?` placeholders. A `?` in a string, quoted
+   * identifier or comment is not one; write the jsonb `?` operator as `??`.
    * @param params - Bound parameters
    */
   query(sql: string, params?: readonly unknown[]): Promise<SqlRow[]>;
