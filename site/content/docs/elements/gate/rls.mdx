@@ -1,6 +1,6 @@
 ---
 title: "RLS"
-description: "Row-level security on an OKModel store: tenant isolation in the database, access policies, and the three database roles."
+description: "Row-level security on an OKModel store: tenant isolation in the database, access policies, and the database roles."
 icon: "Rows3"
 source: "docs/spec/unified-theory.md"
 ---
@@ -60,7 +60,7 @@ export const app = oke({ name: "shop", gate: { auth: { tenant: true } } });
 <Step>
 ### Push the schema and query
 
-`oke dev` creates the three database roles on the local database and pushes the schema. In a Flow,
+`oke dev` creates the database roles on the local database and pushes the schema. In a Flow,
 `fx.store(db)` is already inside the caller's tenant:
 
 ```typescript title="src/flows/invoices/list.ts"
@@ -136,6 +136,7 @@ widen what a caller sees, so write yours as `restrictive`.
 | `oke_migrate` | `MIGRATE_DATABASE_URL` | Owns the schema and runs DDL.              |
 | `oke_app`     | `DATABASE_URL`         | The runtime. Always under RLS.             |
 | `oke_console` | `CONSOLE_DATABASE_URL` | The team's data tool. Bypasses it, no DDL. |
+| `oke_vault`   | `VAULT_DATABASE_URL`   | The built-in vault. The vault tables only. |
 
 The runtime refuses a superuser or table owner as `DATABASE_URL` (OKE1114). Declaring the roles is
 covered in [Store · SQL](/docs/elements/store/sql#database-roles). Per-table rights go in the table's

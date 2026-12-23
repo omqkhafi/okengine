@@ -156,11 +156,7 @@ describe("OKE_RLS_HELPER_STATEMENTS", () => {
     const { installOkeRlsHelpers } = await import("./pg-rls.ts");
     await installOkeRlsHelpers(async (sql) => {
       ran.push(sql);
-      if (sql.startsWith("CREATE EXTENSION")) return;
-      if (sql.includes("pg_vault") || sql.includes("vault.")) {
-        throw new Error("stop before vault attach");
-      }
-    }).catch(() => undefined);
+    });
     expect(ran[0]).toContain("pg_advisory_xact_lock");
     const extensionAt = ran.indexOf(OKE_PG_STAT_STATEMENTS_SQL);
     expect(extensionAt).toBeGreaterThanOrEqual(0);

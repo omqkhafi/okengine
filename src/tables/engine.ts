@@ -34,6 +34,17 @@ export const engineTable = (app: AppGrant) =>
 export const consoleOnlyTable = (console: AppGrant) =>
   ({ tenancy: global("engine state"), grants: { app: [], console } }) as const;
 
+/**
+ * Table options of a vault table: `oke_app` and `oke_console` get nothing, and the vault login
+ * (`oke_vault`, `VAULT_DATABASE_URL`) gets what the built-in vault does to it. The `vault` key is
+ * the `roles.vault` entry of `okmodel.config.ts` (every starter declares it; a config without it
+ * fails OKM1910).
+ *
+ * @param vault - The vault login's grant
+ */
+export const vaultOnlyTable = (vault: AppGrant) =>
+  ({ tenancy: global("engine state"), grants: { app: [], vault } }) as const;
+
 /** Epoch-millisecond column. The engine stores times as `BIGINT` numbers. */
 export const ms = () => t.bigint({ as: "number" });
 

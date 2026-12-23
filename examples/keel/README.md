@@ -30,13 +30,14 @@ Dev vault fallbacks in `src/core.ts` let Docker boot without real keys. Copy
 
 ## Database roles
 
-`okmodel.config.ts` declares three logins, one per kind of work:
+`okmodel.config.ts` declares four logins, one per kind of work:
 
 | Role          | Variable               | Does                                |
 | ------------- | ---------------------- | ----------------------------------- |
 | `oke_migrate` | `MIGRATE_DATABASE_URL` | owns the schema, runs DDL           |
 | `oke_app`     | `DATABASE_URL`         | the runtime: DML only, under RLS    |
 | `oke_console` | `CONSOLE_DATABASE_URL` | the Console data tool: bypasses RLS |
+| `oke_vault`   | `VAULT_DATABASE_URL`   | the built-in vault: its tables only |
 
 `oke dev` creates them on the local database. For any other database run
 `okm roles apply --admin-env <NAME>` once, then `oke migrate`.

@@ -73,19 +73,21 @@ export interface VaultBag {
   /** All names present in this bag. */
   names(): readonly string[];
   /**
-   * Write / overwrite a secret (mutable bags: `memory` · `managed`).
+   * Write / overwrite a secret (mutable bags). Rejects when the backend did not
+   * take the value, and the bag keeps the old one.
    * Used for per-subject crypto-shred keys in the runs store.
    *
    * @param name - Secret name
    * @param value - Cleartext
    */
-  set?(name: string, value: string): void;
+  set?(name: string, value: string): Promise<void>;
   /**
    * Delete a secret (mutable bags). Erasure deletes the key, not the bytes.
+   * Rejects when the backend did not take the delete.
    *
    * @param name - Secret name
    */
-  delete?(name: string): boolean;
+  delete?(name: string): Promise<boolean>;
   /** Close remote clients when applicable. */
   close?(): Promise<void>;
 }

@@ -225,15 +225,16 @@ oke db push --allow-data-loss
 
 ### `oke doctor` and the database roles
 
-When `DATABASE_URL` is a Postgres URL, `oke doctor` prints the three database URLs and the login each connects as:
+When `DATABASE_URL` is a Postgres URL, `oke doctor` prints the database URLs and the login each connects as (`VAULT_DATABASE_URL` when the app uses the built-in vault or the variable is set):
 
 ```text
 DATABASE_URL          connects as oke_app
 MIGRATE_DATABASE_URL  connects as oke_migrate (owns tables · can run DDL)
 CONSOLE_DATABASE_URL  not set
+VAULT_DATABASE_URL    connects as oke_vault
 ```
 
-A `DATABASE_URL` that is a superuser, a `BYPASSRLS` role, or the table owner is an error (`db_role`, the runtime's OKE1114). A missing `MIGRATE_DATABASE_URL` is a warning. Without `CONSOLE_DATABASE_URL` doctor warns that the Console will not start (OKE1117) and how to set it. See [Database roles](/docs/elements/store/sql#database-roles).
+A `DATABASE_URL` that is a superuser, a `BYPASSRLS` role, or the table owner is an error (`db_role`, the runtime's OKE1114). A missing `MIGRATE_DATABASE_URL` is a warning. Without `CONSOLE_DATABASE_URL` doctor warns that the Console will not start (OKE1117) and how to set it. A missing `VAULT_DATABASE_URL` with the built-in vault is an error: the app does not boot (OKE1121). See [Database roles](/docs/elements/store/sql#database-roles).
 
 ### `oke doctor` on OKModel
 

@@ -37,13 +37,13 @@ export interface SubjectKeyVault {
    * @param name - Secret name
    * @param value - Cleartext
    */
-  put(name: string, value: string): void;
+  put(name: string, value: string): Promise<void>;
   /**
    * Delete a secret.
    *
    * @param name - Secret name
    */
-  delete(name: string): boolean;
+  delete(name: string): Promise<boolean>;
   /**
    * Whether a secret is present.
    *
@@ -62,13 +62,13 @@ export function subjectKeysFromVault(vault: VaultRuntime): SubjectKeyVault {
     read(name) {
       return vault.read(name);
     },
-    put(name, value) {
+    async put(name, value) {
       if (typeof vault.put !== "function") {
         throw new Error("vault: put() required for subject keys");
       }
-      vault.put(name, value);
+      await vault.put(name, value);
     },
-    delete(name) {
+    async delete(name) {
       if (typeof vault.delete !== "function") {
         throw new Error("vault: delete() required for subject-key erasure");
       }
@@ -91,10 +91,10 @@ export function createMemorySubjectKeys(seed?: Readonly<Record<string, string>>)
       if (v === undefined) throw new Error(`subject key missing: ${name}`);
       return v;
     },
-    put(name, value) {
+    async put(name, value) {
       map.set(name, value);
     },
-    delete(name) {
+    async delete(name) {
       return map.delete(name);
     },
     has(name) {
@@ -102,6 +102,9 @@ export function createMemorySubjectKeys(seed?: Readonly<Record<string, string>>)
     },
   };
 }
+
+/** Keys being written, per store, so two calls for a new subject do not make two keys. */
+const creatingKeys = new WeakMap<SubjectKeyVault, Map<string, Promise<Uint8Array>>>();
 
 /**
  * Ensure a per-subject AES-256 key exists; return raw key bytes.
@@ -114,12 +117,22 @@ export async function ensureSubjectKey(
   subjectId: string,
 ): Promise<Uint8Array> {
   const name = subjectKeyName(subjectId);
-  if (!keys.has(name)) {
-    const raw = crypto.getRandomValues(new Uint8Array(32));
-    keys.put(name, Buffer.from(raw).toString("base64"));
-    return raw;
+  if (keys.has(name)) return Buffer.from(keys.read(name), "base64");
+  let creating = creatingKeys.get(keys);
+  if (!creating) {
+    creating = new Map();
+    creatingKeys.set(keys, creating);
   }
-  return Buffer.from(keys.read(name), "base64");
+  let pending = creating.get(name);
+  if (!pending) {
+    const raw = crypto.getRandomValues(new Uint8Array(32));
+    pending = keys
+      .put(name, Buffer.from(raw).toString("base64"))
+      .then(() => raw)
+      .finally(() => creating.delete(name));
+    creating.set(name, pending);
+  }
+  return pending;
 }
 
 /**
@@ -179,7 +192,7 @@ export async function revealArchived(
  * @param subjectId - Subject id
  * @returns Whether a key was deleted
  */
-export function eraseSubject(keys: SubjectKeyVault, subjectId: string): boolean {
+export function eraseSubject(keys: SubjectKeyVault, subjectId: string): Promise<boolean> {
   return keys.delete(subjectKeyName(subjectId));
 }
 

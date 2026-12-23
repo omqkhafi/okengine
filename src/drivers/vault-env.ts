@@ -57,18 +57,16 @@ export const envVaultDriver: VaultDriver = {
       },
       ...(mutable
         ? {
-            set(name: string, value: string) {
+            async set(name: string, value: string) {
+              if (path) await Bun.write(path, formatDotenv(new Map(map).set(name, value)));
               map.set(name, value);
-              if (path) {
-                void Bun.write(path, formatDotenv(map));
-              }
             },
-            delete(name: string) {
-              const had = map.delete(name);
-              if (had && path) {
-                void Bun.write(path, formatDotenv(map));
-              }
-              return had;
+            async delete(name: string) {
+              if (!map.has(name)) return false;
+              const next = new Map(map);
+              next.delete(name);
+              if (path) await Bun.write(path, formatDotenv(next));
+              return map.delete(name);
             },
           }
         : {}),

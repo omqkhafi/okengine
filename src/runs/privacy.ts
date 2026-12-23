@@ -30,9 +30,9 @@ export interface PrivacyEraseResult {
  *
  * @param options - Subject + vault
  */
-export function privacyErase(options: PrivacyEraseOptions): PrivacyEraseResult {
+export async function privacyErase(options: PrivacyEraseOptions): Promise<PrivacyEraseResult> {
   const key = subjectKeyName(options.subjectId);
-  const deleted = eraseSubject(options.subjectKeys, options.subjectId);
+  const deleted = await eraseSubject(options.subjectKeys, options.subjectId);
   const write = options.write ?? ((t) => process.stdout.write(t));
   write(
     deleted

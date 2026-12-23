@@ -4,7 +4,6 @@
  */
 
 import { isDuplicateRelation, PG_DDL_LOCK } from "./pg-ddl.ts";
-import { lazyRequire } from "../kernel/lazy-require.ts";
 
 /** Policy command (`FOR`). */
 export type SqlPolicyCommand = "ALL" | "SELECT" | "INSERT" | "UPDATE" | "DELETE";
@@ -120,6 +119,18 @@ $oke_rls_role$`,
   `GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA oke TO ${OKE_RLS_ROLE}`,
   `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${OKE_RLS_ROLE}`,
   `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${OKE_RLS_ROLE}`,
+  // The blanket grant above must not reach the vault tables: they are `oke_vault`'s alone.
+  `DO $oke_vault_revoke$
+DECLARE t regclass;
+BEGIN
+  FOR t IN SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname IN
+      ('oke_vault_secrets', 'oke_vault_keys', 'oke_vault_audit', 'oke_vault_master', 'oke_vault_status')
+  LOOP
+    EXECUTE format('REVOKE ALL ON TABLE %s FROM ${OKE_RLS_ROLE}', t);
+  END LOOP;
+END
+$oke_vault_revoke$`,
   `GRANT ${OKE_RLS_ROLE} TO CURRENT_USER`,
   `DO $oke_app_search_path$
 BEGIN
@@ -132,7 +143,6 @@ $oke_app_search_path$`,
 
 /**
  * All {@link OKE_RLS_HELPER_STATEMENTS} as one script (PGlite `exec` / `oke db push`).
- * Vault table RLS is attached by {@link installOkeRlsHelpers} after helpers exist.
  */
 export const OKE_RLS_HELPER_SQL = `${OKE_RLS_HELPER_STATEMENTS.join(";\n")};`;
 
@@ -176,10 +186,6 @@ export async function installOkeRlsHelpers(
   for (const stmt of OKE_RLS_HELPER_STATEMENTS) {
     await execTolerant(exec, stmt, isDuplicateRelation, transactional);
   }
-  const { attach } = lazyRequire<{
-    attach: (exec: (sql: string) => Promise<unknown>) => Promise<void>;
-  }>(import.meta.dir, ["pg", "vault", "rls"].join("-"));
-  await attach(exec);
 }
 
 let rlsSavepointSeq = 0;

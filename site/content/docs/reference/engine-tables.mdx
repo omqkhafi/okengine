@@ -5,7 +5,7 @@ icon: "Table"
 source: "docs/spec/unified-theory.md"
 ---
 
-The engine runs no DDL. Its tables (journal, signals, search stats, vault, auth, Console) are declared in `okengine/tables` as OKModel tables, so your OKModel schema and migrations own them: the migration role (`oke_migrate`) creates them, and the runtime (`oke_app`) only reads and writes rows, and only the rows each table needs ([Grants](#grants)). A table that is missing stops the start with [OKE1115](/docs/reference/errors).
+The engine runs no DDL. Its tables (journal, signals, search stats, vault, auth, Console) are declared in `okengine/tables` as OKModel tables, so your OKModel schema and migrations own them: the migration role (`oke_migrate`) creates them, and the runtime (`oke_app`) only reads and writes rows, and only the rows each table needs (the vault and Console tables have logins of their own) (the vault and Console tables have logins of their own) ([Grants](#grants)). A table that is missing stops the start with [OKE1115](/docs/reference/errors).
 
 <Callout title="The one rule">
   The engine tables are global engine state, not tenant data. Spread the groups you run into your
@@ -148,38 +148,53 @@ The check reads table names only. A table of an older shape (a column added late
 
 Each engine table declares what the runtime login (`oke_app`) really does to it, read off the code that touches the table. Nothing is granted by accident: a table the engine never deletes from does not give `oke_app` `DELETE`, and an append-only log does not give it `UPDATE`. The migration role owns every table.
 
-The Console data login (`oke_console`) is a member of `oke_app` (`memberOf: ["app"]`, the `roles` key, so `SET LOCAL ROLE oke_app` works). On every table the runtime uses it takes the app role's rights as they are, so it can do nothing there that the runtime cannot. The six Console tables are the exception: only the Console touches them, so they declare `grants: { app: [], console: [...] }`. `oke_app` gets nothing on them, and `oke_console` gets what the Console does to each. That grant names the `console` role, so a schema that spreads `okeConsoleTables` fails with OKM1910 when `okmodel.config.ts` has no `console` role. Every starter declares it.
+The Console data login (`oke_console`) is a member of `oke_app` (`memberOf: ["app"]`, the `roles` key, so `SET LOCAL ROLE oke_app` works). On every table the runtime uses it takes the app role's rights as they are, so it can do nothing there that the runtime cannot. The five [vault tables](#vault-tables) and the six [Console tables](#console-tables) are the exception. Only the built-in vault touches the first, and only the Console the second. The Console tables so they declare `grants: { app: [], console: [...] }`. `oke_app` gets nothing on them, and `oke_console` gets what the Console does to each. That grant names the `console` role, so a schema that spreads `okeConsoleTables` fails with OKM1910 when `okmodel.config.ts` has no `console` role. Every starter declares it.
 
-| Table                     | `oke_app` may                  | Why                                                              |
-| ------------------------- | ------------------------------ | ---------------------------------------------------------------- |
-| `oke_journal_runs`        | select, insert, update         | Runs are claimed, renewed, fenced, finished; never deleted       |
-| `oke_journal_entries`     | select, insert, update         | Entries are appended; a wake-up rewrites one; never deleted      |
-| `oke_idempotency`         | select, insert, update, delete | Claimed, completed, expired, purged                              |
-| `oke_signal_messages`     | select, insert, update, delete | Enqueued, claimed, acked, dead-lettered, purged                  |
-| `oke_signal_writes`       | select, insert                 | Write markers are inserted and read, never changed               |
-| `oke_crons`               | select, insert, update         | Schedules are upserted and leased; never deleted                 |
-| `oke_instances`           | select, insert, update, delete | Heartbeat upsert; the row goes on shutdown                       |
-| `oke_kv`                  | select, insert, update, delete | `get`, `set`, `delete`, expiry purge                             |
-| `oke_runs`                | select, insert, delete         | Run events are appended and queried; `runs.keep` deletes old     |
-| `oke_channel_consent`     | select, insert, update, delete | Opt-ins are upserted and withdrawn                               |
-| `oke_channel_bounce`      | select, insert, update, delete | Bounces are upserted and cleared                                 |
-| `oke_channel_receipt`     | select, insert, update         | Receipts are inserted and updated; never deleted                 |
-| `oke_decision_labels`     | select, insert                 | Labels are appended and read, never changed                      |
-| `oke_decision_candidates` | select, insert, update         | Candidates are upserted; never deleted                           |
-| `oke_decision_drift`      | select, insert, update, delete | Drift state is upserted and cleared                              |
-| `oke_agent_run`           | select, insert, update, delete | Headers are inserted, claimed by the sweep, removed              |
-| `oke_agent_event`         | select, insert, delete         | Events are appended and removed with their run                   |
-| `oke_search_stats`        | select                         | Read by search; `oke db search-backfill` writes it               |
-| `oke_search_df`           | select                         | Read by search; `oke db search-backfill` writes it               |
-| `oke_search_planes`       | select                         | Read by search; `oke db search-backfill` writes it               |
-| `oke_api_keys`            | select, insert, update         | Upserted (create, revoke, last use); never deleted               |
-| `oke_identities`          | select, insert, update         | Upserted; never deleted                                          |
-| `oke_credentials`         | select, insert, update         | Upserted; never deleted                                          |
-| `oke_vault_secrets`       | select, insert, update, delete | Versions are written, soft-deleted, purged                       |
-| `oke_vault_keys`          | select, insert, update         | Inserted and re-wrapped; they leave with their secret by cascade |
-| `oke_vault_audit`         | select, insert, delete         | The chain is appended and read; only retention deletes           |
-| `oke_vault_master`        | select, insert, update         | Created and re-keyed; never deleted                              |
-| `oke_vault_status`        | select, insert, update         | The singleton row is created and updated                         |
+| Table                     | `oke_app` may                  | Why                                                          |
+| ------------------------- | ------------------------------ | ------------------------------------------------------------ |
+| `oke_journal_runs`        | select, insert, update         | Runs are claimed, renewed, fenced, finished; never deleted   |
+| `oke_journal_entries`     | select, insert, update         | Entries are appended; a wake-up rewrites one; never deleted  |
+| `oke_idempotency`         | select, insert, update, delete | Claimed, completed, expired, purged                          |
+| `oke_signal_messages`     | select, insert, update, delete | Enqueued, claimed, acked, dead-lettered, purged              |
+| `oke_signal_writes`       | select, insert                 | Write markers are inserted and read, never changed           |
+| `oke_crons`               | select, insert, update         | Schedules are upserted and leased; never deleted             |
+| `oke_instances`           | select, insert, update, delete | Heartbeat upsert; the row goes on shutdown                   |
+| `oke_kv`                  | select, insert, update, delete | `get`, `set`, `delete`, expiry purge                         |
+| `oke_runs`                | select, insert, delete         | Run events are appended and queried; `runs.keep` deletes old |
+| `oke_channel_consent`     | select, insert, update, delete | Opt-ins are upserted and withdrawn                           |
+| `oke_channel_bounce`      | select, insert, update, delete | Bounces are upserted and cleared                             |
+| `oke_channel_receipt`     | select, insert, update         | Receipts are inserted and updated; never deleted             |
+| `oke_decision_labels`     | select, insert                 | Labels are appended and read, never changed                  |
+| `oke_decision_candidates` | select, insert, update         | Candidates are upserted; never deleted                       |
+| `oke_decision_drift`      | select, insert, update, delete | Drift state is upserted and cleared                          |
+| `oke_agent_run`           | select, insert, update, delete | Headers are inserted, claimed by the sweep, removed          |
+| `oke_agent_event`         | select, insert, delete         | Events are appended and removed with their run               |
+| `oke_search_stats`        | select                         | Read by search; `oke db search-backfill` writes it           |
+| `oke_search_df`           | select                         | Read by search; `oke db search-backfill` writes it           |
+| `oke_search_planes`       | select                         | Read by search; `oke db search-backfill` writes it           |
+| `oke_api_keys`            | select, insert, update         | Upserted (create, revoke, last use); never deleted           |
+| `oke_identities`          | select, insert, update         | Upserted; never deleted                                      |
+| `oke_credentials`         | select, insert, update         | Upserted; never deleted                                      |
+
+### Vault tables
+
+The built-in vault connects as `oke_vault` (`VAULT_DATABASE_URL`), never as the app login, and so do `oke vault` and the Console's vault pages. These five tables declare `grants: { app: [], vault: [...] }`: `oke_app` and `oke_console` get `permission denied` on every statement, and `oke_vault` gets:
+
+| Table               | `oke_vault` may                | Why                                                              |
+| ------------------- | ------------------------------ | ---------------------------------------------------------------- |
+| `oke_vault_secrets` | select, insert, update, delete | Versions are written, soft-deleted, purged                       |
+| `oke_vault_keys`    | select, insert, update         | Inserted and re-wrapped; they leave with their secret by cascade |
+| `oke_vault_audit`   | select, insert, delete         | The chain is appended and read; only retention deletes           |
+| `oke_vault_master`  | select, insert, update         | Created and re-keyed; never deleted                              |
+| `oke_vault_status`  | select, insert, update         | The singleton row is created and updated                         |
+
+The audit table's sequence (`oke_vault_audit_seq_seq`) gives `usage` to `oke_vault` only. The grant names the `vault` role, so a schema that spreads `okeVaultTables` fails with OKM1910 when `okmodel.config.ts` has none:
+
+```typescript title="okmodel.config.ts"
+vault: { name: "oke_vault", env: "VAULT_DATABASE_URL" },
+```
+
+A Postgres app on the built-in vault without `VAULT_DATABASE_URL` stops with [OKE1121](/docs/reference/errors).
 
 ### Console tables
 

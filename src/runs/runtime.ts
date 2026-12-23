@@ -95,7 +95,7 @@ export interface RunsRuntime {
    *
    * @param subjectId - Subject id
    */
-  erase(subjectId: string): boolean;
+  erase(subjectId: string): Promise<boolean>;
   /** Close the store. */
   close(): Promise<void>;
 }
@@ -205,7 +205,7 @@ export function createRunsRuntime(options: CreateRunsRuntimeOptions = {}): RunsR
       }
       return revealArchived(subjectKeys, subjectId, archived);
     },
-    erase(subjectId) {
+    async erase(subjectId) {
       if (!subjectKeys) return false;
       return eraseSubject(subjectKeys, subjectId);
     },

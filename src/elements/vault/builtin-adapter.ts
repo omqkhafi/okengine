@@ -55,6 +55,8 @@ import {
   releaseRotateLease,
   renewRotateLease,
   verifyAuditChain,
+  withSqlTransaction,
+  withVaultErrors,
   type AuditChainResult,
   type AuditPageOptions,
   type PurgeExpiredResult,
@@ -310,8 +312,8 @@ interface PendingRotation {
 export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): BuiltinVaultAdapter {
   // Secret CRUD retries on connection blips. Audit appends stay on the raw
   // surface so a retry never duplicates a hash-chain row.
-  const rawDb = opts.db;
-  const db = createResilientSqlExec(rawDb);
+  const rawDb = withVaultErrors(opts.db);
+  const db = withVaultErrors(createResilientSqlExec(opts.db));
   const batchSize = Math.max(1, opts.kekRewrapBatchSize ?? DEFAULT_KEK_REWRAP_BATCH_SIZE);
   const rotateLeaseMs = Math.max(50, opts.rotateLeaseMs ?? DEFAULT_ROTATE_LEASE_MS);
   const audit =
@@ -552,58 +554,63 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
     const kekVersion = toInt(master.kek_version);
     const kek = await requireUnsealer().unwrapKek();
 
-    const versions = await db.query<{ next: SqlNumber | null }>(
-      `SELECT MAX(version) + 1 AS next FROM oke_vault_secrets WHERE path = $1`,
-      [path],
-    );
-    const version = versions[0]?.next == null ? 1 : toInt(versions[0].next);
-    const aad = buildAad(path, version, ALGORITHM, kekVersion);
     const metadata = options?.metadata ?? {};
     const expiresAt = resolveExpiry(options);
 
-    const dekBytes = generateDek();
-    let sealedValue: SealedBytes;
-    let wrappedDek: SealedBytes;
-    try {
-      sealedValue = await encryptSecret(await importAesKey(dekBytes), value, aad);
-      wrappedDek = await wrapDek(kek, dekBytes, aad);
-    } finally {
-      zeroBytes(dekBytes);
-    }
+    // The version and its wrapped key are one write: a secret row without a key cannot be read.
+    const { row, version } = await withSqlTransaction(db, async (tx) => {
+      const versions = await tx.query<{ next: SqlNumber | null }>(
+        `SELECT MAX(version) + 1 AS next FROM oke_vault_secrets WHERE path = $1`,
+        [path],
+      );
+      const version = versions[0]?.next == null ? 1 : toInt(versions[0].next);
+      const aad = buildAad(path, version, ALGORITHM, kekVersion);
+      const dekBytes = generateDek();
+      let sealedValue: SealedBytes;
+      let wrappedDek: SealedBytes;
+      try {
+        sealedValue = await encryptSecret(await importAesKey(dekBytes), value, aad);
+        wrappedDek = await wrapDek(kek, dekBytes, aad);
+      } finally {
+        zeroBytes(dekBytes);
+      }
 
-    const inserted = await db.query<{
-      id: string;
-      created_at: Date | string;
-      updated_at: Date | string;
-    }>(
-      `INSERT INTO oke_vault_secrets
-         (path, encrypted_value, iv, auth_tag, version, metadata, algorithm, kek_version, expires_at, tenant_id)
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10)
-       RETURNING id, created_at, updated_at`,
-      [
-        path,
-        sealedValue.ciphertext,
-        sealedValue.iv,
-        sealedValue.tag,
-        version,
-        JSON.stringify(metadata),
-        ALGORITHM,
-        kekVersion,
-        expiresAt ?? null,
-        tenantIdFromVaultPath(path),
-      ],
-    );
-    const row = inserted[0];
-    if (!row) {
-      throw new VaultError("BACKEND_ERROR", "vault: failed to persist the secret version");
-    }
+      const inserted = await tx.query<{
+        id: string;
+        created_at: Date | string;
+        updated_at: Date | string;
+      }>(
+        `INSERT INTO oke_vault_secrets
+           (path, encrypted_value, iv, auth_tag, version, metadata, algorithm, kek_version, expires_at, tenant_id)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10)
+         RETURNING id, created_at, updated_at`,
+        [
+          path,
+          sealedValue.ciphertext,
+          sealedValue.iv,
+          sealedValue.tag,
+          version,
+          JSON.stringify(metadata),
+          ALGORITHM,
+          kekVersion,
+          expiresAt ?? null,
+          tenantIdFromVaultPath(path),
+        ],
+      );
+      const row = inserted[0];
+      if (!row) {
+        throw new VaultError("BACKEND_ERROR", "vault: failed to persist the secret version");
+      }
 
-    await db.execute(
-      `INSERT INTO oke_vault_keys
-         (secret_id, encrypted_dek, dek_iv, dek_auth_tag, algorithm, kek_version)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [row.id, wrappedDek.ciphertext, wrappedDek.iv, wrappedDek.tag, ALGORITHM, kekVersion],
-    );
+      await tx.execute(
+        `INSERT INTO oke_vault_keys
+           (secret_id, encrypted_dek, dek_iv, dek_auth_tag, algorithm, kek_version)
+         VALUES ($1, $2, $3, $4, $5, $6)`,
+        [row.id, wrappedDek.ciphertext, wrappedDek.iv, wrappedDek.tag, ALGORITHM, kekVersion],
+      );
+
+      return { row, version };
+    });
 
     await record(action, options?.actor, { path });
 
@@ -1244,6 +1251,15 @@ export function sqlConnectionAsExec(conn: {
   driverId?: string;
 }): SqlExec {
   let gate: Promise<unknown> = Promise.resolve();
+  /** One connection: a statement outside `begin` must not join an open transaction. */
+  function exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const next = gate.then(work, work);
+    gate = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    return next;
+  }
 
   async function runQuery<T>(sql: string, params?: unknown[]): Promise<T[]> {
     return (await conn.query(sql, params ?? [])) as T[];
@@ -1262,14 +1278,14 @@ export function sqlConnectionAsExec(conn: {
   }
 
   const surface: SqlExec = {
-    query: runQuery,
-    execute: runExecute,
+    query: <T>(sql: string, params?: unknown[]) => exclusive(() => runQuery<T>(sql, params)),
+    execute: (sql, params) => exclusive(() => runExecute(sql, params)),
     begin<T>(fn: (tx: SqlExec) => Promise<T>): Promise<T> {
       const run = async (): Promise<T> => {
         const useSqlTx = conn.driverId !== "memory";
         if (useSqlTx) await runExecute("BEGIN");
         try {
-          // Nested work shares this connection; the gate serializes begin() callers.
+          // Work inside the transaction skips the gate it already holds.
           const result = await fn({
             query: runQuery,
             execute: runExecute,
@@ -1281,12 +1297,7 @@ export function sqlConnectionAsExec(conn: {
           throw error;
         }
       };
-      const next = gate.then(run, run);
-      gate = next.then(
-        () => undefined,
-        () => undefined,
-      );
-      return next;
+      return exclusive(run);
     },
   };
   return surface;

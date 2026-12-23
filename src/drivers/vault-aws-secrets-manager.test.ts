@@ -117,7 +117,7 @@ describe("aws secrets manager vault bag", () => {
   test("set writes through and close settles it", async () => {
     const calls: Call[] = [];
     const bag = await openAwsSecretsManagerBag({ client: fakeClient({ A: "1" }, calls) });
-    bag.set?.("A", "2");
+    await bag.set?.("A", "2");
     expect(bag.get("A")).toBe("2");
     await bag.close?.();
     expect(calls).toContainEqual({ op: "put", name: "A", value: "2" });
@@ -126,24 +126,24 @@ describe("aws secrets manager vault bag", () => {
   test("delete removes locally and remotely", async () => {
     const calls: Call[] = [];
     const bag = await openAwsSecretsManagerBag({ client: fakeClient({ A: "1" }, calls) });
-    expect(bag.delete?.("A")).toBe(true);
+    expect(await bag.delete?.("A")).toBe(true);
     expect(bag.get("A")).toBeUndefined();
     await bag.close?.();
     expect(calls).toContainEqual({ op: "remove", name: "A" });
   });
 
-  test("a lost write surfaces at close instead of vanishing", async () => {
+  test("a failed write reaches the caller and leaves the old value", async () => {
     const bag = await openAwsSecretsManagerBag({
       client: fakeClient({ A: "1" }, [], { putError: new Error("throttled") }),
     });
-    bag.set?.("A", "2");
     let failed: unknown;
     try {
-      await bag.close?.();
+      await bag.set?.("A", "2");
     } catch (error) {
       failed = error;
     }
     expect(isVaultError(failed, "BACKEND_ERROR")).toBe(true);
+    expect(bag.get("A")).toBe("1");
   });
 
   test("missing optional peer reports the install command", async () => {

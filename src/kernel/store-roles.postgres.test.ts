@@ -1,9 +1,9 @@
 /**
- * The three database roles on a real PostgreSQL (`OKE_TEST_POSTGRES_URL`, an admin login;
+ * The four database roles on a real PostgreSQL (`OKE_TEST_POSTGRES_URL`, an admin login;
  * skipped without one).
  *
  * Roles are cluster-wide and other suites use `oke_app`, so this suite declares the same
- * three roles under a unique suffix and runs everything the real names would: `okm roles
+ * four roles under a unique suffix and runs everything the real names would: `okm roles
  * apply` (through `provisionDevRoles`), `okm push` as the migration role, then each login.
  * What the names themselves are is pinned in `pg-roles.test.ts`.
  */
@@ -22,6 +22,7 @@ import { createOperator } from "../auth/operator.ts";
 import { issueSession } from "../auth/sessions.ts";
 import { createPostgresJournalStore } from "../drivers/journal-postgres.ts";
 import { assertAppLogin } from "../elements/store/app-role.ts";
+import { builtinVaultDriver, openBuiltinVaultAdapter } from "../drivers/vault-builtin.ts";
 import { devRoleUrls, OKE_DB_URL_ENV, probeLoginRole } from "../drivers/pg-roles.ts";
 import { okeAuthTables, okeConsoleTables, okeTables, okeVaultTables } from "../tables/index.ts";
 import { isolatedPostgres, OKE_TEST_POSTGRES_URL } from "../tables/test-helpers.ts";
@@ -35,11 +36,13 @@ const names = {
   migrate: `oke_migrate_${suffix}`,
   app: `oke_app_${suffix}`,
   console: `oke_console_${suffix}`,
+  vault: `oke_vault_${suffix}`,
 } as const;
 const urls = available ? devRoleUrls(adminUrl, names) : undefined;
 const MIGRATE = urls?.[OKE_DB_URL_ENV.migrate] ?? "";
 const APP = urls?.[OKE_DB_URL_ENV.app] ?? "";
 const CONSOLE = urls?.[OKE_DB_URL_ENV.console] ?? "";
+const VAULT = urls?.[OKE_DB_URL_ENV.vault] ?? "";
 
 const repoNodeModules = new URL("../../node_modules", import.meta.url).pathname;
 let root = "";
@@ -88,6 +91,7 @@ export default defineConfig({
     migration: { name: "${names.migrate}", env: "MIGRATE_DATABASE_URL" },
     app: { name: "${names.app}", env: "DATABASE_URL" },
     console: { name: "${names.console}", env: "CONSOLE_DATABASE_URL", bypassRls: "Console data admin", memberOf: ["app"] },
+    vault: { name: "${names.vault}", env: "VAULT_DATABASE_URL" },
   },
 });
 `;
@@ -95,6 +99,7 @@ export default defineConfig({
 const ENGINE_APP = () => engineUrls[OKE_DB_URL_ENV.app]!;
 const ENGINE_MIGRATE = () => engineUrls[OKE_DB_URL_ENV.migrate]!;
 const CONSOLE_ENGINE = () => engineUrls[OKE_DB_URL_ENV.console]!;
+const VAULT_ENGINE = () => engineUrls[OKE_DB_URL_ENV.vault]!;
 
 async function as<T>(url: string, fn: (sql: Bun.SQL) => Promise<T>): Promise<T> {
   const sql = new Bun.SQL(url, { max: 1 });
@@ -117,7 +122,7 @@ async function failure(url: string, statement: string): Promise<string | undefin
   });
 }
 
-describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
+describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
   let provisioned: Awaited<ReturnType<typeof provisionDevRoles>>;
   let console_: ConsoleData | undefined;
 
@@ -172,7 +177,7 @@ describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
     for (const dir of extraRoots) await rm(dir, { recursive: true, force: true });
   });
 
-  test("oke dev provisioning creates the three roles with the declared attributes", async () => {
+  test("oke dev provisioning creates the four roles with the declared attributes", async () => {
     expect(provisioned.ok).toBe(true);
     const rows = await as(adminUrl, (sql) =>
       sql.unsafe(
@@ -195,6 +200,7 @@ describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
     }
     expect(byName.get(names.console)?.rolbypassrls).toBe(true);
     expect(byName.get(names.app)?.rolbypassrls).toBe(false);
+    expect(byName.get(names.vault)?.rolbypassrls).toBe(false);
     expect(byName.get(names.migrate)?.rolbypassrls).toBe(false);
   });
 
@@ -209,7 +215,7 @@ describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
     expect((await probeLoginRole(APP)).name).toBe(names.app);
   });
 
-  test("the dev stack is pointed at the three role URLs and `.env.local` is merged, admin kept", async () => {
+  test("the dev stack is pointed at the four role URLs and `.env.local` is merged, admin kept", async () => {
     await Bun.write(
       join(root, ".env.local"),
       `OKE_STORE_SQL_URL=${adminUrl}\nDATABASE_URL=${adminUrl}\nKEEP=1\n`,
@@ -225,6 +231,7 @@ describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
     expect(file).toContain(`DATABASE_URL=${APP}`);
     expect(file).toContain(`MIGRATE_DATABASE_URL=${MIGRATE}`);
     expect(file).toContain(`CONSOLE_DATABASE_URL=${CONSOLE}`);
+    expect(file).toContain(`VAULT_DATABASE_URL=${VAULT}`);
     expect(file).toContain(`OKE_STORE_SQL_URL=${adminUrl}`);
     expect(file).toContain("KEEP=1");
   });
@@ -485,6 +492,37 @@ describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
     });
   });
 
+  test("oke_vault holds exactly the privileges the vault tables declare for it", async () => {
+    await as(VAULT_ENGINE(), async (sql) => {
+      for (const tbl of okeVaultTables) {
+        const grant = (tbl.options as { grants: { vault: unknown } }).grants.vault;
+        const want =
+          grant === "write" ? ["select", "insert", "update", "delete"] : (grant as string[]);
+        for (const privilege of ["select", "insert", "update", "delete"]) {
+          const rows = (await sql.unsafe(
+            `SELECT has_table_privilege(current_user, '"${tbl.name}"', '${privilege}') AS yes`,
+          )) as { yes: boolean }[];
+          expect([tbl.name, privilege, rows[0]?.yes]).toEqual([
+            tbl.name,
+            privilege,
+            want.includes(privilege),
+          ]);
+        }
+      }
+    });
+  });
+
+  test("only oke_vault can draw from the vault audit sequence", async () => {
+    for (const [url, allowed] of [
+      [VAULT_ENGINE(), true],
+      [ENGINE_APP(), false],
+      [CONSOLE_ENGINE(), false],
+    ] as const) {
+      const error = await failure(url, `SELECT nextval('oke_vault_audit_seq_seq')`);
+      expect(error === undefined).toBe(allowed);
+    }
+  });
+
   test("every engine table gives oke_app exactly the privileges it declares, and no more", async () => {
     const preset = {
       read: ["select"],
@@ -514,6 +552,139 @@ describe.skipIf(!available)("three database roles — real PostgreSQL", () => {
         }
       }
     });
+  });
+
+  test("the app and Console logins are denied on each vault table, and cannot become oke_vault", async () => {
+    expect(okeVaultTables).toHaveLength(5);
+    for (const tbl of okeVaultTables) {
+      for (const statement of [
+        `SELECT count(*) FROM "${tbl.name}"`,
+        `INSERT INTO "${tbl.name}" DEFAULT VALUES`,
+        `UPDATE "${tbl.name}" SET id = id`,
+        `DELETE FROM "${tbl.name}"`,
+      ]) {
+        for (const url of [ENGINE_APP(), CONSOLE_ENGINE()]) {
+          expect([tbl.name, await failure(url, statement)]).toEqual([
+            tbl.name,
+            expect.stringMatching(/permission denied for table/),
+          ]);
+        }
+      }
+    }
+    for (const url of [ENGINE_APP(), CONSOLE_ENGINE()]) {
+      expect(await failure(url, `SET ROLE "${names.vault}"`)).toMatch(/permission denied/);
+    }
+    // No role is a member of the vault login, and it is a member of none.
+    const members = await as(adminUrl, (sql) =>
+      sql.unsafe(
+        `SELECT 1 FROM pg_auth_members m JOIN pg_roles r ON r.oid IN (m.roleid, m.member)
+         JOIN pg_roles other ON other.oid = CASE WHEN r.oid = m.roleid THEN m.member ELSE m.roleid END
+         WHERE r.rolname = '${names.vault}' AND other.rolname LIKE '%\\_${suffix}'`,
+      ),
+    );
+    expect(members).toHaveLength(0);
+    expect(await failure(VAULT_ENGINE(), `SELECT count(*) FROM sealed_log`)).toMatch(
+      /permission denied for table/,
+    );
+    expect(await failure(VAULT_ENGINE(), "CREATE TABLE public.intruder (id int)")).toMatch(
+      /permission denied/,
+    );
+  });
+
+  test("the vault login runs the whole vault lifecycle, for global and tenant paths", async () => {
+    const opened = await openBuiltinVaultAdapter({
+      env: { DATABASE_URL: ENGINE_APP(), VAULT_DATABASE_URL: VAULT_ENGINE() },
+      masterKey: "",
+    });
+    try {
+      const vault = opened.adapter;
+      const { masterKey } = await vault.initialize();
+      await vault.unseal(masterKey);
+      for (const path of ["GLOBAL_KEY", "t1/stripe"]) {
+        await vault.set(path, `${path}-1`);
+        await vault.set(path, `${path}-2`);
+        expect((await vault.get(path))?.value).toBe(`${path}-2`);
+      }
+      expect((await vault.list()).map((e) => e.path).sort()).toEqual(["GLOBAL_KEY", "t1/stripe"]);
+      const rotated = await vault.rotateMaster();
+      expect(rotated.remaining).toBe(0);
+      expect((await vault.get("t1/stripe"))?.value).toBe("t1/stripe-2");
+      await vault.set("t1/old", "x", { expiresAt: new Date(Date.now() - 1000) });
+      expect((await vault.purgeExpired()).count).toBe(1);
+      expect(await vault.delete("GLOBAL_KEY")).toBe(true);
+      expect(await vault.delete("t1/stripe")).toBe(true);
+      expect((await vault.verifyAudit()).ok).toBe(true);
+      expect((await vault.listAudit()).length).toBeGreaterThan(0);
+      expect(await vault.purgeAuditBefore(new Date(Date.now() + 60_000))).toBeGreaterThan(0);
+      await vault.seal();
+      // The runtime driver, on the same login: what it stores is there at the next boot.
+      const env = {
+        DATABASE_URL: ENGINE_APP(),
+        VAULT_DATABASE_URL: VAULT_ENGINE(),
+        OKE_VAULT_MASTER_KEY: rotated.masterKey!,
+      };
+      const first = await builtinVaultDriver.open({ env });
+      await first.set!("BOOTED", "value");
+      await first.close!();
+      const second = await builtinVaultDriver.open({ env });
+      expect(second.get("BOOTED")).toBe("value");
+      expect(await second.delete!("BOOTED")).toBe(true);
+      await second.close!();
+    } finally {
+      await opened.close();
+    }
+  });
+
+  test("a vault login that is refused or unreachable is reported, never the seed bag", async () => {
+    const open = (url: string) =>
+      builtinVaultDriver.open({
+        env: { DATABASE_URL: ENGINE_APP(), VAULT_DATABASE_URL: url },
+        secrets: { SEED: "seed" },
+      });
+    // The app login in the vault URL: no grant on the tables.
+    await expect(open(ENGINE_APP())).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+    const badPassword = new URL(VAULT_ENGINE());
+    badPassword.password = "not-the-password";
+    await expect(open(badPassword.href)).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+    const nobody = new URL(VAULT_ENGINE());
+    nobody.port = "1";
+    await expect(open(nobody.href)).rejects.toMatchObject({
+      code: "BACKEND_ERROR",
+      message: "vault: cannot reach the database",
+    });
+  });
+
+  test("a write the database refuses reaches the caller and is not kept", async () => {
+    const env = { DATABASE_URL: ENGINE_APP(), VAULT_DATABASE_URL: VAULT_ENGINE() };
+    const opened = await openBuiltinVaultAdapter({ env, masterKey: "" });
+    // A store of its own, so the lifecycle test's key does not matter.
+    await as(ENGINE_MIGRATE(), async (sql) => {
+      await sql.unsafe(`TRUNCATE oke_vault_secrets, oke_vault_keys, oke_vault_master CASCADE`);
+      await sql.unsafe(`UPDATE oke_vault_status SET initialized = false`);
+    });
+    const { masterKey } = await opened.adapter.initialize();
+    await opened.close();
+    const bag = await builtinVaultDriver.open({
+      env: { ...env, OKE_VAULT_MASTER_KEY: masterKey },
+    });
+    const revoke = `ON oke_vault_secrets FROM "${names.vault}"`;
+    await as(ENGINE_MIGRATE(), (sql) => sql.unsafe(`REVOKE INSERT, UPDATE ${revoke}`));
+    try {
+      await bag.set!("REFUSED", "value").then(
+        () => expect.unreachable(),
+        (error: Error & { code?: string }) => {
+          expect(error.code).toBe("PERMISSION_DENIED");
+          expect(error.message).not.toContain("oke_vault_secrets");
+        },
+      );
+      expect(bag.get("REFUSED")).toBeUndefined();
+      await expect(bag.delete!("REFUSED")).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
+    } finally {
+      await as(ENGINE_MIGRATE(), (sql) =>
+        sql.unsafe(`GRANT INSERT, UPDATE ON oke_vault_secrets TO "${names.vault}"`),
+      );
+      await bag.close!();
+    }
   });
 
   test("a database nobody migrated gives OKE1115, which says to run migrations", async () => {

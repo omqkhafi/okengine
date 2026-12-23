@@ -76,8 +76,8 @@ describe("doppler vault bag", () => {
       fetch: fakeFetch(store, calls),
     });
     expect(bag.get("A")).toBe("1");
-    bag.set?.("A", "2");
-    bag.delete?.("A");
+    await bag.set?.("A", "2");
+    await bag.delete?.("A");
     await bag.close?.();
     expect(store.has("A")).toBe(false);
     expect(calls.some((c) => c.method === "GET")).toBe(true);

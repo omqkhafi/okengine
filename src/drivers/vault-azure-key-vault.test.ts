@@ -101,7 +101,7 @@ describe("azure key vault bag", () => {
   test("set writes through and close settles it", async () => {
     const calls: Call[] = [];
     const bag = await openAzureKeyVaultBag({ client: fakeClient({ A: "1" }, calls) });
-    bag.set?.("A", "2");
+    await bag.set?.("A", "2");
     expect(bag.get("A")).toBe("2");
     await bag.close?.();
     expect(calls).toContainEqual({ op: "put", name: "A", value: "2" });

@@ -70,7 +70,7 @@ export async function composeEnvFor(cwd: string, env: ConfigEnv): Promise<Map<st
 /**
  * The database URLs for a child process. `DATABASE_URL` (the app login): the process env
  * first, then the compose file's `DATABASE_URL` or `OKE_STORE_SQL_URL`.
- * `MIGRATE_DATABASE_URL` and `CONSOLE_DATABASE_URL`: the process env, then the compose
+ * `MIGRATE_DATABASE_URL`, `CONSOLE_DATABASE_URL` and `VAULT_DATABASE_URL`: the process env, then the compose
  * file, and absent when neither has one. Empty when none is set.
  *
  * @param compose - Compose env from {@link composeEnvFor}
@@ -80,7 +80,7 @@ export function databaseUrlOverlay(compose: ReadonlyMap<string, string>): Record
   const url =
     process.env.DATABASE_URL ?? compose.get("DATABASE_URL") ?? compose.get("OKE_STORE_SQL_URL");
   if (url !== undefined) out.DATABASE_URL = url;
-  for (const name of [OKE_DB_URL_ENV.migrate, OKE_DB_URL_ENV.console]) {
+  for (const name of [OKE_DB_URL_ENV.migrate, OKE_DB_URL_ENV.console, OKE_DB_URL_ENV.vault]) {
     const value = process.env[name] ?? compose.get(name);
     if (value !== undefined) out[name] = value;
   }

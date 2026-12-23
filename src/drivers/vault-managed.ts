@@ -132,10 +132,10 @@ function injectedBag(options: VaultOpenOptions): VaultBag {
     names() {
       return [...map.keys()];
     },
-    set(name, value) {
+    async set(name, value) {
       map.set(name, value);
     },
-    delete(name) {
+    async delete(name) {
       return map.delete(name);
     },
   };

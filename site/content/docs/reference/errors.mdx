@@ -274,6 +274,7 @@ string. Custom app codes stay message-less until registered. Full catalogs:
 | `1118` | Not a live read        | `fx.live(table, { query })` got a table without `watch()`, or a query without a `limit`                                                                                       | Declare `watch: watch()` and migrate, and pass a `limit`; see [Live reads](/docs/elements/store/sql#live-reads)                                                         |
 | `1119` | Too many live reads    | One Principal is at `live.maxPerPrincipal`, or the instance at `live.max`: answered 429 `RateLimited`                                                                         | Close a live read, or raise the limit; see [`live`](/docs/reference/configuration#live)                                                                                 |
 | `1120` | SQL placeholders       | A statement's `?` placeholders do not match its bound values, or mix with `$n`                                                                                                | Write one `?` per value; write the jsonb `?` operator as `??`; see [Raw SQL placeholders](/docs/elements/store/sql#raw-sql-placeholders)                                |
+| `1121` | vault URL missing      | The built-in vault needs `VAULT_DATABASE_URL` (the `oke_vault` login) and the app is on Postgres without it: it does not boot                                                 | Set `VAULT_DATABASE_URL`; `oke dev` writes it, `oke doctor` shows it; see [Vault tables](/docs/reference/engine-tables#vault-tables)                                    |
 | `1510` | vault secret missing   | Contract has no value in any resolution layer                                                                                                                                 | `oke vault set <name>`, `.env.local`, or a `dev:` fallback                                                                                                              |
 | `1210` | live resume gap        | `Last-Event-ID` is not on the retained tape                                                                                                                                   | Reconnect without the cursor; remaining tape replays                                                                                                                    |
 | `1240` | orphan emit            | Emit with zero subscribers and `optional` false                                                                                                                               | Add `on(signal, …)` or declare `optional: true`                                                                                                                         |
@@ -315,25 +316,26 @@ Returned before `do` — not thrown. Same codes as `fx.fail.unauthorized` / `.fo
 
 Thrown by specific subsystems — each names its own cause:
 
-| Error                         | Thrown when                                                        | What to do                                                            |
-| ----------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| `VaultBootError`              | A vault contract has no value in any resolution layer              | TTY **OKE1510** — set each listed name                                |
-| `VaultError` (`UNSUPPORTED`)  | Managed provider unknown                                           | Use an official id, built-in `vault`, or `env`                        |
-| `VaultSealed`                 | Console rotate-master while this process holds no master key       | Export `OKE_VAULT_MASTER_KEY` or run `oke vault unseal`               |
-| `VaultRotateBusy`             | Master-rotation lease held or a batch is already in flight         | Wait and continue, or resume with `oke vault rotate-master --new-key` |
-| `VaultUnsupported`            | Console vault action on a non-builtin backend or missing SQL       | Use `drivers.vault = "vault"` and set `DATABASE_URL`                  |
-| `AiPiiBuildError`             | Build: a flow sends PII fields to a third-party model              | Drop the fields or add `allowPii: true` — fields named                |
-| `AiSchemaValidationError`     | A model response failed the prompt's `out` schema                  | Fix the prompt or the schema — response didn't conform                |
-| `ScheduleNotOverridableError` | Console tried to edit a clock declared without `overridable: true` | Declare it overridable and redeploy                                   |
-| `ClockResourceNotFoundError`  | Console action targeted an unknown clock name                      | Check the name against your `clock()` declarations                    |
-| `DryRunWriteIsolationError`   | A write attempted inside a dry run                                 | Dry runs never write — use a real run                                 |
-| `ManifestValidationError`     | The compiled Manifest failed schema validation                     | Re-run the build; the error names the offending entry                 |
-| `CrossPlaneError`             | A user-plane token was used on the operator plane (or vice versa)  | Use the correct principal for the plane                               |
-| `AttenuationError`            | A token was used beyond its attenuated scope                       | Re-issue with the needed scope                                        |
-| `SessionError`                | Session token invalid, expired, or malformed                       | Re-authenticate                                                       |
-| `OperatorError`               | Operator-plane operation failed its checks                         | Error message names the failed check                                  |
-| `AccessGrantError`            | Console access grant rejected                                      | Re-request access with a valid grant                                  |
-| `UnsupportedPathError`        | A route path shape the router can't compile                        | Simplify the path pattern                                             |
+| Error                              | Thrown when                                                        | What to do                                                            |
+| ---------------------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------- |
+| `VaultError` (`PERMISSION_DENIED`) | The built-in vault's login is refused, or lacks a grant            | Check `VAULT_DATABASE_URL` and run `oke migrate`                      |
+| `VaultBootError`                   | A vault contract has no value in any resolution layer              | TTY **OKE1510** — set each listed name                                |
+| `VaultError` (`UNSUPPORTED`)       | Managed provider unknown                                           | Use an official id, built-in `vault`, or `env`                        |
+| `VaultSealed`                      | Console rotate-master while this process holds no master key       | Export `OKE_VAULT_MASTER_KEY` or run `oke vault unseal`               |
+| `VaultRotateBusy`                  | Master-rotation lease held or a batch is already in flight         | Wait and continue, or resume with `oke vault rotate-master --new-key` |
+| `VaultUnsupported`                 | Console vault action on a non-builtin backend or missing SQL       | Use `drivers.vault = "vault"` and set `VAULT_DATABASE_URL`            |
+| `AiPiiBuildError`                  | Build: a flow sends PII fields to a third-party model              | Drop the fields or add `allowPii: true` — fields named                |
+| `AiSchemaValidationError`          | A model response failed the prompt's `out` schema                  | Fix the prompt or the schema — response didn't conform                |
+| `ScheduleNotOverridableError`      | Console tried to edit a clock declared without `overridable: true` | Declare it overridable and redeploy                                   |
+| `ClockResourceNotFoundError`       | Console action targeted an unknown clock name                      | Check the name against your `clock()` declarations                    |
+| `DryRunWriteIsolationError`        | A write attempted inside a dry run                                 | Dry runs never write — use a real run                                 |
+| `ManifestValidationError`          | The compiled Manifest failed schema validation                     | Re-run the build; the error names the offending entry                 |
+| `CrossPlaneError`                  | A user-plane token was used on the operator plane (or vice versa)  | Use the correct principal for the plane                               |
+| `AttenuationError`                 | A token was used beyond its attenuated scope                       | Re-issue with the needed scope                                        |
+| `SessionError`                     | Session token invalid, expired, or malformed                       | Re-authenticate                                                       |
+| `OperatorError`                    | Operator-plane operation failed its checks                         | Error message names the failed check                                  |
+| `AccessGrantError`                 | Console access grant rejected                                      | Re-request access with a valid grant                                  |
+| `UnsupportedPathError`             | A route path shape the router can't compile                        | Simplify the path pattern                                             |
 
 ## Troubleshooting
 

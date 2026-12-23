@@ -233,7 +233,8 @@ Master key resolution (in order): --key - (stdin), --key <base64>,
 ${VAULT_MASTER_KEY_ENV}, then an interactive hidden prompt.
 Never pass master keys as CLI arguments in shared environments — they land
 in shell history. Prefer --key - or the prompt.
---url overrides the SQL URL (DATABASE_URL / OKE_STORE_SQL_URL).
+--url overrides the vault URL (VAULT_DATABASE_URL). A Postgres app needs one of the two
+(OKE1121); without Postgres, DATABASE_URL (PGlite) is used.
 Resume an interrupted rotate-master with --new-key - / --new-key <base64>
 (or ${VAULT_NEW_MASTER_KEY_ENV}).
 `;

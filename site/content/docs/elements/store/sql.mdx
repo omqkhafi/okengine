@@ -558,13 +558,14 @@ A table without `watch()` is TTL-only: another instance keeps its cached reads u
 
 ## Database roles
 
-Each kind of database work runs as its own login, with only the powers it needs. The three roles are declared once, in `okmodel.config.ts` (`roles`), and `okm roles apply` creates them.
+Each kind of database work runs as its own login, with only the powers it needs. The four roles are declared once, in `okmodel.config.ts` (`roles`), and `okm roles apply` creates them.
 
-| Role          | URL variable           | What it does                                                                                                                                                    |
-| ------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `oke_migrate` | `MIGRATE_DATABASE_URL` | Owns the schema and runs DDL. `oke migrate` and `okm push` connect as it.                                                                                       |
-| `oke_app`     | `DATABASE_URL`         | The runtime. Reads and writes rows, always under row-level security. No DDL.                                                                                    |
-| `oke_console` | `CONSOLE_DATABASE_URL` | The developer team's data tool: `BYPASSRLS`, member of `oke_app`, no DDL. Not an end-user role. Owns no table; holds the grants on the Console operator tables. |
+| Role          | URL variable           | What it does                                                                                                                                                            |
+| ------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `oke_migrate` | `MIGRATE_DATABASE_URL` | Owns the schema and runs DDL. `oke migrate` and `okm push` connect as it.                                                                                               |
+| `oke_app`     | `DATABASE_URL`         | The runtime. Reads and writes rows, always under row-level security. No DDL.                                                                                            |
+| `oke_console` | `CONSOLE_DATABASE_URL` | The developer team's data tool: `BYPASSRLS`, member of `oke_app`, no DDL. Not an end-user role. Owns no table; holds the grants on the Console operator tables.         |
+| `oke_vault`   | `VAULT_DATABASE_URL`   | The [built-in vault](/docs/elements/vault/secrets#database-login): DML on the five vault tables and nothing else. No DDL, no `BYPASSRLS`, in no role and no role in it. |
 
 The runtime runs no DDL. The engine's own tables are made by the migration role from `okeTables` (see [Engine tables](/docs/reference/engine-tables)), and a store whose table is missing stops with `OKE1115`.
 
@@ -581,11 +582,12 @@ export default defineConfig({
       bypassRls: "Console data admin",
       memberOf: ["app"],
     },
+    vault: { name: "oke_vault", env: "VAULT_DATABASE_URL" },
   },
 });
 ```
 
-`oke dev` creates the three roles on its local database (fixed dev passwords, safe to run again) and writes the three URLs to `.env.local`; the admin login stays in `OKE_STORE_SQL_URL` and is used for nothing else. For any other database, run `okm roles apply --admin-env <NAME>` once, as an admin login, and put real passwords in the three URLs.
+`oke dev` creates the four roles on its local database (fixed dev passwords, safe to run again) and writes the four URLs to `.env.local`; the admin login stays in `OKE_STORE_SQL_URL` and is used for nothing else. For any other database, run `okm roles apply --admin-env <NAME>` once, as an admin login, and put real passwords in the four URLs.
 
 The runtime refuses a `DATABASE_URL` that logs in as a superuser, as a role with `BYPASSRLS`, or as the owner of the tables ([OKE1114](/docs/reference/errors)): row-level security would not hold. The message names the URL to set. `oke doctor` reports each URL and the role it connects as, before boot does.
 

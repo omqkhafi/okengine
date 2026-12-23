@@ -1,5 +1,5 @@
 /**
- * Shared remote-provider bag — snapshot at `open`, write-through, settle on `close`.
+ * Shared remote-provider bag — snapshot at `open`, write-through.
  *
  * Every official managed backend (AWS, Azure, GCP, Doppler, 1Password) uses
  * this physics so a credentials outage never degrades to a silently empty
@@ -111,20 +111,18 @@ export async function openRemoteSecretBag(options: OpenRemoteSecretBagOptions): 
     if (value !== undefined) map.set(name, value);
   }
 
-  const pending: Promise<void>[] = [];
-  let failure: VaultError | undefined;
   /**
-   * Run a write in the background, holding its failure for `close`.
+   * Run one API write; a rejection reaches the caller with a safe message.
    *
    * @param work - In-flight API call
    * @param message - Safe message when it rejects
    */
-  function track(work: Promise<void>, message: string): void {
-    pending.push(
-      work.catch((error: unknown) => {
-        failure ??= translate(error, message);
-      }),
-    );
+  async function write(work: Promise<void>, message: string): Promise<void> {
+    try {
+      await work;
+    } catch (error) {
+      throw translate(error, message);
+    }
   }
 
   return {
@@ -135,19 +133,16 @@ export async function openRemoteSecretBag(options: OpenRemoteSecretBagOptions): 
     names() {
       return [...map.keys()];
     },
-    set(name, value) {
+    async set(name, value) {
+      await write(client.put(name, value), `vault: ${options.label} write of "${name}" failed`);
       map.set(name, value);
-      track(client.put(name, value), `vault: ${options.label} write of "${name}" failed`);
     },
-    delete(name) {
-      const had = map.delete(name);
-      track(client.remove(name), `vault: ${options.label} delete of "${name}" failed`);
-      return had;
+    async delete(name) {
+      await write(client.remove(name), `vault: ${options.label} delete of "${name}" failed`);
+      return map.delete(name);
     },
     async close() {
-      await Promise.all(pending);
       await client.close?.();
-      if (failure) throw failure;
     },
   };
 }

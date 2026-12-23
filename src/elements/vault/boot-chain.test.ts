@@ -98,7 +98,7 @@ describe("managed vault boot chain", () => {
       chain: buildVaultBootChain({ driverId: "env", cwd: dir, env: "dev" }),
     });
     await runtime.boot();
-    runtime.put(name, "written");
+    await runtime.put(name, "written");
     expect(runtime.read(name)).toBe("written");
     expect(runtime.resolution(name)).toBe(".env.local");
     expect(await Bun.file(join(dir, ".env.local")).text()).toContain(`${name}=written`);
@@ -113,7 +113,7 @@ describe("managed vault boot chain", () => {
       chain: buildVaultBootChain({ driverId: "env", cwd: dir, env: "dev" }),
     });
     await runtime.boot();
-    runtime.put(name, "first-value");
+    await runtime.put(name, "first-value");
     expect(runtime.read(name)).toBe("first-value");
     expect(await Bun.file(join(dir, ".env.local")).text()).toContain(`${name}=first-value`);
   });

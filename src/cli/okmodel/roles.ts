@@ -1,9 +1,9 @@
 /**
- * `oke dev` makes the three database roles on the local database.
+ * `oke dev` makes the four database roles on the local database.
  *
  * It runs the app's own `okm roles apply` (the roles are declared in
  * `okmodel.config.ts`), as the compose database's admin login, with fixed dev
- * passwords in the three role URLs. Nothing here is written by hand in SQL:
+ * passwords in the four role URLs. Nothing here is written by hand in SQL:
  * `okm roles apply` creates a missing role, leaves an existing one and its
  * password alone, and moves the schema to `oke_migrate`, so a second run does nothing.
  */
@@ -26,7 +26,7 @@ export const ADMIN_URL_ENV = "OKE_ADMIN_DATABASE_URL";
 export type ProvisionResult =
   | {
       readonly ok: true;
-      /** `DATABASE_URL`, `MIGRATE_DATABASE_URL`, `CONSOLE_DATABASE_URL` for the dev process and `.env.local`. */
+      /** `DATABASE_URL`, `MIGRATE_DATABASE_URL`, `CONSOLE_DATABASE_URL`, `VAULT_DATABASE_URL` for the dev process and `.env.local`. */
       readonly env: Readonly<Record<string, string>>;
       /** `okm`'s own lines (created / exists / schema). */
       readonly text: string;
@@ -56,7 +56,7 @@ export function hasOkModelConfig(cwd: string): boolean {
 }
 
 /**
- * Create the three roles on the local database, idempotently.
+ * Create the four roles on the local database, idempotently.
  *
  * @param options - App root and the admin URL
  */
@@ -113,17 +113,18 @@ export async function provisionDevRoles(
   return { ok: true, env, text };
 }
 
-/** The three role URL variable names, in the order `oke doctor` lists them. */
+/** The four role URL variable names, in the order `oke doctor` lists them. */
 export const ROLE_URL_VARS = [
   OKE_DB_URL_ENV.app,
   OKE_DB_URL_ENV.migrate,
   OKE_DB_URL_ENV.console,
+  OKE_DB_URL_ENV.vault,
 ] as const;
 
 /** Options for {@link provisionDevRolesIntoStack}. */
 export interface ProvisionIntoStackOptions extends Pick<RunOkmOptions, "spawn" | "timeoutMs"> {
   readonly cwd: string;
-  /** The stack env of this run: `OKE_STORE_SQL_URL` is the admin URL, and the three role URLs are written back. */
+  /** The stack env of this run: `OKE_STORE_SQL_URL` is the admin URL, and the four role URLs are written back. */
   readonly stackEnv: Record<string, string>;
   /** Login names when the app declares others than `oke_*` (a suite on a shared server). */
   readonly roles?: Readonly<Record<OkeDbRoleKey, string>>;
@@ -131,8 +132,8 @@ export interface ProvisionIntoStackOptions extends Pick<RunOkmOptions, "spawn" |
 
 /**
  * Provision the roles for a running dev stack, then point the stack at them:
- * `DATABASE_URL` becomes the `oke_app` login, and `MIGRATE_DATABASE_URL` and
- * `CONSOLE_DATABASE_URL` are added, in `stackEnv` and in `.env.local`. The admin URL
+ * `DATABASE_URL` becomes the `oke_app` login, and `MIGRATE_DATABASE_URL`,
+ * `CONSOLE_DATABASE_URL` and `VAULT_DATABASE_URL` are added, in `stackEnv` and in `.env.local`. The admin URL
  * stays in `OKE_STORE_SQL_URL`, used here and by nothing at runtime.
  *
  * @param options - App root and stack env

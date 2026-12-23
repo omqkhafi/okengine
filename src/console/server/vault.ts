@@ -155,6 +155,8 @@ export interface VaultLayerSeed {
 }
 
 /** Overlay sources that sit after the driver in the spec chain. */
+const NO_VAULT_SQL_URL = "No SQL URL configured — set VAULT_DATABASE_URL or DATABASE_URL";
+
 const VAULT_OVERLAY_SOURCES = ["process.env", ".env.local"] as const;
 
 /**
@@ -353,7 +355,7 @@ export async function probeVaultBackend(
       driverId,
       builtin: true,
       status: null,
-      unavailable: "No SQL URL configured — set DATABASE_URL or OKE_STORE_SQL_URL",
+      unavailable: NO_VAULT_SQL_URL,
       provider,
     };
   }
@@ -467,11 +469,11 @@ export async function openConsoleBuiltinAdapter(
     );
   }
   const processEnv = options.processEnv ?? process.env;
-  const url = processEnv.DATABASE_URL ?? processEnv.OKE_STORE_SQL_URL;
-  if (url === undefined || url.trim().length === 0) {
-    throw new ConsoleVaultUnsupportedError(
-      "No SQL URL configured — set DATABASE_URL or OKE_STORE_SQL_URL",
-    );
+  const { openBuiltinVaultAdapter, resolveVaultSqlUrl } =
+    await import("../../drivers/vault-builtin.ts");
+  const url = resolveVaultSqlUrl(processEnv);
+  if (url === undefined) {
+    throw new ConsoleVaultUnsupportedError(NO_VAULT_SQL_URL);
   }
   const keyHeld = (processEnv[VAULT_MASTER_KEY_ENV] ?? "").trim().length > 0;
   if (options.unseal && !keyHeld) {
@@ -479,7 +481,6 @@ export async function openConsoleBuiltinAdapter(
       "This process holds no master key — export OKE_VAULT_MASTER_KEY or run `oke vault unseal`",
     );
   }
-  const { openBuiltinVaultAdapter } = await import("../../drivers/vault-builtin.ts");
   const opened = await openBuiltinVaultAdapter({
     url,
     env: processEnv,
@@ -628,12 +629,13 @@ export function toConsoleVaultStatus(status: VaultStatus): ConsoleVaultBuiltinSt
 function defaultBuiltinStatusLoader(
   processEnv: Readonly<Record<string, string | undefined>>,
 ): (() => Promise<VaultStatus>) | null {
-  const url = processEnv.DATABASE_URL ?? processEnv.OKE_STORE_SQL_URL;
-  if (url === undefined || url.trim().length === 0) return null;
+  const configured =
+    processEnv.VAULT_DATABASE_URL ?? processEnv.DATABASE_URL ?? processEnv.OKE_STORE_SQL_URL;
+  if (configured === undefined || configured.trim().length === 0) return null;
   return async () => {
     const { openBuiltinVaultAdapter } = await import("../../drivers/vault-builtin.ts");
     // `masterKey: ""` keeps the adapter sealed — status needs no unseal.
-    const opened = await openBuiltinVaultAdapter({ url, env: processEnv, masterKey: "" });
+    const opened = await openBuiltinVaultAdapter({ env: processEnv, masterKey: "" });
     try {
       return await opened.adapter.status();
     } finally {
@@ -717,11 +719,11 @@ export async function createVaultContract(
  * @param runtime - Vault runtime
  * @param input - Name + new value
  */
-export function setVaultValue(
+export async function setVaultValue(
   runtime: VaultRuntime,
   input: VaultWriteInput,
-): { readonly name: string; readonly fingerprint: string | null } {
-  runtime.put(input.name, input.value);
+): Promise<{ readonly name: string; readonly fingerprint: string | null }> {
+  await runtime.put(input.name, input.value);
   return {
     name: input.name,
     fingerprint: runtime.isSensitive(input.name) ? (runtime.fingerprint(input.name) ?? null) : null,
@@ -737,7 +739,7 @@ export function setVaultValue(
 export function rotateVaultValue(
   runtime: VaultRuntime,
   input: VaultWriteInput,
-): { readonly name: string; readonly fingerprint: string | null } {
+): Promise<{ readonly name: string; readonly fingerprint: string | null }> {
   return setVaultValue(runtime, input);
 }
 
@@ -823,8 +825,8 @@ export async function createManifestVaultRuntime(
 
   const seed = options.seed ?? {};
   const env = options.env ?? "dev";
-  // Soft-fallback to memory when the backend is unreachable — the Console
-  // must never fail to list contracts because a vault is missing.
+  // An uninitialized or sealed store leaves the other layers to answer; a refused
+  // or unreachable one rejects `boot` with its own error.
   const runtime = createVaultRuntime({
     secrets,
     allowDevFallbacks: options.allowDevFallbacks ?? env !== "prod",

@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
 import { okeAuthTables, okeConsoleTables, okeTables, okeVaultTables } from "./index.ts";
-import { openOkeTestModel } from "./test-helpers.ts";
+import { openOkeTestModel, pgliteWithEngineTables } from "./test-helpers.ts";
+import { installOkeRlsHelpers } from "../drivers/pg-rls.ts";
 
 const names = (tables: readonly { readonly name: string }[]) => tables.map((t) => t.name);
 
@@ -23,6 +24,21 @@ describe("okengine/tables", () => {
     const all = names([...okeTables, ...okeAuthTables, ...okeVaultTables, ...okeConsoleTables]);
     expect(new Set(all).size).toBe(all.length);
   });
+
+  test("the helper install's blanket grant leaves the vault tables closed to oke_app", async () => {
+    const database = await pgliteWithEngineTables({ vault: true });
+    try {
+      await installOkeRlsHelpers((sql) => database.conn.exec(sql));
+      const rows = await database.conn.query(
+        `SELECT relname FROM pg_class
+         WHERE relkind = 'r' AND relname LIKE 'oke_vault_%'
+           AND has_table_privilege('oke_app', oid, 'select,insert,update,delete')`,
+      );
+      expect(rows).toEqual([]);
+    } finally {
+      await database.close();
+    }
+  }, 15_000);
 
   describe("on PGlite", () => {
     let harness: Awaited<ReturnType<typeof openOkeTestModel>>;

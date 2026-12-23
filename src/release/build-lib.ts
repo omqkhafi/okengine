@@ -31,7 +31,6 @@ const ENTRIES: readonly { readonly src: string; readonly out: string }[] = [
   { src: "src/kernel/fx-auth-keys.ts", out: "dist/fx-auth-keys.js" },
   { src: "src/kernel/fx-auth-tenants.ts", out: "dist/fx-auth-tenants.js" },
   { src: "src/kernel/fx-tenant-store.ts", out: "dist/fx-tenant-store.js" },
-  { src: "src/drivers/pg-vault-rls.ts", out: "dist/pg-vault-rls.js" },
   { src: "src/kernel/app-tenant.ts", out: "dist/app-tenant.js" },
   { src: "src/kernel/pipeline-tenant.ts", out: "dist/pipeline-tenant.js" },
   { src: "src/kernel/fx-live-stream.ts", out: "dist/fx-live-stream.js" },

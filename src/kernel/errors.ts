@@ -364,6 +364,12 @@ const OKE_ERROR_ROWS = {
    */
   STORE_SQL_PLACEHOLDERS: { code: 1120, domain: "store" },
   /**
+   * The built-in vault needs `VAULT_DATABASE_URL` (the `oke_vault` login), and the project has a
+   * postgres `DATABASE_URL` but no vault URL. Refused at boot: `oke_app` holds no grant on the
+   * vault tables.
+   */
+  STORE_VAULT_URL_MISSING: { code: 1121, domain: "store" },
+  /**
    * A scope string is not in the scope grammar (`res:act`, `res:act:own`, `res.field:act`,
    * `console:name[:action]`). Refused at boot, and when a role or key is built from it.
    */

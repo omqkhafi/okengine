@@ -207,7 +207,8 @@ Builtin encrypted store:
 | `oke vault purge-expired`         | Drop expired rows            |
 | `oke vault backup` / `restore`    | File snapshot                |
 
-`--url` overrides the SQL URL (`DATABASE_URL` / `OKE_STORE_SQL_URL`).
+`--url` overrides the vault URL (`VAULT_DATABASE_URL`). A Postgres app needs one of the two
+([OKE1121](/docs/reference/errors)); without Postgres, `DATABASE_URL` (PGlite) is used.
 
 ## Audit sinks
 

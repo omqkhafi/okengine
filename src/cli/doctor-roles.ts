@@ -1,10 +1,11 @@
 /**
- * `oke doctor`: the three database URLs and the role each one connects as.
+ * `oke doctor`: the database URLs and the role each one connects as.
  *
  * `DATABASE_URL` (the runtime) must be the app login — the runtime refuses a superuser,
  * a `BYPASSRLS` role or the table owner (OKE1114), and doctor says so before boot does.
  * `MIGRATE_DATABASE_URL` and `CONSOLE_DATABASE_URL` are reported as they are. Without the
- * console URL, the Console does not start (OKE1117).
+ * console URL, the Console does not start (OKE1117). An app on the built-in vault also
+ * needs `VAULT_DATABASE_URL`, or it does not boot (OKE1121).
  */
 import {
   appRoleRefusal,
@@ -16,7 +17,7 @@ import {
   type OkeDbRoleKey,
 } from "../drivers/pg-roles.ts";
 
-/** One URL of the three. */
+/** One role URL. */
 export interface RoleUrlReport {
   readonly key: OkeDbRoleKey;
   /** The variable (`DATABASE_URL`, …). */
@@ -41,12 +42,14 @@ export interface RoleFinding {
 export interface RolesReportOptions {
   /** Reads a variable (process env, then `.env.local` for `--env dev`). */
   readonly env: (name: string) => string | undefined;
+  /** The app uses the built-in vault, so it needs the vault login. */
+  readonly builtinVault?: boolean;
   /** Reads the login behind a URL (tests inject one). */
   readonly probe?: (url: string) => Promise<LoginRole>;
 }
 
 /**
- * Read the three URLs. `undefined` when the app has no postgres `DATABASE_URL`
+ * Read the role URLs. `undefined` when the app has no postgres `DATABASE_URL`
  * (PGlite or memory: there are no roles to report).
  *
  * @param options - Env reader and probe
@@ -64,10 +67,12 @@ export async function rolesReport(options: RolesReportOptions): Promise<
   const probe = options.probe ?? probeLoginRole;
   const urls: RoleUrlReport[] = [];
   const findings: RoleFinding[] = [];
-  for (const key of ["app", "migrate", "console"] as const) {
+  for (const key of ["app", "migrate", "console", "vault"] as const) {
     const variable = OKE_DB_URL_ENV[key];
     const expected = OKE_DB_ROLES[key];
     const value = options.env(variable)?.trim();
+    // Without the built-in vault there is no vault login to ask for.
+    if (key === "vault" && options.builtinVault !== true && !value) continue;
     if (value === undefined || value === "" || !isPostgresUrl(value)) {
       urls.push({ key, url: variable, expected, set: false });
       continue;
@@ -107,6 +112,13 @@ export async function rolesReport(options: RolesReportOptions): Promise<
         code: "db_role",
         severity: "warn",
         message: `CONSOLE_DATABASE_URL is not set — the Console will not start (OKE1117): its operator tables are closed to ${OKE_DB_ROLES.app}. Set it to the ${entry.expected} login (\`oke dev\` creates it and writes it to .env.local; elsewhere \`okm roles apply\` creates it from okmodel.config.ts)`,
+      });
+    }
+    if (entry.key === "vault" && !entry.set) {
+      findings.push({
+        code: "db_role",
+        severity: "error",
+        message: `VAULT_DATABASE_URL is not set — the app does not boot (OKE1121): the vault tables are closed to ${OKE_DB_ROLES.app}. Set it to the ${entry.expected} login (\`oke dev\` creates it and writes it to .env.local; elsewhere \`okm roles apply\` creates it from okmodel.config.ts)`,
       });
     }
   }

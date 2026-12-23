@@ -120,12 +120,12 @@ describe("1password connect vault bag", () => {
       fetch: fakeConnectFetch("Production", items),
     });
     expect(bag.get("STRIPE_KEY")).toBe("sk_live");
-    bag.set?.("STRIPE_KEY", "sk_new");
-    bag.set?.("NEW_KEY", "fresh");
+    await bag.set?.("STRIPE_KEY", "sk_new");
+    await bag.set?.("NEW_KEY", "fresh");
     await bag.close?.();
     expect(items.find((item) => item.title === "STRIPE_KEY")?.fields[0]?.value).toBe("sk_new");
     expect(items.find((item) => item.title === "NEW_KEY")?.fields[0]?.value).toBe("fresh");
-    bag.delete?.("STRIPE_KEY");
+    await bag.delete?.("STRIPE_KEY");
     await bag.close?.();
     expect(items.find((item) => item.title === "STRIPE_KEY")).toBeUndefined();
   });
