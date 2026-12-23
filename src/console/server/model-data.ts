@@ -15,11 +15,13 @@
  */
 import type { SqlStoreDecl } from "../../elements/store/declare.ts";
 import { buildClassificationMap, maskRows } from "../../elements/store/classify.ts";
-import type { StoreModelClient } from "../../elements/store/okmodel.ts";
+import { scopeModelClient, type StoreModelClient } from "../../elements/store/okmodel.ts";
 import { isOkModelSchema, type OkModelSchemaLike } from "../../elements/store/okmodel-schema.ts";
 import type { StoreRuntime } from "../../elements/store/runtime.ts";
 import type { SqlStoreHandle } from "../../elements/store/sql-session.ts";
 import { isPostgresUrl } from "../../drivers/pg-roles.ts";
+import { newId } from "../../kernel/new-id.ts";
+import { identityOf, type Principal } from "../../kernel/principal.ts";
 import type { ResourceRef } from "../../manifest/types.ts";
 import { consoleDatabaseUrl, openConsoleData } from "./console-db.ts";
 
@@ -61,12 +63,18 @@ export interface ModelTable {
 export interface ModelViewAs {
   /** The principal's tenant, or `null` when it has none. */
   readonly tenant: string | null;
+  /** The identity assumed, or `null` for a Gate or the public. */
+  readonly user: string | null;
+  /** The scopes it holds. */
+  readonly scopes: readonly string[];
 }
 
 /** Who is asking: the operator (optionally inside one tenant) or an assumed principal. */
 export interface ModelAccess {
   readonly tenant?: string | undefined;
   readonly viewAs?: ModelViewAs | undefined;
+  /** The operator's id. */
+  readonly operator?: string | undefined;
 }
 
 /** Table calls the Console makes. */
@@ -145,9 +153,22 @@ function operatorUrl(): string | undefined {
   return url !== undefined && isPostgresUrl(url) ? url : undefined;
 }
 
-/** A tenant id as the schema's key type takes it. */
-function tenantValue(type: string | undefined, tenant: string): string | number {
-  return type === "integer" ? Number(tenant) : tenant;
+/**
+ * Who the Console's call runs as: the assumed identity with the operator behind
+ * it, or the operator.
+ *
+ * @param access - Operator or principal
+ * @param tenant - Tenant the operator works in, or `null` for every tenant
+ */
+function consolePrincipal(access: ModelAccess, tenant: string | null): Principal {
+  const operator = access.operator ?? "operator:console";
+  const viewAs = access.viewAs;
+  if (viewAs === undefined) {
+    const facts = { userId: null, operatorId: operator, scopes: [] };
+    return identityOf("console", newId(), tenant, facts);
+  }
+  const facts = { userId: viewAs.user, operatorId: null, scopes: viewAs.scopes };
+  return { ...identityOf("console", newId(), viewAs.tenant, facts), actor: operator };
 }
 
 /**
@@ -166,8 +187,8 @@ async function clientFor(
   if (access.viewAs !== undefined) {
     await runtime.startModels();
     // The derivation a flow run gets; the Console holds no capability token to check.
-    const client = runtime.modelClient(decl, access.viewAs.tenant, () => {});
-    return client as unknown as Client;
+    const principal = consolePrincipal(access, access.viewAs.tenant);
+    return runtime.modelClient(decl, principal, () => {}) as unknown as Client;
   }
   const url = operatorUrl();
   let root: StoreModelClient;
@@ -176,15 +197,14 @@ async function clientFor(
     await runtime.startModels();
     root = runtime.model(decl.name)!;
   }
-  const tenancy = decl.schema.tenancy;
-  const tenant = access.tenant ?? rowTenant;
-  if (tenancy === undefined) return root as unknown as Client;
-  if (tenant !== undefined && tenancy.strategy !== "composite" && tenancy.key !== undefined) {
-    return root.for!({
-      [tenancy.key]: tenantValue(tenancy.type, tenant),
-    }) as unknown as Client;
-  }
-  return root.unscoped!(UNSCOPED_REASON) as unknown as Client;
+  const tenant =
+    decl.schema.tenancy?.strategy === "composite" ? null : (access.tenant ?? rowTenant ?? null);
+  return scopeModelClient(
+    root,
+    decl.schema,
+    consolePrincipal(access, tenant),
+    tenant === null ? UNSCOPED_REASON : undefined,
+  ) as unknown as Client;
 }
 
 /** OKModel refused the login: row-level security would not apply to it. */

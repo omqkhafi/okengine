@@ -21,6 +21,39 @@ export interface OkModelSchemaLike {
     readonly keys?: readonly string[];
     readonly type?: string;
   };
+  /** `schema({ session })`: the value `okeSession()` returns. */
+  readonly session?: {
+    readonly signed?: object;
+    readonly handles?: object;
+    readonly keys?: () => readonly {
+      readonly kid: string;
+      readonly ikey: Uint8Array;
+      readonly okey: Uint8Array;
+    }[];
+  };
+}
+
+/** The settings `okeSession()` declares. */
+export const OKE_SESSION_KEYS = [
+  "principal",
+  "kind",
+  "scopes",
+  "surface",
+  "actor",
+  "request",
+] as const;
+
+/**
+ * True when the schema carries a signed session with OKE's settings, as
+ * `okeSession()` declares it.
+ *
+ * @param schema - An OKModel `schema()` result
+ */
+export function hasOkeSession(schema: OkModelSchemaLike): boolean {
+  const session = schema.session;
+  if (session?.signed === undefined) return false;
+  const handles = session.handles ?? {};
+  return OKE_SESSION_KEYS.every((key) => key in handles);
 }
 
 /**

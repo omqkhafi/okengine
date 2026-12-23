@@ -510,6 +510,8 @@ export interface StoreQueryInput {
   readonly asGate?: string;
   readonly asUserId?: string;
   readonly rls?: RlsIdentity;
+  /** The operator asking, for the signed context of an OKModel table. */
+  readonly operator?: string;
 }
 
 /** Query result shape. */
@@ -610,12 +612,21 @@ function modelAccess(
   manifest: Manifest | null,
   tenant: string | undefined,
   rls: RlsIdentity | undefined,
+  operator: string | undefined,
 ): ModelAccess | null {
-  if (!rls) return { tenant };
+  const asking = operator !== undefined ? { operator } : {};
+  if (!rls) return { tenant, ...asking };
   if (rls.userId && tenant !== undefined && rls.tenantId !== tenant) return null;
   // A flow is scoped to its caller's tenant only when tenancy is on; view-as is the same.
   const mine = rls.userId ? rls.tenantId : tenant;
-  return { viewAs: { tenant: tenancyEnabled(manifest) ? (mine ?? null) : null } };
+  return {
+    ...asking,
+    viewAs: {
+      tenant: tenancyEnabled(manifest) ? (mine ?? null) : null,
+      user: rls.userId === "" ? null : rls.userId,
+      scopes: rls.scopes,
+    },
+  };
 }
 
 /** The OKModel table a data call names, if the store has an OKModel schema. */
@@ -700,7 +711,7 @@ export async function queryStore(
     const model = await modelChild(runtime, input.ref, table);
     // View-as has no client for a table outside the schema: nothing to show.
     if (model || (rls && isModelStore(runtime, input.ref))) {
-      const access = modelAccess(manifest, input.tenant, rls);
+      const access = modelAccess(manifest, input.tenant, rls, input.operator);
       let rows: Record<string, unknown>[] = [];
       try {
         if (access && model) {
@@ -968,6 +979,8 @@ export interface StoreEditInput {
   readonly asGate?: string;
   readonly asUserId?: string;
   readonly rls?: RlsIdentity;
+  /** The operator asking, for the signed context of an OKModel table. */
+  readonly operator?: string;
 }
 
 /** Result of a direct store edit (preview or applied). */
@@ -1020,7 +1033,7 @@ export async function editStore(
     const dryRun = options.dryRun === true;
     if (Object.keys(input.patch).length > 0) {
       refuseMaskedPatch(runtime, input.ref, input.child!, input.patch);
-      const access = modelAccess(manifest, input.tenant, input.rls);
+      const access = modelAccess(manifest, input.tenant, input.rls, input.operator);
       if (!access) throw new Error("the assumed user is not in the selected tenant");
       await writeModelRow(model, { ...access, id: input.id, patch: input.patch, dryRun });
     }
@@ -1533,6 +1546,8 @@ export interface StoreDeleteInput {
   readonly tenant?: string;
   readonly ids?: readonly string[];
   readonly keys?: readonly string[];
+  /** The operator asking, for the signed context of an OKModel table. */
+  readonly operator?: string;
 }
 
 /**
@@ -1574,7 +1589,10 @@ export async function deleteStore(
     if (!table) return { deleted: 0 };
     const model = await modelChild(runtime, input.ref, table);
     if (model) {
-      deleted = await deleteModelRows(model, input.ids ?? [], { tenant: input.tenant });
+      deleted = await deleteModelRows(model, input.ids ?? [], {
+        tenant: input.tenant,
+        ...(input.operator !== undefined ? { operator: input.operator } : {}),
+      });
     } else {
       for (const id of input.ids ?? []) {
         await sql.raw(`DELETE FROM "${table}" WHERE "id" = ?`, [id]);

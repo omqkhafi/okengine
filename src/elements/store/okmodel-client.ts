@@ -48,8 +48,8 @@ interface AppTx<C> {
   <R>(options: TxOptionsOf<C>, fn: (t: AppTables<TxClientOf<C>>) => Promise<R>): Promise<R>;
 }
 
-/** A client as a flow sees it: the application's tables and `tx`; no `for`, `use`, `close`. */
-type FlowView<C> = Omit<AppTables<C>, "tx" | "close" | "use" | "for" | "unscoped"> & {
+/** A client as a flow sees it: the application's tables and `tx`; no `for`, `with`, `use`, `close`. */
+type FlowView<C> = Omit<AppTables<C>, "tx" | "close" | "use" | "for" | "unscoped" | "with"> & {
   tx: AppTx<C>;
 };
 

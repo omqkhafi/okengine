@@ -50,10 +50,12 @@ export async function hydrateParentEnv(args: {
   }
 
   // One secret for Console (this process) and the app child. Must land
-  // before the first import of the app entry.
+  // before the first import of the app entry. The context key is already set
+  // for a full `oke dev` run; this covers the other callers.
   {
-    const { ensureDevAuthSecret } = await import("../dev-auth-secret.ts");
+    const { ensureDevAuthSecret, ensureDevContextKey } = await import("../dev-auth-secret.ts");
     setProcessEnv("OKE_AUTH_SECRET", await ensureDevAuthSecret(cwd));
+    setProcessEnv("OKE_CONTEXT_KEY", await ensureDevContextKey(cwd));
   }
 }
 

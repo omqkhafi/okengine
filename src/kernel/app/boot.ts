@@ -330,8 +330,9 @@ export async function doBoot(
     state.cdcFeed = await startCdcFeed({
       targets: cdcTargets(adopted),
       stores: effectiveStores.filter((s): s is SqlStoreDecl => s.facet === "sql"),
-      client: (name) => store.model(name),
+      client: (name) => store.systemModel(name, "oke.cdc-feed"),
       engineClient: () => store.engineModel(),
+      engineStore: store.engineStore(),
       signal: signalRuntime,
       run: (flow, payload, origin) => handleCdcJob(state, flow, payload, origin),
     });

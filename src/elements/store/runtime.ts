@@ -58,7 +58,8 @@ import type {
   ModelTarget,
   StoreModelClient,
 } from "./okmodel.ts";
-import { isOkModelSchema, type OkModelSchemaLike } from "./okmodel-schema.ts";
+import { hasOkeSession, isOkModelSchema, type OkModelSchemaLike } from "./okmodel-schema.ts";
+import type { Principal } from "../../kernel/principal.ts";
 import type { LoginProbe } from "./app-role.ts";
 import { withStoreErrorMap } from "./store-errors.ts";
 import { createGatedFilesStoreHandle, type GatedFilesFxBridge } from "./files-fx.ts";
@@ -326,25 +327,35 @@ export interface StoreRuntime {
   /** Close the OKModel clients, waiting out a start in flight. */
   stopModels(): Promise<void>;
   /**
-   * Open OKModel client of a store, once {@link startModels} resolved.
+   * Open OKModel client of a store, once {@link startModels} resolved. It carries
+   * no Principal: scope it (`scopeModelClient`) before reading a tenant table.
    *
    * @param name - `store.sql` declaration name
    */
   model(name: string): StoreModelClient | undefined;
   /**
-   * The client `fx.store(decl)` hands a flow for an OKModel-schema store: inside
-   * the caller's tenant and behind `guard`. Derive it once per flow run: it
+   * The client of a store for the engine's own work, signed as `system:<handler>`.
+   *
+   * @param name - `store.sql` declaration name
+   * @param handler - Which part of the engine asks
+   */
+  systemModel(name: string, handler: string): StoreModelClient | undefined;
+  /** Name of the store that carries the engine tables, or `undefined`. */
+  engineStore(): string | undefined;
+  /**
+   * The client `fx.store(decl)` hands a flow for an OKModel-schema store: signed
+   * as `principal`, inside its tenant, and behind `guard`. Derive it once per flow run: it
    * builds every table's API twice (about 4 µs a table, each time).
    *
    * @param decl - `store.sql` declaration
-   * @param tenant - The caller's tenant id, or `null`
+   * @param principal - Who the flow runs as; `tenant` is where it works
    * @param guard - Asked before each call; refuses by throwing
    * @returns `undefined` when `decl` is not an OKModel-schema store
    * @throws when the store's client has not started
    */
   modelClient(
     decl: SqlStoreDecl,
-    tenant: string | null,
+    principal: Principal,
     guard: ModelCallGuard,
     unscoped?: string,
   ): StoreModelClient | undefined;
@@ -412,7 +423,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
       const { watchCachedTables } = await import("./cache-watch.ts");
       const ready: Promise<void>[] = [];
       for (const decl of modelDecls()) {
-        const client = models?.client(decl.name);
+        const client = runtime.systemModel(decl.name, "oke.cache-watch");
         if (client === undefined) continue;
         const watches = watchCachedTables({
           store: decl.name,
@@ -452,9 +463,10 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
   const indexes = new Map<string, IndexStore>();
   let models: ModelLifecycle | undefined;
   const otherLogins = new Map<string, ModelLifecycle>();
-  let deriveFlowClient: typeof import("./okmodel.ts").deriveFlowClient | undefined;
+  let okModel: typeof import("./okmodel.ts") | undefined;
   let guardedFeature: ((guard: ModelCallGuard) => unknown) | undefined;
   let lostCommitPolicy: LostCommitPolicy | undefined;
+  const engineClients = new WeakMap<object, StoreModelClient>();
   const clientIds = new WeakMap<object, number>();
   let nextClientId = 0;
 
@@ -514,6 +526,18 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
           `oke store: sql store "${decl.name}" declares an OKModel schema and needs a postgres or pglite database (drivers.store.sql)`,
         );
       }
+      // Row-level security that any SQL on the app login can talk past is not a
+      // boundary: on a real server the context has to be signed (OKE1122).
+      const signed = hasOkeSession(decl.schema);
+      const wrongSession = decl.schema.session?.signed !== undefined && !signed;
+      const unsigned =
+        !signed &&
+        decl.schema.tenancy?.strategy === "rls" &&
+        adapter !== "pglite" &&
+        /^postgres(ql)?:/.test(url);
+      if (wrongSession || unsigned) {
+        throwOke("STORE_CONTEXT_MISSING", { store: decl.name });
+      }
       const poolMax = primary?.pool?.max;
       targets.push({
         name: decl.name,
@@ -532,7 +556,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     if (models) return models;
     const module = await import("./okmodel.ts");
     const { createModelLifecycle } = module;
-    deriveFlowClient = module.deriveFlowClient;
+    okModel = module;
     guardedFeature = (await import("okmodel/calls")).guarded as typeof guardedFeature;
     const adapter =
       options.modelAdapter ?? (options.drivers.sql?.id === "pglite" ? "pglite" : "bun");
@@ -848,15 +872,31 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     model(name) {
       return models?.client(name);
     },
-    modelClient(decl, tenant, guard, unscoped) {
+    systemModel(name, handler) {
+      const root = models?.client(name);
+      const decl = modelDecls().find((d) => d.name === name);
+      if (root === undefined || decl === undefined || okModel === undefined) return undefined;
+      return okModel.scopeModelClient(root, decl.schema, okModel.enginePrincipal(handler));
+    },
+    engineStore() {
+      return selectEngineStore(modelDecls());
+    },
+    modelClient(decl, principal, guard, unscoped) {
       if (!isOkModelSchema(decl.schema)) return undefined;
       const root = models?.client(decl.name);
-      if (root === undefined || deriveFlowClient === undefined || guardedFeature === undefined) {
+      if (root === undefined || okModel === undefined || guardedFeature === undefined) {
         throw new Error(
           `fx.store("${decl.ref}"): the OKModel client has not started — boot the app (startModels) before opening it`,
         );
       }
-      return deriveFlowClient(root, decl.schema, tenant, guardedFeature, guard, unscoped);
+      return okModel.deriveFlowClient(
+        root,
+        decl.schema,
+        principal,
+        guardedFeature,
+        guard,
+        unscoped,
+      );
     },
     lostCommit() {
       return lostCommitPolicy;
@@ -865,7 +905,15 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
       const name = selectEngineStore(modelDecls());
       if (name === undefined) return undefined;
       await (await modelLifecycle()).start();
-      return models?.client(name);
+      // One per start: the engine-state stores key their handles on the client.
+      const root = models?.client(name);
+      if (root === undefined) return undefined;
+      let engine = engineClients.get(root);
+      if (engine === undefined) {
+        engine = runtime.systemModel(name, "oke.engine")!;
+        engineClients.set(root, engine);
+      }
+      return engine;
     },
     async close() {
       await stopCacheWatches();

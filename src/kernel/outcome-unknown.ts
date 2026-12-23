@@ -123,14 +123,42 @@ export function outcomeUnknownFailure(error: unknown, keyed: boolean): FlowFailu
  * @param error - Caught value
  */
 export function isOkmForbidden(error: unknown): boolean {
-  return findKind(error, "forbidden") !== undefined;
+  return findKind(error, "forbidden") !== undefined && contextRefusalOf(error) === undefined;
+}
+
+/** A refusal of the signed session context: the server's fault, not the caller's. */
+export interface ContextRefusal {
+  /** `context` (stale or forged) or `key` (signed with a key the database does not hold). */
+  readonly reason: "context" | "key";
+  /** What OKModel says to do about it. */
+  readonly fix: string;
+}
+
+/**
+ * The refusal of a signed context behind this error, or `undefined`. A `forbidden`
+ * with reason `context` or `key` means the app host's clock is off, a
+ * `migrate apply` is missing, or a transaction waited past `maxAge`: nothing ran,
+ * and the caller did nothing wrong.
+ *
+ * @param error - Caught value
+ */
+export function contextRefusalOf(error: unknown): ContextRefusal | undefined {
+  const found = findKind(error, "forbidden") as
+    | { readonly fieldReason?: unknown; readonly fix?: { readonly summary?: unknown } }
+    | undefined;
+  const reason = found?.fieldReason;
+  if (reason !== "context" && reason !== "key") return undefined;
+  const fix = found?.fix?.summary;
+  return { reason, fix: typeof fix === "string" ? fix : "" };
 }
 
 /**
  * What a request-facing trigger (HTTP, MCP) answers for a thrown OKModel error
  * the engine knows how to place: an unknown outcome is 503 `OutcomeUnknown` /
  * `OutcomeUnknownUnkeyed`, `unavailable` is an ordinary 503 `ServiceUnavailable`,
- * and `forbidden` is 403 `Forbidden` (OKE1116) with no SQL detail. Anything else is left to the caller.
+ * and `forbidden` is 403 `Forbidden` (OKE1116) with no SQL detail. A refused signed
+ * context ({@link contextRefusalOf}) is 503 `ServiceUnavailable`: the reason is logged
+ * (OKE1123) and the client is told nothing about it. Anything else is left to the caller.
  *
  * @param error - Thrown value
  * @param keyed - Whether the request holds an idempotency claim
@@ -139,5 +167,17 @@ export function requestFailureOf(error: unknown, keyed: boolean): FlowFailure | 
   if (isOutcomeUnknown(error)) return outcomeUnknownFailure(error, keyed);
   if (isOkmUnavailable(error)) return fail("ServiceUnavailable", {});
   if (isOkmForbidden(error)) return fail("Forbidden", { oke: OKE_ERRORS.STORE_FORBIDDEN.code });
+  const context = contextRefusalOf(error);
+  if (context !== undefined) {
+    console.error(
+      JSON.stringify({
+        event: "store.context.refused",
+        oke: OKE_ERRORS.STORE_CONTEXT_REFUSED.code,
+        reason: context.reason,
+        fix: context.fix,
+      }),
+    );
+    return fail("ServiceUnavailable", {});
+  }
   return undefined;
 }

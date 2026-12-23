@@ -370,6 +370,16 @@ const OKE_ERROR_ROWS = {
    */
   STORE_VAULT_URL_MISSING: { code: 1121, domain: "store" },
   /**
+   * An `rlsTenancy` schema on Postgres without the signed session of `okeSession()`: any
+   * SQL on the app login could set the tenant itself. Refused at boot.
+   */
+  STORE_CONTEXT_MISSING: { code: 1122, domain: "store" },
+  /**
+   * The database refused the signed context (stale, forged, or signed with a key it does
+   * not hold). A server fault: answered 503 `ServiceUnavailable` with no detail; logged.
+   */
+  STORE_CONTEXT_REFUSED: { code: 1123, domain: "store" },
+  /**
    * A scope string is not in the scope grammar (`res:act`, `res:act:own`, `res.field:act`,
    * `console:name[:action]`). Refused at boot, and when a role or key is built from it.
    */

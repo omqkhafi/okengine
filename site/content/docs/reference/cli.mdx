@@ -234,6 +234,8 @@ CONSOLE_DATABASE_URL  not set
 VAULT_DATABASE_URL    connects as oke_vault
 ```
 
+When the database verifies a [signed context](/docs/elements/gate/rls#signed-context), doctor also reports `context_key` (error: `OKE_CONTEXT_KEY` is unset or shorter than 32 bytes, or `DATABASE_URL` can reach `okm_session_keys`, OKM1710) and `context_clock` (the app and database clocks differ by more than a quarter of `maxAge`: warn, and error at `maxAge`). It never prints a key.
+
 A `DATABASE_URL` that is a superuser, a `BYPASSRLS` role, or the table owner is an error (`db_role`, the runtime's OKE1114). A missing `MIGRATE_DATABASE_URL` is a warning. Without `CONSOLE_DATABASE_URL` doctor warns that the Console will not start (OKE1117) and how to set it. A missing `VAULT_DATABASE_URL` with the built-in vault is an error: the app does not boot (OKE1121). See [Database roles](/docs/elements/store/sql#database-roles).
 
 ### `oke doctor` on OKModel
@@ -256,6 +258,8 @@ For an OKModel app `oke doctor` adds database checks for one target (`--target n
 `--json` adds an `okmodel` key: `{ target, serverVersion, minPostgres, extensions }`. Exit codes are unchanged: `0` clean, `2` when an error finding exists.
 
 ### `oke dev` on OKModel
+
+`oke dev` writes an `OKE_CONTEXT_KEY` into `.env.local` when none is set. `okm push` does not write it to the database: see the [limits of a signed context](/docs/elements/gate/rls#the-key).
 
 `oke dev` runs `okm push --json` on boot and again when a file the schema module imports changes (the same debounce and runner as before).
 
