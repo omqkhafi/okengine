@@ -1,0 +1,61 @@
+# id|group|cases|query|grades (2 = answers it, 1 = related; anything unlisted = 0)
+q01|ar|hamza|اعدادات الاشعارات|a001:2,a002:1,a003:1,a005:1
+q02|ar|plural,ta-marbuta|فواتير متأخره|a007:2,a006:1,a008:1
+q03|ar|alef-maqsura|حجز موعد في مستشفي|a011:2,a012:1,a013:1
+q04|ar|ta-marbuta,plural|تسجيل طالب في المدرسه|a016:2,a017:1
+q05|ar|prefix|مشكلة بالطابعة|a021:2,a022:1,a023:1,a025:1
+q06|ar|hamza,ta-marbuta|طلب اجازه|a027:2,a026:1,a028:1
+q07|ar|diacritics,prefix|الشحن|a031:2,a034:2,a032:1,a033:1,a064:1
+q08|ar|tatweel|خصم|a036:2,a037:1,a039:1,a087:1,m035:1
+q09|ar|hamza,plural|ارجاع السلع|a041:2,a042:1,a043:1
+q10|ar|plain|استعادة كلمة المرور|a046:2,a047:1
+q11|ar|plural,prefix|اجتماعات الفريق|a051:2,a052:2,a053:1
+q12|ar|digits|مبيعات 2026|a056:2,a057:1,a058:1
+q13|ar|digits|طلب ٥٩٣٠|a062:2
+q14|ar|hamza|الة قهوة|a066:2,a067:1,a068:1
+q15|ar|ta-marbuta|صيانه مكيف|a071:2,a072:1
+q16|ar|prefix,plural|صلاحيات المستخدمين|a077:2,a076:1,a078:1,a079:1
+q17|ar|plain|التطبيق يغلق عند رفع صورة|a081:2,a082:1
+q18|ar|prefix,plural|موقف للسيارة|a088:2
+q19|ar|ta-marbuta,plural|غرامه تأخير الكتب|a092:2,a091:1
+q20|ar|prefix|تذاكر السفر|a096:2,a097:1,a098:1
+q21|ar|diacritics|دَمْجُ العُمَلَاءِ المُكَرَّرِين|a102:2,a101:1,a103:1
+q22|ar|ta-marbuta|نسخه احتياطيه|a106:2,a107:1
+q23|ar|prefix,plural|وظيفة للمحاسبين|a111:2,a112:1
+q24|ar|ta-marbuta|الطاقة الشمسيه|a117:2,a118:1
+q25|en|plural|rotate api keys|e001:2,e002:1,e004:1
+q26|en|plain|dark theme|e006:2,e007:2
+q27|en|plural|standing desks|e011:2,e014:1
+q28|en|plain|forgot password|e016:2,e017:2,e018:1
+q29|en|plain|export data csv|e021:2,e022:1,e023:1,e024:1
+q30|en|plural|refunds|e026:2,e028:2,e027:1,e029:1,m056:1
+q31|en|plural|wireless headphone|e031:2,e032:1,e034:1
+q32|en|plain|deploy release to production|e036:2,e037:1,e039:1,e040:1
+q33|en|plain|restore database backup|e042:2,e041:2
+q34|en|plain|two factor authentication code|e046:2,e047:1
+q35|en|plain|how long does delivery take|e051:2,e052:1,e055:1
+q36|en|stemming|cancel subscription|e056:2,e057:1
+q37|en|stemming|cleaning espresso machine|e063:2,e061:1
+q38|en|stemming|uploading large images crashes app|e066:2,e067:1
+q39|en|plain|invite a new teammate|e071:2,e074:1,e060:1
+q40|en|plain|label several tickets at once|e078:2
+q41|en|plain|onboarding new users|e081:2,e082:1,e083:1,e085:1
+q42|en|plain|boots size exchange|e088:2
+q43|en|stemming|printer printing blank|e091:2,e092:1
+q44|en|stemming|accessible navigation for screen readers|e097:2,e096:2
+q45|en|plain|delete my personal data|e101:2,e102:1
+q46|en|plain|meeting timezone wrong|e107:2,e106:1
+q47|en|plain|kettle|e111:2,e062:1
+q48|en|plain|service outage|e116:2,e117:2,e118:1
+q49|mixed|product-name|انقطاع Nimbus X200|m002:2,m001:1,m003:1
+q50|mixed|product-name,prefix|الشاشة في Falcon POS متجمدة|m007:2,m006:1
+q51|mixed|product-name|فشل الدفع Zephyr Pay|m012:2,m011:1
+q52|mixed|product-name|ساعة Orbit لا تتزامن|m017:2,m016:1
+q53|mixed|latin-in-arabic|زر Save لا يعمل|m021:2
+q54|mixed|product-name,prefix|كاميرا Sentry غير متصلة|m027:2,m026:1
+q55|mixed|latin-in-arabic|شهادة كورس TypeScript|m032:2,m031:1
+q56|mixed|product-name|مزامنة تقويم Maktab|m037:2,m036:1
+q57|mixed|product-name,prefix|الشاحن VoltMax حار|m042:2,m041:1
+q58|mixed|digits|خطأ ٥٠٢|m046:2
+q59|mixed|digits,product-name|RoboClean error ٧|m052:2,m051:1
+q60|mixed|latin-in-arabic|استيراد المنتجات CSV|m059:2,a101:1

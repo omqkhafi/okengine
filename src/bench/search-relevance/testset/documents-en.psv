@@ -1,0 +1,121 @@
+# id|title|body — English documents, five per topic. Written for this test; nothing is copied.
+e001|Rotating API keys|Create a second key, deploy it, then revoke the old one so requests never fail during rotation.
+e002|API key leaked in a repository|A customer committed a secret key to a public repo and needs it disabled immediately.
+e003|Rate limits for the public API|Each key may send 600 requests per minute before receiving status 429.
+e004|Task: log API key usage|Record the last time every credential was used so stale ones can be removed.
+e005|Webhook signing secrets|Verify the signature header before trusting any incoming event.
+e006|Dark mode flickers on reload|The page paints white for a moment before the dark theme is applied.
+e007|Add a theme switcher|Let people choose light, dark or system appearance from the header menu.
+e008|High contrast accessibility pass|Several grey labels fail contrast checks and are hard to read.
+e009|Customising brand colours|Upload a logo and pick an accent colour for your workspace.
+e010|Font size too small on tablets|Readers ask for larger body text in the reading view.
+e011|Standing desk, oak top|Electric height adjustable desk with a solid oak surface and memory presets.
+e012|Ergonomic office chair|Mesh back with lumbar support and adjustable armrests.
+e013|Monitor arm for two screens|Clamp mount that holds two displays up to 32 inches each.
+e014|Desk motor makes a grinding noise|The left leg of my sit-stand table sticks when lowering.
+e015|Cable management tray|Steel tray that hides power strips under the tabletop.
+e016|Resetting a forgotten password|Use the reset link on the sign-in page; it expires after thirty minutes.
+e017|Reset email never arrives|The user checked spam and still has no message to recover the account.
+e018|Passkeys for sign-in|Register a fingerprint or security key and skip typing a password.
+e019|Session expires too quickly|Agents are logged out after ten minutes of inactivity.
+e020|Single sign-on setup|Connect your identity provider using SAML metadata.
+e021|Exporting data to CSV|Choose a table, select columns and download the file from the reports page.
+e022|Export times out for large accounts|Downloading two years of orders fails after sixty seconds.
+e023|Scheduled weekly reports|Email a summary spreadsheet to managers every Monday.
+e024|Importing from a spreadsheet|Map each column to a field before starting the import.
+e025|Charts show the wrong totals|Revenue on the dashboard differs from the downloaded figures.
+e026|Refund policy|Purchases can be returned within thirty days for a full refund to the original payment method.
+e027|Charged twice for one order|My bank statement shows two identical charges and I want one reversed.
+e028|Partial refunds|Support staff can return part of a payment when only some items are sent back.
+e029|Chargeback received|A card issuer disputed a transaction and we have seven days to send evidence.
+e030|Invoice address change|Update the billing details printed on future receipts.
+e031|Noise cancelling headphones|Over-ear wireless headset with forty hours of battery life.
+e032|Headphones disconnect on calls|Bluetooth audio drops whenever a video meeting starts.
+e033|USB conference microphone|Picks up voices around a table of six people.
+e034|Replacement ear cushions|Soft memory foam pads that fit the over-ear model.
+e035|Portable speaker|Water resistant speaker for outdoor use.
+e036|Deploying to production|Merge to the main branch, wait for checks, then promote the build.
+e037|Rollback a bad release|Redeploy the previous version and restore the configuration.
+e038|Build fails on a clean checkout|A missing environment variable stops compilation on new machines.
+e039|Blue green deployment notes|Run both versions side by side and switch traffic once healthy.
+e040|Release checklist|Tag the version, write notes and announce the change.
+e041|Database backups|Nightly snapshots are kept for thirty days and copied to another region.
+e042|Restoring from a snapshot|Pick a point in time and create a new instance from it.
+e043|Slow query on the orders table|A report scans every row because the index is missing.
+e044|Connection pool exhausted|Requests queue when all database connections are busy.
+e045|Upgrading the Postgres version|Plan a maintenance window and test extensions first.
+e046|Two-factor authentication|Require a six digit code from an authenticator app at login.
+e047|Lost phone, cannot get codes|Use one of your recovery codes to regain access, then enrol a new device.
+e048|Suspicious login alert|We saw a sign-in from a country you have not visited before.
+e049|Security audit log|Every administrative action is recorded with actor and time.
+e050|Password strength rules|Require at least twelve characters and block common phrases.
+e051|Shipping times|Standard delivery takes three to five business days within the country.
+e052|Parcel marked delivered but missing|Tracking says it arrived but nothing is at my door.
+e053|International customs fees|Import duties are paid by the recipient on arrival.
+e054|Change the delivery address|Addresses can be edited until the package leaves the warehouse.
+e055|Express courier option|Next day delivery is available for orders placed before noon.
+e056|Cancelling your subscription|Go to plan settings and choose cancel; access continues until the period ends.
+e057|Downgrade to the free plan|Projects above the limit become read only.
+e058|Annual billing discount|Paying yearly saves two months compared with monthly plans.
+e059|Trial ended unexpectedly|The fourteen day evaluation stopped a week early for a new signup.
+e060|Adding more seats|Each additional teammate is billed pro rata from the day they join.
+e061|Coffee grinder with burrs|Forty grind settings from espresso to French press.
+e062|Pour over kettle|Gooseneck spout and temperature control for precise brewing.
+e063|Descaling your espresso machine|Run a cleaning solution through the boiler every two months.
+e064|Single origin beans|Light roast from highland farms with citrus notes.
+e065|Milk frother stopped heating|The wand blows cold air since yesterday.
+e066|Crash when uploading photos|The mobile app closes itself after selecting a large image.
+e067|Attachments limited to 25 MB|Bigger files must be shared through a link.
+e068|Image thumbnails look blurry|Previews are generated at half the needed resolution.
+e069|Camera permission denied|Allow camera access in the phone settings to scan documents.
+e070|Offline mode for field staff|Forms are saved locally and synced when a connection returns.
+e071|Inviting team members|Enter an email address and pick a role before sending the invitation.
+e072|Roles and permissions|Owners manage billing, editors change content and viewers only read.
+e073|Removing a former employee|Deactivate the account and transfer their documents.
+e074|Invitation link expired|A new colleague cannot join because the link is older than a week.
+e075|Grouping users into teams|Organise people by department to assign work faster.
+e076|Keyboard shortcuts|Press question mark anywhere to see the list of hotkeys.
+e077|Search returns old results|Deleted articles still appear for several minutes.
+e078|Bulk editing tags|Select many tickets and apply a label at once.
+e079|Saved filters|Keep a view of open items assigned to you.
+e080|Drag to reorder cards|Move items between columns on the board.
+e081|Onboarding checklist for customers|Walk new accounts through their first project in five steps.
+e082|Product tour never shows again|Users want a way to replay the guided walkthrough.
+e083|Sample data for new workspaces|Fill empty screens with example records that can be deleted.
+e084|Welcome email copy|Rewrite the first message so it is shorter and friendlier.
+e085|Activation funnel report|Measure how many signups complete setup within a day.
+e086|Running shoes, trail edition|Grippy outsole and rock plate for rough paths.
+e087|Waterproof hiking jacket|Breathable shell with taped seams and a packable hood.
+e088|Size exchange for footwear|The boots are too tight and I need a half size up.
+e089|Merino wool socks|Warm, odour resistant socks sold in packs of three.
+e090|Trekking poles|Collapsible aluminium poles with cork grips.
+e091|Printer prints blank pages|The office laser printer feeds paper but nothing appears on it.
+e092|Ordering toner cartridges|Request a replacement when the level drops below ten percent.
+e093|Scanning to a shared folder|Configure the copier to save PDFs on the network drive.
+e094|VPN keeps disconnecting|Remote workers lose the tunnel every hour.
+e095|Wi-Fi password for guests|Ask reception for the visitor network code.
+e096|Accessibility statement|Our commitment to keyboard navigation and screen reader support.
+e097|Screen reader skips the menu|Navigation items lack labels and are announced as unnamed buttons.
+e098|Captions on help videos|Add subtitles to every tutorial clip.
+e099|Right to left layout bugs|Arrows point the wrong way when the interface is mirrored.
+e100|Translating help articles|Send new pages to translators before publishing.
+e101|Deleting your account and data|Request erasure and all personal records are removed within thirty days.
+e102|Data processing agreement|A signed contract describing how we handle personal information.
+e103|Cookie consent banner|Visitors can accept or refuse analytics cookies.
+e104|Data residency options|Choose whether records are stored in Europe or Asia.
+e105|Retention schedule|Closed tickets are archived after one year.
+e106|Calendar sync with meetings|Events created here appear in your external calendar.
+e107|Timezone shows one hour off|Appointments moved after the daylight saving change.
+e108|Booking a meeting room|Reserve a space from the resources tab.
+e109|Recurring reminders|Repeat a notification every weekday morning.
+e110|Out of office status|Set an away message and delegate approvals.
+e111|Electric kettle|Stainless steel jug that boils a litre in two minutes.
+e112|Blender with glass jar|Six blades crush ice for smoothies.
+e113|Toaster will not stay down|The lever pops up immediately on the new appliance.
+e114|Air fryer recipes|Crisp potatoes with a spoonful of oil.
+e115|Warranty registration|Register your appliance to extend cover to two years.
+e116|Status page and outages|Subscribe to be told when a service is down and when it recovers.
+e117|Incident: elevated error rates|Checkout returned server errors for twenty minutes this morning.
+e118|Writing a postmortem|Describe impact, timeline, cause and follow-up actions without blame.
+e119|On-call rotation|Engineers take one week each and hand over on Friday.
+e120|Alert fatigue|Too many pages fire at night for problems that fix themselves.
