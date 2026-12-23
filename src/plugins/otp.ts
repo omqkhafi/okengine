@@ -39,7 +39,7 @@ import {
   z,
   type AuthMethodOptions,
 } from "./auth/shared.ts";
-import { okid } from "../okid.ts";
+import { newId } from "../kernel/new-id.ts";
 import { lazySchema } from "../shared/zod.ts";
 
 const E164 = /^\+[1-9]\d{7,14}$/;
@@ -269,7 +269,7 @@ export function otp(opts: OtpOptions): PluginDef {
         const identifier = `otp:${phone}`;
         invalidateVerifications(verifications, identifier, now);
 
-        const requestId = okid();
+        const requestId = newId();
         await fx.sendOtp({
           to: phone,
           requestId,
@@ -277,7 +277,7 @@ export function otp(opts: OtpOptions): PluginDef {
         });
 
         putVerification(verifications, {
-          id: okid(),
+          id: newId(),
           identifier,
           value: `provider:${requestId}`,
           expiresAt: now + ttlMs,
@@ -321,7 +321,7 @@ export function otp(opts: OtpOptions): PluginDef {
           return fail("AuthFailed", { reason: "resend_cooldown" });
         }
 
-        const requestId = okid();
+        const requestId = newId();
         await fx.sendOtp({
           to: phone,
           requestId,
@@ -329,7 +329,7 @@ export function otp(opts: OtpOptions): PluginDef {
         });
         invalidateVerifications(verifications, `otp:${phone}`, now);
         putVerification(verifications, {
-          id: okid(),
+          id: newId(),
           identifier: `otp:${phone}`,
           value: `provider:${requestId}`,
           expiresAt: now + ttlMs,
@@ -467,7 +467,7 @@ export function otp(opts: OtpOptions): PluginDef {
 
       const sealed = await sealOtp(secret, otpCode);
       putVerification(verifications, {
-        id: okid(),
+        id: newId(),
         identifier,
         value: await hashChallenge(otpCode),
         expiresAt: now + ttlMs,

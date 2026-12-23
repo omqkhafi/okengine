@@ -11,7 +11,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { SignalOrigin } from "../drivers/signal-types.ts";
-import { okid } from "../okid.ts";
+import { newId } from "./new-id.ts";
 import { OkeError, throwOke } from "./errors.ts";
 import type { DecisionLabelStore } from "./decision-label-store.ts";
 import type { IdempotencyStore } from "./idempotency-store.ts";
@@ -794,7 +794,7 @@ export interface Journal {
  */
 export function createJournal(options: CreateJournalOptions): Journal {
   const now = options.now ?? (() => Date.now());
-  const newId = options.id ?? (() => okid());
+  const mintId = options.id ?? newId;
   const lease = options.lease;
   const codeVersion = stampAppVersion(options.codeVersion);
   const coordinated = lease !== undefined && hasJournalLease(options.store);
@@ -1143,7 +1143,7 @@ export function createJournal(options: CreateJournalOptions): Journal {
     async start(flow, input, job) {
       const t = now();
       const run: JournalRun = {
-        id: newId(),
+        id: mintId(),
         flow,
         input,
         status: "running",

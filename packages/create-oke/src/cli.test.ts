@@ -635,12 +635,12 @@ describe("scaffold structure", () => {
         expect(okm).toContain('name: "oke_app", env: "DATABASE_URL"');
         expect(okm).toContain('name: "oke_console"');
         expect(okm).toContain('bypassRls: "Console data admin"');
-        expect(okm).toContain('memberOf: ["oke_app"]');
+        expect(okm).toContain('memberOf: ["app"]');
         const envExample = readFileSync(join(result.targetDir, ".env.example"), "utf8");
         expect(envExample).toContain("MIGRATE_DATABASE_URL=");
         expect(envExample).toContain("CONSOLE_DATABASE_URL=");
         expect(okm).toContain("./src/db/schema.ts");
-        expect(pkg.dependencies.okmodel).toBe("^0.12.2");
+        expect(pkg.dependencies.okmodel).toBe("^0.12.3");
         expect(pkg.dependencies["drizzle-orm"]).toBeUndefined();
         expect(pkg.devDependencies["drizzle-kit"]).toBeUndefined();
         expect(existsSync(join(result.targetDir, "drizzle.config.ts"))).toBe(false);

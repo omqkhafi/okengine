@@ -70,6 +70,10 @@ async function resumeDurableRun(
           ...durableResumeFx(state),
           ...(gateConfig.auth?.tenant ? (loadAppTenant().w(5, gateConfig.auth) as object) : {}),
           ...(existing?.tenant ? { tenant: { id: existing.tenant } } : {}),
+          // A `changed()` job of a tenant's row is scoped even with `gate.auth.tenant` off.
+          ...(existing?.tenant && existing.origin?.via?.kind === "cdc"
+            ? { tenantEnabled: true }
+            : {}),
           // A job run comes back as the same `system:<handler>`: its origin,
           // tenant, and request id from the run, its scopes from the grants now.
           ...(existing?.origin !== undefined

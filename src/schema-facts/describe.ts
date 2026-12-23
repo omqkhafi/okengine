@@ -1,6 +1,6 @@
 /**
- * Facts from a built OKModel schema, through the public `describe()` only.
- * Not `schema.model` (not public API). `okmodel` loads on first call, so the
+ * Facts from a built OKModel schema, through the public `describe()` and
+ * `schemaTables()`. Not `schema.model` (not public API). `okmodel` loads on first call, so the
  * kernel and edge graphs never import it.
  */
 import type { SqlStoreDecl, StoreDecl } from "../elements/store/declare.ts";
@@ -48,28 +48,8 @@ function isCatalogObject(value: unknown): value is CatalogObject {
   );
 }
 
-/** Hidden and sensitive columns, by table and SQL column name. */
-type ColumnFlags = ReadonlyMap<
-  string,
-  ReadonlyMap<string, { readonly hidden?: true; readonly sensitive?: true }>
->;
-
-/** Field key of each column, by table and SQL column name. Only the columns that differ. */
-type ColumnFields = ReadonlyMap<string, ReadonlyMap<string, string>>;
-
-/** The `schema()` value parts {@link columnNames} and {@link columnFlags} read. */
-interface FlaggedSchema {
-  readonly casing?: unknown;
-  readonly tenancy?: { readonly key?: unknown };
-  readonly tables?: ReadonlyArray<{
-    readonly name?: unknown;
-    readonly columns?: Readonly<
-      Record<string, { readonly state?: { readonly sqlName?: unknown } }>
-    >;
-  }>;
-}
-
-const casedNames = new Map<string, string>();
+/** `schemaTables(app)` of `okmodel/validate`: field and SQL names, hidden and sensitive. */
+type TablesByName = Readonly<Record<string, import("okmodel/validate").TableFacts | undefined>>;
 
 /**
  * Names of the tables that declare `watch: watch()` with the change trigger on.
@@ -92,123 +72,12 @@ function watchedTables(built: object): ReadonlySet<string> {
 }
 
 /**
- * The SQL name `schema({ casing })` gives a field key. OKModel has no public
- * field-to-SQL map, so the key is built as the one column of a throwaway schema
- * and read back from its catalog.
- */
-async function casedName(casing: "snake" | "camel", key: string): Promise<string> {
-  const id = `${casing}:${key}`;
-  const known = casedNames.get(id);
-  if (known !== undefined) return known;
-  const { schema, table, t } = await import("okmodel/pg");
-  const probe = schema({ casing, tables: [table("probe", { [key]: t.text() })] });
-  const column = (probe.catalog.objects as readonly CatalogObject[]).find(
-    (obj) => obj.kind === "column",
-  );
-  const sql = column?.identity.name ?? key;
-  casedNames.set(id, sql);
-  return sql;
-}
-
-/**
- * SQL column name of each field key, by table: an explicit `.sqlName()` first,
- * then the schema's casing, else the key itself.
- *
- * @param built - A `schema()` result
- */
-async function columnNames(
-  built: FlaggedSchema,
-): Promise<ReadonlyMap<string, ReadonlyMap<string, string>>> {
-  const casing = built.casing === "snake" || built.casing === "camel" ? built.casing : undefined;
-  const out = new Map<string, Map<string, string>>();
-  for (const tbl of built.tables ?? []) {
-    if (typeof tbl.name !== "string") continue;
-    const byField = new Map<string, string>();
-    for (const [field, column] of Object.entries(tbl.columns ?? {})) {
-      const named = column.state?.sqlName;
-      byField.set(
-        field,
-        typeof named === "string" ? named : casing ? await casedName(casing, field) : field,
-      );
-    }
-    // The tenant column the tenancy adds is in the catalog but not among the declared
-    // columns: its field is the tenancy key.
-    const key = built.tenancy?.key;
-    if (typeof key === "string" && !byField.has(key)) {
-      const sql = casing ? await casedName(casing, key) : key;
-      if (![...byField.values()].includes(sql)) byField.set(key, sql);
-    }
-    out.set(tbl.name, byField);
-  }
-  return out;
-}
-
-/**
- * The field key of every column whose SQL name differs, by table and SQL name.
- *
- * @param names - {@link columnNames}
- */
-function columnFields(names: ReadonlyMap<string, ReadonlyMap<string, string>>): ColumnFields {
-  const out = new Map<string, Map<string, string>>();
-  for (const [table, byField] of names) {
-    const bySql = new Map<string, string>();
-    for (const [field, sql] of byField) if (field !== sql) bySql.set(sql, field);
-    if (bySql.size > 0) out.set(table, bySql);
-  }
-  return out;
-}
-
-/**
- * The hidden and sensitive columns of a built schema, by SQL column name.
- *
- * `describe().boundary` carries the flags by field name and the catalog is by
- * SQL name; {@link columnNames} maps one to the other.
- *
- * @param names - {@link columnNames}
- * @param boundary - `describe(schema).boundary`
- */
-function columnFlags(
-  names: ReadonlyMap<string, ReadonlyMap<string, string>>,
-  boundary: Readonly<
-    Record<
-      string,
-      {
-        readonly columns: Readonly<
-          Record<string, { hidden: boolean | "filter"; sensitive: boolean }>
-        >;
-      }
-    >
-  >,
-): ColumnFlags {
-  const out = new Map<string, Map<string, { hidden?: true; sensitive?: true }>>();
-  for (const [name, byField] of names) {
-    const facts = boundary[name];
-    if (facts === undefined) continue;
-    const byColumn = new Map<string, { hidden?: true; sensitive?: true }>();
-    for (const [field, column] of Object.entries(facts.columns)) {
-      if (column.hidden === false && !column.sensitive) continue;
-      byColumn.set(byField.get(field) ?? field, {
-        ...(column.hidden !== false ? { hidden: true as const } : {}),
-        ...(column.sensitive ? { sensitive: true as const } : {}),
-      });
-    }
-    if (byColumn.size > 0) out.set(name, byColumn);
-  }
-  return out;
-}
-
-/**
  * Table and column facts of a catalog document.
  *
  * @param catalog - `describe(schema).catalog`
- * @param flags - Hidden and sensitive columns, by table and SQL column name ({@link columnFlags})
- * @param fields - Field key of each column whose SQL name differs ({@link columnFields})
+ * @param facts - `schemaTables(schema)`: the field of each column, hidden and sensitive
  */
-export function tablesOf(
-  catalog: unknown,
-  flags: ColumnFlags = new Map(),
-  fields: ColumnFields = new Map(),
-): SchemaFactsTable[] {
+export function tablesOf(catalog: unknown, facts: TablesByName = {}): SchemaFactsTable[] {
   const objects = (catalog as { objects?: unknown }).objects;
   const list = Array.isArray(objects) ? objects.filter(isCatalogObject) : [];
   const primary = new Map<string, Set<string>>();
@@ -219,8 +88,8 @@ export function tablesOf(
     if (parent === undefined || !Array.isArray(columns)) continue;
     primary.set(parent, new Set([...(primary.get(parent) ?? []), ...columns.map(String)]));
   }
-  // `flags` and `fields` are keyed by the declared table name, which a `casing` schema
-  // does not store: the catalog table carries it as `provenance.name`.
+  // `facts` is keyed by the declared table name, which a `casing` schema does not
+  // store: the catalog table carries it as `provenance.name`.
   const declaredNames = new Map<string, string>();
   for (const obj of list) {
     const declared = obj.provenance?.name;
@@ -234,7 +103,9 @@ export function tablesOf(
     const table = obj.identity.parent?.name;
     if (table === undefined) continue;
     const def = obj.definition;
-    const declared = declaredNames.get(table) ?? table;
+    const entry = facts[declaredNames.get(table) ?? table];
+    const field = entry?.field(obj.identity.name);
+    const flags = field === undefined ? undefined : entry?.fields[field];
     const column: SchemaFactsColumn = {
       name: obj.identity.name,
       type: String(def["dataType"]),
@@ -244,10 +115,10 @@ export function tablesOf(
         def["identity"] !== undefined ||
         def["generated"] !== undefined,
       primaryKey: primary.get(table)?.has(obj.identity.name) === true,
-      ...(fields.get(declared)?.has(obj.identity.name)
-        ? { field: fields.get(declared)!.get(obj.identity.name)! }
-        : {}),
-      ...flags.get(declared)?.get(obj.identity.name),
+      ...(field !== undefined && field !== obj.identity.name ? { field } : {}),
+      // `hidden: "filter"` is hidden from reads too.
+      ...(flags !== undefined && flags.hidden !== false ? { hidden: true as const } : {}),
+      ...(flags?.sensitive ? { sensitive: true as const } : {}),
     };
     columnsByTable.set(table, [...(columnsByTable.get(table) ?? []), column]);
   }
@@ -395,7 +266,8 @@ export async function describeSchemaFacts(
 ): Promise<SchemaFacts> {
   const { describe } = await import("okmodel/migrate");
   const description = describe(schema as DescribeInput);
-  const names = await columnNames(schema as FlaggedSchema);
+  const { schemaTables } = await import("okmodel/validate");
+  const facts = schemaTables(schema as Parameters<typeof schemaTables>[0]) as TablesByName;
   const watched = watchedTables(schema);
   return {
     version: SCHEMA_FACTS_VERSION,
@@ -407,11 +279,7 @@ export async function describeSchemaFacts(
     extensions: description.extensions.map((e) => ({ name: e.name, reason: e.reason })),
     tables: await withValidators(
       schema,
-      tablesOf(
-        description.catalog,
-        columnFlags(names, description.boundary),
-        columnFields(names),
-      ).map((table) =>
+      tablesOf(description.catalog, facts).map((table) =>
         watched.has(table.declared ?? table.name) ? { ...table, watch: true as const } : table,
       ),
     ),

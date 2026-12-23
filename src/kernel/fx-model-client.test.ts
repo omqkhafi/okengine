@@ -99,6 +99,7 @@ function fxFor(
     journal?: JournalSession;
     signalRuntime?: unknown;
     flow?: string;
+    operator?: { id: string };
   } = {},
 ): Fx {
   return createFx({
@@ -107,6 +108,7 @@ function fxFor(
     storeRuntime: runtime,
     tenantEnabled: true,
     tenant: options.tenant ?? { id: "acme" },
+    ...(options.operator !== undefined ? { operator: options.operator } : {}),
     ...(options.journal !== undefined ? { journal: options.journal } : {}),
     ...(options.signalRuntime !== undefined
       ? { signalRuntime: options.signalRuntime as never }
@@ -254,7 +256,7 @@ describe("the guard", () => {
 
   test("raw is refused unless the flow declares a raw effect on that store", async () => {
     const run = (effects: Effects) => {
-      const client = fxFor(effects).store(db);
+      const client = fxFor(effects, { operator: { id: "op-1" } }).store(db);
       const handle = trusted(client.projects, "test: shared table, no tenant");
       return raw(handle, Probe, "read", fragment`select 1 as n`);
     };
@@ -263,6 +265,11 @@ describe("the guard", () => {
     expect(refused?.message).toContain("sql:db:raw");
     const rows = await run({ writes: ["sql:db:raw"] });
     expect((rows as Probe[])[0]?.n).toBe(1);
+    // `trusted()` reaches the guard on class raw too: a user-facing caller is refused.
+    const client = fxFor({ writes: ["sql:db:raw"] }).store(db);
+    const handle = trusted(client.projects, "test: shared table, no tenant");
+    const user = await refusal(() => raw(handle, Probe, "read", fragment`select 1 as n`));
+    expect(user?.code).toBe(1852);
   });
 
   test("tx handles, nested savepoints and table() stay guarded", async () => {

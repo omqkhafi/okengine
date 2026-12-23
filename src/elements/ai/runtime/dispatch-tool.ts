@@ -19,7 +19,7 @@ import {
 } from "../approval.ts";
 import { type AiAgentDecl } from "../declare.ts";
 import { type AgentEventEmit } from "../events.ts";
-import { loadOkid } from "../runtime-load.ts";
+import { newId } from "../../../kernel/new-id.ts";
 import { type AiRuntimeContext } from "./context.ts";
 import { type AgentDenial, type AgentToolStep } from "./types.ts";
 
@@ -210,7 +210,7 @@ export async function dispatchTool(
     if (depth >= parentLimit) {
       return { error: `ai: agent "${agentLabel}" is nested past maxDepth ${parentLimit}` };
     }
-    const childId = loadOkid().okid();
+    const childId = newId();
     opts.emit?.({
       type: "CUSTOM",
       name: "oke.subagent.started",

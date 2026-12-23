@@ -43,7 +43,6 @@ const ENTRIES: readonly { readonly src: string; readonly out: string }[] = [
   { src: "src/kernel/concurrency.ts", out: "dist/concurrency.js" },
   { src: "src/compiler/aot.ts", out: "dist/aot.js" },
   { src: "src/runs/window.ts", out: "dist/window.js" },
-  { src: "src/okid-extended.ts", out: "dist/okid-extended.js" },
   { src: "src/kernel/clock-durable.ts", out: "dist/clock-durable.js" },
   { src: "src/kernel/clock-reconcile.ts", out: "dist/clock-reconcile.js" },
   { src: "src/kernel/clock-per-tenant-name.ts", out: "dist/clock-per-tenant-name.js" },
@@ -53,7 +52,7 @@ const ENTRIES: readonly { readonly src: string; readonly out: string }[] = [
   { src: "src/elements/store/schema-decl.ts", out: "dist/schema-decl.js" },
   { src: "src/i18n/messages.ts", out: "dist/messages.js" },
   { src: "src/i18n/failure-message.ts", out: "dist/failure-message.js" },
-  { src: "src/okid.ts", out: "dist/okid.js" },
+  { src: "src/kernel/ids.ts", out: "dist/ids.js" },
 ];
 
 /**

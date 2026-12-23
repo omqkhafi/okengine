@@ -33,7 +33,7 @@ export default defineConfig({
       name: "oke_console",
       env: "CONSOLE_DATABASE_URL",
       bypassRls: "Console data admin",
-      memberOf: ["oke_app"],
+      memberOf: ["app"],
     },
   },
 });

@@ -24,10 +24,11 @@ const unknown = (code: "OKM1401" | "OKM1402" | "OKM1403" = "OKM1401") =>
   new OkmError(code, "The result never arrived.", { kind: "outcome_unknown" });
 const unavailable = () => new OkmError("OKM1102", "connection lost", { kind: "unavailable" });
 
-/** What OKModel 0.12.2 raises for an RLS `WITH CHECK` refusal or a missing grant. */
+/** What OKModel raises for an RLS `WITH CHECK` refusal (SQLSTATE 42501). */
 const refused = () =>
-  new OkmError("OKM1500", 'new row violates row-level security policy for table "notes"', {
-    kind: "driver",
+  new OkmError("forbidden", 'new row violates row-level security policy for table "notes"', {
+    kind: "forbidden",
+    fieldReason: "policy",
     sqlstate: "42501",
   });
 
@@ -140,7 +141,7 @@ describe("HTTP", () => {
     expect(calls.n).toBe(6);
   });
 
-  test("an RLS refusal (42501): 403 Forbidden with OKE1116, no SQL detail, one call, the claim is released", async () => {
+  test("an RLS refusal (OKModel forbidden): 403 Forbidden with OKE1116, no SQL detail, one call, the claim is released", async () => {
     const calls = { n: 0 };
     const app = await boot(calls, refused);
     const first = await app.fetch(post("/charge", KEY));

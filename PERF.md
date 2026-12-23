@@ -10,10 +10,9 @@ Source of truth: the performance standards report (Claude Doc), <https://claude.
 
 A file or function is a hot path only when a profile, a workload, or a documented design reason backs it. A loop, or user data passing through, does not make code hot. The `perf-report` job reads this table: when a PR touches a file listed here, it runs the bench in the same row, base against PR, on the same runner (Level 2). Rows must keep the exact column order. A `Files` cell lists repo-relative paths in backticks; a path ending in `/` matches the whole directory.
 
-| Files                             | Function | Why it is hot                                                                                                                                                           | Bench                   | Platform baseline     |
-| --------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | --------------------- |
-| `src/okid.ts`, `src/okid-pool.ts` | `okid()` | Design reason: every row, run, request, job and API-key id is minted by it, per call. Profiled and reworked in #123 (per-call allocation, 21 string `+=`, lazy-require) | `bun src/okid.bench.ts` | `crypto.randomUUID()` |
-| `src/okid-extended.ts`            | `okid()` | The options path of the same function; #123 cached its module and alphabets                                                                                             | `bun src/okid.bench.ts` | `crypto.randomUUID()` |
+| Files                  | Function  | Why it is hot                                                                                                                    | Bench                         | Platform baseline     |
+| ---------------------- | --------- | -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- | --------------------- |
+| `src/kernel/new-id.ts` | `newId()` | Design reason: every row, run, request, job and API-key id is minted by it, per call. The generator is `okid()` of `okmodel/ids` | `bun src/kernel/ids.bench.ts` | `crypto.randomUUID()` |
 
 ### Candidates, not approved
 
@@ -72,11 +71,11 @@ Tarball size and contents are checked by `bun run gate` (`scripts/check-pack.ts`
 
 ## Suite noise
 
-Not measured on a CI runner yet. The only suite today is `src/okid.bench.ts`. Run `perf-profile` with target `noise` on `main` and write the figure below; Level 2 then flags at 3× it.
+Not measured on a CI runner yet. The only suite today is `src/kernel/ids.bench.ts`. Run `perf-profile` with target `noise` on `main` and write the figure below; Level 2 then flags at 3× it.
 
-| Suite               | Noise on `main` (CI runner) | Date |
-| ------------------- | --------------------------- | ---- |
-| `src/okid.bench.ts` | not measured                |      |
+| Suite                     | Noise on `main` (CI runner) | Date |
+| ------------------------- | --------------------------- | ---- |
+| `src/kernel/ids.bench.ts` | not measured                |      |
 
 Why the 5% default is only a placeholder: on the shared container this file was written in, the **same commit** compared with itself (3 paired rounds, Level 2) moved the 100-id batch by +12% and +22% and the single `okid()` call by +1.5%. Three repeated runs of the suite differed by 26% to 56% (max − min over median) per benchmark. A runner will be quieter, but never assume it.
 
@@ -88,4 +87,4 @@ Target: about one minute for the whole job, checkout and install included. The j
 | ---------- | ------------------------------------ | ------------------- | --------------------- | --------------------------------------------- |
 | 2026-12-21 | `ubuntu-24.04`, first run on PR #125 | 4.0 s               | 16 s                  | 23 s                                          |
 
-Level 2 adds about 10 s per round of each side (`src/okid.bench.ts`), only when a hot path changed.
+Level 2 adds about 10 s per round of each side (`src/kernel/ids.bench.ts`), only when a hot path changed.

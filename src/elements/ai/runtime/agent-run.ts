@@ -6,7 +6,7 @@
 
 import { currentAbortSignal } from "../../../kernel/abort-scope.ts";
 import { type AgUiEvent } from "../events.ts";
-import { loadOkid } from "../runtime-load.ts";
+import { newId } from "../../../kernel/new-id.ts";
 import {
   AI_DEFAULT_MAX_STEPS,
   AgentLoopHalt,
@@ -49,7 +49,7 @@ export async function runAgentOnce(
   const started = now();
   const runId = await allocateAgentRunId(agent, runOpts);
   runOpts.onRunId?.(runId);
-  const threadId = runOpts.threadId ?? loadOkid().okid();
+  const threadId = runOpts.threadId ?? newId();
   const logHeader = agentLogHeader(runId, threadId, agent, runOpts);
   const safeAppend = async (event: AgUiEvent): Promise<void> => {
     try {

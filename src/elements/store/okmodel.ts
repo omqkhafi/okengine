@@ -288,7 +288,7 @@ export function deriveFlowClient(
       client = root.unscoped(unscoped);
     }
   } else if (tenant !== null && tenancy !== undefined) {
-    if (typeof tenancy.key !== "string" || root.for === undefined) {
+    if (tenancy.strategy === "composite" || tenancy.key === undefined || root.for === undefined) {
       throw new Error(
         "oke store: this store.sql uses composite tenancy, which fx.store(db) cannot scope from one tenant id. " +
           "Use column tenancy (columnTenancy) on the schema.",

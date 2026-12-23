@@ -1,19 +1,23 @@
 /**
  * `changed()` boot checks and the feed plumbing that needs no database: which
  * flows follow which tables, what a table without a feed or a tenant table says,
- * the ordering key, and how a refused feed start (pooler, single connection)
- * reads. The feed against real PostgreSQL is `cdc-feed.postgres.test.ts`.
+ * the ordering key, and how a refused feed start reads. The feed runs here on
+ * PGlite, two tenants and a global table; against real PostgreSQL it is
+ * `cdc-feed.postgres.test.ts`.
  */
 import { describe, expect, test } from "bun:test";
 import { schema, table, t } from "okmodel/pg";
 import { watch } from "okmodel/pg/watch";
-import { columnTenancy, global } from "okmodel/tenancy";
+import { columnTenancy, compositeTenancy, global } from "okmodel/tenancy";
 
 import type { SignalBus } from "../drivers/signal-types.ts";
 import { sql } from "../elements/store/declare.ts";
+import { okeTables } from "../tables/index.ts";
+import { createTestApp } from "../test/create-test-app.ts";
 import { oke } from "./app.ts";
-import { flow } from "./flow.ts";
-import type { Binding } from "./on.ts";
+import type { CdcPayload } from "./cdc-payload.ts";
+import { flow, type AnyFlowDef } from "./flow.ts";
+import { resetBindings, type Binding } from "./on.ts";
 import {
   cdcOrderingKey,
   cdcSignalDecls,
@@ -78,19 +82,34 @@ describe("planCdcFeeds", () => {
     expect(() => planCdcFeeds([target("audit", "fed", "nope")], [app])).toThrow(/not a table/);
   });
 
-  test("a tenant table is refused until tenant CDC lands", () => {
-    expect(() => planCdcFeeds([target("audit", "owned", "app")], [app])).toThrow(
-      /table "owned" \(store "app"\), which is a tenant table\. CDC on a tenant table is not supported yet/,
-    );
+  test("a tenant table is planned with its tenancy key; a global one has none", () => {
+    expect(planCdcFeeds([target("audit", "owned", "app")], [app])).toEqual([
+      { store: "app", table: "owned", flows: ["audit"], tenantKey: "tenantId" },
+    ]);
+    expect(planCdcFeeds([target("audit", "fed", "app")], [app])[0]).not.toHaveProperty("tenantKey");
     // The same table of a schema with no tenancy has no tenant.
     const flat = sql("flat", { schema: schema({ tables: [owned] }) });
-    expect(planCdcFeeds([target("audit", "owned", "flat")], [flat])).toHaveLength(1);
+    expect(planCdcFeeds([target("audit", "owned", "flat")], [flat])[0]).not.toHaveProperty(
+      "tenantKey",
+    );
+  });
+
+  test("a composite-tenancy table is a boot error: a flow runs in one tenant id", () => {
+    const composite = sql("c", {
+      schema: schema({
+        tables: [owned],
+        tenancy: compositeTenancy({ key: ["orgId", "projectId"], type: "text" }),
+      }),
+    });
+    expect(() => planCdcFeeds([target("audit", "owned", "c")], [composite])).toThrow(
+      /table "owned" \(store "c"\), which is a table with composite tenancy\..*\(orgId, projectId\)/,
+    );
   });
 
   test("every problem is listed at once", () => {
     let message = "";
     try {
-      planCdcFeeds([target("a", "bare", "app"), target("b", "owned", "app")], [app]);
+      planCdcFeeds([target("a", "bare", "app"), target("b", "push_only", "app")], [app]);
     } catch (error) {
       message = (error as Error).message;
     }
@@ -172,35 +191,15 @@ describe("startCdcFeed refusals", () => {
     };
   }
 
-  test("OKM1936 is a boot error that names the direct or session URL", async () => {
-    const refusal = Object.assign(new Error("A watch feed handler asked for its transaction"), {
-      code: "OKM1936",
-    });
+  test("a feed that cannot start is a boot error naming the table and the code", async () => {
+    const refusal = Object.assign(new Error("no lease table"), { code: "OKM1520" });
     const { started, stopped } = start(refusal);
-    const error = await started.catch((e: Error) => e);
-    expect(error).toBeInstanceOf(Error);
-    const message = (error as Error).message;
+    const message = ((await started.catch((e: Error) => e)) as Error).message;
     expect(message).toStartWith("oke boot: ");
     expect(message).toContain('table "fed"');
-    expect(message).toContain("OKM1936");
-    expect(message).toContain("direct or a session-mode URL");
-    expect(message).toContain("not a transaction pooler");
+    expect(message).toContain("(OKM1520): no lease table");
     // Nothing is left running behind a failed boot.
     expect(stopped).toEqual(["fed"]);
-  });
-
-  test("a single-connection pool (PGlite) says what CDC needs", async () => {
-    const refusal = Object.assign(
-      new Error(
-        "A named watch holds one connection for its lease and reads on another. This pool has 1.",
-      ),
-      { code: "OKM1120" },
-    );
-    const message = ((await start(refusal).started.catch((e: Error) => e)) as Error).message;
-    expect(message).toContain('table "fed"');
-    expect(message).toContain("OKM1120");
-    expect(message).toContain("This pool has 1");
-    expect(message).toContain("PGlite");
   });
 });
 
@@ -231,4 +230,89 @@ describe("app boot", () => {
       await host.stop();
     }
   });
+});
+
+describe("changed() on PGlite, tenant tables", () => {
+  const docs = table(
+    "docs",
+    { id: t.text().primaryKey(), body: t.text() },
+    { watch: watch({ feed: { keep: "1d" } }) },
+  );
+  const notes = table(
+    "notes",
+    { id: t.text().primaryKey() },
+    { tenancy: global("shared by every tenant"), watch: watch({ feed: { keep: "1d" } }) },
+  );
+  const model = schema({ tables: [...okeTables, docs, notes], tenancy });
+  const db = sql("app", { schema: model });
+
+  async function until(check: () => boolean): Promise<void> {
+    const deadline = Date.now() + 8_000;
+    while (!check() && Date.now() < deadline) await Bun.sleep(10);
+    expect(check()).toBe(true);
+  }
+
+  test("each handler runs inside the changed row's tenant and sees only its rows", async () => {
+    resetBindings();
+    const seen: { op: string; tenant: string | null; visible: string[] }[] = [];
+    const onDoc = flow("docs.watch", {
+      effects: { reads: ["sql:app"] },
+      do: async (payload: CdcPayload, fx) => {
+        // `find` with no filter: whatever the run's tenant scope lets through.
+        const rows = await fx.store(db).docs.find({ limit: 50 });
+        seen.push({
+          op: payload.op,
+          tenant: fx.tenant.id,
+          visible: rows.map((row) => row.id).sort(),
+        });
+      },
+    });
+    const global_: { tenant: string | null }[] = [];
+    const onNote = flow("notes.watch", {
+      effects: { reads: ["sql:app"] },
+      do: (_payload: CdcPayload, fx) => {
+        global_.push({ tenant: fx.tenant.id });
+      },
+    });
+    const host = oke({
+      name: "cdc-pglite",
+      env: "test",
+      startScheduler: false,
+      stores: [db],
+      bindings: [
+        { trigger: { kind: "cdc", table: "docs", store: "app" }, flow: onDoc as AnyFlowDef },
+        { trigger: { kind: "cdc", table: "notes", store: "app" }, flow: onNote as AnyFlowDef },
+      ],
+    });
+    const harness = await createTestApp(host, { capability: "open" });
+    try {
+      // A writer outside any flow: the store's own client, one tenant at a time.
+      const root = host.bootResult!.store!.model("app") as unknown as {
+        for(scope: { tenantId: string }): {
+          docs: {
+            insert(row: { id: string; body: string }): Promise<unknown>;
+            delete(args: { where: { id: string } }): Promise<unknown>;
+          };
+        };
+        notes: { insert(row: { id: string }): Promise<unknown> };
+      };
+      await root.for({ tenantId: "acme" }).docs.insert({ id: "a1", body: "x" });
+      await until(() => seen.length === 1);
+      await root.for({ tenantId: "globex" }).docs.insert({ id: "g1", body: "y" });
+      await until(() => seen.length === 2);
+      await root.for({ tenantId: "acme" }).docs.delete({ where: { id: "a1" } });
+      await until(() => seen.length === 3);
+      await root.notes.insert({ id: "n1" });
+      await until(() => global_.length === 1);
+
+      expect(seen).toEqual([
+        { op: "insert", tenant: "acme", visible: ["a1"] },
+        { op: "insert", tenant: "globex", visible: ["g1"] },
+        { op: "delete", tenant: "acme", visible: [] },
+      ]);
+      expect(global_).toEqual([{ tenant: null }]);
+    } finally {
+      await harness.close();
+    }
+  }, 60_000);
 });

@@ -1,6 +1,6 @@
 /**
  * `changed()` flows run from the OKModel change feed, on real PostgreSQL
- * (`OKE_TEST_POSTGRES_URL`; named subscriptions are refused on PGlite).
+ * (`OKE_TEST_POSTGRES_URL`; the PGlite case is in `cdc-feed.test.ts`).
  *
  * Insert, update, delete and truncate each run the flow once. A write from a
  * plain OKModel client and one from raw SQL both run it. A throwing flow retries

@@ -22,7 +22,7 @@ for (let i = 0; i < 21; i++) out += alphabet[bytes[i] & 63]; // 21 concatenation
 return scratch.toString("latin1", 0, 21); // scratch is a reused Buffer
 ```
 
-**How to measure.** `bun src/okid.bench.ts` (absolute ns plus the `crypto.randomUUID()` baseline). Pooling and buffer reuse add shared mutable state: keep them only inside a listed hot path with a measured gain.
+**How to measure.** `bun src/kernel/ids.bench.ts` (absolute ns plus the `crypto.randomUUID()` baseline). Pooling and buffer reuse add shared mutable state: keep them only inside a listed hot path with a measured gain.
 
 **Sources**
 

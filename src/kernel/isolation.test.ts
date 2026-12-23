@@ -437,7 +437,7 @@ for (const variant of variants) {
         const forged = await refusal(() =>
           as("a", "u2").docs.insert({ title: "forged", ownerId: "u1" }),
         );
-        expect(forged?.message).toMatch(/row-level security/);
+        expect(forged).toMatchObject({ kind: "forbidden", fieldReason: "policy" });
         await as("a", "u2").docs.update({ where: { id: mine["id"] }, set: { title: "taken" } });
         await as("a", "u2").docs.delete({ where: { id: mine["id"] } });
         expect(
@@ -466,7 +466,7 @@ for (const variant of variants) {
         const refused = await refusal(() =>
           as("a", "u1", []).docs.insert({ title: "sneak", ownerId: "u1", scope: "audit" }),
         );
-        expect(refused?.message).toMatch(/row-level security/);
+        expect(refused).toMatchObject({ kind: "forbidden", fieldReason: "policy" });
         expect(await count(db, "admin", "docs")).toBe(0);
       });
 

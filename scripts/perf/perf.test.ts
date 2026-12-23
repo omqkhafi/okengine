@@ -223,13 +223,13 @@ describe("Level 2 report", () => {
     );
     const md = formatLevel2Suite(
       {
-        files: ["src/okid.ts"],
+        files: ["src/kernel/new-id.ts"],
         fn: "okid()",
-        benchFile: "src/okid.bench.ts",
-        benchCommand: "bun src/okid.bench.ts",
+        benchFile: "src/kernel/ids.bench.ts",
+        benchCommand: "bun src/kernel/ids.bench.ts",
         baseline: "ref()",
       },
-      ["src/okid.ts"],
+      ["src/kernel/new-id.ts"],
       rows,
       3,
     );
@@ -252,7 +252,7 @@ describe("CI wiring", () => {
     expect(job).toContain("bun run perf:l2");
     expect(job).not.toContain("pull-requests: write");
     expect(ci).not.toContain("bench (non-gating)");
-    expect(ci).not.toContain("okid.bench");
+    expect(ci).not.toContain("ids.bench");
   });
 
   test("Level 3 runs by hand only", () => {

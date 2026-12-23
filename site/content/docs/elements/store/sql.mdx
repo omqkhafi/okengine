@@ -526,8 +526,8 @@ curl -N http://localhost:6530/tasks/live -H "authorization: Bearer …"
 | Disconnect  | Stops the OKModel watch                                                                                                                         |
 | Limits      | [`live`](/docs/reference/configuration#live) in `oke.config.ts`; over them the request answers 429 `RateLimited` (OKE1119)                      |
 
-Push needs a direct or session connection (PostgreSQL) or PGlite. Behind a transaction pooler,
-OKModel warns and polls every 30s.
+Push needs a direct or session connection (PostgreSQL) or PGlite. Where OKModel cannot listen,
+it warns and polls every 30s.
 
 <Callout type="warn" title="Gates run when the stream opens">
   The stream ends, with an `: oke:auth` comment, when the caller's token or API key expires or is
@@ -552,7 +552,7 @@ export const posts = table(
 );
 ```
 
-On boot the store subscribes to the wake of every watched table of each OKModel `store.sql`. A wake drops the cached reads of that store (`sql:<name>`) on the instance. The subscription also runs after a dropped listen connection reconnects, so a wake missed in the gap costs nothing, and at least every 30 seconds when the connection cannot push (PGlite, a transaction pooler), so the worst case there is that interval and not the TTL.
+On boot the store subscribes to the wake of every watched table of each OKModel `store.sql`. A wake drops the cached reads of that store (`sql:<name>`) on the instance. The subscription also runs after a dropped listen connection reconnects, so a wake missed in the gap costs nothing. While the watch is pushing, its 30-second floor run drops nothing. When the connection cannot push, the floor run drops the reads, so the worst case there is that interval and not the TTL.
 
 A table without `watch()` is TTL-only: another instance keeps its cached reads until the entry expires (`cache.defaultTtlMs`, 60 seconds). `oke doctor` warns once per such table (`cache_ttl_only`) and names it. `watch({ notify: false })` installs no trigger, so it counts as TTL-only. The engine's own tables need nothing. Adding `watch()` is a schema change: generate and run a migration (`oke migrate`).
 
@@ -579,7 +579,7 @@ export default defineConfig({
       name: "oke_console",
       env: "CONSOLE_DATABASE_URL",
       bypassRls: "Console data admin",
-      memberOf: ["oke_app"],
+      memberOf: ["app"],
     },
   },
 });
@@ -655,7 +655,7 @@ export const notes = table(
 );
 ```
 
-`keep` is how long changes are retained for an instance that was down. `watch()` alone (the wake that drops cached reads, above) is not a feed. A `changed()` flow on a table with no feed, on a tenant table, or on a connection that cannot run a named feed (PGlite, a transaction pooler) stops the boot with a message that names the table and the fix. Delivery, ordering, and retries are on [Consumers · CDC](/docs/elements/flow/consumers#cdc).
+`keep` is how long changes are retained for an instance that was down. `watch()` alone (the wake that drops cached reads, above) is not a feed. A `changed()` flow on a table with no feed, or on a composite-tenancy table, stops the boot with a message that names the table and the fix. Delivery, ordering, and retries are on [Consumers · CDC](/docs/elements/flow/consumers#cdc).
 
 ## Drivers
 

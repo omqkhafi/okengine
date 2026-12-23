@@ -12,12 +12,13 @@ export interface OkModelSchemaLike {
   readonly tables: readonly unknown[];
   readonly types: "emitted" | "inferred";
   /**
-   * The schema's tenancy. `key` is the tenant column of column and RLS tenancy,
-   * and the list of columns of composite tenancy.
+   * The schema's tenancy. `key` is the tenant column; composite tenancy has
+   * `strategy: "composite"`, its first column in `key`, and all of them in `keys`.
    */
   readonly tenancy?: {
     readonly strategy?: string;
-    readonly key?: string | readonly string[];
+    readonly key?: string;
+    readonly keys?: readonly string[];
     readonly type?: string;
   };
 }

@@ -363,7 +363,8 @@ const all = await fx.store(db).unscoped("rebuild search index").tasks.find({ lim
 
 ## Raw SQL: `trusted`
 
-OKModel refuses typed `raw()` on a tenant client (OKM1702), because a raw statement has no tenant
+On a schema with tenancy, OKModel refuses `raw()` and `countOnly`, reads included, on any client
+that did not go through `trusted()` or `unscoped()` (OKM1702): a raw statement has no tenant
 predicate. `trusted(client, reason)` from `okmodel/pg` lifts that refusal, so it is the same escape
 as `unscoped()` and follows the same rule:
 
@@ -381,7 +382,7 @@ await raw(trusted(fx.store(db), "backfill search column"), "update tasks set …
 | Any call with no reason, an empty one, or a non-literal one | **OKE1853**               |
 
 - **Compile time.** Same pass and same surfaces as `unscoped()`, including helpers the client is
-  handed to. `raw()` with no `trusted()` is not refused here: on a tenant client OKModel refuses it.
+  handed to. `raw()` with no `trusted()` is not refused here: on a tenancy schema OKModel refuses it.
 - **Run time.** The call guard sees OKModel's `scope.trusted` on every typed `raw()` through a
   trusted client and throws OKE1852 under a `user` or `service` Principal, whatever path the client
   took. This is the one place the runtime decides.

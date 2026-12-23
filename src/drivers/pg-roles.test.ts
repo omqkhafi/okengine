@@ -58,7 +58,7 @@ describe("the three roles", () => {
           name: "oke_console",
           env: "CONSOLE_DATABASE_URL",
           bypassRls: "Console data admin",
-          memberOf: ["oke_app"],
+          memberOf: ["app"],
         });
         // The console role is a plain login: nothing here gives it DDL.
         expect(Object.keys(config.roles.console!).sort()).toEqual([

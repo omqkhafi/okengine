@@ -149,7 +149,11 @@ The table must declare a change feed (`watch: watch({ feed: { keep: "7d" } })`, 
 [CDC](#cdc)). A CDC flow runs as `system:<flow name>` (surface `"worker"`) and holds exactly the
 `grants` of its registration, none by default. Pass them in the options bag, as on a Signal or Clock:
 `db.table(users).changed({ grants: ["audit:write"] })`. The Manifest lists them on the trigger and
-on the flow. A tenant table is refused at boot until tenant CDC lands.
+on the flow.
+
+On a tenant table the flow runs inside the changed row's tenant: `fx.tenant.id` is that tenant and
+`fx.store(db)` is `db.for(change.tenant)`, so a handler reads only its own tenant's rows. A truncate
+and a table with no tenant (`global()`, or a schema without tenancy) run with no tenant.
 
 </Tab>
 
@@ -585,13 +589,14 @@ export const onOrder = on(
 
 A project that cannot run its `changed()` flows does not start:
 
-| Cause                                     | What boot says                                                                       |
-| ----------------------------------------- | ------------------------------------------------------------------------------------ |
-| Table has no `watch({ feed })`            | Names the table and the declaration to add, then `oke migrate`                       |
-| Table is not in an OKModel `store.sql`    | Names the table; CDC runs only from the OKModel feed                                 |
-| Tenant table                              | Refused until tenant CDC lands; mark the table `global(...)` or follow it elsewhere  |
-| Transaction pooler (**OKM1936**)          | Use a direct or session-mode URL, not a transaction pooler                           |
-| One-connection pool (PGlite, **OKM1120**) | A named feed holds one connection for its lease and reads on another; use PostgreSQL |
+| Cause                                  | What boot says                                                    |
+| -------------------------------------- | ----------------------------------------------------------------- |
+| Table has no `watch({ feed })`         | Names the table and the declaration to add, then `oke migrate`    |
+| Table is not in an OKModel `store.sql` | Names the table; CDC runs only from the OKModel feed              |
+| Composite tenancy                      | A flow runs in one tenant id; use column tenancy or `global(...)` |
+| The feed cannot start                  | Names the table with OKModel's code and message                   |
+
+The feed runs on PostgreSQL over any connection, a transaction pooler included, and on PGlite.
 
 <Accordions>
 
@@ -671,9 +676,8 @@ Clock drivers: **postgres** in `dev`/`prod`, **frozen** in `test`. Signal driver
 </Accordion>
 
 <Accordion title="A changed() flow stops the boot">
-  The table has no change feed, is not in an OKModel `store.sql`, is a tenant table, or the
-  connection cannot run a named feed. The message names the table and the fix. See [CDC · Boot
-  checks](#boot-checks).
+  The table has no change feed, is not in an OKModel `store.sql`, has composite tenancy, or the feed
+  cannot start. The message names the table and the fix. See [CDC · Boot checks](#boot-checks).
 </Accordion>
 
 <Accordion title="Cron fired 24 times after overnight downtime">

@@ -106,10 +106,10 @@
     "./drivers": "./src/drivers/index.ts",
     "./drivers/*": "./src/drivers/*",
     "./okid": {
-      "types": "./src/okid.ts",
-      "bun": "./src/okid.ts",
-      "import": "./dist/okid.js",
-      "default": "./dist/okid.js"
+      "types": "./src/kernel/ids.ts",
+      "bun": "./src/kernel/ids.ts",
+      "import": "./dist/ids.js",
+      "default": "./dist/ids.js"
     }
   },
   "scripts": {
@@ -149,7 +149,7 @@
     "build:lib": "turbo run build:lib:repo",
     "build:lib:repo": "bun src/release/build-lib.ts",
     "prepack": "bun run build && bun run build:lib",
-    "bench": "bun test ./src/runtime/cold-start.bench.ts src/kernel/routing-budget.bench.ts src/runs/query.bench.ts src/compiler/aot.bench.ts && bun src/okid.bench.ts",
+    "bench": "bun test ./src/runtime/cold-start.bench.ts src/kernel/routing-budget.bench.ts src/runs/query.bench.ts src/compiler/aot.bench.ts && bun src/kernel/ids.bench.ts",
     "perf:l1": "bun scripts/perf/level1.ts",
     "perf:l2": "bun scripts/perf/level2.ts",
     "bench:load": "OKE_BENCH=1 bun test ./src/bench/*.bench.ts --timeout 600000 --pass-with-no-tests",
@@ -172,7 +172,7 @@
   "dependencies": {
     "@clack/prompts": "^1.9.0",
     "intl-messageformat": "^13.0.0",
-    "okmodel": "^0.12.2",
+    "okmodel": "^0.12.3",
     "oxc-parser": "^0.163.0",
     "sently": "1.3.0"
   },

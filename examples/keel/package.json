@@ -12,7 +12,7 @@
     "reset": "bun scripts/reset.ts"
   },
   "dependencies": {
-    "okmodel": "^0.12.2",
+    "okmodel": "^0.12.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {

@@ -20,7 +20,7 @@ import { storeErrorToFailure } from "../../elements/store/store-errors.ts";
 import type { Trigger } from "../../kernel/triggers.ts";
 import type { RlsIdentity } from "../../drivers/pg-rls.ts";
 import { resolveRlsIdentity } from "../../elements/store.ts";
-import { okid } from "../../okid.ts";
+import { newId } from "../../kernel/new-id.ts";
 import type { Manifest } from "../../manifest/types.ts";
 import type { ConsoleIdentity } from "./state.ts";
 
@@ -474,7 +474,7 @@ export function bindHostInvokeUserFlow(app: InvokeHostApp): ConsoleInvokeUserFlo
       ...(input.body !== undefined ? { body: input.body } : {}),
     });
 
-    const runId = okid();
+    const runId = newId();
     const request =
       trigger.kind === "http"
         ? requestForHttpInvoke(trigger, {

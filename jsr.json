@@ -24,7 +24,7 @@
     "./ai": "./src/elements/ai.ts",
     "./runs": "./src/runs/index.ts",
     "./drivers": "./src/drivers/index.ts",
-    "./okid": "./src/okid.ts"
+    "./okid": "./src/kernel/ids.ts"
   },
   "publish": {
     "include": [

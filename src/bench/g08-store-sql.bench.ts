@@ -20,7 +20,7 @@ import { sql } from "../elements/store/declare.ts";
 import { defineTable } from "../elements/store/table.ts";
 import { createSqlStoreHandle, type SqlStoreHandle } from "../elements/store/sql-session.ts";
 import { createStoreRuntime } from "../elements/store/runtime.ts";
-import { okid } from "../okid.ts";
+import { newId } from "../kernel/new-id.ts";
 import { LIVE_PG } from "./lib/infra.ts";
 import { runPhase } from "./lib/phase.ts";
 import { DISCLAIMER, HARDWARE, writeArtifact } from "./lib/report.ts";
@@ -80,7 +80,7 @@ describe.skipIf(!process.env.OKE_BENCH || !LIVE_PG)("G8a — store.sql sustained
   test(
     "sustained insert / update / mixed against live postgres",
     async () => {
-      const ids = Array.from({ length: OPS }, () => `bench-g8-${okid()}`);
+      const ids = Array.from({ length: OPS }, () => `bench-g8-${newId()}`);
       const metrics: Record<string, number> = {};
 
       const phase = (label: string, op: (i: number) => Promise<unknown>) =>

@@ -106,6 +106,8 @@ async function runWith(
     storeRuntime: runtime,
     tenantEnabled: true,
     tenant: { id: "parity" },
+    // `trusted()` is refused under a user Principal (OKE1852), at run time too.
+    ...(pattern.plane === "operator" ? { operator: { id: "op-parity" } } : {}),
   });
   let error: unknown;
   try {

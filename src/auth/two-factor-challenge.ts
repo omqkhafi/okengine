@@ -1,4 +1,4 @@
-import { okid } from "../okid.ts";
+import { newId } from "../kernel/new-id.ts";
 /**
  * Pending login 2FA challenges + short-lived step-up grants.
  *
@@ -61,7 +61,7 @@ export function issueChallenge(
   const ttlMs = options.ttlMs ?? DEFAULT_TWO_FACTOR_CHALLENGE_TTL_MS;
   invalidateActiveForUser(store, options.userId, now);
   const row: PendingTwoFactorChallenge = {
-    id: okid(),
+    id: newId(),
     userId: options.userId,
     method: options.method,
     createdAt: now,

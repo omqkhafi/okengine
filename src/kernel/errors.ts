@@ -336,8 +336,8 @@ const OKE_ERROR_ROWS = {
    */
   STORE_ENGINE_TABLES_MISSING: { code: 1115, domain: "store" },
   /**
-   * The database refused a statement for lack of a privilege or a row policy (SQLSTATE 42501):
-   * a grant the login does not hold, or a row-level-security `WITH CHECK` / `USING` refusal.
+   * The database refused a statement for lack of a privilege or a row policy (OKModel
+   * `forbidden`): a grant the login does not hold, or a row-level-security refusal.
    * Answered 403 `Forbidden`, with no SQL detail.
    */
   STORE_FORBIDDEN: { code: 1116, domain: "store" },

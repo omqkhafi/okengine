@@ -9,6 +9,7 @@ import { catalogFromTemplates, mergeTemplateCatalogs } from "../../elements/chan
 import type { SqlStoreDecl } from "../../elements/store/declare.ts";
 import { hasJournalLease } from "../journal.ts";
 import type { CdcTrigger } from "../triggers.ts";
+import type { SignalOrigin } from "../../drivers/signal-types.ts";
 import type { CdcPayload } from "../cdc-payload.ts";
 import type { AppState } from "./state.ts";
 import {
@@ -80,10 +81,15 @@ async function handleCronFire(state: AppState, name: string): Promise<void> {
 }
 
 /** One job from the change feed: a failure throws, so the queue retries it and then dead-letters it. */
-async function handleCdcJob(state: AppState, flow: string, payload: CdcPayload): Promise<void> {
+async function handleCdcJob(
+  state: AppState,
+  flow: string,
+  payload: CdcPayload,
+  origin?: SignalOrigin,
+): Promise<void> {
   const binding = state.adopted.find((b) => b.trigger.kind === "cdc" && b.flow.name === flow);
   if (binding === undefined) return;
-  const result = await runCdcFlow(state, binding, payload);
+  const result = await runCdcFlow(state, binding, payload, origin);
   if (result.ctx.error !== undefined) throw result.ctx.error;
   if (result.failure) {
     throw new Error(
@@ -327,7 +333,7 @@ export async function doBoot(
       client: (name) => store.model(name),
       engineClient: () => store.engineModel(),
       signal: signalRuntime,
-      run: (flow, payload) => handleCdcJob(state, flow, payload),
+      run: (flow, payload, origin) => handleCdcJob(state, flow, payload, origin),
     });
   }
   const decisionManifest = overrides?.manifest ?? options.manifest;

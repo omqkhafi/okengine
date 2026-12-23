@@ -10,7 +10,7 @@ import { maskRedactedDeep } from "../../../kernel/redacted.ts";
 import type { AgentRunHeader } from "../run-events.ts";
 import { promptOutJsonSchema } from "../schema.ts";
 import type { AgentToolStep, AgentDenial, AiAgentRunOptions } from "./types.ts";
-import { loadOkid } from "../runtime-load.ts";
+import { newId } from "../../../kernel/new-id.ts";
 
 /** Brief pause before the same-model retry on a retryable failure. */
 export const AI_SAME_MODEL_RETRY_BACKOFF_MS = 250;
@@ -156,15 +156,13 @@ export async function allocateAgentRunId(
 ): Promise<string> {
   if (runOpts.runId) return runOpts.runId;
   const journal = runOpts.journal;
-  if (!journal) return loadOkid().okid();
+  if (!journal) return newId();
   const epoch = journal.epoch;
   const prev = agentRunSlots.get(journal);
   const next = prev && prev.epoch === epoch ? prev.slot + 1 : 1;
   agentRunSlots.set(journal, { epoch, slot: next });
-  const stored = await journal.effect("ask", `oke.agent.run.${agent}.${next}`, () =>
-    loadOkid().okid(),
-  );
-  return typeof stored === "string" ? stored : loadOkid().okid();
+  const stored = await journal.effect("ask", `oke.agent.run.${agent}.${next}`, () => newId());
+  return typeof stored === "string" ? stored : newId();
 }
 
 /**

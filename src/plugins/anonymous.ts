@@ -14,7 +14,7 @@ import {
   type AuthMethodOptions,
   authSchemas,
 } from "./auth/shared.ts";
-import { okid } from "../okid.ts";
+import { newId } from "../kernel/new-id.ts";
 
 /** Options for {@link anonymous}. */
 export interface AnonymousPluginOptions extends AuthMethodOptions {
@@ -47,7 +47,7 @@ export function anonymous(opts: AnonymousPluginOptions = {}): PluginDef {
         userId = (
           await linkOrProvision(identities, {
             provider: "anonymous",
-            providerAccountId: okid(),
+            providerAccountId: newId(),
             now: runtime.now,
           })
         ).user.id;

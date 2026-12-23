@@ -350,8 +350,8 @@ async function decodeBinary(res: Response, mode: "blob" | "arrayBuffer"): Promis
 /**
  * Default `okid()` alphabet, inlined.
  *
- * Same 64-character Base64URL order as {@link OKID_ALPHABET}. Importing
- * `okid` would pull `lazyRequire` and every alphabet constant into the client.
+ * The 64 URL-safe characters of OKID, in Base64URL order. Importing
+ * `okmodel/ids` would pull it into the client runtime.
  */
 export const IDEMPOTENCY_KEY_ALPHABET =
   "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";

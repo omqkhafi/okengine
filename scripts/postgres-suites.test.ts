@@ -26,7 +26,7 @@ describe("postgres suite list", () => {
   test("leaves out suites that never touch a server", async () => {
     const files = await postgresSuiteFiles();
     expect(files).not.toContain("src/tables/tables.test.ts");
-    expect(files).not.toContain("src/okid.test.ts");
+    expect(files).not.toContain("src/term.test.ts");
   });
 
   test("keeps the wiring suite out of every shard", () => {

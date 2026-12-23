@@ -108,7 +108,11 @@ async function executeInLocale(
   } = state;
   const { flowDef, input, trigger, extras, resolvedLocale, defaultLocale } = args;
   const booted = await ensureBoot(state);
-  const tenantEnabled = gateConfig.auth?.tenant !== undefined;
+  // A `changed()` job of a tenant's row runs inside that tenant, whether or not the app
+  // configures `gate.auth.tenant`: the schema's tenancy is what scopes `fx.store(db)`.
+  const tenantEnabled =
+    gateConfig.auth?.tenant !== undefined ||
+    (extras?.job?.via?.kind === "cdc" && typeof extras.tenant?.id === "string");
   const flowTenantScoped = flowDef.tenantScoped ?? tenantEnabled;
 
   const unitBag = flowDef.unit !== undefined ? unitHooks.get(flowDef.unit) : undefined;
