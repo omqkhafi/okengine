@@ -1,35 +1,30 @@
 /**
- * Tenant isolation on the OKModel path, proven on a database that enforces it.
+ * Tenant isolation on the OKModel path, proven on a database that enforces it,
+ * with the signed session context of `okeSession`.
  *
  * One file, two drivers: every check runs on PGlite (in-process) and, with
- * `OKE_TEST_POSTGRES_URL`, on real PostgreSQL (the CI `postgres · <major>` job runs
- * every suite that reads it, this one included). The checks are the same; only the
- * way a login is entered differs:
+ * `OKE_TEST_POSTGRES_URL` (an admin login), on real PostgreSQL (the CI
+ * `postgres · <major>` job runs every suite that reads it, this one included):
  *
- * - **postgres**: three real logins, as in production. The tables belong to the admin
- *   (the migration role's stand-in); `app` has DML only and no `BYPASSRLS`; `console`
- *   has `BYPASSRLS` and DML, no DDL.
- * - **pglite**: one in-process connection, so the same roles are entered with
- *   `SET ROLE` on it. What a login cannot do cannot be undone there from inside the
- *   session, except by the superuser that opened it, so the checks that rely on a
- *   separate login (`SET ROLE` to a stronger role, `RESET ROLE`) run on postgres only.
- *
- * The adversarial checks at the end (`SET app.tenant = …` from the app login itself)
- * are `test.todo`: an app role that can run SQL can set any setting, and nothing signs
- * the context yet. 6g (signed context, waits on OKModel 0.12.3) turns them on.
+ * - **postgres**: the four logins `okm roles apply` creates, the schema pushed by the
+ *   migration role, the app as `oke_app` (DML only, no `BYPASSRLS`, nothing on the
+ *   key table).
+ * - **pglite**: one in-process connection, so the roles are entered with `SET ROLE`
+ *   on it. It runs the same code and proves no isolation: the connection that
+ *   opened it can read the keys, so the checks that need a separate login run on
+ *   postgres only.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { schema, sql, table, t, raw, trusted } from "okmodel/pg";
-import { connect as connectBun, open as openBun } from "okmodel/pg/bun";
+import { raw, registerRawLock, trusted } from "okmodel/pg";
+import { connect as connectBun } from "okmodel/pg/bun";
 import { connect as connectPglite, open as openPglite } from "okmodel/pg/pglite";
-import { global, rlsTenancy } from "okmodel/tenancy";
-import { sessionSettings } from "okmodel/session";
-import { testing } from "okmodel/testing";
-import "okmodel/policy";
 
 import { memoryDrivers } from "../drivers/memory.ts";
 import { pgliteDriver } from "../drivers/pglite.ts";
 import { assertAppLogin } from "../elements/store/app-role.ts";
+import { queryStore } from "../console/server/store.ts";
+import { clock, resetClocks } from "../elements/clock/declare.ts";
+import { resetSignals, signal } from "../elements/signal/declare.ts";
 import { resetStores, store } from "../elements/store/declare.ts";
 import type { ModelConnect } from "../elements/store/okmodel.ts";
 import { createStoreRuntime, type StoreRuntime } from "../elements/store/runtime.ts";
@@ -38,56 +33,15 @@ import { oke } from "./app.ts";
 import { OKE_ERRORS, type OkeError } from "./errors.ts";
 import { flow, resetFlowSeq } from "./flow.ts";
 import { createFx } from "./fx.ts";
+import { isolationSchema } from "./isolation.fixture.ts";
+import { roleNames, signedDdl, signedPostgres } from "./signed-db.fixture.ts";
 import { on, resetBindings } from "./on.ts";
 import { http } from "./triggers.ts";
-import type { Effects } from "../manifest/types.ts";
+import type { Effects, Manifest } from "../manifest/types.ts";
 import type { Trigger } from "./triggers.ts";
 
-// ── The schema: tenant tables under rlsTenancy, owner and scope policies ──────
-
-/** What the app hands the database for one transaction, besides the tenant. */
-const session = sessionSettings({
-  userId: { name: "app.user_id", type: "text" },
-  scopeList: { name: "app.scopes", type: "text[]" },
-});
-
-/** A tenant table with no policy of its own: the tenant policy is all there is. */
-const notes = table("notes", { id: t.identity(), title: t.text() });
-
-/**
- * A tenant table with an owner policy and a scope policy. Both are restrictive: on a
- * tenant table a permissive policy would OR with the tenant policy and widen it.
- * A row is visible to `userId` only when it is theirs, and a row that names a
- * `scope` only to a caller that holds it.
- */
-const docs = table(
-  "docs",
-  { id: t.identity(), title: t.text(), ownerId: t.text(), scope: t.text().nullable() },
-  {
-    policies: () => ({
-      owner: {
-        for: "all",
-        as: "restrictive",
-        to: "public",
-        using: { ownerId: session.handles.userId },
-      },
-      scope: {
-        for: "all",
-        as: "restrictive",
-        to: "public",
-        using: sql`("scope" is null or (select coalesce(nullif(current_setting('app.scopes', true), ''), '{}')::text[]) @> array["scope"])`,
-      },
-    }),
-  },
-);
-
-/** A table every tenant shares. */
-const plans = table("plans", { id: t.identity(), name: t.text() }, { tenancy: global("shared") });
-
-const appSchema = schema({
-  tables: [notes, docs, plans],
-  tenancy: rlsTenancy({ key: "tenantId", type: "text" }),
-});
+const KEY = "isolation-suite-context-key-0123456789abcdef";
+const { schema: appSchema, session } = isolationSchema([KEY]);
 
 // ── One database per driver ───────────────────────────────────────────────────
 
@@ -105,20 +59,30 @@ interface Db {
   run(who: Role | "admin", text: string): Promise<Cell[][]>;
   /** Run `statements` as `who` in one transaction, then roll it back (or commit on `true`). */
   inTx<T>(who: Role, fn: (run: (text: string) => Promise<Cell[][]>) => Promise<T>): Promise<T>;
-  /** The app login's URL (postgres only). */
+  /** The app and Console logins' URLs (postgres only). */
   readonly appUrl: string | undefined;
+  readonly consoleUrl: string | undefined;
   close(): Promise<void>;
 }
 
-const suffix = () => crypto.randomUUID().replaceAll("-", "").slice(0, 8);
-
-/** A role per kind of work: DML for the app (under RLS) and the Console (past it). */
+/** PGlite's two roles: DML for the app (under RLS) and the Console (past it), neither on the keys. */
 function roleStatements(names: Record<Role, string>): readonly string[] {
   return [
     `GRANT USAGE ON SCHEMA public TO "${names.app}", "${names.console}"`,
     `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "${names.app}", "${names.console}"`,
     `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "${names.app}", "${names.console}"`,
+    `REVOKE ALL ON okm_session_keys FROM "${names.app}", "${names.console}"`,
   ];
+}
+
+/** What `okm migrate apply` writes: the testing harness applies the schema without the keys. */
+async function writeKeys(execute: (text: string) => Promise<unknown>): Promise<void> {
+  for (const row of session.keys!()) {
+    const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex");
+    await execute(
+      `INSERT INTO okm_session_keys (kid, ikey, okey) VALUES ('${row.kid}', decode('${hex(row.ikey)}', 'hex'), decode('${hex(row.okey)}', 'hex'))`,
+    );
+  }
 }
 
 const rowsOf = (rows: readonly unknown[]): Cell[][] =>
@@ -126,11 +90,16 @@ const rowsOf = (rows: readonly unknown[]): Cell[][] =>
 
 async function openPgliteDb(): Promise<Db> {
   const pool = await openPglite();
-  const harness = await testing(pool, { schema: appSchema });
-  const id = suffix();
-  const roles = { app: `oke_app_${id}`, console: `oke_console_${id}` } as const;
-  await pool.execute(`CREATE ROLE "${roles.app}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
-  await pool.execute(`CREATE ROLE "${roles.console}" NOLOGIN NOSUPERUSER BYPASSRLS`);
+  const names = roleNames();
+  const roles = { app: names.app, console: names.console } as const;
+  await pool.execute(`CREATE ROLE "${names.migrate}" NOLOGIN`);
+  await pool.execute(`CREATE ROLE "${names.app}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
+  await pool.execute(`CREATE ROLE "${names.console}" NOLOGIN NOSUPERUSER BYPASSRLS`);
+  await pool.execute(`CREATE ROLE "${names.vault}" NOLOGIN`);
+  // `testing()` creates policies before the functions they call, so a signed schema does
+  // not apply through it (OKModel 0.12.3): run the migration `okm generate` writes instead.
+  for (const statement of await signedDdl(names, SCHEMA_SOURCE)) await pool.execute(statement);
+  await writeKeys((text) => pool.execute(text));
   for (const statement of roleStatements(roles)) await pool.execute(statement);
   // The one connection is the app login: everything runs as it unless a check says otherwise.
   await pool.execute(`SET ROLE "${roles.app}"`);
@@ -150,6 +119,7 @@ async function openPgliteDb(): Promise<Db> {
     roles,
     connect,
     appUrl: undefined,
+    consoleUrl: undefined,
     run: as,
     async inTx(who, fn) {
       await pool.execute(`SET ROLE "${roles[who]}"`);
@@ -163,49 +133,19 @@ async function openPgliteDb(): Promise<Db> {
     },
     async close() {
       await pool.execute("RESET ROLE").catch(() => undefined);
-      await harness.close().catch(() => undefined);
       await pool.close().catch(() => undefined);
     },
   };
 }
 
+const SCHEMA_SOURCE = `import { isolationSchema } from ${JSON.stringify(new URL("./isolation.fixture.ts", import.meta.url).pathname)};
+export const appSchema = isolationSchema([${JSON.stringify(KEY)}]).schema;
+`;
+
 async function openPostgresDb(): Promise<Db> {
-  const base = OKE_TEST_POSTGRES_URL!;
-  const id = suffix();
-  // Its own database, made and dropped here (not `isolatedPostgres`, whose `afterAll` is
-  // registered where it is called: inside a hook that is the wrong scope).
-  const name = `oke_iso_${process.pid}_${id}`;
-  const url = new URL(base);
-  url.pathname = `/${name}`;
-  const database = {
-    url: url.toString(),
-    drop: () => onServer(base, `DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`),
-  };
-  async function onServer(target: string, ...statements: string[]) {
-    const admin = new Bun.SQL(target, { max: 1 });
-    try {
-      for (const statement of statements) await admin.unsafe(statement);
-    } finally {
-      await admin.close();
-    }
-  }
-  await onServer(base, `CREATE DATABASE "${name}"`);
-  const harness = await testing(openBun({ url: database.url }), { schema: appSchema });
-  const roles = { app: `oke_app_${id}`, console: `oke_console_${id}` } as const;
-  const password = `pw${crypto.randomUUID().replaceAll("-", "")}`;
-  const urls = {} as Record<Role, string>;
-  await onServer(
-    database.url,
-    `CREATE ROLE "${roles.app}" LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '${password}'`,
-    `CREATE ROLE "${roles.console}" LOGIN NOSUPERUSER BYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '${password}'`,
-    ...roleStatements(roles),
-  );
-  for (const role of ["app", "console"] as const) {
-    const url = new URL(database.url);
-    url.username = roles[role];
-    url.password = password;
-    urls[role] = url.toString();
-  }
+  const database = await signedPostgres(OKE_TEST_POSTGRES_URL!, SCHEMA_SOURCE);
+  const roles = { app: database.names.app, console: database.names.console } as const;
+  const urls: Record<Role, string> = database.urls;
   const withSql = async <T>(url: string, fn: (sql: Bun.SQL) => Promise<T>) => {
     const sql = new Bun.SQL(url, { max: 1 });
     try {
@@ -221,8 +161,9 @@ async function openPostgresDb(): Promise<Db> {
     roles,
     connect,
     appUrl: urls.app,
+    consoleUrl: urls.console,
     run: (who, text) =>
-      withSql(who === "admin" ? database.url : urls[who], async (sql) =>
+      withSql(who === "admin" ? database.adminUrl : urls[who], async (sql) =>
         rowsOf(await sql.unsafe(text).values()),
       ),
     inTx: <T>(who: Role, fn: (run: (text: string) => Promise<Cell[][]>) => Promise<T>) =>
@@ -240,15 +181,7 @@ async function openPostgresDb(): Promise<Db> {
           throw error;
         }
       }),
-    async close() {
-      await harness.close().catch(() => undefined);
-      await database.drop();
-      await onServer(
-        base,
-        `DROP ROLE IF EXISTS "${roles.app}"`,
-        `DROP ROLE IF EXISTS "${roles.console}"`,
-      );
-    },
+    close: () => database.drop(),
   };
 }
 
@@ -273,7 +206,7 @@ type Client = {
   with: unknown;
 };
 type Scoped = {
-  with(values: { userId?: string; scopeList?: string[] }): Scoped;
+  with(values: { principal?: string; kind?: string; scopes?: string[] }): Scoped;
   notes: Table;
   docs: Table;
   plans: Table;
@@ -312,6 +245,13 @@ async function wipe(db: Db): Promise<void> {
   await db.run("admin", `TRUNCATE notes, docs, plans RESTART IDENTITY`);
 }
 
+/** A context the app signs for tenant `id`, as a client of the schema does. */
+const signedContext = (id: string): string =>
+  (session.signer!() as { sign(tenant: object, settings: readonly unknown[]): string }).sign(
+    { value: id },
+    [["kind", "user"]],
+  );
+
 // ── The suite, per driver ─────────────────────────────────────────────────────
 
 for (const variant of variants) {
@@ -339,7 +279,7 @@ for (const variant of variants) {
 
     const tenant = (id: string) => client.for({ tenantId: id });
     const as = (tenantId: string, userId: string, scopes: string[] = []) =>
-      client.for({ tenantId }).with({ userId, scopeList: scopes });
+      client.for({ tenantId }).with({ principal: userId, kind: "user", scopes });
 
     // ── The tenant scope ─────────────────────────────────────────────────────
 
@@ -413,7 +353,7 @@ for (const variant of variants) {
           await run(`SELECT set_config('app.tenant', 'a', true)`);
           return run(`SELECT title FROM notes ORDER BY id`);
         });
-        expect(seen).toEqual([["a-1"]]);
+        expect(seen).toEqual([]);
       });
     });
 
@@ -487,9 +427,9 @@ for (const variant of variants) {
       const settings = () =>
         db.run(
           "app",
-          `SELECT coalesce(current_setting('app.tenant', true), ''), coalesce(current_setting('app.unscoped', true), ''), coalesce(current_setting('app.user_id', true), ''), coalesce(current_setting('app.scopes', true), '')`,
+          `SELECT coalesce(current_setting('okm.ctx', true), ''), coalesce(current_setting('app.tenant', true), ''), coalesce(current_setting('app.unscoped', true), '')`,
         );
-      const clean = [["", "", "", ""]];
+      const clean = [["", "", ""]];
 
       test("after a commit, a read, and a transaction", async () => {
         const scoped = as("a", "u1", ["billing"]);
@@ -602,14 +542,7 @@ for (const variant of variants) {
 
       test("the OKModel client refuses the console role, which bypasses RLS (OKM1707)", async () => {
         const console_ = (await (variant.name === "postgres"
-          ? connectBun(
-              (() => {
-                const url = new URL(db.appUrl!);
-                url.username = db.roles.console;
-                return url.toString();
-              })(),
-              { schema: appSchema, session } as never,
-            )
+          ? connectBun(db.consoleUrl!, { schema: appSchema, session } as never)
           : undefined)) as Client | undefined;
         if (console_ === undefined) return; // pglite: one connection, one role at a time
         try {
@@ -650,6 +583,116 @@ for (const variant of variants) {
       );
     });
 
+    // ── The app login runs SQL of its own ────────────────────────────────────
+
+    describe("adversarial: the app login cannot write its own context", () => {
+      const seed = async () => {
+        await as("a", "u1", ["billing"]).docs.insert({
+          title: "a-doc",
+          ownerId: "u1",
+          scope: "billing",
+        });
+        await tenant("a").notes.insert({ title: "a-1" });
+        await tenant("b").notes.insert({ title: "b-1" });
+      };
+      /** What a session of the app login reads after running `setup` in its transaction. */
+      const after = (setup: string, select: string) =>
+        db.inTx("app", async (run) => {
+          await run(setup);
+          return run(select);
+        });
+      const NOTES = `SELECT title FROM notes ORDER BY id`;
+      const DOCS = `SELECT title FROM docs ORDER BY id`;
+
+      test("SET app.tenant = '<other tenant>' does not widen what it reads", async () => {
+        await seed();
+        expect(await after(`SET LOCAL app.tenant = 'b'`, NOTES)).toEqual([]);
+      });
+
+      test("SET app.unscoped does not read every tenant", async () => {
+        await seed();
+        expect(await after(`SET LOCAL app.unscoped = 'on'`, NOTES)).toEqual([]);
+      });
+
+      test("SET app.user_id = '<user>' does not read their rows", async () => {
+        await seed();
+        expect(await after(`SET LOCAL app.user_id = 'u1'`, DOCS)).toEqual([]);
+      });
+
+      test("SET app.scopes = '{<scope>}' does not unlock scoped rows", async () => {
+        await seed();
+        expect(await after(`SET LOCAL app.scopes = '{billing}'`, DOCS)).toEqual([]);
+      });
+
+      test("set_config('app.tenant', …, false) (session-wide) is not honoured", async () => {
+        await seed();
+        expect(await after(`SELECT set_config('app.tenant', 'a', false)`, NOTES)).toEqual([]);
+      });
+
+      test("a forged or edited okm.ctx is refused, not read", async () => {
+        await seed();
+        const forged = `{"ts":${Date.now()},"tenant":"b"}`;
+        for (const context of [forged, `deadbeefdeadbeef.${"0".repeat(64)}.${forged}`]) {
+          const refused = await refusal(() =>
+            after(`SELECT set_config('okm.ctx', '${context}', true)`, NOTES),
+          );
+          expect(refused?.message, context).toMatch(/session context was refused/);
+        }
+        // A real context with one character of its body changed.
+        const real = signedContext("a");
+        const refused = await refusal(() =>
+          after(
+            `SELECT set_config('okm.ctx', '${real.replace('"tenant":"a"', '"tenant":"b"')}', true)`,
+            NOTES,
+          ),
+        );
+        expect(refused?.message).toMatch(/session context was refused/);
+        // Unchanged, it is the caller's own context: still tenant a, nothing more.
+        expect(await after(`SELECT set_config('okm.ctx', '${real}', true)`, NOTES)).toEqual([
+          ["a-1"],
+        ]);
+      });
+
+      test("the app login cannot read or write the signing keys", async () => {
+        for (const statement of [
+          `SELECT * FROM okm_session_keys`,
+          `INSERT INTO okm_session_keys (kid, ikey, okey) VALUES ('x', '\\x00', '\\x00')`,
+          `UPDATE okm_session_keys SET kid = 'x'`,
+          `DELETE FROM okm_session_keys`,
+          `TRUNCATE okm_session_keys`,
+        ]) {
+          const refused = await refusal(() => db.run("app", statement));
+          expect(refused?.message, statement).toMatch(/permission denied/);
+        }
+      });
+
+      test("two principals interleaved on one connection each see their own rows", async () => {
+        await as("a", "u1").docs.insert({ title: "u1-doc", ownerId: "u1" });
+        await as("a", "u2").docs.insert({ title: "u2-doc", ownerId: "u2" });
+        const reads = await Promise.all(
+          Array.from({ length: 10 }, (_, i) =>
+            as("a", i % 2 === 0 ? "u1" : "u2").docs.find({ limit: 10 }),
+          ),
+        );
+        reads.forEach((rows, i) => {
+          expect(rows.map((r) => r["title"])).toEqual([i % 2 === 0 ? "u1-doc" : "u2-doc"]);
+        });
+      });
+
+      test("the context is gone after commit and after rollback", async () => {
+        const read = `SELECT coalesce(current_setting('okm.ctx', true), '')`;
+        await tenant("a").notes.insert({ title: "a-1" });
+        expect(await db.run("app", read)).toEqual([[""]]);
+        await refusal(() =>
+          tenant("a").tx(async (tx) => {
+            await tx.notes.insert({ title: "a-2" });
+            throw new Error("boom");
+          }),
+        );
+        expect(await db.run("app", read)).toEqual([[""]]);
+      });
+    });
+
     // ── Through the real surfaces ────────────────────────────────────────────
 
     describe("through the kernel", () => {
@@ -669,6 +712,8 @@ for (const variant of variants) {
             index: memoryDrivers.index,
           },
           sqlUrl: "memory://",
+          // The Console's store handle opens PGlite beside the model client; keep it in memory.
+          sql: { iso: { name: "iso", primary: { url: "memory://isolation-console" } } },
           modelConnect: async () => db.connect,
         });
         runtime.register(iso);
@@ -678,6 +723,22 @@ for (const variant of variants) {
       afterAll(async () => {
         await runtime?.close();
       });
+
+      /** Boot options whose store element connects as this variant's app login. */
+      async function storeBoot(flowStore: ReturnType<typeof store.sql>) {
+        const { bindStore } = await import("./boot-bind/store.ts");
+        const options = {
+          env: "test" as const,
+          startScheduler: false,
+          stores: [flowStore],
+          unguardedHttp: "allow" as const,
+          config: { drivers: { store: { sql: { test: "memory" as const } } } },
+        };
+        const element = bindStore(options as never, "test", () => Date.now(), false, {
+          modelConnect: async () => db.connect,
+        });
+        return { ...options, elements: { store: element } };
+      }
 
       const fxFor = (
         tenantId: string | null,
@@ -771,7 +832,7 @@ for (const variant of variants) {
         expect((refusedService as OkeError | undefined)?.code).toBe(1850);
       });
 
-      test("trusted() raw SQL under a user Principal is refused (OKE1852), and the table is not read", async () => {
+      test("trusted() raw SQL under a user Principal is refused by the signed hatch (OKM1703)", async () => {
         await fxFor("b").store(iso).notes.insert({ title: "b-secret" });
         const client = fxFor("a").store(iso);
         const typedRaw = raw as unknown as (
@@ -782,8 +843,142 @@ for (const variant of variants) {
         const refused = await refusal(() =>
           typedRaw(trusted(client, "sneaky"), "select title from notes", []),
         );
-        expect((refused as OkeError | undefined)?.code).toBe(1852);
+        // OKModel's hatch check runs at `trusted()`, before OKE's statement guard (OKE1852).
+        expect(refused).toMatchObject({ code: "OKM1703" });
       });
+
+      test("an operator flow's trusted() raw SQL stays inside its tenant", async () => {
+        await fxFor("a").store(iso).notes.insert({ title: "a-1" });
+        await fxFor("b").store(iso).notes.insert({ title: "b-secret" });
+        const client = createFx({
+          flow: "flows.notes",
+          effects: ALL,
+          storeRuntime: runtime,
+          tenantEnabled: true,
+          tenant: { id: "a" },
+          operator: { id: "op1" },
+        } as never).store(iso);
+        // Typed raw() sends the statement as written, with no tenant predicate. It runs only
+        // from a lock, so register the two statements here in place of `okm raw sync`.
+        const SELECT = "select title from notes";
+        const INSERT = `insert into notes ("tenantId", title) values ($1, $2)`;
+        const text = { pgType: "text" };
+        const key = (statement: string) =>
+          new Bun.CryptoHasher("sha256").update(`postgres\n${statement}`).digest("hex");
+        registerRawLock({
+          version: 1,
+          dialect: "postgres",
+          catalogHash: "test",
+          statements: {
+            [key(SELECT)]: {
+              sql: SELECT,
+              kind: "read",
+              params: [],
+              columns: [{ name: "title", pgType: "text", nullable: false }],
+            },
+            [key(INSERT)]: { sql: INSERT, kind: "write", params: [text, text], columns: [] },
+          },
+        });
+        try {
+          const typedRaw = raw as unknown as (
+            client: object,
+            text: string,
+            params: unknown[],
+          ) => Promise<unknown>;
+          const operator = trusted(client, "support lookup");
+          expect(await typedRaw(operator, SELECT, [])).toEqual([{ title: "a-1" }]);
+          const refused = await refusal(() => typedRaw(operator, INSERT, ["b", "planted"]));
+          expect(refused).toMatchObject({ kind: "forbidden", fieldReason: "policy" });
+          expect(await count(db, "admin", "notes")).toBe(2);
+        } finally {
+          registerRawLock(undefined);
+        }
+      });
+
+      test("policies read principal and scopes from a signal, a Clock job and the Console's view-as", async () => {
+        resetBindings();
+        resetFlowSeq();
+        resetStores();
+        resetSignals();
+        resetClocks();
+        await db.run(
+          "admin",
+          `INSERT INTO docs ("tenantId", title, "ownerId", scope) VALUES
+            ('a', 'signal-doc', 'system:docs.signal', 'billing:read'),
+            ('a', 'clock-doc', 'system:docs.clock', NULL),
+            ('b', 'clock-doc-b', 'system:docs.clock', NULL),
+            ('a', 'user-doc', 'u1', 'billing:read')`,
+        );
+        const flowStore = store.sql("iso", { schema: appSchema });
+        const seen: Record<string, unknown[]> = {};
+        const made = signal.once("docs.made", { grants: ["billing:read"] });
+        const onSignal = flow("docs.signal", {
+          effects: { reads: ["sql:docs"] },
+          do: async (_input: unknown, fx) => {
+            const { docs } = fx.store(flowStore);
+            seen["signal"] = (await docs.find({ limit: 10 })).map((row) => row.title);
+          },
+        });
+        // A schedule has no tenant: `unscoped()` is allowed for the system principal, and the
+        // owner policy still holds.
+        const nightly = clock.every("nightly", "1h");
+        const onClock = flow("docs.clock", {
+          effects: { reads: ["sql:docs"] },
+          do: async (_input: unknown, fx) => {
+            const all = fx.store(flowStore).unscoped("nightly report");
+            seen["clock"] = (await all.docs.find({ limit: 10, orderBy: { id: "asc" } })).map(
+              (row) => row.title,
+            );
+          },
+        });
+        on(made, onSignal);
+        on(nightly, onClock);
+        const app = oke({
+          name: `isolation-jobs-${variant.name}`,
+          env: "test",
+          startScheduler: false,
+          stores: [flowStore],
+          signals: [made],
+          clocks: [nightly],
+          gate: { unguardedHttp: "allow", auth: { tenant: true } },
+        });
+        const boot = await storeBoot(flowStore);
+        await app.boot({ ...boot, signals: [made], clocks: [nightly] } as never);
+        try {
+          await app.dispatchSignal(
+            "docs.made",
+            {},
+            {
+              origin: { principal: "u1", tenant: "a", request: "req-1" },
+            },
+          );
+          await app.dispatchEvery("nightly");
+          expect(seen).toEqual({ signal: ["signal-doc"], clock: ["clock-doc", "clock-doc-b"] });
+
+          const viewAs = async (userId: string, scopes: string[]) => {
+            const result = await queryStore(
+              runtime,
+              {
+                oke: "1.0",
+                app: "isolation",
+                tenancy: { enabled: true },
+                stores: { iso: { facet: "sql" } },
+              } as unknown as Manifest,
+              {
+                ref: "sql:iso",
+                child: "docs",
+                rls: { gate: "member", userId, scopes, tenantId: "a" },
+              },
+            );
+            return (result.rows ?? []).map((row) => row.title);
+          };
+          expect(await viewAs("u1", ["billing:read"])).toEqual(["user-doc"]);
+          expect(await viewAs("u1", [])).toEqual([]);
+          expect(await viewAs("u2", ["billing:read"])).toEqual([]);
+        } finally {
+          await app.stop();
+        }
+      }, 60_000);
 
       test("an HTTP flow as tenant A cannot read or write tenant B", async () => {
         resetBindings();
@@ -832,21 +1027,7 @@ for (const variant of variants) {
           stores: [flowStore],
           gate: { unguardedHttp: "allow", auth: { tenant: true } },
         });
-        const { bindStore } = await import("./boot-bind/store.ts");
-        const bootOptions = {
-          env: "test" as const,
-          startScheduler: false,
-          stores: [flowStore],
-          unguardedHttp: "allow" as const,
-          config: { drivers: { store: { sql: { test: "memory" as const } } } },
-        };
-        const storeElement = bindStore(bootOptions as never, "test", () => Date.now(), false, {
-          modelConnect: async () => db.connect,
-        });
-        await app.boot({
-          ...bootOptions,
-          elements: { store: storeElement },
-        } as never);
+        await app.boot((await storeBoot(flowStore)) as never);
         try {
           const call = async (name: string, tenantId: string, input?: unknown) => {
             const flowDef = app.flow(name)!;
@@ -890,20 +1071,3 @@ for (const variant of variants) {
     });
   });
 }
-
-// ── What 6g turns on ──────────────────────────────────────────────────────────
-//
-// The app login can run SQL, so it can set any setting a policy reads. OKModel says so
-// itself: "it does not authenticate: a role that can run SQL can set the same names". Until
-// the context is signed (6g, waits on OKModel 0.12.3) each of these is a hole, not a test
-// that passes. They are `todo`, not `skip` and not green.
-
-describe("adversarial: a raw SET of a session setting spoofs the context (6g)", () => {
-  test.todo("SET app.tenant = '<other tenant>' from the app login does not widen what it reads");
-  test.todo("SET app.unscoped from the app login does not read every tenant");
-  test.todo("SET app.user_id = '<other user>' from the app login does not read their rows");
-  test.todo("SET app.scopes = '{<scope>}' from the app login does not unlock scoped rows");
-  test.todo(
-    "set_config('app.tenant', …, false) (session-wide) is not honoured past the transaction",
-  );
-});

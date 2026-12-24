@@ -27,22 +27,31 @@ tables that need more.
 
 ```typescript title="src/db/schema.ts"
 import { store } from "okengine";
+import { okeSession } from "okengine/session-context";
 import { okeTables } from "okengine/tables";
 import { schema, table, t } from "okmodel/pg";
 import { rlsTenancy } from "okmodel/tenancy";
 
 const invoices = table("invoices", { id: t.identity(), total: t.integer() });
 
+export const session = okeSession({
+  keys: [process.env.OKE_CONTEXT_KEY, process.env.OKE_CONTEXT_KEY_PREVIOUS],
+});
+
 export const appSchema = schema({
   casing: "snake",
   tables: [...okeTables, invoices],
   tenancy: rlsTenancy({ key: "tenantId", type: "text" }),
+  session,
 });
 
 export const db = store.sql("app", { schema: appSchema });
 ```
 
 `rlsTenancy` adds the `tenant_id` column to each tenant table and a PostgreSQL policy on it.
+`okeSession` signs who the work runs as into every transaction, so the policy cannot be talked past
+with SQL. On PostgreSQL an `rlsTenancy` schema without it stops at boot
+([OKE1122](/docs/reference/errors#oke-numeric-codes)).
 
 </Step>
 
@@ -95,39 +104,96 @@ Use `rlsTenancy` when the database itself has to hold the line. The starters shi
 `okmodel/tenancy` also has other strategies; `fx.store(db)` scopes from one tenant id, so it refuses
 composite tenancy.
 
+## Signed context
+
+`okeSession({ keys, maxAge })` is OKModel's [signed session](https://github.com/omqkhafi/okmodel/blob/v0.12.3/site/content/docs/operate/session-settings.mdx)
+with OKE's settings. The tenant and the caller travel as one HMAC-signed value the database verifies,
+so `set app.tenant`, `set app.unscoped` and a hand-written context do nothing on the app login.
+
+| Setting     | Value                                                                             |
+| ----------- | --------------------------------------------------------------------------------- |
+| `principal` | The user id, `service:<key id>`, the operator id, or `system:<handler>`.          |
+| `kind`      | `user`, `service`, `operator`, `system`, or `anonymous` (which has no principal). |
+| `scopes`    | The scopes of the work.                                                           |
+| `surface`   | `http`, `mcp`, `worker`, `clock`, `console`, …                                    |
+| `actor`     | The operator or key creator behind the principal, when there is one.              |
+| `request`   | The request or run id.                                                            |
+
+`unscoped()` and `trusted()` are only for `system` and `operator` callers. The database checks
+`unscoped()`; the OKModel client, not the database, checks `trusted()`. A Flow cannot call `with()`: the runtime sets these from the Principal for HTTP, MCP,
+Signals, Clock, CDC, live reads and Console view-as. `maxAge` (default `"30s"`) is how far the signed
+time may be from the database clock, so keep both clocks synced.
+
+Only `rlsTenancy` is a database boundary. **`columnTenancy` has none:** the OKModel client adds the
+tenant predicate, raw SQL on the app login reads every tenant, and it needs no key.
+
+### The key
+
+`OKE_CONTEXT_KEY` is 32 bytes or more (`openssl rand -base64 48`). `oke dev` writes one into
+`.env.local`. `oke migrate` stores two derived values per key in `okm_session_keys`, a table the app
+login has no access to; the key itself never reaches the database.
+
+To rotate, apply before any instance signs with the new key:
+
+1. Set `OKE_CONTEXT_KEY` to the new key and `OKE_CONTEXT_KEY_PREVIOUS` to the old one where
+   `oke migrate` runs, and run it. The database now accepts both.
+2. Deploy the app with the same two variables.
+3. When no instance signs with the old key, unset `OKE_CONTEXT_KEY_PREVIOUS`, run `oke migrate`,
+   and deploy.
+
+An instance that signs with a key the database does not hold fails every request with reason `key`
+([OKE1123](/docs/reference/errors#oke-numeric-codes)).
+
+<Callout type="warn" title="Two OKModel 0.12.3 limits">
+  `okm push`, which `oke dev` runs, creates the key table but does not write the keys, and
+  `okmodel/testing`'s `testing()` (used by `createTestApp`) cannot create a signed `rlsTenancy`
+  schema. Until OKModel fixes both, apply a signed schema with `oke db generate` and `oke migrate`
+  on an empty database.
+</Callout>
+
+PGlite runs the same code and gives no isolation: it shares a process with the app, which can read the
+keys.
+
 ## Access policies
 
 Add a PostgreSQL policy with OKModel's `policies` table option, and import `okmodel/policy` in the
-file that calls `schema()`. `oke db push` and `oke db migrate` apply it.
+file that calls `schema()`. `oke db push` and `oke db migrate` apply it. Read the caller through the
+session's handles:
 
 ```typescript title="src/db/schema.ts"
 import "okmodel/policy";
 import { sql, table, t } from "okmodel/pg";
+import { session } from "./session";
 
 const documents = table(
   "documents",
-  { id: t.identity(), title: t.text(), status: t.text() },
+  { id: t.identity(), title: t.text(), ownerId: t.text(), scope: t.text().nullable() },
   {
     policies: () => ({
-      published: {
-        for: "select",
+      owner: {
+        for: "all",
         as: "restrictive",
         to: "public",
-        using: sql`"status" <> 'draft'`,
+        using: { ownerId: session.handles.principal },
+      },
+      scoped: {
+        for: "all",
+        as: "restrictive",
+        to: "public",
+        using: sql`("scope" is null or (select "public".okm_ctx_scopes()) @> array["scope"])`,
       },
     }),
   },
 );
 ```
 
+A list handle such as `session.handles.scopes` cannot sit inside `sql`, so name its function, in the
+schema that holds your tables.
+
+Each session handle a policy reads is one more signature check, so keep the handles per policy few.
+
 A tenant table already has a permissive tenant policy. Another permissive policy would OR with it and
 widen what a caller sees, so write yours as `restrictive`.
-
-<Callout type="warn" title="Session values are not set yet">
-  okengine sets the tenant on the client. It does not set other session values, so a policy that
-  reads a `sessionSettings` handle (the user id, scopes) sees no value from `fx.store`. Keep
-  per-user rules in the Flow, for example `where: { ownerId: fx.auth.userId }`.
-</Callout>
 
 ## Database roles
 
@@ -182,6 +248,12 @@ SQL. Automatic table creation refuses a missing table that declares row-level se
 
 <Accordion title="OKM1701 on a write">
   An unscoped client is read-only under RLS. Write through a tenant client.
+</Accordion>
+
+<Accordion title="503 and OKE1123 in the log">
+  The database refused the signed context. Reason `key`: run `oke migrate` with the key the app
+  signs with. Reason `context`: the app and database clocks differ by more than `maxAge`, or a
+  context is older than it. `oke doctor` shows the clock difference.
 </Accordion>
 
 <Accordion title="OKE1114 at start">

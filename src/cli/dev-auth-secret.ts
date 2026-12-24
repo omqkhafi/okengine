@@ -1,5 +1,5 @@
 /**
- * One HMAC secret for `oke dev`.
+ * The HMAC secrets `oke dev` mints: gate.auth and the database session context.
  *
  * Console boots the app in the parent; the HTTP server is a child. Each
  * process would otherwise mint its own `gate.auth` secret, and a Bearer API
@@ -19,8 +19,25 @@ import { escapeDotenvValue, parseDotenv } from "../drivers/vault-dotenv-parse.ts
  *
  * @param cwd - Project root
  */
-export async function ensureDevAuthSecret(cwd: string): Promise<string> {
-  const current = process.env.OKE_AUTH_SECRET?.trim();
+export function ensureDevAuthSecret(cwd: string): Promise<string> {
+  return ensureDevSecret(cwd, "OKE_AUTH_SECRET", mintDevAuthSecret);
+}
+
+/**
+ * Resolve the dev signing key of the database session context, the same way as
+ * {@link ensureDevAuthSecret}: `okm migrate apply` writes it to the database and
+ * the app signs with it, so both read one value. Never printed.
+ *
+ * @param cwd - Project root
+ */
+export function ensureDevContextKey(cwd: string): Promise<string> {
+  return ensureDevSecret(cwd, "OKE_CONTEXT_KEY", () =>
+    Buffer.from(crypto.getRandomValues(new Uint8Array(48))).toString("base64url"),
+  );
+}
+
+async function ensureDevSecret(cwd: string, name: string, mint: () => string): Promise<string> {
+  const current = process.env[name]?.trim();
   if (current) return current;
 
   const envPath = join(cwd, ".env.local");
@@ -33,11 +50,11 @@ export async function ensureDevAuthSecret(cwd: string): Promise<string> {
       text = "";
     }
   }
-  const fromFile = parseDotenv(text).get("OKE_AUTH_SECRET")?.trim();
+  const fromFile = parseDotenv(text).get(name)?.trim();
   if (fromFile) return fromFile;
 
-  const secret = mintDevAuthSecret();
-  const line = `OKE_AUTH_SECRET=${escapeDotenvValue(secret)}`;
+  const secret = mint();
+  const line = `${name}=${escapeDotenvValue(secret)}`;
   const next =
     text.length === 0
       ? `${line}\n`

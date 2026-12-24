@@ -187,6 +187,13 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
     }
   }
 
+  const { setProcessEnv, restoreProcessEnv } = createProcessEnvOverlay();
+  // Before the stack: `okm roles apply` imports the schema, and a signed one reads the key.
+  if (!options.dryRun) {
+    const { ensureDevContextKey } = await import("../dev-auth-secret.ts");
+    setProcessEnv("OKE_CONTEXT_KEY", await ensureDevContextKey(cwd));
+  }
+
   const stack = await startDevStack({
     options,
     cwd,
@@ -196,7 +203,10 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
     composeHealthRun,
     restoreWarn,
   });
-  if (stack.code !== undefined) return { code: stack.code };
+  if (stack.code !== undefined) {
+    restoreProcessEnv();
+    return { code: stack.code };
+  }
   loadedConfig = stack.loadedConfig;
   const { stackRoles, composeFiles, stackEnv, dockerStarted, stackSqlDriver, stackKvDriver } =
     stack;
@@ -259,6 +269,7 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
   write = bootBoard.wrapWrite(write);
 
   if (options.dryRun) {
+    restoreProcessEnv();
     bootBoard.stop();
     restoreWarn();
     return { code: 0, plan };
@@ -309,7 +320,6 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
     await Promise.race([firstAiPaint, Bun.sleep(2_500)]);
   }
 
-  const { setProcessEnv, restoreProcessEnv } = createProcessEnvOverlay();
   await hydrateParentEnv({ cwd, stackEnv, stackSqlDriver, stackKvDriver, setProcessEnv });
 
   const { schemaFacts, schemaPushOk } = await syncSchemaAtBoot({

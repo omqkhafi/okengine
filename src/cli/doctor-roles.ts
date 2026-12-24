@@ -16,6 +16,7 @@ import {
   type LoginRole,
   type OkeDbRoleKey,
 } from "../drivers/pg-roles.ts";
+import { probeSessionContext, type SessionContextFacts } from "../drivers/pg-session-probe.ts";
 
 /** One role URL. */
 export interface RoleUrlReport {
@@ -33,7 +34,7 @@ export interface RoleUrlReport {
 
 /** A finding in `oke doctor`'s own shape. */
 export interface RoleFinding {
-  readonly code: "db_role";
+  readonly code: "db_role" | "context_key" | "context_clock";
   readonly severity: "error" | "warn";
   readonly message: string;
 }
@@ -46,6 +47,8 @@ export interface RolesReportOptions {
   readonly builtinVault?: boolean;
   /** Reads the login behind a URL (tests inject one). */
   readonly probe?: (url: string) => Promise<LoginRole>;
+  /** Reads the signed context behind the app URL (tests inject one). */
+  readonly sessionProbe?: (url: string) => Promise<SessionContextFacts | undefined>;
 }
 
 /**
@@ -122,6 +125,14 @@ export async function rolesReport(options: RolesReportOptions): Promise<
       });
     }
   }
+  const app = urls.find((entry) => entry.key === "app");
+  const sessionProbe =
+    options.sessionProbe ?? (options.probe === undefined ? probeSessionContext : undefined);
+  if (app?.login !== undefined && sessionProbe !== undefined) {
+    // A catalog the login cannot read is already reported as an unreachable URL.
+    const session = await sessionProbe(appUrl).catch(() => undefined);
+    if (session !== undefined) findings.push(...sessionFindings(session, options.env));
+  }
   const lines = urls.map((entry) => {
     const status = !entry.set
       ? "not set"
@@ -131,6 +142,40 @@ export async function rolesReport(options: RolesReportOptions): Promise<
     return `${entry.url.padEnd(21)} ${status}`;
   });
   return { urls, findings, lines };
+}
+
+/** The signed context's findings. Names variables, never their values. */
+function sessionFindings(
+  session: SessionContextFacts,
+  env: RolesReportOptions["env"],
+): RoleFinding[] {
+  const out: RoleFinding[] = [];
+  if (!env("OKE_CONTEXT_KEY")) {
+    out.push({
+      code: "context_key",
+      severity: "error",
+      message:
+        "the database verifies a signed session context and OKE_CONTEXT_KEY is not set — set the key `okm migrate apply` wrote (32 bytes or more)",
+    });
+  }
+  if (session.keysReachable) {
+    out.push({
+      code: "context_key",
+      severity: "error",
+      message: `DATABASE_URL can reach okm_session_keys (OKM1710), so it can sign a context for any tenant — revoke every privilege on the table from the ${OKE_DB_ROLES.app} login and from PUBLIC`,
+    });
+  }
+  // A quarter of `maxAge` leaves the rest for the wait for a connection and the transaction.
+  const maxAge = session.maxAgeMs ?? 30_000;
+  const skew = Math.abs(session.skewMs);
+  if (skew > maxAge / 4) {
+    out.push({
+      code: "context_clock",
+      severity: skew >= maxAge ? "error" : "warn",
+      message: `the app and database clocks are ${(skew / 1000).toFixed(1)} s apart and the signed context allows ${String(maxAge / 1000)} s — sync both clocks (NTP)`,
+    });
+  }
+  return out;
 }
 
 /** `  (superuser · BYPASSRLS · owns tables)` — the attributes that matter, or nothing. */

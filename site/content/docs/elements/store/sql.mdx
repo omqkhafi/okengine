@@ -597,7 +597,7 @@ The Console needs `CONSOLE_DATABASE_URL`. Its operator and session tables (`okeC
 
 Tenancy is an OKModel strategy chosen on `schema({ tenancy })` (`columnTenancy`, `rlsTenancy`, and others in `okmodel/tenancy`), and each table states its side: a tenant column, or `global("reason")`. okengine enters the caller's tenant before it hands a Flow the client, so `tasks.find(...)` only sees that tenant's rows and an `insert` stamps the tenant key.
 
-Row policies are OKModel's `policies` and `rls` table options, with session values from `okmodel/session`; import `okmodel/policy` in the file that calls `schema()`. They are written and checked in OKModel, so follow its policies guide. okengine does not stamp `oke.user` or scopes on the OKModel client: keep per-user rules in your Flow or in OKModel policies.
+Row policies are OKModel's `policies` and `rls` table options, with session values from `okmodel/session`; import `okmodel/policy` in the file that calls `schema()`. They are written and checked in OKModel, so follow its policies guide. A schema with `okeSession` (`okengine/session-context`) gives policies the caller's `principal`, `kind`, `scopes`, `surface`, `actor` and `request`, signed; `rlsTenancy` on PostgreSQL requires it. See [Signed context](/docs/elements/gate/rls#signed-context). `columnTenancy` needs no key and has no database boundary.
 
 ## Seeding
 

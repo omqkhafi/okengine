@@ -27,6 +27,28 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ## Unreleased
 
+### 💥 Breaking Changes
+
+#### Signed database context
+
+- **An app with `rlsTenancy` on PostgreSQL must declare `session: okeSession(...)` in its `schema()`**, or it stops at boot (OKE1122). Before, the tenant was a plain setting that any SQL on the `oke_app` login could change. The context is now HMAC-signed by OKModel 0.12.3 and verified in the database, so `SET app.tenant` and `SET app.unscoped` do nothing. Set `OKE_CONTEXT_KEY` (32 bytes or more) and run `oke migrate` before the app signs with it. `columnTenancy` needs no key and has no database boundary.
+  ```typescript
+  import { okeSession } from "okengine/session-context";
+
+  export const session = okeSession({
+    keys: [process.env.OKE_CONTEXT_KEY, process.env.OKE_CONTEXT_KEY_PREVIOUS],
+  });
+  export const appSchema = schema({
+    tables,
+    tenancy: rlsTenancy({ key: "tenantId", type: "text" }),
+    session,
+  });
+  ```
+- On a signed schema, `system` and `operator` callers may call `unscoped()` and `trusted()`.
+- Policies read the caller: `principal`, `kind`, `scopes`, `surface`, `actor`, `request`. A refused context (stale, or an unknown key) is `503` with the reason only in the log (OKE1123).
+- `oke dev` writes `OKE_CONTEXT_KEY` to `.env.local`; `oke doctor` reports a missing or short key, a key table the app login can reach, and clock skew.
+- Known limits of OKModel 0.12.3: `okm push` (`oke dev`) does not write the signing keys, and `testing()` (`createTestApp`) cannot create a signed `rlsTenancy` schema.
+
 ### ✨ Added
 
 #### Signals

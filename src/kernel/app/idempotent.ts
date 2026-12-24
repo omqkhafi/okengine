@@ -6,7 +6,12 @@
 
 import { encodeExecuteResult, encodeFailure } from "../../compiler/response.ts";
 import { runDetached } from "../abort-scope.ts";
-import { isOkmForbidden, isOkmUnavailable, isOutcomeUnknown } from "../outcome-unknown.ts";
+import {
+  contextRefusalOf,
+  isOkmForbidden,
+  isOkmUnavailable,
+  isOutcomeUnknown,
+} from "../outcome-unknown.ts";
 import { fail } from "../errors.ts";
 import { isFlowFailure } from "../hooks.ts";
 import {
@@ -180,7 +185,12 @@ export async function runClaimed(
       );
       throw err;
     }
-    if (isOutcomeUnknown(err) || isOkmUnavailable(err) || isOkmForbidden(err)) {
+    if (
+      isOutcomeUnknown(err) ||
+      isOkmUnavailable(err) ||
+      isOkmForbidden(err) ||
+      contextRefusalOf(err) !== undefined
+    ) {
       // Never stored: an unknown outcome is not an answer, and an
       // `unavailable` or refused (403) call did not happen. Release the
       // claim so the same key runs the flow again.

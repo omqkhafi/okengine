@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ensureDevAuthSecret } from "./dev-auth-secret.ts";
+import { ensureDevAuthSecret, ensureDevContextKey } from "./dev-auth-secret.ts";
 
 describe("ensureDevAuthSecret", () => {
   const dirs: string[] = [];
@@ -45,5 +45,22 @@ describe("ensureDevAuthSecret", () => {
     expect(text.startsWith("DATABASE_URL=")).toBe(true);
     delete process.env.OKE_AUTH_SECRET;
     expect(await ensureDevAuthSecret(dir)).toBe(first);
+  });
+});
+
+describe("ensureDevContextKey", () => {
+  test("mints a key of 32 bytes or more into .env.local, once", async () => {
+    const prev = process.env.OKE_CONTEXT_KEY;
+    delete process.env.OKE_CONTEXT_KEY;
+    const dir = await mkdtemp(join(tmpdir(), "oke-context-key-"));
+    try {
+      const first = await ensureDevContextKey(dir);
+      expect(Buffer.byteLength(first)).toBeGreaterThanOrEqual(32);
+      expect(await readFile(join(dir, ".env.local"), "utf8")).toBe(`OKE_CONTEXT_KEY=${first}\n`);
+      expect(await ensureDevContextKey(dir)).toBe(first);
+    } finally {
+      if (prev !== undefined) process.env.OKE_CONTEXT_KEY = prev;
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });

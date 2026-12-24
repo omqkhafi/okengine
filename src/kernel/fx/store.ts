@@ -114,14 +114,23 @@ export function createStoreSurface(
    * APIs costs about 4 µs a table, so a run that calls `fx.store(db)` ten times
    * pays for one derivation.
    */
-  const modelClients = new Map<
-    string,
-    { readonly tenant: string | null; readonly client: object }
-  >();
+  const modelClients = new Map<string, { readonly who: string; readonly client: object }>();
   function modelClientFor(runtime: StoreRuntime, decl: SqlStoreDecl): object {
     const tenantNow = options.tenantEnabled === true ? tenant.id : null;
+    const principal: Principal = { ...identity(), tenant: tenantNow };
+    // A signed client says who it runs as, so a change of any of that derives again.
+    const who =
+      isOkModelSchema(decl.schema) && decl.schema.session !== undefined
+        ? JSON.stringify([
+            tenantNow,
+            principal.kind,
+            principal.id,
+            principal.actor,
+            principal.scopes,
+          ])
+        : String(tenantNow);
     const hit = modelClients.get(decl.name);
-    if (hit !== undefined && hit.tenant === tenantNow) return hit.client;
+    if (hit !== undefined && hit.who === who) return hit.client;
     const chunk = loadFxModelClient();
     const refuse = tenantTableRefuser(decl);
     const guard = chunk.createModelGuard({
@@ -139,7 +148,7 @@ export function createStoreSurface(
       beginSignal: async () => options.signalRuntime?.bus?.begin(),
       lostCommit: runtime.lostCommit(),
     };
-    const client = runtime.modelClient(decl, tenantNow, guard);
+    const client = runtime.modelClient(decl, principal, guard);
     if (client === undefined) throw new Error(`fx.store("${decl.ref}"): not an OKModel store`);
     chunk.wrapModelTx(client, txOptions);
     // `unscoped(reason)`: the explicit way across tenants. One call, a reason, the Principal
@@ -149,7 +158,7 @@ export function createStoreSurface(
       enumerable: false,
       value: (reason: unknown): object => {
         const why = chunk.assertUnscopedAllowed(options.flow, identity(), reason);
-        const across = runtime.modelClient(decl, tenantNow, guard, why);
+        const across = runtime.modelClient(decl, principal, guard, why);
         if (across === undefined) throw new Error(`fx.store("${decl.ref}"): not an OKModel store`);
         chunk.wrapModelTx(across, txOptions);
         return across;
@@ -160,7 +169,7 @@ export function createStoreSurface(
       refuse !== undefined && tenantNow === null
         ? chunk.refuseTenantTablesOf(client, tenantTablesOf(decl), (table) => refuse(table))
         : client;
-    modelClients.set(decl.name, { tenant: tenantNow, client: served });
+    modelClients.set(decl.name, { who, client: served });
     return served;
   }
 

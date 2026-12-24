@@ -5,7 +5,10 @@
  */
 import { assertDbPrepared, type DbDriverId, type DbPrepared } from "../../config/index.ts";
 
-import type { OkModelSchemaLike } from "./okmodel-schema.ts";
+import { sessionValuesOf } from "../../kernel/principal-context.ts";
+import { identityOf, type Principal } from "../../kernel/principal.ts";
+import { newId } from "../../kernel/new-id.ts";
+import { hasOkeSession, type OkModelSchemaLike } from "./okmodel-schema.ts";
 
 /** A call the OKModel guard asks about (`Call` of `okmodel/calls`). */
 export interface ModelCall {
@@ -32,6 +35,8 @@ export interface StoreModelClient {
   for?(input: Record<string, unknown>): StoreModelClient;
   /** Across tenants, for a reason. Present when the schema sets tenancy. */
   unscoped?(reason: string): StoreModelClient;
+  /** The signed session values. Present when `connect` was given a session. */
+  with?(values: Record<string, unknown>): StoreModelClient;
   /** A client that asks `feature` (from `guarded()`) before each call. */
   use?(feature: unknown): StoreModelClient;
 }
@@ -171,6 +176,7 @@ async function openModelClient(
   const pooled = adapter !== "pglite";
   const options = {
     schema: target.schema,
+    ...(hasOkeSession(target.schema) ? { session: target.schema.session } : {}),
     ...(target.poolMax !== undefined && pooled ? { max: target.poolMax } : {}),
     // Bun only: its named mode names proven key lookups and one-row writes, caps at 512 shapes, and falls back behind a pooler.
     // postgres.js, pg and Neon name every parameterised statement (no cap, no fallback: server memory, 42P05/26000, wrong statement),
@@ -251,9 +257,19 @@ function tenantValue(type: string | undefined, tenant: string): string | number 
 }
 
 /**
- * The client a flow gets: the store's client inside the caller's tenant, behind
- * the call guard. Both derivations build every table's API, so a flow run
- * derives it once.
+ * The Principal of the engine's own work: `system:<handler>`, in no tenant.
+ *
+ * @param handler - Which part of the engine (`oke.engine`, `oke.cdc-feed`, …)
+ */
+export function enginePrincipal(handler: string): Principal {
+  const nobody = { userId: null, operatorId: null, scopes: [] };
+  return identityOf("worker", newId(), null, nobody, { handler, grants: [] });
+}
+
+/**
+ * The one place a Principal becomes a database client: the signed context of
+ * who the work is (`with()`), then where it works (`for()` its tenant, or
+ * `unscoped()`). Every surface comes through here.
  *
  * With no tenant (a tenant-less run, or tenancy off) the client stays on the
  * root: global tables work, and OKModel itself refuses a tenant table there
@@ -261,43 +277,113 @@ function tenantValue(type: string | undefined, tenant: string): string | number 
  *
  * @param root - The store's started client
  * @param schema - The store's OKModel schema
- * @param tenant - The caller's tenant id, or `null`
- * @param guarded - `guarded` of `okmodel/calls`
- * @param guard - Asked before each call
- * @param unscoped - The reason of `unscoped(reason)`: derive across tenants instead of inside the caller's
+ * @param principal - Who the work runs as; its `tenant` is where it works
+ * @param unscoped - The reason of `unscoped(reason)`: across tenants instead
  * @throws for composite tenancy, which one tenant id cannot scope
  */
-export function deriveFlowClient(
+export function scopeModelClient(
   root: StoreModelClient,
   schema: OkModelSchemaLike,
-  tenant: string | null,
-  guarded: (guard: ModelCallGuard) => unknown,
-  guard: ModelCallGuard,
+  principal: Principal,
   unscoped?: string,
 ): StoreModelClient {
   const tenancy = schema.tenancy;
   let client = root;
-  if (unscoped !== undefined) {
-    // No tenancy: there is nothing to cross, and the root client is already it.
-    if (tenancy !== undefined) {
-      if (root.unscoped === undefined) {
-        throw new Error(
-          "oke store: the OKModel client has no unscoped(); okmodel >= 0.12 is required",
-        );
-      }
-      client = root.unscoped(unscoped);
+  if (hasOkeSession(schema)) {
+    if (root.with === undefined) {
+      throw new Error("oke store: the OKModel client has no with(); okmodel >= 0.12.3 is required");
     }
-  } else if (tenant !== null && tenancy !== undefined) {
-    if (tenancy.strategy === "composite" || tenancy.key === undefined || root.for === undefined) {
+    client = root.with({ ...sessionValuesOf(principal) });
+  }
+  if (unscoped !== undefined) {
+    // No tenancy: there is nothing to cross, and the client is already it.
+    if (tenancy === undefined) return client;
+    if (client.unscoped === undefined) {
       throw new Error(
-        "oke store: this store.sql uses composite tenancy, which fx.store(db) cannot scope from one tenant id. " +
-          "Use column tenancy (columnTenancy) on the schema.",
+        "oke store: the OKModel client has no unscoped(); okmodel >= 0.12 is required",
       );
     }
-    client = root.for({ [tenancy.key]: tenantValue(tenancy.type, tenant) });
+    return client.unscoped(unscoped);
   }
+  if (principal.tenant === null || tenancy === undefined) return client;
+  if (tenancy.strategy === "composite" || tenancy.key === undefined || client.for === undefined) {
+    throw new Error(
+      "oke store: this store.sql uses composite tenancy, which fx.store(db) cannot scope from one tenant id. " +
+        "Use column tenancy (columnTenancy) on the schema.",
+    );
+  }
+  return client.for({ [tenancy.key]: tenantValue(tenancy.type, principal.tenant) });
+}
+
+/**
+ * Close the door a flow must not have: `with()` would let it name another
+ * Principal. Applies to the client, and to every client its `tx()` and `route()`
+ * hand out.
+ *
+ * @param client - A client about to reach a flow
+ */
+function sealIdentity<C>(client: C): C {
+  if (typeof client !== "object" || client === null) return client;
+  const target = client as unknown as Record<string, unknown>;
+  if (typeof target["with"] === "function") {
+    Object.defineProperty(target, "with", {
+      configurable: true,
+      enumerable: false,
+      value: () => {
+        throw new Error("oke store: with() is the engine's; a flow cannot change who it runs as");
+      },
+    });
+  }
+  const route = target["route"];
+  if (typeof route === "function") {
+    Object.defineProperty(target, "route", {
+      configurable: true,
+      enumerable: false,
+      value: (...args: unknown[]) => sealIdentity(route.apply(target, args) as object),
+    });
+  }
+  const tx = target["tx"];
+  if (typeof tx === "function") {
+    Object.defineProperty(target, "tx", {
+      configurable: true,
+      enumerable: true,
+      writable: true,
+      value: (...args: unknown[]) => {
+        const last = args.length - 1;
+        const body = args[last];
+        if (typeof body !== "function") return tx.apply(target, args);
+        const sealed = [...args];
+        sealed[last] = (inner: unknown) => body(sealIdentity(inner));
+        return tx.apply(target, sealed);
+      },
+    });
+  }
+  return client;
+}
+
+/**
+ * The client a flow gets: {@link scopeModelClient} for its Principal, behind the
+ * call guard, without `with()`. Both derivations build every table's API, so a
+ * flow run derives it once.
+ *
+ * @param root - The store's started client
+ * @param schema - The store's OKModel schema
+ * @param principal - Who the flow runs as, in its tenant
+ * @param guarded - `guarded` of `okmodel/calls`
+ * @param guard - Asked before each call
+ * @param unscoped - The reason of `unscoped(reason)`: derive across tenants instead of inside the caller's
+ */
+export function deriveFlowClient(
+  root: StoreModelClient,
+  schema: OkModelSchemaLike,
+  principal: Principal,
+  guarded: (guard: ModelCallGuard) => unknown,
+  guard: ModelCallGuard,
+  unscoped?: string,
+): StoreModelClient {
+  const client = scopeModelClient(root, schema, principal, unscoped);
   if (client.use === undefined) {
     throw new Error("oke store: the OKModel client has no use(); okmodel >= 0.12 is required");
   }
-  return client.use(guarded(guard));
+  return sealIdentity(client.use(guarded(guard)));
 }

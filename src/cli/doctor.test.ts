@@ -58,7 +58,7 @@ describe("oke doctor", () => {
   test("ok when secrets present, ports free, schema matches", async () => {
     const { code, findings } = await runDoctor({
       secrets: ["STRIPE_KEY"],
-      env: () => "sk_test",
+      env: (name) => (name === "STRIPE_KEY" ? "sk_test" : undefined),
       ports: [6530],
       isPortInUse: async () => false,
       expectedSchemaFingerprint: "same",
@@ -68,6 +68,24 @@ describe("oke doctor", () => {
     });
     expect(code).toBe(0);
     expect(findings).toHaveLength(0);
+  });
+
+  test("a context key shorter than 32 bytes is an error that never shows it", async () => {
+    let out = "";
+    const { code, findings } = await runDoctor({
+      secrets: [],
+      env: (name) => (name === "OKE_CONTEXT_KEY_PREVIOUS" ? "too-short" : undefined),
+      ports: [],
+      isPortInUse: async () => false,
+      skipDbDrift: true,
+      write: (text) => {
+        out += text;
+      },
+    });
+    expect(code).toBe(2);
+    expect(findings.map((f) => f.code)).toEqual(["context_key"]);
+    expect(findings[0]?.message).toContain("OKE_CONTEXT_KEY_PREVIOUS");
+    expect(out).not.toContain("too-short");
   });
 
   test("fails closed in prod when builtin vault master key is env-sourced", async () => {

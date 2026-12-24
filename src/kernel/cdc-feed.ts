@@ -236,6 +236,8 @@ export interface CdcFeedOptions {
   readonly client: (store: string) => unknown;
   /** The started OKModel client of the store that holds the engine tables. */
   readonly engineClient: () => Promise<unknown>;
+  /** Name of that store, when one carries the engine tables. */
+  readonly engineStore?: string | undefined;
   /** The started signal runtime. */
   readonly signal: { start(): Promise<SignalBus> };
   /**
@@ -350,7 +352,7 @@ export async function startCdcFeed(options: CdcFeedOptions): Promise<CdcFeed> {
       // One transaction for the cursor and the jobs needs the queue in this database.
       const transactional =
         engine !== undefined &&
-        engine === options.client(entry.store) &&
+        options.engineStore === entry.store &&
         bus.emitInTransaction !== undefined;
       const enqueue = (
         emit: (signal: string, payload: unknown, opts: SignalEmitOptions) => Promise<void>,

@@ -117,6 +117,9 @@ export interface DoctorFinding {
     | "okmodel_check"
     // The three database URLs and the role each connects as (`./doctor-roles.ts`).
     | "db_role"
+    // The signed session context (`./doctor-roles.ts`).
+    | "context_key"
+    | "context_clock"
     | "engine_state"
     | "db_unreachable"
     | "db_sslmode"
@@ -150,6 +153,10 @@ export interface DoctorOptions {
   readonly target?: string;
   /** Reads the login behind a database URL (tests). */
   readonly loginProbe?: (url: string) => Promise<import("../drivers/pg-roles.ts").LoginRole>;
+  /** Reads the signed context behind the app URL (tests). */
+  readonly sessionProbe?: (
+    url: string,
+  ) => Promise<import("../drivers/pg-session-probe.ts").SessionContextFacts | undefined>;
   /** Test seams for an OKModel app. */
   readonly okmodel?: Pick<
     import("./okmodel/doctor.ts").OkModelDoctorOptions,
@@ -275,6 +282,18 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
     });
   }
 
+  // A short signing key fails at the first import of the schema; say which variable.
+  for (const name of ["OKE_CONTEXT_KEY", "OKE_CONTEXT_KEY_PREVIOUS"]) {
+    const value = env(name);
+    if (value !== undefined && value !== "" && Buffer.byteLength(value) < 32) {
+      findings.push({
+        code: "context_key",
+        severity: "error",
+        message: `${name} is shorter than 32 bytes, which OKModel refuses (OKM1709) — generate one with \`openssl rand -base64 48\``,
+      });
+    }
+  }
+
   const ports = options.ports ?? [APP_PORT, CONSOLE_PORT, MCP_PORT];
   const probe = options.isPortInUse ?? isPortInUse;
   for (const port of ports) {
@@ -341,6 +360,7 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
       env: (name) => env(name) ?? compose.get(name),
       builtinVault: driverRefId(effectiveDrivers.vault[configEnv]) === "vault",
       ...(options.loginProbe !== undefined ? { probe: options.loginProbe } : {}),
+      ...(options.sessionProbe !== undefined ? { sessionProbe: options.sessionProbe } : {}),
     });
     if (roles !== undefined) findings.push(...roles.findings);
   }
