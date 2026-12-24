@@ -27,6 +27,6 @@ describe("ci.yml redis job", () => {
   test("starts Redis and sets what the suites read", () => {
     expect(yml).toContain("image: redis:7");
     expect(yml).toContain("OKE_TEST_REDIS_URL:");
-    expect(yml).toContain("bun run test:redis");
+    expect(yml).toContain("TEST_FILES: ${{ needs.changes.outputs.redis_files }}");
   });
 });

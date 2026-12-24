@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 /**
  * The test files that need a real PostgreSQL server, found by what they read.
- * A suite added later joins the CI job (`postgres · <major>` in ci.yml) on its own.
+ * A suite added later joins the CI job (`postgres · <major>` in ci.yml) on its own,
+ * when scripts/ci/plan.ts picks it.
  *
  * Usage:
  *   bun scripts/postgres-suites.ts          # print the list, one path per line

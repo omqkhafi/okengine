@@ -1,8 +1,8 @@
 /**
  * Proves the CI postgres job tests a real server, so it cannot go green by
  * skipping every suite. It fails by design wherever `CI` is set and no server
- * is wired, so it sits outside the test shards (`POSTGRES_ONLY` in
- * `scripts/ci-test-shards.ts`) and only `bun run test:postgres` runs it in CI.
+ * is wired, so it sits outside the plain test jobs (`POSTGRES_ONLY` in
+ * `scripts/ci/plan.ts`) and only the `postgres` job runs it in CI.
  *
  * Outside CI it skips, like the suites it guards.
  */

@@ -107,7 +107,7 @@ Before opening a pull request, run the quick check. It takes minutes and needs t
 bun run ci:quick
 ```
 
-It runs lint, format, `bun run deps:check` (every imported package, adapter drivers included, is in `package.json`), `bun run drizzle:check`, typecheck, and the unit tests next to the files you changed. Timing measurements do not belong in test files CI gates on; put them in a `*.bench.ts` file (mitata, see the `perf-bench` skill) and list it in [`PERF.md`](PERF.md) if it covers a hot path. `bun run bench` runs the benches by hand; the report-only `perf-report` job runs the one a pull request's hot path needs.
+It plans from what you changed since `origin/main`, committed or not, with the same planner as CI (`scripts/ci/plan.ts`): lint, format, `bun run deps:check` (every imported package, adapter drivers included, is in `package.json`), `bun run drizzle:check`, the text scans, typecheck when TypeScript, `tsconfig` or dependencies changed, and the selected test files. Postgres and Redis suites run when `OKE_TEST_POSTGRES_URL` or `OKE_TEST_REDIS_URL` is set and are listed as skipped otherwise. The site build and the `pack` job are listed and left to CI. Timing measurements do not belong in test files CI gates on; put them in a `*.bench.ts` file (mitata, see the `perf-bench` skill) and list it in [`PERF.md`](PERF.md) if it covers a hot path. `bun run bench` runs the benches by hand; the report-only `perf-report` job runs the one a pull request's hot path needs.
 
 One local pre-push gate from the repo root (Bun `>=1.5.0`):
 
@@ -126,11 +126,30 @@ bun run ci
 | Gate      | `bun run gate`                 | Doc staleness, removed-driver, error registry, codemods, publish pack/JSR dry-run (`PUBLISH_GATE=1`) |
 | Site      | `bun run site:build`           | Docs site Next build                                                                                 |
 
-Pull requests and tag pushes run these checks as **parallel jobs** (without `budgets`, which stays local-only; its absolute caps run in the `test` shards). Pull requests also run `perf-report`, which is report-only: it writes size, build-graph module, dependency, and (when a [`PERF.md`](PERF.md) hot path changed) benchmark numbers to the job summary, is never a required check, and never blocks a merge. A `v*` tag then publishes when the `ci` aggregator succeeds. The pull request checklist is `bun run check`. `pr-meta` (its own workflow, `pr-meta.yml`) checks the title, labels, milestone, linked issue, and changelog, and is the only check that a title, body, label, or milestone edit starts again. See [Workflow](#workflow).
+### What a pull request runs
 
-`bun run test:postgres` runs every test file that reads `OKE_TEST_POSTGRES_URL` (found by `scripts/postgres-suites.ts`; `bun scripts/postgres-suites.ts` lists them) against a server you start, for example `docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16` with `OKE_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres`. Without the variable those cases skip. CI runs the same command as one job per PostgreSQL major (15 to 19), `postgres · <major>`, where `CI` makes a missing, unreachable, or wrong-major server a failure. A suite that leaves tables behind or drops the `public` schema takes its own database with `isolatedPostgres()` from `src/tables/test-helpers.ts`.
+A pull request runs targeted checks, not the whole table. The `changes` job runs `scripts/ci/plan.ts` and its job summary says what runs, what is skipped, and why.
 
-`bun run test:redis` does the same for the files that read `OKE_TEST_REDIS_URL` (found by `scripts/redis-suites.ts`), against a server you start, for example `docker run -d -p 6379:6379 redis:7` with `OKE_TEST_REDIS_URL=redis://127.0.0.1:6379`. Without the variable the real-server cases skip and the in-memory fakes still run. The two-process suite also needs `OKE_TEST_POSTGRES_URL`. CI runs it as the `redis` job.
+| Job          | Runs when                                                                                        |
+| ------------ | ------------------------------------------------------------------------------------------------ |
+| `lint · fmt` | Always: lint, format, dependency and Drizzle checks, and the text scans                          |
+| `typecheck`  | TypeScript, `tsconfig` or dependencies changed                                                   |
+| `test`       | Selected test files, in as few jobs as keep each short                                           |
+| `postgres`   | A selected test needs a server: only those suites, on PostgreSQL 18                              |
+| `redis`      | A selected test needs Redis: only those suites                                                   |
+| `pack`       | Shipped source, `package.json` or a starter changed: tarball contents, publish dry-run, starters |
+| `site`       | `site/`, `docs/`, or something the site imports or reads changed                                 |
+| `ci`         | Always, last. It is the required check: every job above passed or was left out by the plan       |
+
+The selected test files are the changed ones, those beside a changed source file, those that import a changed file within two steps (not passing through a barrel or a shared test helper), and those that read a changed repo file as data. A test that reads repo files declares it in `scripts/ci/inputs.ts`; `scripts/ci/plan.test.ts` fails when it does not. Every test runs, still on one Postgres major, when `.bun-version`, `bunfig.toml`, the test preload or a runtime dependency changed, when the diff cannot be computed, or when a source file is outside the known folders or is shipped code no test reaches.
+
+The full run, every job on PostgreSQL 15 to 19, happens on a `v*` tag (`release.yml` calls `ci.yml`) and by hand: Actions → CI → Run workflow, with a reason. Run it on `main` before tagging a release. There is no nightly run, and a push to `main` starts nothing.
+
+`budgets` stays local-only; its absolute caps run in the tests. `perf-report` is report-only: it writes size, build-graph module, dependency, and (when a [`PERF.md`](PERF.md) hot path changed) benchmark numbers to the job summary, is never a required check, and never blocks a merge. The pull request checklist is `bun run check`. `pr-meta` (its own workflow, `pr-meta.yml`) checks the title, labels, milestone, linked issue, and changelog, and is the only check that a title, body, label, or milestone edit starts again. See [Workflow](#workflow).
+
+`bun run test:postgres` runs every test file that reads `OKE_TEST_POSTGRES_URL` (found by `scripts/postgres-suites.ts`; `bun scripts/postgres-suites.ts` lists them) against a server you start, for example `docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 postgres:16` with `OKE_TEST_POSTGRES_URL=postgres://postgres:postgres@127.0.0.1:5432/postgres`. Without the variable those cases skip. CI runs the suites the plan picks in `postgres · <major>` jobs (18 on a pull request, 15 to 19 in a full run), where `CI` makes a missing, unreachable, or wrong-major server a failure. A suite that leaves tables behind or drops the `public` schema takes its own database with `isolatedPostgres()` from `src/tables/test-helpers.ts`.
+
+`bun run test:redis` does the same for the files that read `OKE_TEST_REDIS_URL` (found by `scripts/redis-suites.ts`), against a server you start, for example `docker run -d -p 6379:6379 redis:7` with `OKE_TEST_REDIS_URL=redis://127.0.0.1:6379`. Without the variable the real-server cases skip and the in-memory fakes still run. The two-process suite also needs `OKE_TEST_POSTGRES_URL`. CI runs the picked ones in the `redis` job.
 
 ## Writing a driver
 

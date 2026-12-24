@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { checkFile, declared, importedPackages, packageOf, run } from "./check-deps.ts";
-import { testsFor } from "./ci-quick.ts";
 
 describe("check-deps", () => {
   test("packageOf keeps the package, drops builtins and relative paths", () => {
@@ -30,16 +29,6 @@ describe("check-deps", () => {
 
   test("this repo declares everything it imports, adapter drivers included", () => {
     expect(run()).toEqual([]);
-  });
-});
-
-describe("ci:quick test selection", () => {
-  test("maps a changed source file to its sibling test and keeps changed tests", () => {
-    const have = new Set(["src/a.test.ts", "src/b.test.ts", "scripts/check-deps.test.ts"]);
-    const picked = testsFor(["src/a.ts", "src/b.test.ts", "src/c.ts", "README.md"], (p) =>
-      have.has(p),
-    );
-    expect(picked).toEqual(["scripts/check-deps.test.ts", "src/a.test.ts", "src/b.test.ts"]);
   });
 });
 

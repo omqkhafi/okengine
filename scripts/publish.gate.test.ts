@@ -2,7 +2,7 @@
  * Publish gate: workflow shape always; pack + JSR dry-run behind `PUBLISH_GATE=1`.
  *
  * Heavy preflight (`npm pack --dry-run`, `jsr publish --dry-run`) runs from
- * `bun run gate` (sets `PUBLISH_GATE=1`), not ordinary `bun test`.
+ * `bun run gate:pack` (sets `PUBLISH_GATE=1`), not ordinary `bun test`.
  *
  * Real npm/JSR publish is NOT part of this gate — that runs on version-tag
  * push (`v*`) after platform trusted-publisher / JSR linking is configured.
@@ -25,11 +25,11 @@ const PACKAGES = [
 
 const PUBLISH_GATE = process.env.PUBLISH_GATE === "1";
 if (!PUBLISH_GATE) {
-  console.log("skip: npm pack / jsr publish dry-run (PUBLISH_GATE≠1; run via `bun run gate`)");
+  console.log("skip: npm pack / jsr publish dry-run (PUBLISH_GATE≠1; run via `bun run gate:pack`)");
 }
 
 describe("publish workflow", () => {
-  test("pull-request CI stays a check matrix; release.yml publishes on v*", () => {
+  test("CI runs no publish job; release.yml publishes on v*", () => {
     expect(existsSync(CI_WORKFLOW)).toBe(true);
     expect(existsSync(RELEASE_WORKFLOW)).toBe(true);
     const ciYml = readFileSync(CI_WORKFLOW, "utf-8");
@@ -42,17 +42,7 @@ describe("publish workflow", () => {
     const ci = Bun.YAML.parse(ciYml) as {
       permissions?: Record<string, string>;
       on?: { push?: unknown; pull_request?: { types?: string[] }; workflow_call?: unknown };
-      jobs?: {
-        lint?: unknown;
-        typecheck?: unknown;
-        test?: unknown;
-        gate?: unknown;
-        site?: unknown;
-        ci?: unknown;
-        "pr-meta"?: unknown;
-        "publish-npm"?: unknown;
-        "publish-jsr"?: unknown;
-      };
+      jobs?: Record<string, unknown>;
     };
     const release = Bun.YAML.parse(releaseYml) as {
       on?: { push?: { tags?: string | string[] } };
@@ -65,7 +55,11 @@ describe("publish workflow", () => {
 
     // A push to main would rerun code that already passed on its pull request.
     expect(ci.on?.push).toBeUndefined();
-    expect(Object.keys(ci.on ?? {}).sort()).toEqual(["pull_request", "workflow_call"]);
+    expect(Object.keys(ci.on ?? {}).sort()).toEqual([
+      "pull_request",
+      "workflow_call",
+      "workflow_dispatch",
+    ]);
     // Code events only: metadata edits belong to pr-meta.yml.
     expect(ci.on?.pull_request?.types).toEqual([
       "opened",
@@ -95,10 +89,18 @@ describe("publish workflow", () => {
       expect(callerPermissions?.[key]).toBe(value);
     }
 
-    for (const key of ["lint", "typecheck", "test", "gate", "site"] as const) {
-      expect(ci.jobs?.[key]).toBeTruthy();
-    }
-    expect(ci.jobs?.ci).toBeUndefined();
+    const jobs = [
+      "changes",
+      "lint",
+      "typecheck",
+      "test",
+      "postgres",
+      "redis",
+      "pack",
+      "site",
+      "ci",
+    ];
+    for (const key of jobs) expect(ci.jobs?.[key]).toBeTruthy();
     expect(ci.jobs?.["budgets"]).toBeUndefined();
     expect(release.jobs?.["publish-npm"]).toBeTruthy();
     expect(release.jobs?.["publish-jsr"]).toBeTruthy();
@@ -114,9 +116,10 @@ describe("publish workflow", () => {
     expect(ciYml).toContain("bun run lint");
     expect(ciYml).toContain("bun run fmt:check");
     expect(ciYml).toContain("bun run typecheck");
-    expect(ciYml).toContain("bun test ${{ matrix.paths }}");
+    expect(ciYml).toContain("bun scripts/ci/run-tests.ts");
     expect(ciYml).not.toContain("bun run budgets");
-    expect(ciYml).toContain("bun run gate");
+    expect(ciYml).toContain("bun run gate:scan");
+    expect(ciYml).toContain("bun run gate:pack");
     expect(ciYml).toContain("bun run site:build");
     expect(ciYml).toContain("bun install --frozen-lockfile");
     expect(ciYml).not.toContain("--jsr-only");
