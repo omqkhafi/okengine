@@ -15,7 +15,7 @@
  *   postgres only.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { raw, trusted } from "okmodel/pg";
+import { raw, registerRawLock, trusted } from "okmodel/pg";
 import { connect as connectBun } from "okmodel/pg/bun";
 import { connect as connectPglite, open as openPglite } from "okmodel/pg/pglite";
 
@@ -845,6 +845,54 @@ for (const variant of variants) {
         );
         // OKModel's hatch check runs at `trusted()`, before OKE's statement guard (OKE1852).
         expect(refused).toMatchObject({ code: "OKM1703" });
+      });
+
+      test("an operator flow's trusted() raw SQL stays inside its tenant", async () => {
+        await fxFor("a").store(iso).notes.insert({ title: "a-1" });
+        await fxFor("b").store(iso).notes.insert({ title: "b-secret" });
+        const client = createFx({
+          flow: "flows.notes",
+          effects: ALL,
+          storeRuntime: runtime,
+          tenantEnabled: true,
+          tenant: { id: "a" },
+          operator: { id: "op1" },
+        } as never).store(iso);
+        // Typed raw() sends the statement as written, with no tenant predicate. It runs only
+        // from a lock, so register the two statements here in place of `okm raw sync`.
+        const SELECT = "select title from notes";
+        const INSERT = `insert into notes ("tenantId", title) values ($1, $2)`;
+        const text = { pgType: "text" };
+        const key = (statement: string) =>
+          new Bun.CryptoHasher("sha256").update(`postgres\n${statement}`).digest("hex");
+        registerRawLock({
+          version: 1,
+          dialect: "postgres",
+          catalogHash: "test",
+          statements: {
+            [key(SELECT)]: {
+              sql: SELECT,
+              kind: "read",
+              params: [],
+              columns: [{ name: "title", pgType: "text", nullable: false }],
+            },
+            [key(INSERT)]: { sql: INSERT, kind: "write", params: [text, text], columns: [] },
+          },
+        });
+        try {
+          const typedRaw = raw as unknown as (
+            client: object,
+            text: string,
+            params: unknown[],
+          ) => Promise<unknown>;
+          const operator = trusted(client, "support lookup");
+          expect(await typedRaw(operator, SELECT, [])).toEqual([{ title: "a-1" }]);
+          const refused = await refusal(() => typedRaw(operator, INSERT, ["b", "planted"]));
+          expect(refused).toMatchObject({ kind: "forbidden", fieldReason: "policy" });
+          expect(await count(db, "admin", "notes")).toBe(2);
+        } finally {
+          registerRawLock(undefined);
+        }
       });
 
       test("policies read principal and scopes from a signal, a Clock job and the Console's view-as", async () => {

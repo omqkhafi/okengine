@@ -44,6 +44,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
     session,
   });
   ```
+- On a signed schema, `system` and `operator` callers may call `unscoped()` and `trusted()`.
 - Policies read the caller: `principal`, `kind`, `scopes`, `surface`, `actor`, `request`. A refused context (stale, or an unknown key) is `503` with the reason only in the log (OKE1123).
 - `oke dev` writes `OKE_CONTEXT_KEY` to `.env.local`; `oke doctor` reports a missing or short key, a key table the app login can reach, and clock skew.
 - Known limits of OKModel 0.12.3: `okm push` (`oke dev`) does not write the signing keys, and `testing()` (`createTestApp`) cannot create a signed `rlsTenancy` schema.

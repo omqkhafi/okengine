@@ -119,8 +119,8 @@ so `set app.tenant`, `set app.unscoped` and a hand-written context do nothing on
 | `actor`     | The operator or key creator behind the principal, when there is one.              |
 | `request`   | The request or run id.                                                            |
 
-The database allows `unscoped()` only to `system` and `operator` callers, and `trusted()` only to
-`system`. A Flow cannot call `with()`: the runtime sets these from the Principal for HTTP, MCP,
+`unscoped()` and `trusted()` are only for `system` and `operator` callers. The database checks
+`unscoped()`; the OKModel client, not the database, checks `trusted()`. A Flow cannot call `with()`: the runtime sets these from the Principal for HTTP, MCP,
 Signals, Clock, CDC, live reads and Console view-as. `maxAge` (default `"30s"`) is how far the signed
 time may be from the database clock, so keep both clocks synced.
 
@@ -189,6 +189,8 @@ const documents = table(
 
 A list handle such as `session.handles.scopes` cannot sit inside `sql`, so name its function, in the
 schema that holds your tables.
+
+Each session handle a policy reads is one more signature check, so keep the handles per policy few.
 
 A tenant table already has a permissive tenant policy. Another permissive policy would OR with it and
 widen what a caller sees, so write yours as `restrictive`.

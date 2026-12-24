@@ -37,8 +37,8 @@ export interface OkeSessionOptions {
 
 /**
  * OKModel's signed session with OKE's settings: `principal`, `kind`, `scopes`,
- * `surface`, `actor`, `request`. `unscoped()` is for `system` and `operator`
- * callers, `trusted()` for `system`.
+ * `surface`, `actor`, `request`. `unscoped()` and `trusted()` are for `system` and
+ * `operator` callers.
  *
  * @param options - Keys and `maxAge`
  * @throws OkmError OKM1709 when the first key is missing or a key is shorter than 32 bytes
@@ -59,7 +59,7 @@ export function okeSession(options: OkeSessionOptions) {
         keys: [current, ...previous.filter((key) => key !== undefined && key !== "")] as string[],
         maxAge: options.maxAge ?? "30s",
       },
-      hatches: { by: "kind", unscoped: ["system", "operator"], trusted: ["system"] },
+      hatches: { by: "kind", unscoped: ["system", "operator"], trusted: ["system", "operator"] },
     },
   );
 }
