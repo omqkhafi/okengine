@@ -37,6 +37,7 @@ export const TEST_SHARDS: readonly TestShard[] = [
       "src/shared",
       "src/upgrade",
       "src/test",
+      "src/bench/search-relevance",
       "src/term.test.ts",
     ],
   },
