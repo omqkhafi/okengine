@@ -105,7 +105,7 @@ jobs:
           - name: drivers
             paths: src/drivers src/plugins src/auth src/docker
           - name: core
-            paths: src/compiler src/client src/client-react src/manifest src/runtime src/release src/tables src/schema-facts src/runs src/engine-state src/mcp src/config src/i18n src/validation src/shared src/upgrade src/test src/term.test.ts
+            paths: src/compiler src/client src/client-react src/manifest src/runtime src/release src/tables src/schema-facts src/runs src/engine-state src/mcp src/config src/i18n src/validation src/shared src/upgrade src/test src/bench/search-relevance src/term.test.ts
     steps:
       - name: Checkout
         id: checkout

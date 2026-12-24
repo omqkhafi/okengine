@@ -152,7 +152,7 @@ The query texts are in [`testset/queries.psv`](testset/queries.psv). The two the
 
 ## Hybrid: plumbing only
 
-The vector half uses a fake embedder (hashed character trigrams, 64 dimensions, [`embed.ts`](embed.ts)). It shows that an OKModel `nearest()` list and a `relevance()` list fuse through `fuseRrf`. **It says nothing about the quality of any embedding model**, so the hybrid and vector-only rows are not evidence for or against hybrid search.
+The vector half uses a fake embedder (hashed character trigrams, 64 dimensions, [`embed.ts`](embed.ts)). It shows that an OKModel `nearest()` list and a `relevance()` list fuse through `fuseRrf`. **It says nothing about the quality of any embedding model**, so the hybrid and vector-only rows are not evidence for or against hybrid search. HNSW is approximate and built as rows arrive, so the vector-only row can move in the third decimal between runs.
 
 ## 100k rows
 
