@@ -340,7 +340,9 @@ Disconnecting the HTTP client aborts the in-flight model call. The run records `
   `readAgentEvents` yields `CUSTOM` unchanged when `name` is not `oke.subagent.started`,
   `oke.subagent.finished`, or `oke.subagent.error`. Those three become `subagent.started`,
   `subagent.finished`, and `subagent.error`. An object with no `type` is skipped. `data: [DONE]` is
-  skipped. The iterator ends when the body ends, not because of that line.
+  skipped. The iterator ends when the body ends, not because of that line. A body that ends without
+  it is not an error here: a follow URL resumes from the last id. Leaving the loop early cancels the
+  response body.
 </Accordion>
 
 <Accordion title="Conflict or JournalLeaseBusy">

@@ -511,6 +511,11 @@ curl -N http://localhost:6530/_oke/live/order-status \
 Response `Content-Type` is `text/event-stream`. Frames are JSON `data:` lines
 (optional `id:` for resume), then `data: [DONE]`.
 
+On a `stream: true` route that is not live, the typed client returns an async iterable. It ends on
+`data: [DONE]` or when the client's `signal` aborts. It throws `stream ended before [DONE]` when the
+body ends without that line, so a cut answer does not pass for a full one. `break` cancels the
+response body, which tells the server to stop producing.
+
 <Accordions>
 
 <Accordion title="Exposure Shapes">

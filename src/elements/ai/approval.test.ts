@@ -3,6 +3,7 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
+import { readAgentEvents } from "../../client/agent.ts";
 import type { AiMessage } from "../../drivers/ai-types.ts";
 import { flow, resetFlowSeq, type AnyFlowDef } from "../../kernel/flow.ts";
 import { createJournal, createMemoryJournalStore, isJournalSuspend } from "../../kernel/journal.ts";
@@ -528,6 +529,75 @@ describe("approval http", () => {
       output: { denied: true, reason: "timeout" },
     });
   }, 20_000);
+
+  test("leaving at the interrupt frame still parks the run", async () => {
+    const base = createMemoryJournalStore();
+    // A journal write slower than the client's cancel, as a database one is.
+    const store = new Proxy(base, {
+      get(target, key) {
+        const value = Reflect.get(target, key) as unknown;
+        if (typeof value !== "function") return value;
+        return async (...args: unknown[]) => {
+          await Bun.sleep(20);
+          return Reflect.apply(value, target, args) as unknown;
+        };
+      },
+    });
+    const ops = gate.policy("ops", () => true);
+    const aiRuntime = runtime({
+      store,
+      seen: [],
+      calls: [],
+      now: () => Date.now(),
+    });
+    const assist: Binding = {
+      trigger: http.post("/assist"),
+      flow: flow("assist", {
+        durable: true,
+        effects: { asks: ["support"], calls: ["refund"] },
+        do: (_input, fx) =>
+          fx.json.stream(fx.run("support", { message: "refund" }, { stream: true })),
+      }) as AnyFlowDef,
+    };
+    resetBindings();
+    const app = oke({
+      name: "approval-leave",
+      env: "test",
+      startScheduler: false,
+      registry: "ignore",
+      gate: { unguardedHttp: "allow", policies: [ops] },
+      bindings: [
+        assist,
+        { trigger: http.post("/refund"), flow: flow("refund", { do: () => 1 }) as AnyFlowDef },
+      ],
+      elements: {
+        journal: { store, instanceId: "leave", leaseMs: 30_000, driverId: "memory" },
+        ai: aiRuntime,
+      },
+    });
+    await app.boot({ env: "test" });
+    const server = Bun.serve({ port: 0, fetch: (request) => app.fetch(request) });
+    try {
+      const response = await fetch(new URL("/assist", server.url), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+      let interrupted = false;
+      for await (const event of readAgentEvents(response)) {
+        if (event.type !== "RUN_FINISHED") continue;
+        interrupted = event.outcome?.type === "interrupt";
+        break;
+      }
+      expect(interrupted).toBe(true);
+      await Bun.sleep(300);
+      const run = (await base.list()).find((item) => item.flow === "assist");
+      expect(run?.status).toBe("sleeping");
+    } finally {
+      await server.stop(true);
+      await app.stop();
+    }
+  });
 
   test("follow the run after approve, resume Last-Event-ID, and reject another tenant or gate", async () => {
     const calls: unknown[] = [];

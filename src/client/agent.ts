@@ -7,6 +7,7 @@
  */
 
 import type { AgUiEvent } from "../elements/ai/events.ts";
+import { readSseBlocks } from "./sse.ts";
 
 /** Typed subagent notice parsed from `CUSTOM`. */
 export type ParsedSubagentEvent =
@@ -73,7 +74,9 @@ export function parseAgentEvent(data: unknown): ParsedAgentEvent | undefined {
  * Read `data:` frames from an SSE response body.
  *
  * Pass a URL to follow a run: the generator reconnects and sends
- * `Last-Event-ID` from the last frame it yielded.
+ * `Last-Event-ID` from the last frame it yielded. A body that ends without
+ * `[DONE]` is not an error: the follow resumes from it. Leaving the loop early
+ * cancels the response body.
  *
  * @param source - One response, or the follow URL
  * @param init - Fetch, abort, and a starting event id
@@ -197,37 +200,26 @@ async function* readAgentEventFrames(
   response: Response,
   trace?: (message: string) => void,
 ): AsyncIterable<{ id?: string; event?: ParsedAgentEvent }> {
-  const body = response.body;
-  if (!body) return;
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  let buffer = "";
-  for (;;) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    buffer += decoder.decode(chunk.value, { stream: true });
-    const frames = buffer.split("\n\n");
-    buffer = frames.pop() ?? "";
-    for (const frame of frames) {
-      const lines = frame.split("\n");
-      const idLine = lines.find((line) => line.startsWith("id:"));
-      const data = lines
-        .filter((line) => line.startsWith("data:"))
-        .map((line) => line.slice(5).trim())
-        .join("\n");
-      if (!data || data === "[DONE]") continue;
-      let parsed: ParsedAgentEvent | undefined;
-      try {
-        parsed = parseAgentEvent(JSON.parse(data) as unknown);
-      } catch (err) {
-        trace?.(err instanceof Error ? err.message : "agent events: malformed frame");
-        continue;
-      }
-      yield {
-        ...(idLine ? { id: idLine.slice(3).trim() } : {}),
-        ...(parsed ? { event: parsed } : {}),
-      };
+  if (!response.body) return;
+  for await (const frame of readSseBlocks(response.body)) {
+    const lines = frame.split("\n");
+    const idLine = lines.find((line) => line.startsWith("id:"));
+    const data = lines
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trim())
+      .join("\n");
+    if (!data || data === "[DONE]") continue;
+    let parsed: ParsedAgentEvent | undefined;
+    try {
+      parsed = parseAgentEvent(JSON.parse(data) as unknown);
+    } catch (err) {
+      trace?.(err instanceof Error ? err.message : "agent events: malformed frame");
+      continue;
     }
+    yield {
+      ...(idLine ? { id: idLine.slice(3).trim() } : {}),
+      ...(parsed ? { event: parsed } : {}),
+    };
   }
 }
 

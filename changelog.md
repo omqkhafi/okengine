@@ -395,6 +395,12 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 🐛 Fixed
 
+#### Client streams
+
+- Leaving a stream early (`break`, or `[DONE]` on a connection the server keeps open) cancels the response body, so the server stops producing. Before, `okengine/client` and `readAgentEvents` only released the reader, and an AI stream kept spending tokens nobody read.
+- A `stream: true` call whose body ends without `data: [DONE]` now throws `stream ended before [DONE]` instead of finishing as if complete. An abort still ends quietly.
+- A client that disconnects a streamed `fx.run` right after an approval interrupt no longer finalizes the run as completed before it parks. The server now finalizes a stream when its producer settles, not at the cancel.
+
 #### Vault
 
 - On PostgreSQL the vault wrote no audit rows and `rotate-master` could not take its lease: `BEGIN` on the shared pool fails (`ERR_POSTGRES_UNSAFE_TRANSACTION`), and the audit append swallowed it. The vault now uses one connection of its own.
