@@ -192,10 +192,6 @@ function encodeSseStream(carrier: JsonStreamResult): Response {
       controller.error(err);
     }
   };
-  const cancel = (): void => {
-    carrier.cancel?.();
-    void finish();
-  };
   let iterator: AsyncIterator<unknown> | undefined;
   const pulled: StreamSource = {
     async pull(controller) {
@@ -212,7 +208,10 @@ function encodeSseStream(carrier: JsonStreamResult): Response {
       }
       await finish();
     },
-    cancel,
+    cancel() {
+      carrier.cancel?.();
+      void finish();
+    },
   };
   const pushed: StreamSource = {
     async start(controller) {
@@ -225,7 +224,11 @@ function encodeSseStream(carrier: JsonStreamResult): Response {
         await finish();
       }
     },
-    cancel,
+    // No finish() here: the loop above is still running. A durable park can
+    // follow the interrupt frame, and finalizing first would mark the run done.
+    cancel() {
+      carrier.cancel?.();
+    },
   };
   const body = new ReadableStream<Uint8Array>((carrier.pull ? pulled : pushed) as never);
   return new Response(body, {

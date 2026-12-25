@@ -14,17 +14,49 @@ export interface ParsedSseFrame {
 }
 
 /**
+ * Text blocks of an SSE body, split on blank lines. A trailing partial block is
+ * dropped. Leaving the loop, or the body failing, cancels the body so the
+ * server stops producing.
+ *
+ * @param body - Response body
+ * @param signal - Stops before the next read once aborted
+ */
+export async function* readSseBlocks(
+  body: ReadableStream<Uint8Array>,
+  signal?: AbortSignal,
+): AsyncGenerator<string> {
+  const reader = body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  try {
+    while (!signal?.aborted) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      buf += dec.decode(value, { stream: true });
+      const blocks = buf.split("\n\n");
+      buf = blocks.pop() ?? "";
+      yield* blocks;
+    }
+  } finally {
+    // Not awaited: a slow cancel must not hang or replace the caller's error.
+    void reader.cancel().catch(() => undefined);
+  }
+}
+
+/**
  * Shared frame pump. `[DONE]` and abort end the iterator without throwing; a
  * live read that ends on an expired or revoked credential throws `status: 401`.
  *
  * @param res - Fetch response
  * @param signal - Abort signal
  * @param onOpen - Called after content-type validation
+ * @param onDone - Called when `[DONE]` arrives
  */
 export async function* iterateSseFrames(
   res: Response,
   signal: AbortSignal,
   onOpen?: () => void,
+  onDone?: () => void,
 ): AsyncGenerator<ParsedSseFrame> {
   if (signal.aborted) return;
   const ct = res.headers.get("content-type") ?? "";
@@ -33,28 +65,17 @@ export async function* iterateSseFrames(
     throw sseError(res.status, text);
   }
   onOpen?.();
-  const reader = res.body.getReader();
-  const dec = new TextDecoder();
-  let buf = "";
   try {
-    for (;;) {
+    for await (const raw of readSseBlocks(res.body, signal)) {
+      if (raw === AUTH_END) throw sseError(401, "");
+      const frame = parseFrame(raw);
       if (signal.aborted) return;
-      const { done, value } = await reader.read();
-      if (done) return;
-      buf += dec.decode(value, { stream: true });
-      let sep = buf.indexOf("\n\n");
-      while (sep >= 0) {
-        const raw = buf.slice(0, sep);
-        buf = buf.slice(sep + 2);
-        if (raw === AUTH_END) throw sseError(401, "");
-        const frame = parseFrame(raw);
-        if (frame === "done" || signal.aborted) return;
-        if (frame) yield frame;
-        sep = buf.indexOf("\n\n");
-      }
+      if (frame === "done") return onDone?.();
+      if (frame) yield frame;
     }
-  } finally {
-    reader.releaseLock();
+  } catch (err) {
+    // An aborted fetch rejects the pending read.
+    if (!signal.aborted) throw err;
   }
 }
 

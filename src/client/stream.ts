@@ -40,6 +40,10 @@ export function flattenStreamRoutes($routes: ClientRouteMap | undefined): Stream
 /**
  * Open a one-shot SSE stream (no auto-resubscribe).
  *
+ * The stream ends cleanly on `[DONE]` or when `opts.signal` aborts, and throws
+ * if the body ends without `[DONE]`. Leaving the loop early cancels the
+ * response body.
+ *
  * @param base - Origin
  * @param route - REST method/path
  * @param input - JSON body / path params
@@ -62,13 +66,19 @@ export async function* openStream(
       headers.set("content-type", "application/json");
     }
     await applyAuthHeader(headers, opts);
-    const res = await fetchFn(url, {
-      method,
-      headers,
-      body,
-      signal,
-      ...(opts.credentials !== undefined ? { credentials: opts.credentials } : {}),
-    });
+    let res: Response;
+    try {
+      res = await fetchFn(url, {
+        method,
+        headers,
+        body,
+        signal,
+        ...(opts.credentials !== undefined ? { credentials: opts.credentials } : {}),
+      });
+    } catch (err) {
+      if (signal.aborted) return;
+      throw err;
+    }
     if (
       res.status === 401 &&
       opts.auth &&
@@ -84,7 +94,12 @@ export async function* openStream(
       const text = await res.text().catch(() => "");
       throw sseError(res.status, text);
     }
-    for await (const frame of iterateSseFrames(res, signal)) yield frame.event;
+    let done = false;
+    const frames = iterateSseFrames(res, signal, undefined, () => {
+      done = true;
+    });
+    for await (const frame of frames) yield frame.event;
+    if (!done && !signal.aborted) throw new Error("stream ended before [DONE]");
     return;
   }
 }
