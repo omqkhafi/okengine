@@ -311,6 +311,12 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### ♻️ Changed
 
+#### CI
+
+- A pull request runs only the checks its change needs. `scripts/ci/plan.ts` picks the test files, the jobs and the PostgreSQL major (18) from the changed files, and the `changes` job summary says what runs, what is skipped and why. The full run, every job on PostgreSQL 15 to 19, runs on a `v*` tag and by hand (Actions → CI → Run workflow, with a required reason).
+- `ci` is the one required check of `ci.yml`, with `pr-meta`. The `gate` job is split: the text scans run in the lint job, and the pack, publish dry-run and starters run in `pack` when their inputs change. `bun run gate:scan` and `bun run gate:pack` run each half.
+- `bun run ci:quick` uses the same planner as CI, and lists the Postgres and Redis suites it skips when no server URL is set.
+
 - Internal: the seven largest source files (`console/server/flows.ts`, `compiler/extract.ts`, `runtime/json-code-block.ts`, `kernel/app.ts`, `kernel/fx.ts`, `elements/ai/runtime.ts`, `cli/dev.ts`) are split into modules by responsibility. Public exports and behaviour are unchanged.
 
 #### Console data browser

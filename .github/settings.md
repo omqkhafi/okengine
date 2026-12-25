@@ -23,9 +23,15 @@ gh api --method PATCH repos/omqkhafi/okengine \
 
 ## Rulesets
 
-`main` requires a pull request, block direct pushes, force pushes, and deletion, and require review threads to be resolved. Required checks are `lint · fmt`, `typecheck`, `test · console`, `test · elements`, `test · kernel`, `test · cli`, `test · drivers`, `test · core`, `gate`, `site`, and `pr-meta`. `pr-meta` is the job in `.github/workflows/pr-meta.yml`; the others are jobs of `.github/workflows/ci.yml`. A failing test shard does not cancel the others. There is no aggregator job. This repository has no app manifest, so CI does not run a manifest diff. Runners are `ubuntu-24.04`. npm and JSR publish run in `.github/workflows/release.yml` on a `v*` tag, so they are not pull-request checks. That workflow calls `ci.yml`, and the caller job grants `contents: read`. A smaller grant fails at startup.
+`main` requires a pull request, block direct pushes, force pushes, and deletion, and require review threads to be resolved. Required checks are `ci` and `pr-meta`. `pr-meta` is the job in `.github/workflows/pr-meta.yml`. `ci` is the last job of `.github/workflows/ci.yml`: it passes when every other job passed or was left out by the plan (`scripts/ci/plan.ts`), and fails when one failed, was cancelled, or was skipped for any other reason. `perf-report` is not counted. This repository has no app manifest, so CI does not run a manifest diff. Runners are `ubuntu-24.04`. npm and JSR publish run in `.github/workflows/release.yml` on a `v*` tag, so they are not pull-request checks. That workflow calls `ci.yml`, and the caller job grants `contents: read`. A smaller grant fails at startup.
 
 The npm trusted publisher was `ci.yml` / `publish-npm`. Point it at `.github/workflows/release.yml`, job `publish-npm`, for `okengine` and `create-oke`, before the next tag. No `NPM_TOKEN`.
+
+A pull request runs only the checks its change needs. Before tagging a release, run everything on `main` by hand, with the reason:
+
+```bash
+gh workflow run ci.yml --ref main -f reason="before v0.25.0"
+```
 
 Releases are tagged from `main`. `main` is ruleset `24659396`. Creating it again would add a second copy. Reapply with PUT, which moves the ruleset from merge commit only to squash only:
 

@@ -29,19 +29,7 @@
       "parameters": {
         "strict_required_status_checks_policy": false,
         "do_not_enforce_on_create": true,
-        "required_status_checks": [
-          { "context": "lint · fmt" },
-          { "context": "typecheck" },
-          { "context": "test · console" },
-          { "context": "test · elements" },
-          { "context": "test · kernel" },
-          { "context": "test · cli" },
-          { "context": "test · drivers" },
-          { "context": "test · core" },
-          { "context": "gate" },
-          { "context": "site" },
-          { "context": "pr-meta" }
-        ]
+        "required_status_checks": [{ "context": "ci" }, { "context": "pr-meta" }]
       }
     }
   ]

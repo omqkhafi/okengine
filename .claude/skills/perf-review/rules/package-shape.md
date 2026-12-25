@@ -20,7 +20,7 @@ applies-to: only when package.json or an entry file changes
 "sideEffects": false  // and no exported file touches global state on import
 ```
 
-**How to measure.** `bun scripts/check-pack.ts` (blocking in the `gate` job) packs the tarball, installs it in a fresh project and imports every subpath. publint and Are the Types Wrong are the same family of checks for packages that run them.
+**How to measure.** `bun scripts/check-pack.ts` (blocking in the `pack` job) packs the tarball, installs it in a fresh project and imports every subpath. publint and Are the Types Wrong are the same family of checks for packages that run them.
 
 **Sources**
 

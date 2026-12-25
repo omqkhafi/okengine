@@ -1,61 +1,81 @@
 #!/usr/bin/env bun
 /**
- * Pre-PR check for a session or a laptop: the cheap half of CI, in minutes.
+ * Pre-PR check for a session or a laptop: the same plan as CI (`ci/plan.ts`),
+ * from what you changed since `origin/main`, committed or not.
  *
- * Runs, in order: Bun version, lint, format, dependency check, Drizzle check, typecheck, and
- * the unit tests that cover what you changed (test files you touched, plus the
- * `*.test.ts` next to each source file you touched). The full suite, the
- * Postgres jobs, the gate and the site build stay in CI (or `bun run ci`).
+ * Runs the Bun version check, lint, format, dependency check, Drizzle check,
+ * the text scans, typecheck when the plan asks for it, and the planned test
+ * files. A Postgres or Redis suite runs on a real server only when
+ * `OKE_TEST_POSTGRES_URL` / `OKE_TEST_REDIS_URL` is set; otherwise it is listed
+ * as skipped. The site build and the pack job are listed and left to CI.
  *
  * Usage:
  *   bun run ci:quick
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+
+import { changedSince, planDisk, POSTGRES_ONLY, type Plan } from "./ci/plan.ts";
 
 const ROOT = join(import.meta.dir, "..");
 
-/** Always run: the guards for the checks in this file. */
-const ALWAYS_TESTS = ["scripts/check-deps.test.ts", "scripts/ci-test-shards.test.ts"];
+/** The variables that point the server suites at a server. */
+export const SERVER_URLS = {
+  postgres: "OKE_TEST_POSTGRES_URL",
+  redis: "OKE_TEST_REDIS_URL",
+} as const;
 
-/** Test files for the changed files: the file itself when it is a test, else its sibling `.test.ts`. */
-export function testsFor(changed: readonly string[], exists: (p: string) => boolean): string[] {
-  const out = new Set<string>(ALWAYS_TESTS.filter(exists));
-  for (const file of changed) {
-    if (!/\.tsx?$/.test(file) || file.endsWith(".d.ts")) continue;
-    if (/\.test\.tsx?$/.test(file)) {
-      if (!/\.live\.test\.|\.integration\.test\./.test(file) && exists(file)) out.add(file);
-      continue;
-    }
-    if (/\.bench\.tsx?$/.test(file)) continue;
-    const sibling = file.replace(/\.tsx?$/, ".test.ts");
-    if (exists(sibling)) out.add(sibling);
-  }
-  return [...out].sort();
-}
-
-function sh(cmd: string[]): string {
-  const r = Bun.spawnSync(cmd, { cwd: ROOT, stdout: "pipe", stderr: "pipe" });
-  return r.exitCode === 0 ? r.stdout.toString() : "";
-}
-
-/** Files changed against the branch point with `origin/main`, plus uncommitted and untracked ones. */
-function changedFiles(): string[] {
-  const base = sh(["git", "merge-base", "HEAD", "origin/main"]).trim() || "HEAD";
-  const files = new Set<string>();
-  for (const out of [
-    sh(["git", "diff", "--name-only", base]),
-    sh(["git", "ls-files", "--others", "--exclude-standard"]),
-  ]) {
-    for (const f of out.split("\n")) if (f) files.add(f);
-  }
-  return [...files];
-}
-
-interface Step {
+export interface Step {
   readonly label: string;
   readonly command: readonly string[];
+}
+
+/** The steps of one run and the lines that say what was left out. */
+export function quickSteps(
+  plan: Plan,
+  env: Readonly<Record<string, string | undefined>>,
+): { steps: Step[]; skipped: string[] } {
+  const skipped: string[] = [];
+  const steps: Step[] = ["lint", "fmt:check", "deps:check", "drizzle:check", "gate:scan"].map(
+    (script) => ({ label: script, command: ["bun", "run", script] }),
+  );
+  if (plan.typecheck) steps.push({ label: "typecheck", command: ["bun", "run", "typecheck"] });
+
+  const has = (name: string) => Boolean(env[name]?.trim());
+  const postgres = has(SERVER_URLS.postgres);
+  const redis = has(SERVER_URLS.redis);
+  const files = new Set(plan.test.flatMap((job) => job.files));
+  // With a server, its suites join the one test run; the server-only ones need it.
+  if (postgres) for (const file of plan.postgres.jobs.flatMap((job) => job.files)) files.add(file);
+  if (redis) for (const file of plan.redis) files.add(file);
+  if (!postgres) {
+    for (const file of files) {
+      if (POSTGRES_ONLY.some((dir) => file.startsWith(`${dir}/`))) files.delete(file);
+    }
+  }
+  if (files.size > 0) {
+    steps.push({
+      label: `tests (${files.size} files)`,
+      command: ["bun", "test", ...[...files].sort().map((file) => `./${file}`)],
+    });
+  }
+
+  if (!postgres && plan.postgres.jobs.flatMap((job) => job.files).length > 0) {
+    skipped.push(
+      `Postgres suites skipped, ${SERVER_URLS.postgres} is not set:`,
+      ...plan.postgres.jobs.flatMap((job) => job.files).map((file) => `  ${file}`),
+    );
+  }
+  if (!redis && plan.redis.length > 0) {
+    skipped.push(
+      `Redis cases skipped, ${SERVER_URLS.redis} is not set:`,
+      ...plan.redis.map((file) => `  ${file}`),
+    );
+  }
+  if (plan.site) skipped.push(`Site build runs in CI (bun run site:build): ${plan.why.site}`);
+  if (plan.pack) skipped.push(`Pack job runs in CI (bun run gate:pack): ${plan.why.pack}`);
+  return { steps, skipped };
 }
 
 async function main(): Promise<void> {
@@ -68,15 +88,11 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  const tests = testsFor(changedFiles(), (p) => existsSync(join(ROOT, p)));
-  const steps: Step[] = [
-    { label: "Lint", command: ["bun", "run", "lint"] },
-    { label: "Format", command: ["bun", "run", "fmt:check"] },
-    { label: "Dependencies", command: ["bun", "run", "deps:check"] },
-    { label: "No Drizzle", command: ["bun", "run", "drizzle:check"] },
-    { label: "Typecheck", command: ["bun", "run", "typecheck"] },
-    { label: `Tests (${tests.length} files)`, command: ["bun", "test", ...tests] },
-  ];
+  const run = Bun.spawnSync(["git", "merge-base", "HEAD", "origin/main"], { cwd: ROOT });
+  const base = run.exitCode === 0 ? run.stdout.toString().trim() : null;
+  const plan = await planDisk({ base, changed: base === null ? null : changedSince(base) });
+  if (plan.reach !== null) console.log(`Every test runs: ${plan.reach}`);
+  const { steps, skipped } = quickSteps(plan, process.env);
 
   const started = performance.now();
   for (const [i, step] of steps.entries()) {
@@ -95,10 +111,8 @@ async function main(): Promise<void> {
     }
     console.log(`ok ${step.label} (${secs}s)`);
   }
-  console.log(
-    `\nci:quick passed (${((performance.now() - started) / 1000).toFixed(0)}s). ` +
-      "The full suite, Postgres jobs, gate and site build still run in CI.",
-  );
+  if (skipped.length > 0) console.log(`\n${skipped.join("\n")}`);
+  console.log(`\nci:quick passed (${((performance.now() - started) / 1000).toFixed(0)}s).`);
 }
 
 if (import.meta.main) await main();

@@ -73,7 +73,7 @@ export function level1Flags(input: Level1Input): Level1Flag[] {
     if (!row.ok) {
       flags.push({
         metric: row.label,
-        detail: `over its hard cap: ${fmt(row, row.value)} ≥ ${fmt(row, row.limit)} (this one blocks, in the test shards)`,
+        detail: `over its hard cap: ${fmt(row, row.value)} ≥ ${fmt(row, row.limit)} (this one blocks, in the test jobs)`,
       });
     }
     if (row.flagged && prior) {
@@ -116,7 +116,7 @@ export function formatLevel1(input: Level1Input): string {
   const stored = new Map((input.stored?.budgets ?? []).map((row) => [row.id, row]));
   const lines: string[] = ["## perf-report · Level 1", ""];
   lines.push(
-    "Report-only. Nothing in this job blocks a merge; the absolute caps are enforced in the test shards.",
+    "Report-only. Nothing in this job blocks a merge; the absolute caps are enforced in the test jobs.",
     "",
   );
   lines.push(
@@ -201,7 +201,7 @@ export function formatLevel1(input: Level1Input): string {
     }`,
     `- Peer dependencies: ${peers}, optional: ${optional}`,
     `- Subpath exports: ${subpaths}; \`sideEffects\`: \`${JSON.stringify(input.pkg.sideEffects)}\`; \`bin\`: ${input.pkg.bin ? "yes" : "no"}`,
-    "- Tarball contents and the packed-install check run in the blocking `gate` job; this job does not rebuild `dist/` to report it.",
+    "- Tarball contents and the packed-install check run in the blocking `pack` job; this job does not rebuild `dist/` to report it.",
   );
   return lines.join("\n");
 }

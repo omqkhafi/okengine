@@ -1,8 +1,17 @@
-# Code checks. Runs on a new head on a pull request. A push to main does not
-# start it: a squash merge lands code that already passed on its pull request
-# head. Title, body, label, and milestone edits start pr-meta.yml instead: here
-# they would cancel the run in progress, and a run cancelled before its jobs
-# start leaves the required checks unreported.
+# Code checks. A pull request runs only what its change needs: scripts/ci/plan.ts
+# picks the test files and the jobs from the changed files, and the `changes` job
+# summary says what runs, what is skipped and why. `ci` is the one required check
+# (with pr-meta): it passes when every job passed or was left out by the plan.
+#
+# The full run, every job on PostgreSQL 15 to 19, happens in two places only:
+#   - a v* tag, where release.yml calls this file, then publishes
+#   - by hand, with a reason (Actions → CI → Run workflow). Run it on main
+#     before tagging a release.
+# There is no nightly run, and a push to main starts nothing: a squash merge
+# lands code that already passed on its pull request head.
+#
+# Title, body, label, and milestone edits start pr-meta.yml instead: here they
+# would cancel the run in progress.
 #
 # Runners are ubuntu-24.04. ubuntu-latest moves to Ubuntu 26 on 2026-10-19.
 #
@@ -12,15 +21,21 @@
 # never retried, so a retry cannot hide a failure. The Bun version comes from
 # .bun-version, the same file a cloud session installs from.
 #
-# A v* tag runs this file from the release workflow, then publishes.
 # Publish jobs are not here, so they do not appear on a pull request.
 
 name: CI
+run-name: ${{ inputs.reason && format('CI full run · {0}', inputs.reason) || '' }}
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_call:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: Why this needs the full run (shown in the run name and summary)
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -31,6 +46,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      typecheck: ${{ steps.plan.outputs.typecheck }}
+      test: ${{ steps.plan.outputs.test }}
+      postgres: ${{ steps.plan.outputs.postgres }}
+      redis: ${{ steps.plan.outputs.redis }}
+      redis_files: ${{ steps.plan.outputs.redis_files }}
+      site: ${{ steps.plan.outputs.site }}
+      pack: ${{ steps.plan.outputs.pack }}
+      perf: ${{ steps.plan.outputs.perf }}
+      perf_size: ${{ steps.plan.outputs.perf_size }}
+    steps:
+      - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Plan
+        id: plan
+        env:
+          CI_REASON: ${{ inputs.reason }}
+        run: bun scripts/ci/plan.ts
+
   lint:
     name: lint · fmt
     runs-on: ubuntu-24.04
@@ -57,12 +108,17 @@ jobs:
           exit 1
       - name: Lint, format, dependency and Drizzle check
         run: bun run lint && bun run fmt:check && bun run deps:check && bun run drizzle:check
+      # They read the whole tree and take seconds, so every change runs them.
+      - name: Text scans
+        run: bun run gate:scan
 
   typecheck:
     name: typecheck
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+    needs: changes
+    if: needs.changes.outputs.typecheck == 'true'
     steps:
       - name: Checkout
         id: checkout
@@ -90,22 +146,12 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+    needs: changes
+    if: needs.changes.outputs.test != '[]'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: console
-            paths: src/console
-          - name: elements
-            paths: src/elements
-          - name: kernel
-            paths: src/kernel
-          - name: cli
-            paths: src/cli scripts packages/create-oke
-          - name: drivers
-            paths: src/drivers src/plugins src/auth src/docker
-          - name: core
-            paths: src/compiler src/client src/client-react src/manifest src/runtime src/release src/tables src/schema-facts src/runs src/engine-state src/mcp src/config src/i18n src/validation src/shared src/upgrade src/test src/bench/search-relevance src/term.test.ts
+        include: ${{ fromJSON(needs.changes.outputs.test) }}
     steps:
       - name: Checkout
         id: checkout
@@ -126,20 +172,24 @@ jobs:
           done
           exit 1
       - name: Test
-        run: bun test ${{ matrix.paths }}
+        env:
+          TEST_FILES: ${{ matrix.files }}
+        run: bun scripts/ci/run-tests.ts
 
-  # Real PostgreSQL on every supported major: the suites that read
-  # OKE_TEST_POSTGRES_URL are skipped in the shards above. The list comes from
-  # scripts/postgres-suites.ts, so a new suite joins on its own.
+  # Real PostgreSQL: the selected suites that read OKE_TEST_POSTGRES_URL, on 18
+  # for a pull request and on every supported major in a full run, in one or two
+  # jobs per major. The list comes from scripts/postgres-suites.ts.
   postgres:
-    name: postgres · ${{ matrix.major }}
+    name: postgres · ${{ matrix.major }}${{ matrix.part }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+    needs: changes
+    if: needs.changes.outputs.postgres != '[]'
     strategy:
       fail-fast: false
       matrix:
-        major: [15, 16, 17, 18, 19]
+        include: ${{ fromJSON(needs.changes.outputs.postgres) }}
     services:
       postgres:
         image: postgres:${{ matrix.major }}
@@ -175,16 +225,20 @@ jobs:
           done
           exit 1
       - name: Test on PostgreSQL ${{ matrix.major }}
-        run: bun run test:postgres
+        env:
+          TEST_FILES: ${{ matrix.files }}
+        run: bun scripts/ci/run-tests.ts
 
-  # Real Redis: the cases that read OKE_TEST_REDIS_URL are skipped everywhere
-  # else. The list comes from scripts/redis-suites.ts, so a new suite joins on
-  # its own. PostgreSQL is here for the two-process suite, which needs both.
+  # Real Redis: the selected suites that read OKE_TEST_REDIS_URL, listed by
+  # scripts/redis-suites.ts. PostgreSQL is here for the two-process suite, which
+  # needs both.
   redis:
     name: redis
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+    needs: changes
+    if: needs.changes.outputs.redis == 'true'
     services:
       redis:
         image: redis:7
@@ -196,7 +250,7 @@ jobs:
           --health-timeout 5s
           --health-retries 12
       postgres:
-        image: postgres:17
+        image: postgres:18
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -209,7 +263,7 @@ jobs:
     env:
       OKE_TEST_REDIS_URL: redis://127.0.0.1:6379
       OKE_TEST_POSTGRES_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
-      OKE_TEST_POSTGRES_MAJOR: 17
+      OKE_TEST_POSTGRES_MAJOR: 18
     steps:
       - name: Checkout
         id: checkout
@@ -230,13 +284,18 @@ jobs:
           done
           exit 1
       - name: Test on Redis
-        run: bun run test:redis
+        env:
+          TEST_FILES: ${{ needs.changes.outputs.redis_files }}
+        run: bun scripts/ci/run-tests.ts
 
-  gate:
-    name: gate
+  # Tarball contents, npm and JSR publish dry-runs, and the create-oke starters.
+  pack:
+    name: pack
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+    needs: changes
+    if: needs.changes.outputs.pack == 'true'
     steps:
       - name: Checkout
         id: checkout
@@ -260,14 +319,16 @@ jobs:
             sleep $((attempt * 10))
           done
           exit 1
-      - name: Gate
-        run: bun run gate
+      - name: Pack, publish dry-run and starters
+        run: bun run gate:pack
 
   site:
     name: site
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+    needs: changes
+    if: needs.changes.outputs.site == 'true'
     steps:
       - name: Checkout
         id: checkout
@@ -293,21 +354,22 @@ jobs:
   # Report-only performance numbers. Never a required check and never blocking
   # (continue-on-error). Output goes to the job summary only.
   #
-  #   Level 1, every PR: gzip bytes and build-graph module count per export,
-  #     runtime dependencies, package shape, and moves against budgets.json.
-  #     It reuses the budgets measurement; nothing is measured twice and no
-  #     package is rebuilt just to be reported on.
+  #   Level 1, when shipped source or dependencies changed: gzip bytes and
+  #     build-graph module count per export, runtime dependencies, package shape,
+  #     and moves against budgets.json. It reuses the budgets measurement;
+  #     nothing is measured twice and no package is rebuilt just to be reported on.
   #   Level 2, only when the PR touches a hot path listed in PERF.md: that
   #     bench, base against PR, interleaved paired rounds on this one runner.
   #     The step says so when it skips.
   #   Level 3 (profiling) is the manual perf-profile workflow.
   #
-  # Absolute size caps stay blocking in the test shards above
+  # Absolute size caps stay blocking in the test jobs
   # (src/kernel|client|console/budget.test.ts). The job prints its own wall
   # time; the target is about a minute.
   perf-report:
     name: perf-report
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.perf == 'true'
     runs-on: ubuntu-24.04
     continue-on-error: true
     permissions:
@@ -339,7 +401,8 @@ jobs:
             sleep $((attempt * 10))
           done
           exit 1
-      - name: Level 1 (every pull request)
+      - name: Level 1 (shipped source or dependencies)
+        if: needs.changes.outputs.perf_size == 'true'
         run: bun run perf:l1
       - name: Level 2 (only when a PERF.md hot path changed)
         if: ${{ !cancelled() }}
@@ -348,3 +411,28 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           echo "**perf-report wall time, checkout and install included:** $(( $(date +%s) - PERF_JOB_START )) s (target about 60 s for Level 1)" >> "$GITHUB_STEP_SUMMARY"
+
+  # The one required check of this file. A job that failed, was cancelled, or was
+  # skipped although the plan asked for it fails it. perf-report never counts.
+  ci:
+    name: ci
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    needs: [changes, lint, typecheck, test, postgres, redis, pack, site]
+    if: ${{ always() }}
+    steps:
+      - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Verdict
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: bun scripts/ci/verdict.ts

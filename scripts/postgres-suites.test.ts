@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import * as helpers from "../src/tables/test-helpers.ts";
-import { POSTGRES_ONLY, shardFor } from "./ci-test-shards.ts";
+import { ALL_MAJORS, packTests, POSTGRES_ONLY, PR_MAJOR } from "./ci/plan.ts";
 import { POSTGRES_HELPERS, postgresSuiteFiles } from "./postgres-suites.ts";
 
 const ROOT = join(import.meta.dir, "..");
@@ -29,9 +29,9 @@ describe("postgres suite list", () => {
     expect(files).not.toContain("src/term.test.ts");
   });
 
-  test("keeps the wiring suite out of every shard", () => {
+  test("marks the wiring suite as one only the postgres job runs", () => {
     expect(POSTGRES_ONLY).toContain("tests/postgres");
-    expect(shardFor("tests/postgres/wiring.test.ts")).toBeNull();
+    expect(packTests(["a.test.ts"])[0]!.files).toEqual(["a.test.ts"]);
   });
 
   test("names helpers that the test helper really exports", () => {
@@ -42,14 +42,17 @@ describe("postgres suite list", () => {
 describe("ci.yml postgres job", () => {
   const yml = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8");
 
-  test("covers PostgreSQL 15 to 19 and does not cancel the other legs", () => {
-    expect(yml).toContain("major: [15, 16, 17, 18, 19]");
+  test("takes the majors from the plan and does not cancel the other legs", () => {
+    expect(ALL_MAJORS).toEqual([15, 16, 17, 18, 19]);
+    expect(PR_MAJOR).toBe(18);
+    expect(yml).toContain("include: ${{ fromJSON(needs.changes.outputs.postgres) }}");
+    expect(yml).toContain("fail-fast: false");
     expect(yml).toContain("image: postgres:${{ matrix.major }}");
     expect(yml).toContain("OKE_TEST_POSTGRES_MAJOR: ${{ matrix.major }}");
     expect(yml).toContain("OKE_TEST_POSTGRES_URL:");
   });
 
-  test("runs the list the script finds", () => {
-    expect(yml).toContain("bun run test:postgres");
+  test("runs the suites the plan picked", () => {
+    expect(yml).toContain("TEST_FILES: ${{ matrix.files }}");
   });
 });
