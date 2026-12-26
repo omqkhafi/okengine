@@ -10,11 +10,7 @@ import {
   type ConfigEnv,
   type DriverRef,
 } from "../../config/index.ts";
-import {
-  STORE_FILES_DEFAULTS,
-  STORE_KV_DEFAULTS,
-  STORE_SQL_DEFAULTS,
-} from "../../config/driver-defaults.ts";
+import { STORE_FILES_DEFAULTS, STORE_SQL_DEFAULTS } from "../../config/driver-defaults.ts";
 import { fsDriver } from "../../drivers/fs.ts";
 import { meilisearchDriver } from "../../drivers/meilisearch.ts";
 import { memoryDrivers } from "../../drivers/memory.ts";
@@ -29,6 +25,9 @@ import type { CreateStoreRuntimeOptions, SqlRuntimeBinding } from "../../element
 import type { StoreDecl } from "../../elements/store/declare.ts";
 import { emitBootWarn } from "../../runtime/boot-warn.ts";
 import type { BootOptions } from "../boot.ts"; // type-only — no cycle at runtime
+import { resolveKvDriverId, type KvDriverId } from "./kv-driver.ts";
+
+export { resolveKvDriverId };
 
 /**
  * Construct a Store runtime and register facet declarations.
@@ -294,18 +293,6 @@ function driverReplicaUrls(ref: DriverRef | undefined): readonly string[] {
  * @param env - Active env
  * @param docker - Docker mode
  */
-export function resolveKvDriverId(options: BootOptions, env: ConfigEnv, docker: boolean): string {
-  const fromEnv = process.env.OKE_KV_DRIVER?.trim();
-  if (docker && fromEnv) return fromEnv;
-  // Defaults cover every ConfigEnv key, so this is never undefined.
-  return resolveDriverId(options.config?.drivers?.store?.kv, env, STORE_KV_DEFAULTS)!;
-}
-
-/**
- * @param options - Boot options
- * @param env - Active env
- * @param docker - Docker mode
- */
 export function resolveFilesDriverId(
   options: BootOptions,
   env: ConfigEnv,
@@ -351,15 +338,8 @@ function sqlDriverFor(id: string): SqlDriver {
   }
 }
 
-function kvDriverFor(id: string): KvDriver {
-  switch (id) {
-    case "redis":
-      return redisDriver;
-    case "memory":
-      return memoryDrivers.kv;
-    default:
-      throw new Error(`oke boot: unknown kv driver "${id}"`);
-  }
+function kvDriverFor(id: KvDriverId): KvDriver {
+  return id === "redis" ? redisDriver : memoryDrivers.kv;
 }
 
 function filesDriverFor(id: string): FilesDriver {
@@ -412,7 +392,7 @@ function sqlUrlFor(sqlId: string, docker: boolean, env: ConfigEnv): string {
   return "memory://";
 }
 
-function kvUrlFor(kvId: string, docker: boolean): string | undefined {
+function kvUrlFor(kvId: KvDriverId, docker: boolean): string | undefined {
   if (kvId !== "redis") return undefined;
   const url = process.env.REDIS_URL ?? process.env.OKE_STORE_KV_URL ?? undefined;
   if (!url) {

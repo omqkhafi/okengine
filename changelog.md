@@ -456,6 +456,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - The PGlite driver reads `timestamp` values as UTC, so a row written in one time zone reads back unchanged in another.
 - `npm install okengine` failed: the package's `postinstall` ran `bun run --cwd examples/keel prepare`, and `examples/keel` is not in the tarball. The script is now `prepare`, which runs at the repo root on `bun install` (it still links Keel) and not for an installed package. The publish script now builds `dist/` before `npm publish`, which runs with `--ignore-scripts` and so skipped the package's `prepack`; the `import` and `default` exports point into `dist/`.
 - The `okengine` tarball shipped tests, benches, fixtures, and goldens (`src/bench/**` included). `files` now excludes `*.test.ts(x)`, `*.bench.ts`, `src/bench/**`, fixture directories, and the one golden snapshot. The tarball has 1,432 files, not 2,079; 6.47 MB packed, not 7.34 MB. `bun run gate` runs `scripts/check-pack.ts`, which packs the tarball and fails if a repo-only file leaks in, a required file is missing, an export or static import of a shipped file is not in the tarball, or a static import of a bare package is not declared.
+- **Rate limits no longer fall back to process memory in silence.** A `drivers.store.kv`
+  (or `OKE_KV_DRIVER`) that is not `memory` or `redis` now stops the boot, also in an app
+  with no store; before, Gate counted in memory. An app with rate limits on `memory`
+  outside `test` warns once at boot: each instance counts alone.
 
 #### Compiler
 

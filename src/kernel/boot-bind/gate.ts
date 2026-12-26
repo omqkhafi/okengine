@@ -2,34 +2,37 @@
  * Lazy gate binder — loaded only when Gate is declared (or required by AI).
  */
 
-import { resolveDriverId, type ConfigEnv } from "../../config/index.ts";
-import { STORE_KV_DEFAULTS } from "../../config/driver-defaults.ts";
+import type { ConfigEnv } from "../../config/index.ts";
 import { memoryDrivers } from "../../drivers/memory.ts";
 import { redisDriver } from "../../drivers/redis.ts";
 import type { KvClientLike } from "../../drivers/types.ts";
 import { createGateRuntime, type GateRuntime } from "../../elements/gate.ts";
+import { flattenGateMembers } from "../../elements/gate/flatten.ts";
+import { emitBootWarn } from "../../runtime/boot-warn.ts";
 import type { BootOptions } from "../boot.ts";
+import { resolveKvDriverId } from "./kv-driver.ts";
 
 /** Namespace for gate rate-limit counters (never shares an app kv declaration). */
 export const GATE_KV_NAMESPACE = "oke:gates";
 
+let kvMemoryRateWarned = false;
+
+/** Test helper — reset the one-shot in-memory rate-limit warn. */
+export function resetGateKvWarnForTests(): void {
+  kvMemoryRateWarned = false;
+}
+
 /**
- * Resolve the KV backend for Gate rates — same facet as `drivers.store.kv`.
- *
- * @param options - Boot options
- * @param env - Active environment
- * @param docker - Docker mode
+ * Warn once: rate limit counters in process memory are not shared, so each
+ * instance allows the whole limit.
  */
-export function resolveGateKvDriverId(
-  options: BootOptions,
-  env: ConfigEnv,
-  docker = false,
-): "memory" | "redis" {
-  const fromEnv = process.env.OKE_KV_DRIVER?.trim();
-  if (docker && fromEnv === "redis") return "redis";
-  if (docker && fromEnv === "memory") return "memory";
-  const resolved = resolveDriverId(options.config?.drivers?.store?.kv, env, STORE_KV_DEFAULTS);
-  return resolved === "redis" ? "redis" : "memory";
+function warnKvMemoryRates(): void {
+  if (kvMemoryRateWarned) return;
+  kvMemoryRateWarned = true;
+  emitBootWarn(
+    'oke boot: drivers.store.kv "memory" — rate limits count per instance, so N instances ' +
+      "allow N times each limit. Use drivers.store.kv redis when you run more than one.",
+  );
 }
 
 function kvUrlFor(docker: boolean): string {
@@ -58,7 +61,7 @@ export async function bindGate(
   env: ConfigEnv = "test",
   docker = false,
 ): Promise<GateRuntime> {
-  const kvId = resolveGateKvDriverId(options, env, docker);
+  const kvId = resolveKvDriverId(options, env, docker);
   const injected = options.clients?.kv as KvClientLike | undefined;
 
   let kvNs;
@@ -73,6 +76,8 @@ export async function bindGate(
       nowMs: now,
     });
   } else {
+    const limits = flattenGateMembers(options.gates ?? []).some((g) => g.kind === "rate");
+    if (limits && env !== "test") warnKvMemoryRates();
     kvNs = await memoryDrivers.kv.open({ name: GATE_KV_NAMESPACE, nowMs: now });
   }
 
