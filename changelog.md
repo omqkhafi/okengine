@@ -38,15 +38,17 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### Rate limits and KV without Redis
 
-- **`drivers.store.kv: "postgres"`** keeps every `store.kv` namespace and every rate limit counter in `oke_kv`, the engine table your migrations already make. Several servers share one limit without Redis. `OKE_KV_DRIVER=postgres` selects it too. A take is one atomic statement, and a denial reads the row once for `retryAfterMs`. Without the engine tables boot stops with OKE1115. The defaults are unchanged. create-oke lists `postgres` for KV when `store.sql` is `postgres`, and `oke dev` starts no Redis container for KV when it is `postgres` and signals are not on `redis`.
+- **`drivers.store.kv: "postgres"`** keeps every `store.kv` namespace and every rate limit counter in `oke_kv`, the engine table your migrations already make. Several servers share one limit without Redis. `OKE_KV_DRIVER=postgres` selects it too. A take is one atomic statement, and a denial reads the row once for `retryAfterMs`. Without the engine tables boot stops with OKE1115. The defaults are unchanged. `oke dev` starts no Redis container for KV when it is `postgres` and signals are not on `redis`.
   ```typescript
-  drivers: {
-    store: {
-      kv: {
-        prod: "postgres";
-      }
-    }
-  }
+  import { defineConfig } from "okengine/config";
+
+  export default defineConfig({
+    drivers: {
+      store: {
+        kv: { prod: "postgres" },
+      },
+    },
+  });
   ```
 - `takeRate` also accepts a `RateLimiter` (`{ take(options) }`) in place of a kv with `eval`.
 

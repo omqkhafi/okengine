@@ -97,14 +97,19 @@ servers lets 15 requests through. This includes the auth presets on sign-in.
 | Very high traffic or one hot key | `redis`            | One Redis script       |
 
 ```typescript title="oke.config.ts"
-drivers: {
-  store: {
-    kv: {
-      prod: "postgres";
-    }
-  }
-}
+import { defineConfig } from "okengine/config";
+
+export default defineConfig({
+  drivers: {
+    store: {
+      kv: { prod: "postgres" },
+    },
+  },
+});
 ```
+
+The `blank` and `shorter` templates declare the `REDIS_URL` and `OKE_STORE_KV_URL` secrets in
+`vault.ts`; delete them when neither `store.kv` nor `signal` uses `redis`, or boot stops.
 
 `postgres` counts in the engine table `oke_kv`, so the app needs an OKModel `store.sql` that
 declares the [engine tables](/docs/reference/engine-tables). Without them boot stops with

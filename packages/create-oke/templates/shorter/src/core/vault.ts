@@ -39,6 +39,9 @@ export const storeFilesUrl = vault.secret("OKE_STORE_FILES_URL", {
   dev: vault.fromDocker("store.files"),
 });
 
+// Delete `storeKvUrl` and `redisUrl` (here and in `APP_VAULT`) when neither
+// `store.kv` nor `signal` uses `redis`: without Redis they stop the boot.
+
 /** Redis URL. */
 export const storeKvUrl = vault.secret("OKE_STORE_KV_URL", {
   description: "Redis URL",

@@ -156,6 +156,33 @@ for (const variant of countingVariants) {
         SLOW,
       );
 
+      test(`${strategy}: a changed window answers like the memory driver`, async () => {
+        await withLimiter(variant.driver, async (limiter, ctl) => {
+          const memory = await memoryKvDriver.open({
+            name: `window-${crypto.randomUUID()}`,
+            nowMs: () => ctl.clock,
+          });
+          for (const [from, to] of [
+            [60_000, 3_600_000],
+            [3_600_000, 60_000],
+          ] as const) {
+            const subject = `from:${String(from)}`;
+            for (let i = 0; i < 5; i++) {
+              const before = opts(strategy, ctl.clock, { windowMs: from, subject });
+              await takeRate(memory, before);
+              await takeRate(limiter, before);
+            }
+            const after = opts(strategy, ctl.clock, { windowMs: to, subject });
+            const expected = await takeRate(memory, after);
+            const actual = await takeRate(limiter, after);
+            const at = `${String(from)} to ${String(to)}`;
+            expect([at, actual.allowed]).toEqual([at, expected.allowed]);
+            expect([at, actual.remaining]).toEqual([at, expected.remaining]);
+            expect(Math.abs(actual.retryAfterMs - expected.retryAfterMs)).toBeLessThanOrEqual(1);
+          }
+        });
+      });
+
       test(`${strategy}: one statement to allow, a second only to explain a denial`, async () => {
         await withLimiter(variant.driver, async (limiter, ctl) => {
           await limiter.take(opts(strategy, ctl.clock, { max: 1 }));

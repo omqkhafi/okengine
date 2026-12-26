@@ -111,12 +111,12 @@ export interface CreateStoreRuntimeOptions {
       }
     >
   >;
-  /** Clock for cache TTLs. */
   /**
    * `drivers.store.kv: "postgres"` — every `store.kv` namespace lives in `oke_kv`
    * on the engine's OKModel client, and `drivers.kv` is not used.
    */
   readonly kvOnSql?: boolean;
+  /** Clock for cache TTLs. */
   readonly now?: () => number;
   /** Auto-cache entry cap. Default 10_000. */
   readonly cacheMaxEntries?: number;

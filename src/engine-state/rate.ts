@@ -35,7 +35,8 @@ interface Take {
 }
 
 interface SqlStrategy {
-  readonly prefix: string;
+  /** Row key of a subject's state. */
+  key(subject: string, take: Take): string;
   /** State and expiry of a subject's first take. Reads `a.now` and `a.w`. */
   first(take: Take): { readonly state: unknown; readonly expires: unknown };
   /** State after an allowed take on an existing row `kv`. */
@@ -65,8 +66,13 @@ function nextBucket(state: State, { w, now }: Take): number {
   return (Math.max(b, Math.floor(now / w)) + 1) * w - now;
 }
 
+/**
+ * A bucket number only means something next to the window that made it, so the
+ * window strategies keep it in the key: after a change of `per` a new row starts,
+ * and the old one expires. The other strategies keep their count across a change.
+ */
 const fixedWindow: SqlStrategy = {
-  prefix: "fw",
+  key: (subject, { w }) => `fw:${w}:${subject}`,
   first: () => ({
     state: fragment`jsonb_build_object('b', a.now / a.w, 'n', 1)`,
     expires: expiry(1),
@@ -84,7 +90,7 @@ const previous = () =>
   fragment`(case when ${oldB()} >= ${newB()} then (kv.value->>'p')::bigint when ${oldB()} = ${newB()} - 1 then ${oldN()} else 0 end)`;
 
 const slidingWindowCounter: SqlStrategy = {
-  prefix: "swc",
+  key: (subject, { w }) => `swc:${w}:${subject}`,
   first: () => ({
     state: fragment`jsonb_build_object('b', a.now / a.w, 'n', 1, 'p', 0)`,
     expires: expiry(3),
@@ -108,7 +114,7 @@ const logClock = () => fragment`greatest(excluded.updated_at, (kv.value->>-1)::b
 const cutoff = (w: number) => fragment`${logClock()} - ${w}::bigint`;
 
 const slidingLog: SqlStrategy = {
-  prefix: "sl",
+  key: (subject) => `sl:${subject}`,
   first: () => ({ state: fragment`jsonb_build_array(a.now)`, expires: expiry(3) }),
   next: ({ w }) =>
     fragment`coalesce((select jsonb_agg(e) from jsonb_array_elements(kv.value) e where e::bigint > ${cutoff(w)}), '[]'::jsonb) || jsonb_build_array(${logClock()})`,
@@ -138,7 +144,7 @@ const tokens = (take: Take) =>
   fragment`least(${take.max}::float8, ${amount()} + ${elapsed()} * ${perMs(take)})`;
 
 const tokenBucket: SqlStrategy = {
-  prefix: "tb",
+  key: (subject) => `tb:${subject}`,
   first: ({ max }) => ({
     state: fragment`jsonb_build_object('v', ${max}::float8 - 1, 't', a.now)`,
     expires: expiry(3),
@@ -158,7 +164,7 @@ const level = (take: Take) =>
   fragment`greatest(0::float8, ${amount()} - ${elapsed()} * ${perMs(take)})`;
 
 const leakyBucket: SqlStrategy = {
-  prefix: "lb",
+  key: (subject) => `lb:${subject}`,
   first: () => ({ state: fragment`jsonb_build_object('v', 1, 't', a.now)`, expires: expiry(3) }),
   next: (take) => fragment`jsonb_build_object('v', ${level(take)} + 1, 't', ${at()})`,
   allowed: (take) => fragment`${level(take)} + 1 <= ${take.max}::float8`,
@@ -225,7 +231,7 @@ export async function createModelRateLimiter(
       };
       // Less than one slot: nothing to insert, and the first insert would allow one.
       if (!(take.max >= 1)) return { allowed: false, remaining: 0, retryAfterMs: take.w };
-      const key = `${strategy.prefix}:${input.subject}`;
+      const key = strategy.key(input.subject, take);
       const first = strategy.first(take);
       purgeIfDue();
       // `synchronous_commit` off for this statement only: a crash may forget the
