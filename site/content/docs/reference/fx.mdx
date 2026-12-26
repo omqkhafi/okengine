@@ -181,13 +181,17 @@ const charge = await fx.step("charge", () =>
 );
 ```
 
-| `fx.retry` option | Default | Meaning                                      |
-| ----------------- | ------- | -------------------------------------------- |
-| `retries`         | `0`     | Extra attempts after the first               |
-| `delay`           | `50`    | Initial backoff — ms number or `"100ms"`     |
-| `backoff`         | `2`     | Multiplier after each retry                  |
-| `jitter`          | `true`  | Full jitter on the delay (thundering-herd)   |
-| `when`            | thrown  | Predicate; skips `AbortError` and sleep park |
+| `fx.retry` option | Default | Meaning                                    |
+| ----------------- | ------- | ------------------------------------------ |
+| `retries`         | `0`     | Extra attempts after the first             |
+| `delay`           | `50`    | Initial backoff — ms number or `"100ms"`   |
+| `backoff`         | `2`     | Multiplier after each retry                |
+| `jitter`          | `true`  | Full jitter on the delay (thundering-herd) |
+| `when`            | thrown  | Predicate; replaces the default below      |
+
+The default skips `AbortError`, sleep park, an unknown outcome and a database error that gives the
+same answer every time (`unique`, `foreign_key`, `not_null`, …). The full list is under
+[Flow retry](/docs/elements/flow).
 
 <Callout title="Cooperative cancel">
   Losing branches see `fx.signal` abort. `fx.fetch`, Meilisearch, remote Vault HTTP, AI streams, and

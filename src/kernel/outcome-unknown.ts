@@ -39,15 +39,16 @@ function isOkm(value: unknown): value is OkmShape {
 }
 
 /**
- * The OKModel error of `kind` this value is, or wraps as a `cause`.
+ * The nearest OKModel error this value is, or wraps as a `cause`: of `kind`, or of any
+ * kind when none is given.
  *
  * @param error - Caught value
  * @param kind - OKModel error kind
  */
-function findKind(error: unknown, kind: string): OkmShape | undefined {
+function findKind(error: unknown, kind?: string): OkmShape | undefined {
   let current: unknown = error;
   for (let depth = 0; depth < CAUSE_DEPTH; depth += 1) {
-    if (isOkm(current) && current.kind === kind) return current;
+    if (isOkm(current) && (kind === undefined || current.kind === kind)) return current;
     if (typeof current !== "object" || current === null) return undefined;
     current = (current as { readonly cause?: unknown }).cause;
   }
@@ -124,6 +125,26 @@ export function outcomeUnknownFailure(error: unknown, keyed: boolean): FlowFailu
  */
 export function isOkmForbidden(error: unknown): boolean {
   return findKind(error, "forbidden") !== undefined && contextRefusalOf(error) === undefined;
+}
+
+/**
+ * Kinds that answer the same way when the same work runs again. Not OKModel's `retryable`:
+ * that is also false for `conflict` (a rerun reads the new version) and `driver` (unknown).
+ */
+const PERMANENT_KINDS: readonly unknown[] =
+  "invalid not_null check foreign_key unique exclusion not_unique schema_drift read_only".split(
+    " ",
+  );
+
+/**
+ * True when the nearest OKModel error in the cause chain is of a kind a rerun does not fix:
+ * bad input, a broken constraint, a schema that drifted, or a read-only database.
+ * {@link isOkmForbidden} and {@link isOutcomeUnknown} stop a retry on their own.
+ *
+ * @param error - Caught value
+ */
+export function isOkmPermanent(error: unknown): boolean {
+  return PERMANENT_KINDS.includes(findKind(error)?.kind);
 }
 
 /** A refusal of the signed session context: the server's fault, not the caller's. */

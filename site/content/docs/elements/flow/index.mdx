@@ -462,13 +462,40 @@ flow({
 });
 ```
 
-| `retry` option | Default       | Meaning                            |
-| -------------- | ------------- | ---------------------------------- |
-| `retries`      | `0`           | Extra attempts after the first     |
-| `delay`        | `50` (ms)     | Initial wait (`"200ms"` allowed)   |
-| `backoff`      | `2`           | Multiplier after each retry        |
-| `jitter`       | `true`        | Full jitter                        |
-| `when`         | thrown errors | Skips abort and durable-sleep park |
+| `retry` option | Default   | Meaning                          |
+| -------------- | --------- | -------------------------------- |
+| `retries`      | `0`       | Extra attempts after the first   |
+| `delay`        | `50` (ms) | Initial wait (`"200ms"` allowed) |
+| `backoff`      | `2`       | Multiplier after each retry      |
+| `jitter`       | `true`    | Full jitter                      |
+| `when`         | see below | Which thrown errors run again    |
+
+By default a thrown error runs `do` again, except:
+
+- abort and durable-sleep park;
+- an unknown outcome (`OKM1401` / `OKM1402` / `OKM1403`), which no `when` can retry;
+- a database error that gives the same answer every time: OKModel `forbidden`, `invalid`,
+  `not_null`, `check`, `foreign_key`, `unique`, `exclusion`, `not_unique`, `schema_drift` and
+  `read_only`.
+
+`serialization`, `deadlock`, `lock_timeout`, `timeout`, `unavailable`, `conflict`, `not_found`,
+`driver` and errors that are not from OKModel are retried. The same default applies to HTTP flows,
+clock flows and `fx.retry`. Signal redelivery has its [own policy](/docs/elements/signal).
+
+`when` replaces the default. A flow that inserts a random short code and wants a new one on a
+collision asks for it:
+
+```typescript
+import { OkmError } from "okmodel";
+
+flow({
+  retry: { retries: 3, when: (err) => err instanceof OkmError && err.kind === "unique" },
+  do: async (input, fx) => {
+    const { links } = fx.store(db);
+    return await links.insert({ url: input.url, slug: fx.id().slice(-8) });
+  },
+});
+```
 
 </Tab>
 

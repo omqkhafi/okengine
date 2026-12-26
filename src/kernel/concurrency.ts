@@ -15,7 +15,7 @@ import {
   withAbortSignal,
 } from "./abort-scope.ts";
 import { isJournalSuspend } from "./journal-suspend.ts";
-import { isOkmForbidden, isOutcomeUnknown } from "./outcome-unknown.ts";
+import { isOkmForbidden, isOkmPermanent, isOutcomeUnknown } from "./outcome-unknown.ts";
 
 /** A unit of work started under an abort scope. */
 export type FxThunk<T> = () => T | Promise<T>;
@@ -34,16 +34,19 @@ export interface FxRetryOptions {
   /** Full jitter on delay (default true). */
   readonly jitter?: boolean;
   /**
-   * Predicate; default retries thrown errors except abort / journal suspend.
+   * Predicate; replaces {@link defaultRetryWhen}, which says what the default stops at.
    * An unknown outcome (OKM1401 / OKM1402 / OKM1403) is never retried, whatever this says.
    */
   readonly when?: (err: unknown) => boolean;
 }
 
 /**
- * Default retry filter — skip abort, durable-sleep park, an unknown outcome
- * (the write may have happened, so running it again may do it twice), and a
- * database refusal (OKModel `forbidden`: the same grant or policy refuses it again).
+ * Default retry filter. Stops at once on abort, a durable-sleep park, an unknown outcome
+ * (the write may have happened, so running it again may do it twice), and a database
+ * error that gives the same answer every time: OKModel `forbidden`, `invalid`, `not_null`,
+ * `check`, `foreign_key`, `unique`, `exclusion`, `not_unique`, `schema_drift` and
+ * `read_only`. Everything else is retried, including `serialization`, `deadlock`,
+ * `conflict`, `not_found` and any error that is not from OKModel.
  *
  * @param err - Thrown value
  */
@@ -52,6 +55,7 @@ export function defaultRetryWhen(err: unknown): boolean {
   if (isJournalSuspend(err)) return false;
   if (isOutcomeUnknown(err)) return false;
   if (isOkmForbidden(err)) return false;
+  if (isOkmPermanent(err)) return false;
   return true;
 }
 

@@ -8,6 +8,10 @@ Upcoming work lives under `## Unreleased`. `bun run bump` promotes that
 section into `## v<version> — <YYYY-MM-DD>`. Every bullet belongs to an
 `### ✨ Added` / `### 💥 Breaking Changes` / `### ♻️ Changed` / `### 🐛 Fixed
 
+#### Flow retry
+
+- A flow `retry` and `fx.retry` no longer run the work again after a database error that gives the same answer every time (`invalid`, `not_null`, `check`, `foreign_key`, `unique`, `exclusion`, `not_unique`, `schema_drift`, `read_only`). Before, a duplicate insert under `retries: 2` ran the whole `do` 3 times, side effects included, then answered `409`. A flow that wants a new value on a collision passes its own `when`.
+
 #### App auth
 
 - A plugged `mcpOauth` is now wired into `gate.auth`: the app accepts the tokens the server issues without `gate.auth.oauthResource` set by hand. An explicit `oauthResource` wins. Two installs that name different issuers or resources fail with OKE1404 instead of a plain plugin-conflict error.
