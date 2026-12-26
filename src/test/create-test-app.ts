@@ -45,6 +45,7 @@ import type { VaultSecretDecl } from "../elements/vault.ts";
 import { extractManifest } from "../compiler/extract.ts";
 import { carriesEngineTables } from "../elements/store/engine-model.ts";
 import { isOkModelSchema } from "../elements/store/okmodel-schema.ts";
+import type { StoreRuntime } from "../elements/store.ts";
 import type { OkeApp } from "../kernel/app.ts";
 import type { BootOptions } from "../kernel/boot.ts";
 import type { EffectEntry } from "../kernel/effects.ts";
@@ -404,27 +405,28 @@ export async function createTestApp<App extends OkeApp>(
     },
     now: () => clock.now(),
   };
+  // The store runtime this harness built: the one runtime it must close itself.
+  let ownStore: StoreRuntime | undefined;
   try {
     if (lease !== undefined) {
       // The store runtime is built here so it can be handed the shared database's
       // client; boot registers the declarations on a pre-built runtime as usual.
       const { bindStore } = await import("../kernel/boot-bind/store.ts");
-      const store = bindStore(bootOptions, "test", () => clock.now(), false, {
+      let store = bootOptions.elements?.store;
+      store ??= ownStore = bindStore(bootOptions, "test", () => clock.now(), false, {
         modelConnect: async () => lease.connect,
       });
-      await app.boot({
-        ...bootOptions,
-        elements: { ...(bootOptions.elements ?? {}), store: bootOptions.elements?.store ?? store },
-      });
+      await app.boot({ ...bootOptions, elements: { ...(bootOptions.elements ?? {}), store } });
     } else {
       await app.boot(bootOptions);
     }
   } catch (error) {
-    // A failed boot must not keep the shared database for the rest of the process.
-    if (lease !== undefined) {
-      await app.stop().catch(() => undefined);
-      lease.release();
-    }
+    // Boot leaves a runtime passed in `elements` open: close the store built above,
+    // then give the shared database back.
+    await ownStore?.stopModels().catch((closeError: unknown) => {
+      console.error("createTestApp: closing the store after a failed boot failed", closeError);
+    });
+    lease?.release();
     throw error;
   }
 

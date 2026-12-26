@@ -469,16 +469,18 @@ function createBootScope() {
  *
  * @param options - Declarations, config, pre-built runtimes
  * @param deferStart - Takes over starting consumers, wakes and the scheduler,
- *   for a caller that still has steps to run; default: boot starts them last
+ *   for a caller that still has steps to run; default: boot starts them last.
+ *   If one of those steps throws, the caller runs `undo` instead of `close()`:
+ *   it closes what a failed start closes
  */
 export async function bootApplication(
   input: BootOptions = {},
-  deferStart?: (start: () => Promise<void>) => void,
+  deferStart?: (start: () => Promise<void>, undo: () => Promise<void>) => void,
 ): Promise<BootResult> {
   const scope = createBootScope();
   try {
     const result = await openApplication(input, scope);
-    if (deferStart) deferStart(scope.start);
+    if (deferStart) deferStart(scope.start, () => scope.close(true));
     else await scope.start();
     return result;
   } catch (err) {
