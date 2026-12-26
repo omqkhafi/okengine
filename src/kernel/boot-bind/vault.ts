@@ -13,6 +13,7 @@ import {
 } from "../../elements/vault.ts";
 import { buildVaultBootChain, normalizeVaultDriverId } from "../../elements/vault/boot-chain.ts";
 import type { BootOptions } from "../boot.ts";
+import type { BootHooks } from "../boot.ts";
 
 /**
  * Resolve `drivers.vault` for the active env (default `env` locally, `memory` in test).
@@ -33,8 +34,13 @@ export function resolveVaultDriverId(options: BootOptions, env: ConfigEnv): stri
  *
  * @param options - Boot options
  * @param env - Active environment
+ * @param hooks - Boot's close list
  */
-export async function bindVault(options: BootOptions, env: ConfigEnv): Promise<VaultRuntime> {
+export async function bindVault(
+  options: BootOptions,
+  env: ConfigEnv,
+  hooks?: BootHooks,
+): Promise<VaultRuntime> {
   const vaultSecrets = options.vault?.secrets ?? options.secrets ?? [];
   const requiredEnv = options.vault?.requiredEnv ?? listRequiredEnvNames();
   // Fail before the chain is built: the builtin `vault` driver opens SQL at
@@ -60,6 +66,8 @@ export async function bindVault(options: BootOptions, env: ConfigEnv): Promise<V
     allowDevFallbacks: options.vault?.allowDevFallbacks ?? env !== "prod",
     now: options.vault?.now,
   });
+  // Before `boot()`: a later layer can fail after an earlier one opened.
+  hooks?.opened(() => vault.close());
   await vault.boot();
   return vault;
 }

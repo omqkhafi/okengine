@@ -47,6 +47,8 @@ export interface AppState extends ReturnType<typeof resolveDeclarations> {
   /** The running `changed()` feeds; stopped before the store closes. */
   cdcFeed: { stop(): Promise<void> } | undefined;
   bootPromise: Promise<BootResult> | undefined;
+  /** The last boot rejected: an explicit `boot()` starts again. */
+  bootFailed: boolean;
   readyState: ReadyState;
   bootEnv: BootOptions["env"];
   /** Once-per-app system bindings already registered. */

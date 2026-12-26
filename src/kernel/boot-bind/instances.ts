@@ -6,6 +6,7 @@ import type { ConfigEnv } from "../../config/index.ts";
 import { createPostgresInstanceStore } from "../../drivers/instances-postgres.ts";
 import { createInstanceRuntime, type InstanceRuntime, type InstanceStore } from "../instances.ts";
 import type { BootOptions } from "../boot.ts";
+import type { BootHooks } from "../boot.ts";
 import { engineStateOf, type EngineModelSource } from "./engine-state.ts";
 
 /** Result of binding the fleet registry. */
@@ -31,6 +32,7 @@ export function sharedSqlUrl(): string | undefined {
  * @param instanceId - Unified process id
  * @param now - Clock
  * @param source - Store runtime, asked for the engine's OKModel client
+ * @param hooks - Boot's close list
  */
 export async function bindInstances(
   options: BootOptions,
@@ -38,6 +40,7 @@ export async function bindInstances(
   instanceId: string,
   now: () => number,
   source?: EngineModelSource,
+  hooks?: BootHooks,
 ): Promise<BindInstancesResult | undefined> {
   const prebuilt = options.elements?.instances;
   if (prebuilt) return { instances: prebuilt };
@@ -62,6 +65,15 @@ export async function bindInstances(
     now,
     heartbeatMs: options.instanceHeartbeatMs,
     leaseMs: options.instanceLeaseMs,
+  });
+  hooks?.opened(async (failed) => {
+    try {
+      // A failed start leaves no row in the census; a stop released it already.
+      if (failed) await instances.release();
+    } finally {
+      // An injected store is the caller's on a failed start.
+      if (!failed || !options.instanceStore) await instances.close();
+    }
   });
   await instances.heartbeat();
   return { instances };

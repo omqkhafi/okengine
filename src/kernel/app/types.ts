@@ -285,7 +285,8 @@ export interface OkeApp<D extends Record<string, unknown> = {}, R extends AppRou
    * Run the ordered boot sequence (vault → store → signal → clock → channel
    * → AI → runs → capabilities). Fails fast — a missing secret throws
    * before a single request can be served. Idempotent: a second call is a
-   * no-op once booted.
+   * no-op once booted. A failed start closes what it opened; call again once
+   * the cause is fixed.
    *
    * @param overrides - Per-call overrides merged over the constructor options
    */

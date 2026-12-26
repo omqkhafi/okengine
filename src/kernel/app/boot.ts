@@ -7,7 +7,8 @@
 import type { BootOptions, BootResult } from "../boot.ts";
 import { catalogFromTemplates, mergeTemplateCatalogs } from "../../elements/channel/declare.ts";
 import type { SqlStoreDecl } from "../../elements/store/declare.ts";
-import { hasJournalLease } from "../journal.ts";
+import { clearJournalHeartbeats, hasJournalLease } from "../journal.ts";
+import { releaseInstanceLeases } from "../graceful-shutdown.ts";
 import type { CdcTrigger } from "../triggers.ts";
 import type { SignalOrigin } from "../../drivers/signal-types.ts";
 import type { CdcPayload } from "../cdc-payload.ts";
@@ -98,9 +99,29 @@ async function handleCdcJob(
   }
 }
 
+/**
+ * Boot the app. A failed start leaves nothing open, and the next explicit
+ * `boot()` tries again (a lazy boot keeps the first failure).
+ *
+ * @param state - App state
+ * @param overrides - Boot options over the app's own
+ */
 export async function doBoot(
   state: AppState,
   overrides?: Partial<BootOptions>,
+): Promise<BootResult> {
+  state.bootFailed = false;
+  try {
+    return await bootSteps(state, overrides);
+  } catch (error) {
+    state.bootFailed = true;
+    throw error;
+  }
+}
+
+async function bootSteps(
+  state: AppState,
+  overrides: Partial<BootOptions> | undefined,
 ): Promise<BootResult> {
   const {
     options,
@@ -306,73 +327,26 @@ export async function doBoot(
       ? (loadAppTenant().w(1, gateConfig.auth.tenantStore) as object)
       : {}),
   };
-  const result = await bootApplication(merged);
+  // Consumers, wakes and the scheduler start after the steps below, not inside
+  // bootApplication: no job runs before the app is complete.
+  let start: (() => Promise<void>) | undefined;
+  const result = await bootApplication(merged, (deferred) => {
+    start = deferred;
+  });
   state.bootResult = result;
-  if (gateConfig.auth?.tenantStore && result.clock) {
-    loadAppTenant().w(2, gateConfig.auth.tenantStore, result.clock.store, merged.clocks ?? []);
-  }
-  if (gateConfig.auth?.apiKeyStore && result.store) {
-    const { bindHostApiKeySqlFromStore } = await import("../../auth/api-key-sql.ts");
-    await bindHostApiKeySqlFromStore(result.store, gateConfig.auth.apiKeyStore);
-  }
-  if (gateConfig.auth?.identities && result.store) {
-    const { bindHostIdentitySqlFromStore } = await import("../../auth/identity-sql.ts");
-    await bindHostIdentitySqlFromStore(result.store, gateConfig.auth.identities);
-  }
-  // `changed()` flows follow the OKModel change feed, so they run for every write.
-  if (cdcDecls.length > 0) {
-    const store = result.store;
-    const signalRuntime = result.signal;
-    if (store === undefined || signalRuntime === undefined) {
-      throw new Error("oke boot: changed() flows need a store and a signal runtime to start.");
-    }
-    const { cdcTargets, startCdcFeed } = await import("../cdc-feed.ts");
-    state.cdcFeed = await startCdcFeed({
-      targets: cdcTargets(adopted),
-      stores: effectiveStores.filter((s): s is SqlStoreDecl => s.facet === "sql"),
-      client: (name) => store.systemModel(name, "oke.cdc-feed"),
-      engineClient: () => store.engineModel(),
-      engineStore: store.engineStore(),
-      signal: signalRuntime,
-      run: (flow, payload, origin) => handleCdcJob(state, flow, payload, origin),
-    });
-  }
-  const decisionManifest = overrides?.manifest ?? options.manifest;
-  const declaredDecisions = decisionManifest?.ai?.decisions;
-  if (declaredDecisions && Object.keys(declaredDecisions).length > 0) {
-    const { loadDecisionLockfile, setDecisionDrift } = loadDecisionCertificate();
-    const { openDecisionLabelStore } = loadDecisionLabels();
-    const { setDeclaredDriftDecisions } = loadDecisionLabelStore();
-    const { setDecisionGateAllow } = loadFxDecideModule();
-    const root = overrides?.rootDir ?? options.rootDir ?? process.env["OKE_ROOT_DIR"];
-    if (!root) {
-      throw new Error(
-        "oke boot: decisions are declared but rootDir and OKE_ROOT_DIR are unset, so the decision lockfile cannot load.",
-      );
-    }
-    const { resolveDriverId } = await import("../../config/index.ts");
-    const { setDecisionTransport } = loadFxDecideModule();
-    const decideDriver = resolveDriverId(
-      (overrides?.config ?? options.config)?.drivers?.decide,
-      state.bootEnv,
-      { test: "mock" },
-    );
-    setDecisionTransport(decideDriver === "mock" ? "mock" : "live");
-    await loadDecisionLockfile(root);
-    setDeclaredDriftDecisions(Object.keys(declaredDecisions));
-    if (result.journal && result.journal.store.decisions) {
-      await openDecisionLabelStore(result.journal.store, setDecisionDrift);
-    }
-    if (result.gate) setDecisionGateAllow((names, ctx) => result.gate!.allow(names, ctx));
-  }
-  // otp() provider / app mode capability — fail loud at boot, never silent downgrade.
-  if (result.channel) {
-    const { assertOtpPluginCapability } = await import("../../auth/otp-capability.ts");
-    for (const entry of pluginRegistry.installed) {
-      if (entry.plugin.name === "otp") {
-        assertOtpPluginCapability(entry.plugin.configSnapshot, result.channel.drivers);
+  try {
+    await finishBoot(state, overrides, result, merged, cdcDecls);
+    await start!();
+  } catch (error) {
+    // The app is up enough to need a full stop; its errors never replace this one.
+    await stopApp(state, async (step) => {
+      try {
+        await step();
+      } catch (closeError) {
+        console.error("oke boot: stopping after a failed start failed", closeError);
       }
-    }
+    });
+    throw error;
   }
   // Boot-time orphan discovery: resume/schedule any `running` / `sleeping`
   // run left without a live lease by a crashed (or previous) instance.
@@ -395,6 +369,126 @@ export async function doBoot(
     state.authBinding = wiredAuth.rebind(now);
   }
   return result;
+}
+
+/** What still binds to the booted app once its elements are up. */
+async function finishBoot(
+  state: AppState,
+  overrides: Partial<BootOptions> | undefined,
+  result: BootResult,
+  merged: BootOptions,
+  cdcDecls: NonNullable<BootOptions["signals"]>,
+): Promise<void> {
+  const { options, adopted, pluginRegistry, gateConfig, effectiveStores } = state;
+  if (gateConfig.auth?.tenantStore && result.clock) {
+    loadAppTenant().w(2, gateConfig.auth.tenantStore, result.clock.store, merged.clocks ?? []);
+  }
+  if (gateConfig.auth?.apiKeyStore && result.store) {
+    const { bindHostApiKeySqlFromStore } = await import("../../auth/api-key-sql.ts");
+    await bindHostApiKeySqlFromStore(result.store, gateConfig.auth.apiKeyStore);
+  }
+  if (gateConfig.auth?.identities && result.store) {
+    const { bindHostIdentitySqlFromStore } = await import("../../auth/identity-sql.ts");
+    await bindHostIdentitySqlFromStore(result.store, gateConfig.auth.identities);
+  }
+  const decisionManifest = overrides?.manifest ?? options.manifest;
+  const declaredDecisions = decisionManifest?.ai?.decisions;
+  if (declaredDecisions && Object.keys(declaredDecisions).length > 0) {
+    const { loadDecisionLockfile, setDecisionDrift } = loadDecisionCertificate();
+    const { openDecisionLabelStore } = loadDecisionLabels();
+    const { setDeclaredDriftDecisions } = loadDecisionLabelStore();
+    const { setDecisionGateAllow } = loadFxDecideModule();
+    const root = overrides?.rootDir ?? options.rootDir ?? process.env["OKE_ROOT_DIR"];
+    if (!root) {
+      throw new Error(
+        "oke boot: decisions are declared but rootDir and OKE_ROOT_DIR are unset, so the decision lockfile cannot load.",
+      );
+    }
+    const { resolveDriverId } = await import("../../config/index.ts");
+    const { setDecisionTransport } = loadFxDecideModule();
+    const decideDriver = resolveDriverId(
+      (overrides?.config ?? options.config)?.drivers?.decide,
+      merged.env!,
+      { test: "mock" },
+    );
+    setDecisionTransport(decideDriver === "mock" ? "mock" : "live");
+    await loadDecisionLockfile(root);
+    setDeclaredDriftDecisions(Object.keys(declaredDecisions));
+    if (result.journal && result.journal.store.decisions) {
+      await openDecisionLabelStore(result.journal.store, setDecisionDrift);
+    }
+    if (result.gate) setDecisionGateAllow((names, ctx) => result.gate!.allow(names, ctx));
+  }
+  // otp() provider / app mode capability — fail loud at boot, never silent downgrade.
+  if (result.channel) {
+    const { assertOtpPluginCapability } = await import("../../auth/otp-capability.ts");
+    for (const entry of pluginRegistry.installed) {
+      if (entry.plugin.name === "otp") {
+        assertOtpPluginCapability(entry.plugin.configSnapshot, result.channel.drivers);
+      }
+    }
+  }
+  // `changed()` flows follow the OKModel change feed, so they run for every write.
+  // Last: its consumers claim jobs as soon as they subscribe.
+  if (cdcDecls.length > 0) {
+    const store = result.store;
+    const signalRuntime = result.signal;
+    if (store === undefined || signalRuntime === undefined) {
+      throw new Error("oke boot: changed() flows need a store and a signal runtime to start.");
+    }
+    const { cdcTargets, startCdcFeed } = await import("../cdc-feed.ts");
+    state.cdcFeed = await startCdcFeed({
+      targets: cdcTargets(adopted),
+      stores: effectiveStores.filter((s): s is SqlStoreDecl => s.facet === "sql"),
+      client: (name) => store.systemModel(name, "oke.cdc-feed"),
+      engineClient: () => store.engineModel(),
+      engineStore: store.engineStore(),
+      signal: signalRuntime,
+      run: (flow, payload, origin) => handleCdcJob(state, flow, payload, origin),
+    });
+  }
+}
+
+/**
+ * Stop a booted app: change feed, live reads, leases, elements. `app.stop()` and
+ * a start that fails after the elements are up both come through here.
+ *
+ * @param state - App state
+ * @param step - Runs one step; a failed start passes one that logs and goes on
+ */
+export async function stopApp(
+  state: AppState,
+  step: (run: () => unknown) => Promise<void> = async (run) => {
+    await run();
+  },
+): Promise<void> {
+  const booted = state.bootResult;
+  if (!booted) return;
+  await step(clearJournalHeartbeats);
+  await step(() => booted.stopScheduler());
+  // The change feed stops before the store and the queue close under it.
+  if (state.cdcFeed) {
+    const feed = state.cdcFeed;
+    state.cdcFeed = undefined;
+    await step(() => feed.stop());
+  }
+  // Open live reads end before the store closes under their watches.
+  await step(async () => (await import("../live-read.ts")).closeLiveReads(state.liveLimits));
+  // Proactive lease release so survivors need not wait for TTL reclaim.
+  await step(() =>
+    releaseInstanceLeases({
+      bootResult: {
+        signal: booted.signal,
+        clock: booted.clock,
+        journal: booted.journal,
+        instances: booted.instances,
+      },
+      stop: async () => {},
+    }),
+  );
+  await step(() => booted.close());
+  state.bootResult = undefined;
+  state.readyState = "booting";
 }
 
 /**

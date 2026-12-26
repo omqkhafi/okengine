@@ -11,6 +11,7 @@ import { createSignalRuntime, type SignalRuntime } from "../../elements/signal.t
 import { throwOke } from "../errors.ts";
 import { resolveInstanceId } from "../instance-id.ts";
 import type { BootOptions } from "../boot.ts";
+import type { BootHooks } from "../boot.ts";
 import { engineStateOf, type EngineModelSource } from "./engine-state.ts";
 
 /**
@@ -47,6 +48,7 @@ function redisUrlFor(docker: boolean): string | undefined {
  * @param now - Clock
  * @param docker - Docker mode
  * @param source - Store runtime, asked for the engine's OKModel client
+ * @param hooks - Boot's close list; with it, the consumers subscribe last
  * @throws OkeError `STORE_ENGINE_TABLES_MISSING` (OKE1115) when `postgres` is
  *   selected and no OKModel store carries the engine tables
  */
@@ -56,6 +58,7 @@ export async function bindSignal(
   now: () => number,
   docker = false,
   source?: EngineModelSource,
+  hooks?: BootHooks,
 ): Promise<SignalRuntime> {
   const signalId = resolveSignalDriverId(options, env);
   const injectedRedis = options.clients?.signalRedis as SignalRedisClientLike | undefined;
@@ -74,6 +77,8 @@ export async function bindSignal(
       break;
     case "redis": {
       const redis = injectedRedis ?? createBunSignalRedisClient(redisUrlFor(docker));
+      // The bus does not own a client it is handed, so boot closes the one it made.
+      if (!injectedRedis) hooks?.opened(() => (redis as { close?(): unknown }).close?.());
       signal = createSignalRuntime({
         driver: redisSignalDriver,
         now,
@@ -133,23 +138,27 @@ export async function bindSignal(
   }
   const bus = await signal.start();
 
-  if (options.onSignal) {
-    const handler = options.onSignal;
-    const seen = new Set<string>();
-    for (const b of options.bindings ?? []) {
-      if (b.trigger.kind !== "signal") continue;
-      const name = b.trigger.name;
-      if (seen.has(name)) continue;
-      seen.add(name);
-      await bus.subscribe(name, `oke:${name}`, async (msg) => {
-        await handler(name, msg.payload, {
-          ...(msg.parentRunId !== undefined ? { parentRunId: msg.parentRunId } : {}),
-          ...(msg.origin !== undefined ? { origin: msg.origin } : {}),
-          messageId: msg.id,
+  const subscribe = async (): Promise<void> => {
+    if (options.onSignal) {
+      const handler = options.onSignal;
+      const seen = new Set<string>();
+      for (const b of options.bindings ?? []) {
+        if (b.trigger.kind !== "signal") continue;
+        const name = b.trigger.name;
+        if (seen.has(name)) continue;
+        seen.add(name);
+        await bus.subscribe(name, `oke:${name}`, async (msg) => {
+          await handler(name, msg.payload, {
+            ...(msg.parentRunId !== undefined ? { parentRunId: msg.parentRunId } : {}),
+            ...(msg.origin !== undefined ? { origin: msg.origin } : {}),
+            messageId: msg.id,
+          });
         });
-      });
+      }
     }
-  }
+  };
+  if (hooks) hooks.ready(subscribe);
+  else await subscribe();
 
   return signal;
 }
