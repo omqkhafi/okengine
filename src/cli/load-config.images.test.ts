@@ -119,6 +119,22 @@ describe("resolveImages", () => {
     expect(images).toEqual({ "store.sql": "pgvector/pgvector:pg17" });
   });
 
+  test("kv postgres starts no pinned redis, unless signal still needs it", () => {
+    const pins = { store: { sql: "postgres:18-alpine", kv: "redis:8-alpine" } };
+    const images = (signal?: string) =>
+      resolveImages({
+        drivers: {
+          store: { sql: { prod: "postgres" }, kv: { dev: "postgres", prod: "postgres" } },
+          ...(signal ? { signal: { dev: signal, prod: signal } } : {}),
+        },
+        images: pins,
+      });
+    expect(images("memory")).toEqual({ "store.sql": "postgres:18-alpine" });
+    expect(images("redis")["store.kv"]).toBe("redis:8-alpine");
+    // Unset signal defaults to redis.
+    expect(images()["store.kv"]).toBe("redis:8-alpine");
+  });
+
   test("falls back to driver defaults when images omitted", () => {
     const images = resolveImages({
       drivers: {

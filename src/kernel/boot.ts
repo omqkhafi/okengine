@@ -643,6 +643,7 @@ async function openApplication(
 
   // 2b. OKModel clients — a database that is behind (OKM1520) stops the start here.
   await store?.startModels?.();
+  if (!pre.store) await storeBind?.assertKvTables(options, env, docker, store);
 
   // 2c. OKModel schemas against the Manifest — warnings only, lazy slot.
   const modelStores = (options.stores ?? []).filter(
@@ -745,7 +746,7 @@ async function openApplication(
   // Gate (before AI)
   let gate = pre.gate;
   if (needs.gate && !gate) {
-    gate = await gateBind!.bindGate(options, now, env, docker);
+    gate = await gateBind!.bindGate(options, now, env, docker, store);
   }
 
   // 5. Channel

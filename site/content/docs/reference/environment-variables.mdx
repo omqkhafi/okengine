@@ -77,11 +77,11 @@ Conventional names win over `OKE_*` aliases, then built-in defaults.
 
 ## KV store
 
-| Variable           | Used for                       | Default when unset |
-| ------------------ | ------------------------------ | ------------------ |
-| `REDIS_URL`        | Cache Redis connection         | driver default     |
-| `OKE_STORE_KV_URL` | Explicit cache KV URL override | —                  |
-| `OKE_KV_DRIVER`    | `memory` or `redis` (docker)   | config map         |
+| Variable           | Used for                                 | Default when unset |
+| ------------------ | ---------------------------------------- | ------------------ |
+| `REDIS_URL`        | Cache Redis connection                   | driver default     |
+| `OKE_STORE_KV_URL` | Explicit cache KV URL override           | —                  |
+| `OKE_KV_DRIVER`    | `memory`, `redis` or `postgres` (docker) | config map         |
 
 ## Files store
 

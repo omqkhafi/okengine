@@ -64,7 +64,7 @@ The engine stores read and write their tables through the OKModel client of your
 | Store                                                          | Tables                                                                 |
 | -------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | Fleet census (`drivers.instances`)                             | `oke_instances`                                                        |
-| Durable KV                                                     | `oke_kv`                                                               |
+| Durable KV, and `store.kv` and rate limits on `postgres` KV    | `oke_kv`                                                               |
 | Channel consent, bounce, receipt ledger                        | `oke_channel_consent`, `oke_channel_bounce`, `oke_channel_receipt`     |
 | Decision labels, candidates, drift                             | `oke_decision_labels`, `oke_decision_candidates`, `oke_decision_drift` |
 | Agent runs and events                                          | `oke_agent_run`, `oke_agent_event`                                     |

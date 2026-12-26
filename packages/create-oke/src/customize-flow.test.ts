@@ -8,6 +8,7 @@ import {
   INDEX_CHOICES,
   TEMPLATE_DEV,
   customizeFacetsFor,
+  kvChoicesFor,
 } from "./drivers-catalog.ts";
 import { assembleDriverDefaults, pinsFromSides, recommendedAiApply } from "./customize-flow.ts";
 
@@ -31,6 +32,13 @@ describe("catalog labels", () => {
   test("channel.email labels taqnyat-mail as taqnyat", () => {
     const row = EMAIL_CHOICES.find((c) => c.value === "taqnyat-mail");
     expect(row?.label).toBe("taqnyat");
+  });
+});
+
+describe("kvChoicesFor", () => {
+  test("offers postgres only where store.sql is postgres", () => {
+    expect(kvChoicesFor("postgres").map((c) => c.value)).toEqual(["memory", "redis", "postgres"]);
+    expect(kvChoicesFor("memory").map((c) => c.value)).toEqual(["memory", "redis"]);
   });
 });
 

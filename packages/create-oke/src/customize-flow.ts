@@ -9,13 +9,13 @@ import {
   EMAIL_CHOICES,
   FILES_CHOICES,
   INDEX_CHOICES,
-  KV_CHOICES,
   SIGNAL_CHOICES,
   SQL_CHOICES,
   TEMPLATE_DEV,
   TEMPLATE_TEST,
   VAULT_CHOICES,
   customizeFacetsFor,
+  kvChoicesFor,
   pinsDockerReady,
   pinsEnv,
   type CustomizeFacetId,
@@ -276,7 +276,8 @@ async function askOneFacet(
       return true;
     }
     case "kv": {
-      const v = await askSideChoice("store.kv — dev/prod", KV_CHOICES, TEMPLATE_DEV.kv);
+      const choices = kvChoicesFor(state.sql ?? TEMPLATE_DEV.sql);
+      const v = await askSideChoice("store.kv — dev/prod", choices, TEMPLATE_DEV.kv);
       if (v === null || v === WIZARD_BACK) return v;
       state.kv = v;
       return true;

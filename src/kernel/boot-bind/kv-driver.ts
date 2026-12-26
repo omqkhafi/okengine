@@ -8,7 +8,7 @@ import { STORE_KV_DEFAULTS } from "../../config/driver-defaults.ts";
 import type { BootOptions } from "../boot.ts"; // type-only — no cycle at runtime
 
 /** KV driver ids boot can bind. */
-export type KvDriverId = "memory" | "redis";
+export type KvDriverId = "memory" | "redis" | "postgres";
 
 /**
  * Resolve the KV driver id. `OKE_KV_DRIVER` overrides the config in docker
@@ -30,6 +30,6 @@ export function resolveKvDriverId(
     docker && fromEnv
       ? fromEnv
       : resolveDriverId(options.config?.drivers?.store?.kv, env, STORE_KV_DEFAULTS)!;
-  if (id === "memory" || id === "redis") return id;
-  throw new Error(`oke boot: unknown kv driver "${id}" — expected "memory" or "redis"`);
+  if (id === "memory" || id === "redis" || id === "postgres") return id;
+  throw new Error(`oke boot: unknown kv driver "${id}" — expected "memory", "redis" or "postgres"`);
 }

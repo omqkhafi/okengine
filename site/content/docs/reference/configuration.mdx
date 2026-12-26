@@ -99,6 +99,11 @@ Built-in defaults (`DRIVER_DEFAULTS`) when a key is omitted:
 | `channel.sms`   | — (opt-in) | —         | —          |
 | `runs`          | `files`    | `memory`  | `files`    |
 
+For `store.kv`, which also holds the rate limit counters: one server can use `memory`; several
+servers without Redis use `postgres` (needs the [engine tables](/docs/reference/engine-tables),
+each take is a database statement); very high traffic or one very hot key wants `redis`. See
+[Rate limits](/docs/elements/gate/rate-limits#where-the-counters-live).
+
 `store.index`, `channel.whatsapp` / `push`, and `ai` have no single three-env default table — set them explicitly when you need them. `drivers.decide` defaults to `{ test: "mock" }`. Unset `dev` and `prod` call the decider host. create-oke templates pin `vault.dev: "vault"` (built-in) because the default `dev` driver is `env`.
 
 ## Driver keys and ids
@@ -106,7 +111,7 @@ Built-in defaults (`DRIVER_DEFAULTS`) when a key is omitted:
 | Key                | Shape          | Driver ids                                                                       |
 | ------------------ | -------------- | -------------------------------------------------------------------------------- |
 | `store.sql`        | env driver map | `postgres` · `pglite` · `memory`                                                 |
-| `store.kv`         | env driver map | `memory` · `redis`                                                               |
+| `store.kv`         | env driver map | `memory` · `redis` · `postgres`                                                  |
 | `store.files`      | env driver map | `memory` · `fs` · `s3`                                                           |
 | `store.index`      | env driver map | `memory` · `pgvector` · `meilisearch`                                            |
 | `signal`           | env driver map | `memory` · `redis` (boot); `postgres` · `nats` fail loud until clients bind      |

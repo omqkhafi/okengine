@@ -4,7 +4,7 @@
  * Physics: auth · session · ABAC · scope · rate limit · public.
  * Rate strategies are atomic Lua on the kv driver.
  *
- * Drivers: inherits `store.kv` (`memory` · `redis`).
+ * Drivers: inherits `store.kv` (`memory` · `redis` · `postgres`).
  * @module
  */
 

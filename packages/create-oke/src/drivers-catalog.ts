@@ -52,7 +52,18 @@ export const SQL_CHOICES: readonly DriverChoice[] = [
 export const KV_CHOICES: readonly DriverChoice[] = [
   { value: "memory", label: "memory" },
   { value: "redis", label: "redis" },
+  /** Counts and keys in the app's database — needs a `postgres` store.sql. */
+  { value: "postgres", label: "postgres" },
 ];
+
+/**
+ * KV choices the chosen SQL driver can serve: `postgres` KV runs on it.
+ *
+ * @param sql - Chosen `store.sql` dev/prod driver
+ */
+export function kvChoicesFor(sql: string): readonly DriverChoice[] {
+  return KV_CHOICES.filter((choice) => choice.value !== "postgres" || sql === "postgres");
+}
 
 export const FILES_CHOICES: readonly DriverChoice[] = [
   { value: "fs", label: "fs" },

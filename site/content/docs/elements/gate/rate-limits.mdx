@@ -86,12 +86,40 @@ oldest hit leaves the window.
 Counters live in the driver named by `drivers.store.kv`. Gate has no driver of its own.
 The default is `redis` for `dev` and `prod`, and `memory` for `test`.
 
-With `redis`, every instance shares one count. With `memory`, each process counts alone, so
-the real limit is `max` times the number of instances: `max: 5` behind three servers lets
-15 requests through. This includes the auth presets on sign-in.
+With `redis` or `postgres`, every instance shares one count. With `memory`, each process
+counts alone, so the real limit is `max` times the number of instances: `max: 5` behind three
+servers lets 15 requests through. This includes the auth presets on sign-in.
 
-`memory` is valid for a single server. Outside `test`, an app with a rate limit on `memory`
-warns once at boot. Use `redis` when you run more than one instance. Any other id stops the
+| Your setup                       | `drivers.store.kv` | What a take costs      |
+| -------------------------------- | ------------------ | ---------------------- |
+| One server                       | `memory`           | Nothing outside memory |
+| Several servers, no Redis        | `postgres`         | One database statement |
+| Very high traffic or one hot key | `redis`            | One Redis script       |
+
+```typescript title="oke.config.ts"
+import { defineConfig } from "okengine/config";
+
+export default defineConfig({
+  drivers: {
+    store: {
+      kv: { prod: "postgres" },
+    },
+  },
+});
+```
+
+The `blank` and `shorter` templates declare the `REDIS_URL` and `OKE_STORE_KV_URL` secrets in
+`vault.ts`; delete them when neither `store.kv` nor `signal` uses `redis`, or boot stops.
+
+`postgres` counts in the engine table `oke_kv`, so the app needs an OKModel `store.sql` that
+declares the [engine tables](/docs/reference/engine-tables). Without them boot stops with
+OKE1115; it never falls back to `memory`. A denial reads the row once more, to work out
+`retryAfterMs`. Counters are written with `synchronous_commit` off for that statement only, so
+a database crash may forget the last few. Expired counters are purged in the background.
+`sliding-log` keeps one timestamp per allowed request and rewrites them all on each take, so
+prefer another strategy, or `redis`, for a large `max`.
+
+Outside `test`, an app with a rate limit on `memory` warns once at boot. Any other id stops the
 boot with `oke boot: unknown kv driver`.
 
 ## Progressive Patterns
@@ -185,7 +213,8 @@ quota under `"anon"`.
 | `fixed-window`           | Simple reset intervals     | One counter per bucket      |
 | `sliding-log`            | Strict precision           | ZSET of event timestamps    |
 
-All five run as atomic Lua on the KV driver (memory / redis EVAL).
+All five are atomic on every KV driver: a Lua script on `memory` and `redis`, one
+`INSERT … ON CONFLICT` statement on `postgres`.
 
 <Callout title="Detailed section">
   Pick the strategy from product physics, not fashion. The default covers most HTTP write paths;
@@ -328,8 +357,8 @@ replace your own `gate.rate` declarations.
 </Accordion>
 
 <Accordion title='Denial reason "rate gate requires kv"'>
-  Configure a KV driver (`memory` for local, `redis` for multi-instance). Policy-only apps can omit
-  KV; any `gate.rate` on a hot path cannot. The HTTP envelope is still `RateLimited`.
+  Configure a KV driver (`memory` for one server, `postgres` or `redis` for several). Policy-only
+  apps can omit KV; any `gate.rate` on a hot path cannot. The HTTP envelope is still `RateLimited`.
 </Accordion>
 
 <Accordion title="Anonymous traffic burns user quotas">

@@ -111,6 +111,11 @@ export interface CreateStoreRuntimeOptions {
       }
     >
   >;
+  /**
+   * `drivers.store.kv: "postgres"` — every `store.kv` namespace lives in `oke_kv`
+   * on the engine's OKModel client, and `drivers.kv` is not used.
+   */
+  readonly kvOnSql?: boolean;
   /** Clock for cache TTLs. */
   readonly now?: () => number;
   /** Auto-cache entry cap. Default 10_000. */
@@ -655,12 +660,12 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
         options.modelAdapter ?? (options.drivers.sql?.id === "pglite" ? "pglite" : "bun");
       return createEngineState(engine).kv(name, now, adapter === "pglite" ? "pglite" : "postgres");
     }
-    if (options.drivers.sql?.id === "memory") {
+    if (!options.kvOnSql && options.drivers.sql?.id === "memory") {
       const { memoryKvDriver } = await import("../../drivers/memory.ts");
       return memoryKvDriver.open({ name, nowMs: now });
     }
     throwOke("STORE_ENGINE_TABLES_MISSING", {
-      what: `durable store.kv "${name}"`,
+      what: options.kvOnSql ? 'drivers.store.kv "postgres"' : `durable store.kv "${name}"`,
       tables: "oke_kv",
     });
   }
@@ -668,7 +673,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
   async function openKv(decl: KvStoreDecl): Promise<KvStoreFxHandle> {
     let ns = kvNs.get(decl.name);
     if (!ns) {
-      if (decl.durable === true) {
+      if (decl.durable === true || options.kvOnSql) {
         ns = await openDurableKv(decl.name);
       } else {
         const driver = options.drivers.kv;
@@ -793,7 +798,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
   const runtime: StoreRuntime = {
     modelClientAt,
     cache,
-    kvDriverId: options.drivers.kv?.id,
+    kvDriverId: options.kvOnSql ? "postgres" : options.drivers.kv?.id,
     indexDriverId: options.drivers.index?.id,
     declarations,
     register(decl) {
