@@ -79,6 +79,19 @@ Status is `429 Too Many Requests`. Clients should wait `retryAfterMs` before ret
 
 </Steps>
 
+## Where the counters live
+
+Counters live in the driver named by `drivers.store.kv`. Gate has no driver of its own.
+The default is `redis` for `dev` and `prod`, and `memory` for `test`.
+
+With `redis`, every instance shares one count. With `memory`, each process counts alone, so
+the real limit is `max` times the number of instances: `max: 5` behind three servers lets
+15 requests through. This includes the auth presets on sign-in.
+
+`memory` is valid for a single server. Outside `test`, an app with a rate limit on `memory`
+warns once at boot. Use `redis` when you run more than one instance. Any other id stops the
+boot with `oke boot: unknown kv driver`.
+
 ## Progressive Patterns
 
 From the default counter to bursty buckets and subject keys:
