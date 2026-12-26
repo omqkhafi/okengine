@@ -149,6 +149,16 @@ export class LuaKvStore {
     return e.members.size;
   }
 
+  /** redis.call("ZRANGE", key, start, stop, "WITHSCORES") — `[member, score, …]`, lowest first. */
+  zrangeWithScores(key: string, start: number, stop: number): string[] {
+    const e = this.#alive(key);
+    if (!e || e.kind !== "zset") return [];
+    return [...e.members]
+      .sort((a, b) => a[1] - b[1])
+      .slice(start, stop < 0 ? e.members.size + stop + 1 : stop + 1)
+      .flatMap(([member, score]) => [member, String(score)]);
+  }
+
   /** redis.call("HMGET", key, …fields) */
   hmget(key: string, ...fields: string[]): (string | null)[] {
     const e = this.#alive(key);

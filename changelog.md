@@ -380,6 +380,11 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 🐛 Fixed
 
+#### Rate limits
+
+- **A `fixed-window` denial gives `retryAfterMs` as the time to the end of the window.** Windows are aligned to the clock, but the value was the time left on a key set at the first hit, a full window: a first hit late in a window told the client to wait almost a window too long.
+- **A `sliding-log` denial on the `memory` driver gives the exact `retryAfterMs`**, the time until the oldest hit leaves the window, as Redis does. It was a full window.
+
 #### Failed starts
 
 - A start that fails closes everything it opened and throws the original error. Before, a `boot()` that failed after the store opened (a missing `SMTP_URL`) kept its PostgreSQL connections, and the half-started app kept claiming jobs and running them. A close that fails is logged and does not replace the error. Runtimes passed in `elements` stay the caller's.

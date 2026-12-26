@@ -74,9 +74,7 @@ end
 if n <= max then
   return {1, max - n, 0}
 end
-local pttl = redis.call('PTTL', KEYS[1])
-if pttl < 0 then pttl = windowMs end
-return {0, 0, pttl}
+return {0, 0, windowMs - (now % windowMs)}
 `.trim();
 
 const fixedWindow: StrategyDef = {
@@ -93,13 +91,14 @@ const fixedWindow: StrategyDef = {
   run(store, keys, args) {
     const max = Number(args[0]);
     const windowMs = Number(args[1]);
+    const now = Number(args[2]);
     const key = keys[0]!;
     const n = store.incr(key);
     if (n === 1) store.pexpire(key, windowMs);
     if (n <= max) return pack(true, max - n, 0);
-    let pttl = store.pttl(key);
-    if (pttl < 0) pttl = windowMs;
-    return pack(false, 0, pttl);
+    // Buckets are aligned to the clock: the next one opens at the boundary,
+    // however late in this one the key was first hit.
+    return pack(false, 0, windowMs - (now % windowMs));
   },
 };
 
@@ -202,8 +201,9 @@ const slidingLog: StrategyDef = {
     store.zremrangebyscore(key, 0, now - windowMs);
     const count = store.zcard(key);
     if (count >= max) {
-      // Approximate retry as full window (no ZRANGE WITHSCORES in host).
-      return pack(false, 0, windowMs);
+      const oldest = store.zrangeWithScores(key, 0, 0)[1];
+      const retry = oldest === undefined ? windowMs : Math.max(0, Number(oldest) + windowMs - now);
+      return pack(false, 0, retry);
     }
     store.zadd(key, now, member);
     store.pexpire(key, windowMs);
