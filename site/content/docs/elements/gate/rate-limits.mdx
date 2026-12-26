@@ -74,6 +74,8 @@ export const login = on(
 ```
 
 Status is `429 Too Many Requests`. Clients should wait `retryAfterMs` before retrying.
+For `fixed-window` it is the time to the end of the window; for `sliding-log`, the time until the
+oldest hit leaves the window.
 
 </Step>
 

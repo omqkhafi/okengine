@@ -191,6 +191,68 @@ describe("five rate strategies — concurrency", () => {
   });
 });
 
+describe("retryAfterMs of a denied take", () => {
+  const windowMs = 60_000;
+  /** A window boundary, so an offset is the position inside the window. */
+  const start = 1_000 * windowMs;
+  const drivers = [
+    { name: "memory", open: (name: string) => memoryKvDriver.open({ name }) },
+    {
+      name: "redis fake",
+      open: (name: string) => redisDriver.open({ name, client: createRedisFakeClient() }),
+    },
+    ...(redisUrl
+      ? [{ name: "redis", open: (name: string) => redisDriver.open({ name, url: redisUrl }) }]
+      : []),
+  ];
+
+  for (const driver of drivers) {
+    // The first hit lands at the offset, so a TTL set then would read a full window.
+    for (const [at, offset] of [
+      ["start", 0],
+      ["middle", 30_000],
+      ["end", 59_999],
+    ] as const) {
+      test(`fixed-window counts to the end of the window, first hit at the ${at} (${driver.name})`, async () => {
+        const kv = await driver.open("retry-fixed");
+        const options = {
+          strategy: "fixed-window" as const,
+          max: 1,
+          windowMs,
+          subject: crypto.randomUUID(),
+          nowMs: start + offset,
+        };
+        expect((await takeRate(kv, options)).allowed).toBe(true);
+        expect(await takeRate(kv, options)).toEqual({
+          allowed: false,
+          remaining: 0,
+          retryAfterMs: windowMs - offset,
+        });
+        await kv.close();
+      });
+    }
+
+    test(`sliding-log counts to when the oldest hit leaves the window (${driver.name})`, async () => {
+      const kv = await driver.open("retry-log");
+      const subject = crypto.randomUUID();
+      const take = (offset: number) =>
+        takeRate(kv, {
+          strategy: "sliding-log",
+          max: 2,
+          windowMs,
+          subject,
+          nowMs: start + offset,
+        });
+      await take(10_000);
+      await take(25_000);
+      expect((await take(40_000)).retryAfterMs).toBe(30_000);
+      // At that time the oldest hit is gone and the take passes.
+      expect((await take(70_000)).allowed).toBe(true);
+      await kv.close();
+    });
+  }
+});
+
 describe("gate boot posture", () => {
   const unguarded = [
     {
