@@ -24,6 +24,7 @@ import { createStoreRuntime, type StoreRuntime } from "../../elements/store.ts";
 import type { CreateStoreRuntimeOptions, SqlRuntimeBinding } from "../../elements/store/runtime.ts";
 import type { StoreDecl } from "../../elements/store/declare.ts";
 import { emitBootWarn } from "../../runtime/boot-warn.ts";
+import { throwOke } from "../errors.ts";
 import type { BootOptions } from "../boot.ts"; // type-only — no cycle at runtime
 import { resolveKvDriverId, type KvDriverId } from "./kv-driver.ts";
 
@@ -173,11 +174,12 @@ export function bindStore(
   const store: StoreRuntime = createStoreRuntime({
     drivers: {
       sql: sqlDriverFor(sqlId),
-      kv: kvDriverFor(kvId),
+      ...(kvId === "postgres" ? {} : { kv: kvDriverFor(kvId) }),
       files: filesDriverFor(filesId),
       index: indexDriverFor(indexId),
     },
     sql: sqlBindings,
+    ...(kvId === "postgres" ? { kvOnSql: true } : {}),
     kv: kvBindings,
     files: filesBindings,
     index: indexBindings,
@@ -204,6 +206,31 @@ export function bindStore(
     store.register?.(decl);
   }
   return store;
+}
+
+/**
+ * With `drivers.store.kv: "postgres"` every `store.kv` namespace lives in
+ * `oke_kv`, so a missing engine table stops the start instead of the first use.
+ *
+ * @param options - Boot options
+ * @param env - Active env
+ * @param docker - Docker mode
+ * @param store - The bound store runtime
+ * @throws OkeError `STORE_ENGINE_TABLES_MISSING` (OKE1115)
+ */
+export async function assertKvTables(
+  options: BootOptions,
+  env: ConfigEnv,
+  docker: boolean,
+  store: StoreRuntime | undefined,
+): Promise<void> {
+  if (resolveKvDriverId(options, env, docker) !== "postgres") return;
+  if (!(options.stores ?? []).some(isKvDecl)) return;
+  if (await store?.engineModel()) return;
+  throwOke("STORE_ENGINE_TABLES_MISSING", {
+    what: 'drivers.store.kv "postgres"',
+    tables: "oke_kv",
+  });
 }
 
 /**
@@ -338,7 +365,7 @@ function sqlDriverFor(id: string): SqlDriver {
   }
 }
 
-function kvDriverFor(id: KvDriverId): KvDriver {
+function kvDriverFor(id: "memory" | "redis"): KvDriver {
   return id === "redis" ? redisDriver : memoryDrivers.kv;
 }
 

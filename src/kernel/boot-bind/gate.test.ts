@@ -39,8 +39,8 @@ const kv = (id: string) => ({
 });
 
 describe("unknown kv driver", () => {
-  for (const id of ["postgres", "reddis"]) {
-    const message = `oke boot: unknown kv driver "${id}" — expected "memory" or "redis"`;
+  for (const id of ["pglite", "reddis"]) {
+    const message = `oke boot: unknown kv driver "${id}" — expected "memory", "redis" or "postgres"`;
 
     test(`"${id}" stops the boot of an app with no store`, async () => {
       const app = oke({ name: "t", gate: { policies: [rate()] } });
@@ -84,6 +84,11 @@ describe("in-memory rate limit warning", () => {
   test("test env does not warn", async () => {
     await bindGate({ gates: [rate()], config: kv("memory") }, Date.now, "test");
     expect(rateWarns()).toHaveLength(0);
+  });
+
+  test("the warning names both shared drivers", async () => {
+    await bindGate({ gates: [rate()], config: kv("memory") }, Date.now, "dev");
+    expect(rateWarns()[0]).toContain("redis or postgres");
   });
 
   test("redis does not warn", async () => {

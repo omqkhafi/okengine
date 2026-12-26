@@ -6,10 +6,12 @@ import type { ConfigEnv } from "../../config/index.ts";
 import { memoryDrivers } from "../../drivers/memory.ts";
 import { redisDriver } from "../../drivers/redis.ts";
 import type { KvClientLike } from "../../drivers/types.ts";
-import { createGateRuntime, type GateRuntime } from "../../elements/gate.ts";
+import { createGateRuntime, type GateKv, type GateRuntime } from "../../elements/gate.ts";
 import { flattenGateMembers } from "../../elements/gate/flatten.ts";
 import { emitBootWarn } from "../../runtime/boot-warn.ts";
+import { throwOke } from "../errors.ts";
 import type { BootOptions } from "../boot.ts";
+import { engineStateOf, type EngineModelSource } from "./engine-state.ts";
 import { resolveKvDriverId } from "./kv-driver.ts";
 
 /** Namespace for gate rate-limit counters (never shares an app kv declaration). */
@@ -31,7 +33,7 @@ function warnKvMemoryRates(): void {
   kvMemoryRateWarned = true;
   emitBootWarn(
     'oke boot: drivers.store.kv "memory" — rate limits count per instance, so N instances ' +
-      "allow N times each limit. Use drivers.store.kv redis when you run more than one.",
+      "allow N times each limit. Use drivers.store.kv redis or postgres when you run more than one.",
   );
 }
 
@@ -54,18 +56,36 @@ function kvUrlFor(docker: boolean): string {
  * @param now - Clock
  * @param env - Active environment
  * @param docker - Docker mode
+ * @param source - Store runtime, asked for the engine's OKModel client (`postgres`)
+ * @throws OkeError `STORE_ENGINE_TABLES_MISSING` (OKE1115) when `postgres` counts
+ *   rate limits and no OKModel store carries the engine tables
  */
 export async function bindGate(
   options: BootOptions,
   now: () => number,
   env: ConfigEnv = "test",
   docker = false,
+  source?: EngineModelSource,
 ): Promise<GateRuntime> {
   const kvId = resolveKvDriverId(options, env, docker);
   const injected = options.clients?.kv as KvClientLike | undefined;
 
-  let kvNs;
-  if (kvId === "redis") {
+  const limits = flattenGateMembers(options.gates ?? []).some((g) => g.kind === "rate");
+
+  let kvNs: GateKv | undefined;
+  if (kvId === "postgres") {
+    if (limits) {
+      const engine = await engineStateOf(source);
+      if (!engine) {
+        throwOke("STORE_ENGINE_TABLES_MISSING", {
+          what: 'drivers.store.kv "postgres"',
+          tables: "oke_kv",
+        });
+      }
+      const { createModelRateLimiter } = await import("../../engine-state/rate.ts");
+      kvNs = await createModelRateLimiter({ db: engine.db, namespace: GATE_KV_NAMESPACE, now });
+    }
+  } else if (kvId === "redis") {
     // Fail loud when redis is configured without URL/inject — never soft-fallback
     // to memory (that silently doubles rate budgets under horizontal scale).
     const url = injected ? undefined : kvUrlFor(docker);
@@ -76,7 +96,6 @@ export async function bindGate(
       nowMs: now,
     });
   } else {
-    const limits = flattenGateMembers(options.gates ?? []).some((g) => g.kind === "rate");
     if (limits && env !== "test") warnKvMemoryRates();
     kvNs = await memoryDrivers.kv.open({ name: GATE_KV_NAMESPACE, nowMs: now });
   }

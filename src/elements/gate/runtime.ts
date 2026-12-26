@@ -12,14 +12,13 @@ import {
   type GatePolicyContext,
   type RateGateDecl,
 } from "./declare.ts";
-import { takeRate } from "./strategies.ts";
+import { takeRate, type RateEvalKv, type RateLimiter } from "./strategies.ts";
 
-/** KV surface required for rate gates. */
-export interface GateKv {
-  /** Driver id when known (`memory` · `redis`; SQL ids unused on rate gates). */
+/** What rate gates count with: a kv that runs Lua, or a limiter of its own. */
+export type GateKv = (RateEvalKv | RateLimiter) & {
+  /** Driver id when known (`memory` · `redis` · `postgres`). */
   readonly driverId?: "memory" | "redis" | "postgres" | "pglite";
-  eval<T = unknown>(script: string, keys: readonly string[], args?: readonly string[]): Promise<T>;
-}
+};
 
 /** Options for {@link createGateRuntime}. */
 export interface CreateGateRuntimeOptions {
@@ -45,7 +44,7 @@ export interface GateEvaluation {
 export interface GateRuntime {
   /** Registered declarations by name. */
   readonly gates: ReadonlyMap<string, GateDecl>;
-  /** KV backend used for rate limits (`memory` · `redis`, or unset). */
+  /** KV backend used for rate limits (`memory` · `redis` · `postgres`, or unset). */
   readonly kvDriverId: "memory" | "redis" | "postgres" | "pglite" | undefined;
   /**
    * Evaluate a gate chain in order; stop on first denial.

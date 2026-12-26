@@ -203,7 +203,7 @@ driver-level `eval` (Gate rate Lua stays on Redis). See
 | `ttlMs`  | `ttlMs(key)`            | Remaining ms, or `null`         | Read        |
 
 Handle also exposes `ref` (`kv:name`) and `driverId`
-(`memory` · `redis` · `postgres` · `pglite` when durable).
+(`memory` · `redis` · `postgres` · `pglite`).
 
 There is **no** public `incr`, `setNx`, `del` alias, or `eval` on the fx handle.
 Gate rate strategies use Redis `eval` internally — not application Flows.
@@ -213,7 +213,7 @@ Gate rate strategies use Redis `eval` internally — not application Flows.
 Every `store.kv(name)` registers a Manifest resource `kv:name`. The string you
 pass is the namespace id — keys inside it are relative to that namespace.
 
-**Cache namespace** (default) — opens on `drivers.store.kv` (`redis` / `memory`):
+**Cache namespace** (default) — opens on `drivers.store.kv` (`redis` / `memory` / `postgres`):
 
 ```typescript
 export const sessions = store.kv("sessions");
@@ -453,8 +453,8 @@ export const save = on(
 </Accordion>
 
 <Accordion title="What durable does not do">
-  Durable namespaces reject Lua/`eval`. Gate rate buckets and any Redis-only
-  atomic scripts stay on a cache (`redis` / `memory`) namespace.
+  Durable namespaces reject Lua/`eval`. Gate rate buckets follow `drivers.store.kv`, and any
+  Redis-only atomic scripts stay on a `redis` / `memory` namespace.
 
 ```text
 oke store: durable store.kv does not support eval
@@ -551,12 +551,17 @@ writes (`set` · `delete`). Declare the same refs when you hand-write
 | Driver                                       | Runs as                           | Best for                           |
 | -------------------------------------------- | --------------------------------- | ---------------------------------- |
 | `redis`                                      | Dragonfly by default (Redis-wire) | Dev + prod default                 |
-| `memory`                                     | Process map                       | Test default                       |
+| `memory`                                     | Process map                       | Test default; one server           |
+| `postgres`                                   | `oke_kv` on your OKModel store    | Several servers without Redis      |
 | Durable (`postgres` / `pglite` via `oke_kv`) | OKModel store with `okeTables`    | Namespaces that must outlive Redis |
 
 Defaults: `redis` / `memory` / `redis` (dev / test / prod). Pin overrides in
 `oke.config.ts`; image pins stay under `images.store.kv` — the driver id stays
 `redis` for Valkey / Dragonfly / Upstash wire-compatible servers.
+
+With `drivers.store.kv: "postgres"`, every namespace behaves as `{ durable: true }` does,
+with no flag: it lives in `oke_kv`, rejects `eval`, and needs the engine tables. Boot stops with
+OKE1115 without them.
 
 Gate rate strategies inherit `drivers.store.kv` (no separate `drivers.gate`).
 

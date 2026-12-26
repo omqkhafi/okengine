@@ -152,9 +152,28 @@ export function resolveImages(
   manifest?: Manifest,
 ): Readonly<Record<string, string>> {
   const explicit = config?.images ? flattenImagesConfig(config.images) : manifest?.images;
-  if (explicit && Object.keys(explicit).length > 0) return explicit;
+  if (explicit && Object.keys(explicit).length > 0) {
+    return config ? withoutUnusedKvImage(explicit, config) : explicit;
+  }
   if (config) return defaultImagesFromConfig(config);
   return {};
+}
+
+/**
+ * Drop a pinned `store.kv` image nothing connects to: KV in `postgres` and no
+ * redis signal. Read off the same column {@link defaultImagesFromConfig} reads.
+ *
+ * @param images - Pinned images by role
+ * @param config - Loaded config
+ */
+function withoutUnusedKvImage(
+  images: Readonly<Record<string, string>>,
+  config: OkeConfig,
+): Readonly<Record<string, string>> {
+  if (dockerOrProdId(config.drivers?.store?.kv) !== "postgres") return images;
+  if ((dockerOrProdId(config.drivers?.signal) ?? "redis") === "redis") return images;
+  const { "store.kv": _unused, ...rest } = images;
+  return rest;
 }
 
 /** Compact driver mismatch for {@link formatStackSummary}. */

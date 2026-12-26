@@ -35,6 +35,16 @@ export interface TakeRateOptions {
   readonly nowMs?: number;
 }
 
+/** A kv that runs the Lua strategies (memory, redis). */
+export interface RateEvalKv {
+  eval<T = unknown>(script: string, keys: readonly string[], args?: readonly string[]): Promise<T>;
+}
+
+/** A backend with its own atomic take, in place of Lua (`postgres`). */
+export interface RateLimiter {
+  take(options: TakeRateOptions): Promise<RateTakeResult>;
+}
+
 /** Lua + key layout for one strategy. */
 interface StrategyDef {
   readonly lua: string;
@@ -345,21 +355,16 @@ for (const def of Object.values(RATE_STRATEGIES)) {
 }
 
 /**
- * Atomically take one slot from a rate limiter via kv EVAL.
+ * Atomically take one slot from a rate limiter.
  *
- * @param kv - KV namespace with `eval`
+ * @param kv - KV namespace with `eval`, or a {@link RateLimiter}
  * @param options - Strategy / max / window / subject
  */
 export async function takeRate(
-  kv: {
-    eval<T = unknown>(
-      script: string,
-      keys: readonly string[],
-      args?: readonly string[],
-    ): Promise<T>;
-  },
+  kv: RateEvalKv | RateLimiter,
   options: TakeRateOptions,
 ): Promise<RateTakeResult> {
+  if ("take" in kv) return kv.take(options);
   const def = RATE_STRATEGIES[options.strategy];
   const nowMs = options.nowMs ?? Date.now();
   const keys = def.keys(options.subject, nowMs, options.windowMs);
