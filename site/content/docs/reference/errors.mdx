@@ -204,6 +204,10 @@ Prefer `error.message` in UI code.
 | `42P01` / `42703` with `domainDdl: "off"`                             | **OKE1110** (unchanged)                                                           |
 | other SQLSTATE                                                        | `DatabaseError` `unknown` **500**                                                 |
 
+The default `flow.retry` and `fx.retry` filter stops at once on the constraint and input rows, so
+the side effects before the statement happen once. Pass your own `when` to
+[retry one of them](/docs/elements/flow).
+
 #### KV auto-map
 
 Redis-wire `store.kv` only (not Gate / Signal clients). Memory KV does not throw these.

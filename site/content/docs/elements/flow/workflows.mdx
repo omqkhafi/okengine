@@ -484,13 +484,13 @@ Two layers — do not mix them up.
 | `fx.retry` inside `fx.step` | One provider call | Step commits once, after success | No                           |
 | `flow({ retry })`           | Whole `do`        | Same session; rewind + replay    | After the last attempt fails |
 
-| `retry` option | Default                | Meaning                                       |
-| -------------- | ---------------------- | --------------------------------------------- |
-| `retries`      | `0`                    | Extra attempts after the first                |
-| `delay`        | `50` (ms) or `"100ms"` | Initial backoff                               |
-| `backoff`      | `2`                    | Multiplier after each retry                   |
-| `jitter`       | `true`                 | Full jitter (thundering-herd)                 |
-| `when`         | thrown errors          | Skips abort and sleep park (`JournalSuspend`) |
+| `retry` option | Default                         | Meaning                        |
+| -------------- | ------------------------------- | ------------------------------ |
+| `retries`      | `0`                             | Extra attempts after the first |
+| `delay`        | `50` (ms) or `"100ms"`          | Initial backoff                |
+| `backoff`      | `2`                             | Multiplier after each retry    |
+| `jitter`       | `true`                          | Full jitter (thundering-herd)  |
+| `when`         | see [Flow](/docs/elements/flow) | Which thrown errors run again  |
 
 **Consequence:** put provider retries inside the step; use Flow `retry` for
 transient failures **after** a step (network to your own `fx.call`).

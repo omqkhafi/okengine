@@ -6,22 +6,7 @@ it, so a release is only announced once it is written here.
 
 Upcoming work lives under `## Unreleased`. `bun run bump` promotes that
 section into `## v<version> — <YYYY-MM-DD>`. Every bullet belongs to an
-`### ✨ Added` / `### 💥 Breaking Changes` / `### ♻️ Changed` / `### 🐛 Fixed
-
-#### App auth
-
-- A plugged `mcpOauth` is now wired into `gate.auth`: the app accepts the tokens the server issues without `gate.auth.oauthResource` set by hand. An explicit `oauthResource` wins. Two installs that name different issuers or resources fail with OKE1404 instead of a plain plugin-conflict error.
-
-#### Signals
-
-- `emit(…, { idempotencyKey })` works on the `redis` driver instead of throwing. One Lua script checks the key and does the `XADD` or `PUBLISH`, so a retry from any instance sends nothing for `signal.idempotencyTtlMs` (new, default 24 h). The `nats` driver still refuses a key, now with `OkeError` OKE1241 in place of a plain `Error`.
-- Fan-out on the `postgres` signal driver does less per pass, so `broadcast` delivers about 30–40% faster on PostgreSQL. A poll no longer reads rows this instance already delivered, expired `broadcast` rows are deleted at most once a second, and a bus that declares only `once` signals does not poll for fan-out. `src/bench/g03-signal-fanout.bench.ts` measures it.
-- A signal commit whose reply was lost (OKM1401, OKM1402) is sent once more with the same message ids, and the insert skips an id that is already there (`ON CONFLICT (id) DO NOTHING`). Before, a failed look for the row reported a failure even when it had landed, and the caller's next emit could deliver a `once` message twice. If the second send fails too, the emit still fails as an unknown outcome.
-
-#### Redis
-
-- Closing a `redis` signal bus no longer raises an unhandled `ERR_REDIS_CONNECTION_CLOSED`. The unsubscribe of a `broadcast` or `live` channel was not awaited before its connection closed.
-
+`### ✨ Added` / `### 💥 Breaking Changes` / `### ♻️ Changed` / `### 🐛 Fixed`
 group (also `### ⚠️ Deprecated` · `### 🔥 Removed` · `### 🔒 Security` when
 needed). Large groups add `####` area headings so the list stays scannable.
 
@@ -394,6 +379,20 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Linting runs on Bun's built-in `bun lint --type-aware` instead of the `oxlint` and `oxlint-tsgolint` packages (`lint:repo`, `lint:fix`). `.oxlintrc.json` stays: Bun reads it, and `bun lint --doctor` reports 204 rules native, none in JavaScript. The effective root config is the same 111 rules at the same levels. The gate (`--quiet`, errors only) gives the same result as before, including on an injected `react/jsx-key` error. Warning counts differ on two rules, because Bun's engine is newer than `oxlint` 1.98: `typescript/no-meaningless-void-operator` 40 → 1 and `jsx-a11y/prefer-tag-over-role` 2 → 10 (827 → 796 warnings in all). The type-aware rules run without the `tsgolint` binary. `oxlint` and `oxlint-tsgolint` leave the root `devDependencies`.
 
 ### 🐛 Fixed
+
+#### Flow retry
+
+- A flow `retry` and `fx.retry` no longer run the work again after a database error that gives the same answer every time (`invalid`, `not_null`, `check`, `foreign_key`, `unique`, `exclusion`, `not_unique`, `schema_drift`, `read_only`). Before, a duplicate insert under `retries: 2` ran the whole `do` 3 times, side effects included, then answered `409`. A flow that wants a new value on a collision passes its own `when`.
+
+#### App auth
+
+- A plugged `mcpOauth` is now wired into `gate.auth`: the app accepts the tokens the server issues without `gate.auth.oauthResource` set by hand. An explicit `oauthResource` wins. Two installs that name different issuers or resources fail with OKE1404 instead of a plain plugin-conflict error.
+
+#### Signals
+
+- `emit(…, { idempotencyKey })` works on the `redis` driver instead of throwing. One Lua script checks the key and does the `XADD` or `PUBLISH`, so a retry from any instance sends nothing for `signal.idempotencyTtlMs` (new, default 24 h). The `nats` driver still refuses a key, now with `OkeError` OKE1241 in place of a plain `Error`.
+- Fan-out on the `postgres` signal driver does less per pass, so `broadcast` delivers about 30–40% faster on PostgreSQL. A poll no longer reads rows this instance already delivered, expired `broadcast` rows are deleted at most once a second, and a bus that declares only `once` signals does not poll for fan-out. `src/bench/g03-signal-fanout.bench.ts` measures it.
+- A signal commit whose reply was lost (OKM1401, OKM1402) is sent once more with the same message ids, and the insert skips an id that is already there (`ON CONFLICT (id) DO NOTHING`). Before, a failed look for the row reported a failure even when it had landed, and the caller's next emit could deliver a `once` message twice. If the second send fails too, the emit still fails as an unknown outcome.
 
 #### Client streams
 
