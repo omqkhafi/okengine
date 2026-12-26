@@ -256,7 +256,7 @@ export interface CdcFeedOptions {
 export interface CdcFeed {
   /** Tables followed, as `store.table`. */
   readonly tables: readonly string[];
-  /** Stop every subscription. */
+  /** Stop every subscription and take its job consumers off the queue. */
   stop(): Promise<void>;
 }
 
@@ -313,22 +313,28 @@ export async function startCdcFeed(options: CdcFeedOptions): Promise<CdcFeed> {
       console.error(`oke cdc: change feed of "${table}" failed`, error);
     });
 
+  // Stopping takes the consumers off too: the queue may outlive this app (a caller's runtime).
+  const consumers: Array<() => void | Promise<void>> = [];
+  const subscriptions: FeedSubscription[] = [];
+  const stopAll = async (): Promise<void> => {
+    await Promise.all(subscriptions.splice(0).map((s) => s.stop().catch(() => undefined)));
+    await Promise.all(consumers.splice(0).map((unsubscribe) => unsubscribe()));
+  };
+
   // Consumers first, so a job written the moment the feed starts has a taker.
   const subscribed = new Set<string>();
   for (const entry of plan) {
     for (const flow of entry.flows) {
       if (subscribed.has(flow)) continue;
       subscribed.add(flow);
-      await bus.subscribe(cdcSignalName(flow), cdcConsumerId(flow), async (message) => {
-        await options.run(flow, message.payload as CdcPayload, message.origin);
-      });
+      consumers.push(
+        await bus.subscribe(cdcSignalName(flow), cdcConsumerId(flow), async (message) => {
+          await options.run(flow, message.payload as CdcPayload, message.origin);
+        }),
+      );
     }
   }
 
-  const subscriptions: FeedSubscription[] = [];
-  const stopAll = async (): Promise<void> => {
-    await Promise.all(subscriptions.splice(0).map((s) => s.stop().catch(() => undefined)));
-  };
   try {
     for (const entry of plan) {
       const client = options.client(entry.store) as Record<

@@ -161,15 +161,16 @@ describe("cdc job names and keys", () => {
 });
 
 describe("startCdcFeed refusals", () => {
-  const bus = {
-    async subscribe() {
-      return () => {};
-    },
-    async emit() {},
-  } as unknown as SignalBus;
-
   function start(runError: unknown) {
     const stopped: string[] = [];
+    const consumers = new Set<string>();
+    const bus = {
+      async subscribe(_signal: string, id: string) {
+        consumers.add(id);
+        return () => void consumers.delete(id);
+      },
+      async emit() {},
+    } as unknown as SignalBus;
     const client = {
       fed: {
         watch: () => ({
@@ -180,6 +181,7 @@ describe("startCdcFeed refusals", () => {
     };
     return {
       stopped,
+      consumers,
       started: startCdcFeed({
         targets: [target("audit", "fed", "app")],
         stores: [app],
@@ -193,13 +195,15 @@ describe("startCdcFeed refusals", () => {
 
   test("a feed that cannot start is a boot error naming the table and the code", async () => {
     const refusal = Object.assign(new Error("no lease table"), { code: "OKM1520" });
-    const { started, stopped } = start(refusal);
+    const { started, stopped, consumers } = start(refusal);
     const message = ((await started.catch((e: Error) => e)) as Error).message;
     expect(message).toStartWith("oke boot: ");
     expect(message).toContain('table "fed"');
     expect(message).toContain("(OKM1520): no lease table");
     // Nothing is left running behind a failed boot.
     expect(stopped).toEqual(["fed"]);
+    // The queue may be the caller's and stays open: no consumer of this app stays on it.
+    expect([...consumers]).toEqual([]);
   });
 });
 

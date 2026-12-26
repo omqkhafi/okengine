@@ -6,7 +6,7 @@
  * are created.
  */
 
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { schema, table, t } from "okmodel/pg";
 import { columnTenancy, global } from "okmodel/tenancy";
 import { z } from "zod";
@@ -14,6 +14,8 @@ import { signal } from "../elements/signal.ts";
 import { inProcessDescribeCount } from "../schema-facts/describe.ts";
 import { store } from "../elements/store/declare.ts";
 import { resetStores } from "../elements/store/declare.ts";
+import type { StoreRuntime } from "../elements/store.ts";
+import * as storeBind from "../kernel/boot-bind/store.ts";
 import { defineSeed, normalizeSeedFns } from "../elements/store/seed.ts";
 import { oke } from "../kernel/app.ts";
 import { createFx } from "../kernel/fx.ts";
@@ -150,6 +152,39 @@ function seedFx(app: TestApp) {
 }
 
 describe("createTestApp — OKModel app on the shared PGlite", () => {
+  test("a boot that fails closes the store the harness built, and the next one works", async () => {
+    const bind = storeBind.bindStore;
+    const built: StoreRuntime[] = [];
+    const spy = spyOn(storeBind, "bindStore").mockImplementation((...args) => {
+      const runtime = bind(...args);
+      built.push(runtime);
+      return runtime;
+    });
+    const boom = new Error("runs store cannot open");
+    try {
+      const error = await createTestApp(build(), {
+        capability: "open",
+        boot: {
+          runs: {
+            driver: {
+              id: "memory",
+              open: async () => {
+                throw boom;
+              },
+            },
+          },
+        },
+      }).catch((e: unknown) => e);
+      expect(error).toBe(boom);
+      expect(built).toHaveLength(1);
+      expect(built[0]!.model("db")).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+    const app = await boot();
+    expect(app.app.booted).toBe(true);
+  });
+
   test("insert and find through fx.store(db).<table>, scoped to the caller's tenant", async () => {
     const app = await boot();
     const acme = await app.auth.loginAs({ tenantId: "acme" });

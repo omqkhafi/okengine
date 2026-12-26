@@ -144,4 +144,99 @@ describe.skipIf(database === undefined)("a failed start on real PostgreSQL", () 
     expect(failedRan).toEqual([]);
     expect(healthyRan.toSorted()).toEqual([1, 2, 3, 4, 5]);
   }, 60_000);
+
+  test("a job waiting before a failed start, early or late, is left for a healthy app", async () => {
+    await app?.stop();
+    resetBindings();
+    resetFlowSeq();
+    resetSignals();
+    resetStores();
+    const main = store.sql("main", { schema: engineSchema });
+    // `optional`: the producer below emits with no consumer of its own.
+    const job = signal.once("boot-close-waiting", { optional: true });
+    const healthyRan: number[] = [];
+    const failedRan: number[] = [];
+    // Each `oke()` takes the flows registered so far, so each app registers its own.
+    const register = () =>
+      on(
+        job,
+        flow("boot-close.waiting", {
+          do: (payload: { n: number }) => {
+            healthyRan.push(payload.n);
+          },
+        }),
+      );
+    const options = {
+      env: "dev",
+      docker: false,
+      startScheduler: true,
+      schedulerIntervalMs: 20,
+      config: {
+        db: { driver: "bun" },
+        drivers: {
+          channel: { email: { dev: "console" } },
+          journal: { dev: "postgres" },
+          signal: { dev: "postgres" },
+          store: { sql: { dev: "postgres" }, kv: { dev: "memory" } },
+        },
+      },
+    } as const;
+
+    process.env.DATABASE_URL = healthyLogin.url;
+    const producer = await bootApplication({
+      ...options,
+      stores: [main],
+      signals: [job],
+    } as unknown as BootOptions);
+    const sent = [1];
+    const send = (n: number) => producer.signal!.emit(job.name, { n });
+    await send(1);
+
+    process.env.DATABASE_URL = failingLogin.url;
+    register();
+    const failing = oke({ name: "boot-close", stores: [main], signals: [job], env: "dev" });
+    const onSignal = (_name: string, payload: unknown) => {
+      failedRan.push((payload as { n: number }).n);
+    };
+    // Both failures stall first, while one more job arrives: its wake-up makes a
+    // consumer that already subscribed claim everything that waits.
+    const lateFail = async (): Promise<never> => {
+      sent.push(sent.length + 1);
+      await send(sent.length);
+      await Bun.sleep(500);
+      throw new Error("late");
+    };
+
+    // Early: the runs store opens after the queue, inside bootApplication.
+    await expect(
+      failing.boot({
+        ...options,
+        onSignal,
+        runs: { driver: { id: "memory", open: lateFail } },
+      } as never),
+    ).rejects.toThrow("late");
+
+    // Late: the decision labels load after bootApplication returned.
+    const root = new URL(".", import.meta.url).pathname;
+    await expect(
+      failing.boot({
+        ...options,
+        onSignal,
+        rootDir: root,
+        manifest: { flows: {}, ai: { decisions: { triage: {} } } },
+        elements: { journal: { store: { decisions: { drift: lateFail } } } },
+      } as never),
+    ).rejects.toThrow("late");
+    expect(failedRan).toEqual([]);
+
+    process.env.DATABASE_URL = healthyLogin.url;
+    register();
+    app = oke({ name: "boot-close", stores: [main], signals: [job], env: "dev" });
+    await app.boot(options as never);
+    await eventually(() => healthyRan.length >= sent.length);
+    expect(healthyRan.toSorted()).toEqual(sent);
+    expect(failedRan).toEqual([]);
+    expect(sent).toEqual([1, 2, 3]);
+    await producer.close();
+  }, 60_000);
 });

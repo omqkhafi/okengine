@@ -8,6 +8,7 @@ import type { VaultDriver } from "../drivers/vault-types.ts";
 import { memoryRunsDriver } from "../runs/index.ts";
 import type { RunsDriver } from "../runs/types.ts";
 import { createSignalRuntime } from "../elements/signal.ts";
+import { resetSignals, signal as declareSignal } from "../elements/signal/declare.ts";
 import { memorySignalDriver } from "../drivers/signal-memory.ts";
 import { vault } from "../elements/vault.ts";
 import { oke } from "./app.ts";
@@ -71,6 +72,7 @@ describe("a failed start", () => {
   afterEach(() => {
     resetBindings();
     resetFlowSeq();
+    resetSignals();
   });
 
   test("closes what boot opened and throws the error unchanged", async () => {
@@ -142,23 +144,72 @@ describe("a failed start", () => {
     expect(seen.vaultOpen).toBe(1);
   });
 
-  test("a failure after the elements are bound stops the whole app", async () => {
-    const { seen, options } = probes();
-    const app = oke({ name: "boot-close", env: "test" });
-    // Declared decisions need a project root for their lockfile: checked after bootApplication.
+  /** Declared decisions need a project root for their lockfile: checked after bootApplication. */
+  const failingLate = async (run: (manifest: never) => Promise<unknown>): Promise<void> => {
     const root = process.env["OKE_ROOT_DIR"];
     delete process.env["OKE_ROOT_DIR"];
     try {
-      const error = await caught(
-        app.boot({ ...options, manifest: { ai: { decisions: { triage: {} } } } as never }),
-      );
+      const error = await caught(run({ ai: { decisions: { triage: {} } } } as never));
       expect(String(error)).toContain("decision lockfile cannot load");
     } finally {
       if (root !== undefined) process.env["OKE_ROOT_DIR"] = root;
     }
-    expect(app.booted).toBe(false);
-    expect(app.readyState).toBe("booting");
-    expect(seen.vaultClosed).toBe(1);
+  };
+
+  test("a failure after the elements are bound closes everything boot opened", async () => {
+    const { seen, options } = probes();
+    let signalClosed = 0;
+    const open = memorySignalDriver.open;
+    const opened = spyOn(memorySignalDriver, "open").mockImplementation(async (o) => {
+      const bus = await open(o);
+      const close = bus.close.bind(bus);
+      bus.close = async () => {
+        signalClosed += 1;
+        await close();
+      };
+      return bus;
+    });
+    const app = oke({
+      name: "boot-close",
+      env: "test",
+      signals: [declareSignal.once("boot-close-own")],
+    });
+    try {
+      await failingLate((manifest) => app.boot({ ...options, manifest }));
+      expect(app.booted).toBe(false);
+      expect(app.readyState).toBe("booting");
+      expect(seen).toEqual({ vaultOpen: 1, vaultClosed: 1, runsOpen: 1, runsClosed: 1 });
+      expect(opened).toHaveBeenCalledTimes(1);
+      expect(signalClosed).toBe(1);
+      await app.stop();
+    } finally {
+      opened.mockRestore();
+    }
+  });
+
+  test("a late failure leaves the caller's signal running, and a second boot uses it", async () => {
+    const { options } = probes();
+    const job = declareSignal.once("boot-close-theirs");
+    const signal = createSignalRuntime({ driver: memorySignalDriver, now: () => 0 });
+    signal.register(job);
+    const bus = await signal.start();
+    const quiesce = spyOn(bus, "quiesce");
+    const close = spyOn(signal, "close");
+    const app = oke({ name: "boot-close", env: "test", signals: [job] });
+
+    await failingLate((manifest) => app.boot({ ...options, elements: { signal }, manifest }));
+    expect(quiesce).not.toHaveBeenCalled();
+    expect(close).not.toHaveBeenCalled();
+
+    await app.boot({ ...options, elements: { signal } });
+    const ran: unknown[] = [];
+    await bus.subscribe(job.name, "theirs", (message) => void ran.push(message.payload));
+    await bus.emit(job.name, { n: 1 });
+    await bus.drain();
+    expect(ran).toEqual([{ n: 1 }]);
+
+    // A good start makes `stop()` close what the caller passed in, as before.
     await app.stop();
+    expect(close).toHaveBeenCalledTimes(1);
   });
 });

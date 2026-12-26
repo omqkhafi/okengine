@@ -383,6 +383,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 #### Failed starts
 
 - A start that fails closes everything it opened and throws the original error. Before, a `boot()` that failed after the store opened (a missing `SMTP_URL`) kept its PostgreSQL connections, and the half-started app kept claiming jobs and running them. A close that fails is logged and does not replace the error. Runtimes passed in `elements` stay the caller's.
+- A failure after the elements are up (the last steps of `app.boot()`, or starting consumers, wakes and the scheduler) is undone the same way. Before, it quiesced and closed a signal runtime you passed in `elements`, so a second `boot()` got a halted queue, and it left the runs store boot had opened. Stopping the change feed now also takes its `changed()` consumers off the queue. `createTestApp()` closes the store it built when the boot fails.
 - Signal consumers, clock wakes and the scheduler start after every other boot step, so no job runs before the app is complete.
 - `app.boot()` can be called again after a failed start. A lazy start on a request still keeps the first failure and does not retry on every request.
 - `close()` also closes a standalone postgres cron store and the redis signal client that boot made. When a close fails, the rest still close and `close()` rejects with the first error.

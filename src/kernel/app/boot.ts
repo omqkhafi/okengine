@@ -330,22 +330,17 @@ async function bootSteps(
   // Consumers, wakes and the scheduler start after the steps below, not inside
   // bootApplication: no job runs before the app is complete.
   let start: (() => Promise<void>) | undefined;
-  const result = await bootApplication(merged, (deferred) => {
+  let undo: (() => Promise<void>) | undefined;
+  const result = await bootApplication(merged, (deferred, undoStart) => {
     start = deferred;
+    undo = undoStart;
   });
   state.bootResult = result;
   try {
     await finishBoot(state, overrides, result, merged, cdcDecls);
     await start!();
   } catch (error) {
-    // The app is up enough to need a full stop; its errors never replace this one.
-    await stopApp(state, async (step) => {
-      try {
-        await step();
-      } catch (closeError) {
-        console.error("oke boot: stopping after a failed start failed", closeError);
-      }
-    });
+    await stopApp(state, undo!);
     throw error;
   }
   // Boot-time orphan discovery: resume/schedule any `running` / `sleeping`
@@ -454,16 +449,21 @@ async function finishBoot(
  * a start that fails after the elements are up both come through here.
  *
  * @param state - App state
- * @param step - Runs one step; a failed start passes one that logs and goes on
+ * @param undo - Set by a failed start: closes what boot opened and leaves the
+ *   caller's runtimes, in place of the lease release and `close()`. Each step
+ *   then logs its error and goes on, so it never replaces the start's error
  */
-export async function stopApp(
-  state: AppState,
-  step: (run: () => unknown) => Promise<void> = async (run) => {
-    await run();
-  },
-): Promise<void> {
+export async function stopApp(state: AppState, undo?: () => Promise<void>): Promise<void> {
   const booted = state.bootResult;
   if (!booted) return;
+  const step = async (run: () => unknown): Promise<void> => {
+    try {
+      await run();
+    } catch (error) {
+      if (!undo) throw error;
+      console.error("oke boot: stopping after a failed start failed", error);
+    }
+  };
   await step(clearJournalHeartbeats);
   await step(() => booted.stopScheduler());
   // The change feed stops before the store and the queue close under it.
@@ -474,19 +474,23 @@ export async function stopApp(
   }
   // Open live reads end before the store closes under their watches.
   await step(async () => (await import("../live-read.ts")).closeLiveReads(state.liveLimits));
-  // Proactive lease release so survivors need not wait for TTL reclaim.
-  await step(() =>
-    releaseInstanceLeases({
-      bootResult: {
-        signal: booted.signal,
-        clock: booted.clock,
-        journal: booted.journal,
-        instances: booted.instances,
-      },
-      stop: async () => {},
-    }),
-  );
-  await step(() => booted.close());
+  if (undo) {
+    await step(undo);
+  } else {
+    // Proactive lease release so survivors need not wait for TTL reclaim.
+    await step(() =>
+      releaseInstanceLeases({
+        bootResult: {
+          signal: booted.signal,
+          clock: booted.clock,
+          journal: booted.journal,
+          instances: booted.instances,
+        },
+        stop: async () => {},
+      }),
+    );
+    await step(() => booted.close());
+  }
   state.bootResult = undefined;
   state.readyState = "booting";
 }
