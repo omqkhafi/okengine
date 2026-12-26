@@ -380,6 +380,14 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 🐛 Fixed
 
+#### Failed starts
+
+- A start that fails closes everything it opened and throws the original error. Before, a `boot()` that failed after the store opened (a missing `SMTP_URL`) kept its PostgreSQL connections, and the half-started app kept claiming jobs and running them. A close that fails is logged and does not replace the error. Runtimes passed in `elements` stay the caller's.
+- Signal consumers, clock wakes and the scheduler start after every other boot step, so no job runs before the app is complete.
+- `app.boot()` can be called again after a failed start. A lazy start on a request still keeps the first failure and does not retry on every request.
+- `close()` also closes a standalone postgres cron store and the redis signal client that boot made. When a close fails, the rest still close and `close()` rejects with the first error.
+- With two OKModel stores, a client still opening when the other store failed is closed too.
+
 #### Flow retry
 
 - A flow `retry` and `fx.retry` no longer run the work again after a database error that gives the same answer every time (`invalid`, `not_null`, `check`, `foreign_key`, `unique`, `exclusion`, `not_unique`, `schema_drift`, `read_only`). Before, a duplicate insert under `retries: 2` ran the whole `do` 3 times, side effects included, then answered `409`. A flow that wants a new value on a collision passes its own `when`.

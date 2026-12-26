@@ -218,7 +218,9 @@ export function createModelLifecycle(
   }
 
   async function run(): Promise<void> {
-    await Promise.all(
+    // Every open settles before a failure is thrown, so the close that follows
+    // also gets a client that was still opening when another one failed.
+    const results = await Promise.allSettled(
       targets().map(async (target) => {
         const client = await openModelClient(adapter, target, (c) => opened.push(c), connectFor);
         if (stopping) return;
@@ -226,6 +228,9 @@ export function createModelLifecycle(
         clients.set(target.name, client);
       }),
     );
+    for (const result of results) {
+      if (result.status === "rejected") throw result.reason;
+    }
   }
 
   return {

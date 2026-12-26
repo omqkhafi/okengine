@@ -493,6 +493,11 @@ export const app = oke({
 The `redis` driver looks at the first 10,000 unacknowledged entries of a stream when it picks the
 next job. A backlog on one key longer than that holds back other keys until it shrinks.
 
+## Startup
+
+A process claims no job until every boot step has passed. A start that fails closes what it opened and
+leaves the queued jobs for another process.
+
 ## Shutdown
 
 `app.stop()` and `SIGTERM` stop claiming, wait for the running jobs, then release leases. Jobs not

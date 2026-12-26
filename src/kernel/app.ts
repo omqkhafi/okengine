@@ -27,11 +27,9 @@ import { consumeRegisteredFlowUnits } from "./flow-units.ts";
 import type { HookMap } from "./hooks.ts";
 import {
   createMemoryJournalStore,
-  clearJournalHeartbeats,
   JOURNAL_DEFAULT_LEASE_MS,
   type JournalStore,
 } from "./journal.ts";
-import { releaseInstanceLeases } from "./graceful-shutdown.ts";
 import { mintInstanceId } from "./instance-id.ts";
 import type { JournalRuntime } from "./boot-bind/journal.ts";
 import { listBindings, resetBindings, type Binding } from "./on.ts";
@@ -60,7 +58,7 @@ import {
 import { mirrorAuthCookies } from "./app/auth-cookies.ts";
 import type { AppState } from "./app/state.ts";
 import { execute } from "./app/execute.ts";
-import { doBoot } from "./app/boot.ts";
+import { doBoot, stopApp } from "./app/boot.ts";
 import { resumeDurable } from "./app/durable.ts";
 import { loadFx } from "./app-load.ts";
 import { handleFetch } from "./app/fetch.ts";
@@ -266,6 +264,7 @@ export function oke(options: OkeOptions): OkeApp {
     bootResult: undefined,
     cdcFeed: undefined,
     bootPromise: undefined,
+    bootFailed: false,
     readyState: "booting",
     bootEnv: options.env,
     searchEmbedFlowsBound: false,
@@ -339,7 +338,7 @@ export function oke(options: OkeOptions): OkeApp {
     },
     async boot(overrides) {
       if (state.bootResult) return app;
-      if (!state.bootPromise) {
+      if (!state.bootPromise || state.bootFailed) {
         state.bootPromise = doBoot(state, overrides);
       }
       await state.bootPromise;
@@ -347,30 +346,8 @@ export function oke(options: OkeOptions): OkeApp {
     },
     async stop() {
       if (!state.bootResult) return;
-      clearJournalHeartbeats();
-      state.bootResult.stopScheduler();
-      // The change feed stops before the store and the queue close under it.
-      if (state.cdcFeed) {
-        const stopping = state.cdcFeed;
-        state.cdcFeed = undefined;
-        await stopping.stop();
-      }
-      // Open live reads end before the store closes under their watches.
-      (await import("./live-read.ts")).closeLiveReads(liveLimits);
-      // Proactive lease release so survivors need not wait for TTL reclaim.
-      await releaseInstanceLeases({
-        bootResult: {
-          signal: state.bootResult.signal,
-          clock: state.bootResult.clock,
-          journal: state.bootResult.journal,
-          instances: state.bootResult.instances,
-        },
-        stop: async () => {},
-      });
-      await state.bootResult.close();
-      state.bootResult = undefined;
+      await stopApp(state);
       state.bootPromise = undefined;
-      state.readyState = "booting";
     },
     get authBinding() {
       return state.authBinding;

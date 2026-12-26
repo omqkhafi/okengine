@@ -18,6 +18,7 @@ import { createPostgresCronStore } from "../../drivers/clock-postgres.ts";
 import { resolveDriverId, type ConfigEnv } from "../../config/index.ts";
 import { CLOCK_DEFAULTS } from "../../config/driver-defaults.ts";
 import type { BootOptions } from "../boot.ts";
+import type { BootHooks } from "../boot.ts";
 import { engineStateOf, type EngineModelSource } from "./engine-state.ts";
 
 /** Result of binding a clock runtime. */
@@ -61,6 +62,7 @@ function resolveDefaultClockTimezone(options: BootOptions): string | undefined {
  * @param now - Clock
  * @param prebuilt - Optional injected runtime
  * @param source - Store runtime, asked for the engine's OKModel client
+ * @param hooks - Boot's close list; with it, the wakes start last
  */
 export async function bindClock(
   options: BootOptions,
@@ -68,6 +70,7 @@ export async function bindClock(
   now: () => number,
   prebuilt?: ClockRuntime,
   source?: EngineModelSource,
+  hooks?: BootHooks,
 ): Promise<BindClockResult> {
   const clockDriver = resolveClockDriverId(options, env);
 
@@ -109,7 +112,9 @@ export async function bindClock(
             : 'oke boot: clock driver "postgres" needs DATABASE_URL',
         );
       }
-      cronStore = await createPostgresCronStore({ url });
+      const own = await createPostgresCronStore({ url });
+      hooks?.opened(() => own.close());
+      cronStore = own;
     }
     clock = createClockRuntime({
       instanceId: options.instanceId,
@@ -159,7 +164,8 @@ export async function bindClock(
     }
   }
 
-  clock.startWakes();
+  if (hooks) hooks.ready(() => clock.startWakes());
+  else clock.startWakes();
 
   return { clock, clockDecls };
 }

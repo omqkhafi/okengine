@@ -4,16 +4,20 @@
  * ```
  * 1. Vault     — resolve every declared secret (list all gaps at once)
  * 2. Store     — bind drivers per environment; open connections
- * 3. Signals   — register declarations; start consumers
+ * 3. Signals   — register declarations; open the bus
  * 4. Clocks    — reconcile into the Store
  * 4b. Journal  — bind the durable-run store (SKIP LOCKED + lease when shared)
  * 4c. Instances — fleet registry heartbeat (TTL liveness; off in test)
- * 4d. Scheduler — tick clocks + resume due durable runs + fleet heartbeat + runs prune
  * 5. Channel   — bind channel runtime
  * 6. AI        — bind AI runtime
  * 7. Runs      — open the runs store
  * 8. Caps      — mint per-flow capability tokens from the Manifest / effects
+ * 9. Start     — consumers, clock wakes, scheduler (tick clocks + resume due
+ *                durable runs + fleet heartbeat + runs prune)
  * ```
+ *
+ * A step that throws closes everything boot opened before it, and `close()` runs
+ * the same list. Nothing claims a job until the last step.
  *
  * Element runtimes are loaded via `new URL("./boot-bind/"+name+".ts", …)` so
  * unused binders stay out of the `oke()` bundle (semantic tree-shaking).
@@ -392,13 +396,102 @@ async function loadBind<T>(name: string): Promise<T> {
   return import(url.href) as Promise<T>;
 }
 
+/** What a binder tells boot: how to close what it opened, and what starts last. */
+export interface BootHooks {
+  /**
+   * Register how to close something, the moment it is opened. A failed start and
+   * `close()` run the same list, newest first.
+   *
+   * @param close - `failed` is true when a failed start is being undone
+   */
+  opened(close: (failed: boolean) => unknown): void;
+  /**
+   * Work that begins to run jobs. Boot starts it once everything is bound.
+   *
+   * @param start - Starts consumers or timers
+   */
+  ready(start: () => unknown): void;
+}
+
+/** What one boot has opened so far, and what it has left to start. */
+function createBootScope() {
+  const closers: Array<{
+    readonly close: (failed: boolean) => unknown;
+    /** A runtime passed in `elements`: `close()` closes it, a failed start does not. */
+    readonly callers: boolean;
+  }> = [];
+  const stoppers: Array<(failed: boolean) => unknown> = [];
+  const starts: Array<() => unknown> = [];
+  return {
+    hooks: {
+      opened: (close) => void closers.push({ close, callers: false }),
+      ready: (start) => void starts.push(start),
+    } satisfies BootHooks,
+    /** Register how `close()` closes a runtime the caller passed in. */
+    callers: (close: () => unknown): void => void closers.push({ close, callers: true }),
+    /** Register what closes after everything else: what the others write through. */
+    last: (close: () => unknown, callers: boolean): void =>
+      void closers.unshift({ close, callers }),
+    /** Register what runs before anything closes: stop new work, wait for running work. */
+    first: (stop: (failed: boolean) => unknown): void => void stoppers.push(stop),
+    async start(): Promise<void> {
+      for (const step of starts) await step();
+    },
+    /** Every step runs, whatever an earlier one threw. */
+    async close(failed: boolean): Promise<void> {
+      const errors: unknown[] = [];
+      const steps = [
+        ...stoppers,
+        ...closers.toReversed().flatMap((c) => (failed && c.callers ? [] : [c.close])),
+      ];
+      for (const step of steps) {
+        try {
+          await step(failed);
+        } catch (err) {
+          errors.push(err);
+        }
+      }
+      // `close()` rejects with the first error; after a failed start the boot error wins.
+      for (const err of failed ? errors : errors.slice(1)) {
+        console.error("oke boot: a resource failed to close", err);
+      }
+      if (!failed && errors.length > 0) throw errors[0];
+    },
+  };
+}
+
 /**
  * Run the ordered boot sequence. Fails fast — a missing secret throws
  * before store/signal/… open, so no request can be served.
  *
+ * A failed start closes what boot opened and rethrows the error unchanged.
+ * Runtimes passed in {@link BootOptions.elements} stay the caller's.
+ *
  * @param options - Declarations, config, pre-built runtimes
+ * @param deferStart - Takes over starting consumers, wakes and the scheduler,
+ *   for a caller that still has steps to run; default: boot starts them last
  */
-export async function bootApplication(input: BootOptions = {}): Promise<BootResult> {
+export async function bootApplication(
+  input: BootOptions = {},
+  deferStart?: (start: () => Promise<void>) => void,
+): Promise<BootResult> {
+  const scope = createBootScope();
+  try {
+    const result = await openApplication(input, scope);
+    if (deferStart) deferStart(scope.start);
+    else await scope.start();
+    return result;
+  } catch (err) {
+    await scope.close(true);
+    throw err;
+  }
+}
+
+async function openApplication(
+  input: BootOptions,
+  scope: ReturnType<typeof createBootScope>,
+): Promise<BootResult> {
+  const { hooks, callers } = scope;
   const docker =
     input.docker === true || (input.docker !== false && process.env.OKE_DOCKER === "1");
   // Three targets: `prod` when NODE_ENV=production; `dev` when compose infra
@@ -432,9 +525,11 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
   if (needs.vault) {
     if (!vault) {
       const { bindVault } = await loadBind<typeof import("./boot-bind/vault.ts")>("vault");
-      vault = await bindVault(options, env);
-    } else if (!vault.booted) {
-      await vault.boot();
+      vault = await bindVault(options, env, hooks);
+    } else {
+      const theirs = vault;
+      callers(() => theirs.close());
+      if (!theirs.booted) await theirs.boot();
     }
   }
 
@@ -538,6 +633,12 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
     }
   }
 
+  // Closes after everything that reads or writes through it.
+  if (store) {
+    const bound = store;
+    scope.last(() => bound.stopModels?.(), pre.store !== undefined);
+  }
+
   // 2b. OKModel clients — a database that is behind (OKM1520) stops the start here.
   await store?.startModels?.();
 
@@ -557,12 +658,40 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
     });
   }
 
-  // 3. Signals
+  // What runs jobs, and how it stops: registered before any of it exists.
   let signal = pre.signal;
+  let clock = pre.clock;
+  let wakesStarted = false;
+  let schedulerTimer: ReturnType<typeof setInterval> | undefined;
+  const inflight = new Map<string, Promise<void>>();
+  let stopping = false;
+  /**
+   * Stop the scheduler interval and wake timers.
+   * Does not wait for a tick that has already started — {@link BootResult.close} does.
+   */
+  const stopScheduler = (): void => {
+    stopping = true;
+    if (schedulerTimer !== undefined) {
+      clearInterval(schedulerTimer);
+      schedulerTimer = undefined;
+    }
+    // A caller's clock keeps the wakes it had when boot never started any.
+    if (!pre.clock || wakesStarted) clock?.stopWakes();
+  };
+  scope.first(stopScheduler);
+  // Claims stop first, so the scheduler's drain ends with the running jobs.
+  scope.first((failed) => (failed && pre.signal ? undefined : signal?.bus?.quiesce?.()));
+  scope.first(() => Promise.all(inflight.values()));
+
+  // 3. Signals
   if (needs.signal) {
     if (!signal) {
-      signal = await signalBind!.bindSignal(options, env, now, docker, store);
+      signal = await signalBind!.bindSignal(options, env, now, docker, store, hooks);
+      const bound = signal;
+      hooks.opened(() => bound.close());
     } else {
+      const theirs = signal;
+      callers(() => theirs.close());
       // Pre-built: still register decls / start if needed.
       for (const decl of options.signals ?? []) {
         signal.register(decl);
@@ -574,43 +703,135 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
   }
 
   // 4. Clocks
-  let clock = pre.clock;
   if (needs.clock) {
-    const bound = await clockBind!.bindClock(options, env, now, clock, store);
+    // Its wakes run jobs, so they are part of the start.
+    const bound = await clockBind!.bindClock(options, env, now, clock, store, {
+      opened: hooks.opened,
+      ready: (startWakes) =>
+        hooks.ready(() => {
+          wakesStarted = true;
+          return startWakes();
+        }),
+    });
     clock = bound.clock;
   }
 
   // 4b. Journal — durable-run store (shared + leased when a driver is bound).
   let journal = pre.journal;
+  const closeJournal = (bound: JournalRuntime) => (): unknown =>
+    (bound.store as { close?: () => Promise<void> }).close?.();
+  if (journal) callers(closeJournal(journal));
   if (needs.journal && !journal) {
     journal = (await journalBind!.bindJournal(options, env, store)).journal;
+    hooks.opened(closeJournal(journal));
   }
 
   // 4c. Fleet registry — one row per process (TTL liveness). Off in `test`
   // unless a store is injected. Shares the 1s scheduler timer; writes every 5s.
   let instances = pre.instances;
-  if (!instances && instancesBind) {
-    instances = (await instancesBind.bindInstances(options, env, instanceId, now, store))
+  if (instances) {
+    const theirs = instances;
+    callers(() => theirs.close());
+  } else if (instancesBind) {
+    instances = (await instancesBind.bindInstances(options, env, instanceId, now, store, hooks))
       ?.instances;
   }
 
-  // 4d. Scheduler — one timer drives clock ticks, durable-run resume, heartbeat.
-  let schedulerTimer: ReturnType<typeof setInterval> | undefined;
-  const inflight = new Map<string, Promise<void>>();
-  let stopping = false;
-  const startScheduler = options.startScheduler ?? env !== "test";
-  const signalBus = signal?.bus ?? undefined;
   let refreshChannel: (() => Promise<void>) | undefined;
   let pruneRuns: (() => Promise<number>) | undefined;
-  if (
+
+  // Gate (before AI)
+  let gate = pre.gate;
+  if (needs.gate && !gate) {
+    gate = await gateBind!.bindGate(options, now, env, docker);
+  }
+
+  // 5. Channel
+  let channel = pre.channel;
+  if (needs.channel && !channel) {
+    channel = await channelBind!.bindChannel(options, env, now, docker, store);
+    refreshChannel = channel.refresh?.bind(channel);
+  }
+
+  // 6. AI
+  let ai = pre.ai;
+  if (needs.ai && !ai) {
+    ai = aiBind!.bindAi(options, gate, now, env, docker, vault, journal?.store);
+  }
+
+  // 7. Runs
+  let runs = pre.runs;
+  const runsBridge = resolveRunsConsoleBridge(options.runsBridge);
+  if (needs.runs || runsBridge) {
+    const theirs = runs !== undefined || (!!options.runs && isRunsRuntime(options.runs));
+    if (!runs) {
+      if (options.runs && isRunsRuntime(options.runs)) {
+        runs = options.runs;
+        if (!runs.store) await runs.open();
+      } else {
+        const runsOpts = options.runs && !isRunsRuntime(options.runs) ? options.runs : undefined;
+        if (!runsBind) {
+          const m = await loadBind<RunsBind>("runs");
+          runsBind = m;
+        }
+        runs = await runsBind!.bindRuns(options, env, runsOpts, store);
+      }
+    } else if (!runs.store) {
+      await runs.open();
+    }
+    pruneRuns = runs?.prune?.bind(runs);
+    if (runs && runsBridge) {
+      runs = wrapRunsForConsoleIngest(runs, runsBridge);
+    }
+    if (runs) {
+      const bound = runs;
+      if (theirs) callers(() => bound.flush());
+      else {
+        hooks.opened(async (failed) => {
+          await bound.flush();
+          if (failed) await bound.close();
+        });
+      }
+    }
+  }
+
+  // 8. Caps — effect refs only; no element modules (unless a lazy extract is needed).
+  const capabilities = await mintCapabilities(options.flows ?? [], env, {
+    manifest: options.manifest,
+    rootDir: options.rootDir,
+    docker,
+  });
+
+  const needsIdempotencyJournal = (options.flows ?? []).some((f) => {
+    const mode = f.resolvedIdempotency?.mode;
+    return mode === "auto" || mode === "required";
+  });
+  // Read before an idempotency-only journal binds: that one alone starts no scheduler.
+  const durableJournal = journal !== undefined;
+  if (!journal && needsIdempotencyJournal) {
+    journalBind ??= await loadBind<JournalBind>("journal");
+    journal = (await journalBind.bindJournal(options, env, store)).journal;
+    hooks.opened(closeJournal(journal));
+  }
+
+  // 9. `.adopt()` barrel freshness — opt-in only (same `rootDir` gate as
+  // capability minting above; never a filesystem read the kernel performs
+  // on its own).
+  await assertAdoptBarrelFresh(options.flows ?? [], env, options.rootDir, docker);
+
+  // 9. Scheduler — one timer drives clock ticks, durable-run resume, heartbeat.
+  const startScheduler = options.startScheduler ?? env !== "test";
+  const signalBus = signal?.bus ?? undefined;
+  const wantsScheduler =
     startScheduler &&
     (clock !== undefined ||
-      journal !== undefined ||
+      durableJournal ||
       instances !== undefined ||
       signalBus !== undefined ||
       needs.channel ||
-      needs.runs)
-  ) {
+      needs.runs);
+  hooks.ready(() => {
+    if (!wantsScheduler || stopping) return;
     const period = options.schedulerIntervalMs ?? 1000;
     const clockRt = clock;
     const durableResume = options.onDurableResume;
@@ -647,72 +868,7 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
       );
     }, period);
     schedulerTimer.unref?.();
-  }
-
-  // Gate (before AI)
-  let gate = pre.gate;
-  if (needs.gate && !gate) {
-    gate = await gateBind!.bindGate(options, now, env, docker);
-  }
-
-  // 5. Channel
-  let channel = pre.channel;
-  if (needs.channel && !channel) {
-    channel = await channelBind!.bindChannel(options, env, now, docker, store);
-    refreshChannel = channel.refresh?.bind(channel);
-  }
-
-  // 6. AI
-  let ai = pre.ai;
-  if (needs.ai && !ai) {
-    ai = aiBind!.bindAi(options, gate, now, env, docker, vault, journal?.store);
-  }
-
-  // 7. Runs
-  let runs = pre.runs;
-  const runsBridge = resolveRunsConsoleBridge(options.runsBridge);
-  if (needs.runs || runsBridge) {
-    if (!runs) {
-      if (options.runs && isRunsRuntime(options.runs)) {
-        runs = options.runs;
-        if (!runs.store) await runs.open();
-      } else {
-        const runsOpts = options.runs && !isRunsRuntime(options.runs) ? options.runs : undefined;
-        if (!runsBind) {
-          const m = await loadBind<RunsBind>("runs");
-          runsBind = m;
-        }
-        runs = await runsBind!.bindRuns(options, env, runsOpts, store);
-      }
-    } else if (!runs.store) {
-      await runs.open();
-    }
-    pruneRuns = runs?.prune?.bind(runs);
-    if (runs && runsBridge) {
-      runs = wrapRunsForConsoleIngest(runs, runsBridge);
-    }
-  }
-
-  // 8. Caps — effect refs only; no element modules (unless a lazy extract is needed).
-  const capabilities = await mintCapabilities(options.flows ?? [], env, {
-    manifest: options.manifest,
-    rootDir: options.rootDir,
-    docker,
   });
-
-  const needsIdempotencyJournal = (options.flows ?? []).some((f) => {
-    const mode = f.resolvedIdempotency?.mode;
-    return mode === "auto" || mode === "required";
-  });
-  if (!journal && needsIdempotencyJournal) {
-    journalBind ??= await loadBind<JournalBind>("journal");
-    journal = (await journalBind.bindJournal(options, env, store)).journal;
-  }
-
-  // 9. `.adopt()` barrel freshness — opt-in only (same `rootDir` gate as
-  // capability minting above; never a filesystem read the kernel performs
-  // on its own).
-  await assertAdoptBarrelFresh(options.flows ?? [], env, options.rootDir, docker);
 
   return {
     vault,
@@ -727,36 +883,8 @@ export async function bootApplication(input: BootOptions = {}): Promise<BootResu
     instanceId,
     instances,
     capabilities,
-    /**
-     * Stop the scheduler interval and wake timers.
-     * Does not wait for a tick that has already started — {@link BootResult.close} does.
-     */
-    stopScheduler() {
-      stopping = true;
-      if (schedulerTimer !== undefined) {
-        clearInterval(schedulerTimer);
-        schedulerTimer = undefined;
-      }
-      clock?.stopWakes();
-    },
-    async close() {
-      stopping = true;
-      if (schedulerTimer !== undefined) {
-        clearInterval(schedulerTimer);
-        schedulerTimer = undefined;
-      }
-      clock?.stopWakes();
-      // Claims stop first, so the scheduler's drain ends with the running jobs.
-      await signal?.bus?.quiesce?.();
-      await Promise.all([...inflight.values()]);
-      await signal?.close();
-      await vault?.close();
-      await runs?.flush();
-      const journalStore = journal?.store as { close?: () => Promise<void> } | undefined;
-      await journalStore?.close?.();
-      await instances?.close();
-      await store?.stopModels?.();
-    },
+    stopScheduler,
+    close: () => scope.close(false),
   };
 }
 

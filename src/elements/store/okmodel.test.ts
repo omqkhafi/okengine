@@ -188,6 +188,30 @@ for (const variant of variants) {
       await lifecycle.stop();
     });
 
+    test("a failed start also closes a client that was still opening", async () => {
+      const { seen, connectFor } = observe();
+      let release!: () => void;
+      const hold = new Promise<void>((resolveHold) => (release = resolveHold));
+      let calls = 0;
+      // The first store's connect is slow; the second fails at once.
+      const lifecycle = createModelLifecycle(
+        variant.adapter,
+        () => [target(variant, "a"), target(variant, "b")],
+        async (adapter) => {
+          if (++calls === 2) throw new Error("second store is down");
+          await hold;
+          return connectFor(adapter);
+        },
+      );
+      const started = lifecycle.start();
+      const rejected = expect(started).rejects.toThrow("second store is down");
+      await Bun.sleep(5);
+      release();
+      await rejected;
+      await until(() => seen.length === 1);
+      expect(seen[0]?.closed).toBe(true);
+    });
+
     test("a failed start closes what it opened, and a later start opens afresh", async () => {
       const failing = observe({ failWith: new Error("not ready") });
       const lifecycle = createModelLifecycle(
