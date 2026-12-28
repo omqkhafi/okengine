@@ -77,8 +77,7 @@ async function runTickLoop(
   await rt.reconcile();
   rt.onCron(CRON_NAME, async () => {
     const line = `${JSON.stringify({ instanceId, firedAt: Date.now() })}\n`;
-    const prev = (await Bun.file(fireLogPath).exists()) ? await Bun.file(fireLogPath).text() : "";
-    await Bun.write(fireLogPath, prev + line);
+    await appendFile(fireLogPath, line);
   });
 
   const deadline = Date.now() + 15_000;
