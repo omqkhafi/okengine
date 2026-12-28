@@ -248,7 +248,7 @@ describe.skipIf(!LIVE)("horizontal — two OS processes, Postgres + Redis", () =
       void trafficPromise.catch(() => {});
 
       // (3) Gate rate — 5 ok shared across A+B, 6th limited.
-      const rateIp = `203.0.113.${1 + (Date.now() % 200)}`;
+      const rateIp = `10.${crypto.getRandomValues(new Uint8Array(3)).join(".")}`;
       const rateStatuses: number[] = [];
       for (let i = 0; i < 6; i++) {
         const target = i % 2 === 0 ? urlA : urlB;
