@@ -7,9 +7,17 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { schema, table, t } from "okmodel/pg";
+import { connect } from "okmodel/pg/bun";
+import { rlsTenancy } from "okmodel/tenancy";
+
+import { OKE_DB_URL_ENV, type OkeDbRoleKey } from "../../drivers/pg-roles.ts";
+import { okeSession } from "../../elements/store/session.ts";
+import { roleNames } from "../../kernel/signed-db.fixture.ts";
 
 import { isolatedPostgres, OKE_TEST_POSTGRES_URL } from "../../tables/test-helpers.ts";
 import { runDev, type DevOptions, type DevSession, type DevWatchFn } from "../dev.ts";
+import { provisionDevRolesIntoStack } from "./roles.ts";
 import { notesSchema, okModelApp, leaks, TAGS_TABLE, type OkModelFixture } from "./test-helpers.ts";
 
 const db = await isolatedPostgres();
@@ -91,7 +99,38 @@ async function columns(table: string): Promise<string[]> {
   }
 }
 
-async function startDev(): Promise<{
+/** A signed `rlsTenancy` schema, and a config that declares the four logins. */
+async function signedApp(names: Readonly<Record<OkeDbRoleKey, string>>): Promise<void> {
+  const session = JSON.stringify(join(import.meta.dir, "../../elements/store/session.ts"));
+  await app.schema(`import { schema, table, t } from "okmodel/pg";
+import { rlsTenancy } from "okmodel/tenancy";
+import { okeSession } from ${session};
+export const session = okeSession({ keys: [process.env.OKE_CONTEXT_KEY] });
+const notes = table("notes", { id: t.identity(), title: t.text() });
+export const appSchema = schema({
+  tables: [notes],
+  tenancy: rlsTenancy({ key: "tenantId", type: "text" }),
+  session,
+});
+`);
+  await writeFile(
+    join(app.root, "okmodel.config.ts"),
+    `import { defineConfig } from "okmodel/migrate";
+export default defineConfig({
+  schema: "./src/db/schema.ts",
+  database: process.env.MIGRATE_DATABASE_URL ?? process.env.${URL_VAR}!,
+  roles: {
+    migration: { name: "${names.migrate}", env: "MIGRATE_DATABASE_URL" },
+    app: { name: "${names.app}", env: "DATABASE_URL" },
+    console: { name: "${names.console}", env: "CONSOLE_DATABASE_URL", bypassRls: "Console data admin", memberOf: ["app"] },
+    vault: { name: "${names.vault}", env: "VAULT_DATABASE_URL" },
+  },
+});
+`,
+  );
+}
+
+async function startDev(extra: Partial<DevOptions> = {}): Promise<{
   out: () => string;
   watcher: ReturnType<typeof controlledWatcher>;
 }> {
@@ -118,6 +157,7 @@ async function startDev(): Promise<{
     onReady: async (session) => {
       sessions.push(session);
     },
+    ...extra,
   });
   expect(result.code).toBe(0);
   return { out: () => out, watcher };
@@ -161,5 +201,55 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
       expect(await columns("notes")).toEqual(["id", "pages", "title"]);
       expect(leaks(out(), url)).toEqual([]);
     });
+
+    test("an rlsTenancy app on an empty database: the push writes the signing keys, and a scoped read runs", async () => {
+      const signed = await isolatedPostgres();
+      const names = roleNames();
+      let appUrl = "";
+      try {
+        await signedApp(names);
+        const { out } = await startDev({
+          provisionRoles: async ({ cwd, stackEnv }) => {
+            stackEnv.OKE_STORE_SQL_URL = signed!.url;
+            const roles = await provisionDevRolesIntoStack({ cwd, stackEnv, roles: names });
+            if (roles.ok) appUrl = roles.env[OKE_DB_URL_ENV.app]!;
+            return roles;
+          },
+        });
+        expect(out()).not.toContain("okm push (dev) failed");
+        // The key `oke dev` set for the session: the one the push's schema read.
+        const session = okeSession({ keys: [process.env.OKE_CONTEXT_KEY] });
+        const notes = table("notes", { id: t.identity(), title: t.text() });
+        const client = connect(appUrl, {
+          schema: schema({
+            tables: [notes],
+            tenancy: rlsTenancy({ key: "tenantId", type: "text" }),
+            session,
+          }),
+          session,
+          max: 1,
+        });
+        try {
+          const scoped = (tenantId: string) =>
+            client.with({ principal: "u1", kind: "user" }).for({ tenantId });
+          await scoped("a").notes.insert({ title: "a-1" });
+          expect((await scoped("a").notes.find({ limit: 5 })).map((n) => n.title)).toEqual(["a-1"]);
+          expect(await scoped("b").notes.find({ limit: 5 })).toEqual([]);
+        } finally {
+          await client.close();
+        }
+      } finally {
+        for (const s of sessions.splice(0)) s.stop();
+        await signed?.drop();
+        const admin = new Bun.SQL(OKE_TEST_POSTGRES_URL!, { max: 1 });
+        try {
+          for (const name of Object.values(names)) {
+            await admin.unsafe(`DROP ROLE IF EXISTS "${name}"`).catch(() => undefined);
+          }
+        } finally {
+          await admin.close();
+        }
+      }
+    }, 60_000);
   },
 );

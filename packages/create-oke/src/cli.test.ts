@@ -642,7 +642,7 @@ describe("scaffold structure", () => {
         expect(envExample).toContain("CONSOLE_DATABASE_URL=");
         expect(envExample).toContain("VAULT_DATABASE_URL=");
         expect(okm).toContain("./src/db/schema.ts");
-        expect(pkg.dependencies.okmodel).toBe("^0.12.3");
+        expect(pkg.dependencies.okmodel).toBe("^0.12.4");
         expect(pkg.dependencies["drizzle-orm"]).toBeUndefined();
         expect(pkg.devDependencies["drizzle-kit"]).toBeUndefined();
         expect(existsSync(join(result.targetDir, "drizzle.config.ts"))).toBe(false);

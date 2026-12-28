@@ -18,6 +18,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:tes
 import { raw, registerRawLock, trusted } from "okmodel/pg";
 import { connect as connectBun } from "okmodel/pg/bun";
 import { connect as connectPglite, open as openPglite } from "okmodel/pg/pglite";
+import { testing } from "okmodel/testing";
 
 import { memoryDrivers } from "../drivers/memory.ts";
 import { pgliteDriver } from "../drivers/pglite.ts";
@@ -34,7 +35,7 @@ import { OKE_ERRORS, type OkeError } from "./errors.ts";
 import { flow, resetFlowSeq } from "./flow.ts";
 import { createFx } from "./fx.ts";
 import { isolationSchema } from "./isolation.fixture.ts";
-import { roleNames, signedDdl, signedPostgres } from "./signed-db.fixture.ts";
+import { roleNames, signedPostgres } from "./signed-db.fixture.ts";
 import { on, resetBindings } from "./on.ts";
 import { http } from "./triggers.ts";
 import type { Effects, Manifest } from "../manifest/types.ts";
@@ -75,31 +76,18 @@ function roleStatements(names: Record<Role, string>): readonly string[] {
   ];
 }
 
-/** What `okm migrate apply` writes: the testing harness applies the schema without the keys. */
-async function writeKeys(execute: (text: string) => Promise<unknown>): Promise<void> {
-  for (const row of session.keys!()) {
-    const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex");
-    await execute(
-      `INSERT INTO okm_session_keys (kid, ikey, okey) VALUES ('${row.kid}', decode('${hex(row.ikey)}', 'hex'), decode('${hex(row.okey)}', 'hex'))`,
-    );
-  }
-}
-
 const rowsOf = (rows: readonly unknown[]): Cell[][] =>
   rows.map((row) => (Array.isArray(row) ? (row as Cell[]) : Object.values(row as object)));
 
 async function openPgliteDb(): Promise<Db> {
   const pool = await openPglite();
+  // The schema and its signing keys, as `testing()` applies them. The client it makes for
+  // itself is not used: the suite connects its own, under roles of its own names.
+  const harness = await testing(pool, { schema: appSchema });
   const names = roleNames();
   const roles = { app: names.app, console: names.console } as const;
-  await pool.execute(`CREATE ROLE "${names.migrate}" NOLOGIN`);
   await pool.execute(`CREATE ROLE "${names.app}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
   await pool.execute(`CREATE ROLE "${names.console}" NOLOGIN NOSUPERUSER BYPASSRLS`);
-  await pool.execute(`CREATE ROLE "${names.vault}" NOLOGIN`);
-  // `testing()` creates policies before the functions they call, so a signed schema does
-  // not apply through it (OKModel 0.12.3): run the migration `okm generate` writes instead.
-  for (const statement of await signedDdl(names, SCHEMA_SOURCE)) await pool.execute(statement);
-  await writeKeys((text) => pool.execute(text));
   for (const statement of roleStatements(roles)) await pool.execute(statement);
   // The one connection is the app login: everything runs as it unless a check says otherwise.
   await pool.execute(`SET ROLE "${roles.app}"`);
@@ -132,8 +120,9 @@ async function openPgliteDb(): Promise<Db> {
       }
     },
     async close() {
+      // The harness drops what it applied as the login, then closes the pool.
       await pool.execute("RESET ROLE").catch(() => undefined);
-      await pool.close().catch(() => undefined);
+      await harness.close().catch(() => undefined);
     },
   };
 }

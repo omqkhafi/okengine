@@ -10,7 +10,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { connect } from "okmodel/pg/bun";
 
-import { probeSessionContext } from "../drivers/pg-session-probe.ts";
+import { maxAgeOfVerifier, probeSessionContext } from "../drivers/pg-session-probe.ts";
 import { OKE_TEST_POSTGRES_URL } from "../tables/test-helpers.ts";
 import { isolationSchema } from "./isolation.fixture.ts";
 import { contextRefusalOf } from "./outcome-unknown.ts";
@@ -47,6 +47,19 @@ async function failureOf(run: () => Promise<unknown>): Promise<unknown> {
   }
   return undefined;
 }
+
+describe("maxAge in the verifier's text", () => {
+  const check = (comparison: string) =>
+    `if pg_catalog.abs(pg_catalog.date_part('epoch', age)) ${comparison} then return null; end if;`;
+
+  test("okmodel 0.12.4", () => {
+    expect(maxAgeOfVerifier(check("OPERATOR(pg_catalog.<=) 30000) is not true"))).toBe(30_000);
+  });
+
+  test("okmodel 0.12.3, on a database not migrated since", () => {
+    expect(maxAgeOfVerifier(check("OPERATOR(pg_catalog.>) 30000"))).toBe(30_000);
+  });
+});
 
 describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)("signed context over time", () => {
   let database: SignedPostgres;
