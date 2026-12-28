@@ -15,6 +15,7 @@
  */
 
 import { mkdirSync } from "node:fs";
+import { appendFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { createPostgresCronStore } from "../drivers/clock-postgres.ts";
@@ -137,23 +138,20 @@ try {
     await bus.subscribe("horizontal-news", `news-${instanceId}`, async (msg) => {
       const line = `${JSON.stringify({ instanceId, kind: "broadcast", id: msg.id, at: Date.now() })}\n`;
       const path = join(workDir, "broadcast.jsonl");
-      const prev = (await Bun.file(path).exists()) ? await Bun.file(path).text() : "";
-      await Bun.write(path, prev + line);
+      await appendFile(path, line);
     });
     void (async () => {
       for await (const event of bus.live("horizontal-feed")) {
         const line = `${JSON.stringify({ instanceId, kind: "live", id: event.id, at: Date.now() })}\n`;
         const path = join(workDir, "live.jsonl");
-        const prev = (await Bun.file(path).exists()) ? await Bun.file(path).text() : "";
-        await Bun.write(path, prev + line);
+        await appendFile(path, line);
       }
     })();
   }
   await bus.subscribe(SIG, `consumer-${instanceId}`, async (msg) => {
     const line = `${JSON.stringify({ instanceId, kind: "signal", id: msg.id, at: Date.now() })}\n`;
     const path = join(workDir, "signal.jsonl");
-    const prev = (await Bun.file(path).exists()) ? await Bun.file(path).text() : "";
-    await Bun.write(path, prev + line);
+    await appendFile(path, line);
   });
 
   const kv = await redisDriver.open({
@@ -191,8 +189,7 @@ try {
         .execute();
       const line = `${JSON.stringify({ instanceId, kind: "write", id, at: Date.now() })}\n`;
       const path = join(workDir, "writes.jsonl");
-      const prev = (await Bun.file(path).exists()) ? await Bun.file(path).text() : "";
-      await Bun.write(path, prev + line);
+      await appendFile(path, line);
       return { id };
     },
   });
@@ -220,8 +217,7 @@ try {
       await fx.step("create-intent", async () => {
         const line = `${JSON.stringify({ instanceId, step: "create-intent", at: Date.now() })}\n`;
         const path = join(workDir, "steps.jsonl");
-        const prev = (await Bun.file(path).exists()) ? await Bun.file(path).text() : "";
-        await Bun.write(path, prev + line);
+        await appendFile(path, line);
         return { id: "pi_h" };
       });
       await fx.step("mid-flight", async () => {
@@ -237,8 +233,7 @@ try {
         }
         const line = `${JSON.stringify({ instanceId, step: "mid-flight", at: Date.now() })}\n`;
         const path = join(workDir, "steps.jsonl");
-        const prev = (await Bun.file(path).exists()) ? await Bun.file(path).text() : "";
-        await Bun.write(path, prev + line);
+        await appendFile(path, line);
         return "done";
       });
       return { ok: true as const };
@@ -286,8 +281,7 @@ try {
   clockRt.onCron(CRON, async () => {
     const line = `${JSON.stringify({ instanceId, kind: "cron", at: Date.now() })}\n`;
     const path = join(workDir, "cron.jsonl");
-    const prev = (await Bun.file(path).exists()) ? await Bun.file(path).text() : "";
-    await Bun.write(path, prev + line);
+    await appendFile(path, line);
   });
 
   // Background: clock ticks + signal drain (concurrent with HTTP).

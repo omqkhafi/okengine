@@ -454,6 +454,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 - `runOkeCertify` left `OKE_ROOT_DIR` set in the process, so later tests in the same process read another project's Manifest and seven signal-related tests failed.
 - The `journal-boot` race test no longer fails now and then on a slow runner: a claimer process exits after the run is committed, not as soon as its step ran. Exiting early killed the journal write, and the other process then re-ran the step, as it should after a crash.
+- The horizontal integration test no longer fails now and then: its two processes append their log lines instead of rewriting the file (one could erase the other's line), and its rate check takes a random address, so a rerun does not meet a limit still held in Redis. The clock chaos test appends its fire log the same way, so it cannot hide a second fire.
 
 #### Clock
 
