@@ -1,5 +1,5 @@
 /**
- * `defineConfig` fills missing `dev` pins from `prod` and normalizes legacy keys.
+ * `defineConfig` fills missing `dev` pins from `prod` (channels excepted) and normalizes legacy keys.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -28,7 +28,7 @@ describe("fillDevFromProd / defineConfig", () => {
     expect(fillDevFromProd({ prod: "vault" })?.dev).toBe("vault");
   });
 
-  test("defineConfig fills every element from prod", () => {
+  test("defineConfig fills dev from prod for every element but channel", () => {
     const cfg = defineConfig({
       drivers: {
         store: {
@@ -75,11 +75,7 @@ describe("fillDevFromProd / defineConfig", () => {
       test: "memory",
       prod: "vault",
     });
-    expect(cfg.drivers?.channel?.email).toMatchObject({
-      dev: "smtp",
-      test: "console",
-      prod: "smtp",
-    });
+    expect(cfg.drivers?.channel?.email).toEqual({ test: "console", prod: "smtp" });
     expect(cfg.drivers?.ai).toMatchObject({
       dev: "anthropic",
       test: "mock",

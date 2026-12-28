@@ -185,6 +185,12 @@ images: {
 **Consequence:** `dev` and `prod` both speak SMTP protocol by default — Mailpit locally, your
 relay in production. Swap `prod` to `resend` / `sndr` / `taqnyat-mail` when you want HTTP APIs.
 
+`console` on email also takes every other medium that has no id of its own. A medium with its own
+driver (say `whatsapp: "wa-cloud"`) sends for real.
+
+With no port in the URL, `smtp://` uses 587. `smtps://` is TLS from the first byte, on 465 when
+no port is given.
+
 Unknown id → `oke boot: unknown email channel driver "…"`. Missing SMTP URL →
 `oke boot: smtp driver needs SMTP_URL`.
 
@@ -201,8 +207,8 @@ Channel catalogs are **not** ICU — do not use `fx.t` for email bodies ([i18n](
 <Accordions>
 
 <Accordion title="oke boot: smtp driver needs SMTP_URL">
-  Pin Mailpit / set `SMTP_URL=smtp://…`. URL must use the `smtp://` scheme (`oke boot: SMTP_URL must
-  use smtp://`).
+  Pin Mailpit / set `SMTP_URL=smtp://…`. The URL scheme is `smtp://` or `smtps://` (`oke boot:
+  SMTP_URL must use smtp:// or smtps://`).
 </Accordion>
 
 <Accordion title="oke boot: resend channel needs RESEND_API_KEY">

@@ -692,7 +692,20 @@ export function createChannelRuntime(options: CreateChannelRuntimeOptions = {}):
     let result: ChannelSendResult;
     let attempts: ChannelAttempt[];
 
-    if (medium === "email" || (medium === "any" && chain.some((d) => d.transport))) {
+    const emailChain = chain.some((d) => d.transport);
+    if (medium === "email" ? !emailChain : chain.length === 0) {
+      const why = opts.via?.length
+        ? ` in via [${opts.via.join(", ")}]: set drivers.channel.${checkMedium}`
+        : `: drivers.channel.${checkMedium} has no pin for this environment`;
+      attempts = [];
+      result = {
+        ok: false,
+        messageId: crypto.randomUUID(),
+        driverId: "none",
+        attempts,
+        error: `no driver for ${checkMedium}${why}`,
+      };
+    } else if (medium === "email" || (medium === "any" && emailChain)) {
       // Default sender must pass RFC/sently validation — `oke@localhost`
       // (dotless) was rejected by every real SMTP transport after retries.
       const from = decl.from ?? "oke@localhost.test";
@@ -746,10 +759,12 @@ export function createChannelRuntime(options: CreateChannelRuntimeOptions = {}):
       ...(result.ok
         ? {}
         : {
-            error: attempts
-              .map((a) => a.error)
-              .filter(Boolean)
-              .join("; "),
+            error:
+              result.error ??
+              attempts
+                .map((a) => a.error)
+                .filter(Boolean)
+                .join("; "),
           }),
     });
     await persistReceipts();

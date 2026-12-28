@@ -28,8 +28,10 @@ export default defineConfig({
 | `test` | `oke test` / `bun test`    | PGLite for SQL; memory / frozen / console elsewhere   |
 | `prod` | Production deploy          | Shared durable backends                               |
 
-Missing `dev` pins fill from `prod` (`fillDevFromProd`). Only `dev` / `test` / `prod` keys are
-valid — rename `local` → `dev` and `docker` → `prod` if you still have the old maps.
+Missing `dev` pins fill from `prod` (`fillDevFromProd`), except under `channel`: a channel
+provider has no local copy, so a filled pin would send to real people from `dev`. Only `dev` /
+`test` / `prod` keys are valid — rename `local` → `dev` and `docker` → `prod` if you still have the
+old maps.
 
 ## Quick start
 
@@ -104,7 +106,7 @@ servers without Redis use `postgres` (needs the [engine tables](/docs/reference/
 each take is a database statement); very high traffic or one very hot key wants `redis`. See
 [Rate limits](/docs/elements/gate/rate-limits#where-the-counters-live).
 
-`store.index`, `channel.whatsapp` / `push`, and `ai` have no single three-env default table — set them explicitly when you need them. `drivers.decide` defaults to `{ test: "mock" }`. Unset `dev` and `prod` call the decider host. create-oke templates pin `vault.dev: "vault"` (built-in) because the default `dev` driver is `env`.
+`store.index` and `ai` have no single three-env default table — set them explicitly when you need them. `channel.sms`, `whatsapp` and `push` have no default in any env. `drivers.decide` defaults to `{ test: "mock" }`. Unset `dev` and `prod` call the decider host. create-oke templates pin `vault.dev: "vault"` (built-in) because the default `dev` driver is `env`.
 
 ## Driver keys and ids
 
@@ -120,12 +122,16 @@ each take is a database statement); very high traffic or one very hot key wants 
 | `vault`            | env driver map | `env` · `vault` · `memory` · `managed`                                           |
 | `channel.email`    | env driver map | `console` · `smtp` · `resend` · `sndr` · `taqnyat-mail`                          |
 | `channel.sms`      | env driver map | `console` · `taqnyat` · `msegat` · `unifonic`                                    |
-| `channel.whatsapp` | env driver map | `console` · `wa-cloud`                                                           |
+| `channel.whatsapp` | env driver map | `console` · `wa-cloud` · `taqnyat-whatsapp`                                      |
 | `channel.push`     | env driver map | `console` · `webpush` · `fcm`                                                    |
 | `ai`               | env driver map | `mock` · `anthropic` · `openai-compatible` · `bedrock` · `vertex`                |
 | `decide`           | env driver map | `mock` in `test` when omitted. Unset `dev` and `prod` call the decider host.     |
 | `runs`             | env driver map | `memory` · `files` (Parquet + DuckDB at `.oke/runs`) · `postgres` · `clickhouse` |
 | `prod`             | `string[]`     | flat protocol list for the Manifest — nested maps are preferred                  |
+
+Each channel medium uses only its own driver. `console` takes the mediums pinned to it, and the
+unpinned ones when `channel.email` is `console`. An unpinned env takes no other env's channel pin.
+A `prod` channel pin does not apply to `dev`.
 
 ### Safety rules
 

@@ -176,7 +176,9 @@ export async function deliverOtpAcrossChannels(
             result.attempts
               .map((a) => a.error)
               .filter(Boolean)
-              .join("; ") || `${channel} delivery failed`;
+              .join("; ") ||
+            result.error ||
+            `${channel} delivery failed`;
           const err = new Error(errMsg) as Error & { statusCode?: number };
           if (/invalid.*(address|email|recipient|phone)/i.test(errMsg)) {
             err.statusCode = 400;

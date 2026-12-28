@@ -4,6 +4,7 @@
  * @module
  */
 
+import type { ChannelMessage } from "../../drivers/channel-types.ts";
 import type { NamedRef } from "./refs.ts";
 
 /** Options for {@link Fx.send}. */
@@ -17,6 +18,8 @@ export interface FxSendOptions {
   readonly profileLocale?: string;
   /** Raw `Accept-Language` header value. */
   readonly acceptLanguage?: string;
+  /** Web Push subscription. Its endpoint is the recipient when `to` is missing. */
+  readonly pushSubscription?: ChannelMessage["pushSubscription"];
 }
 
 /** Options for {@link Fx.sendOtp} (provider-managed SMS OTP). */

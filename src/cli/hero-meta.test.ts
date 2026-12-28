@@ -105,6 +105,14 @@ describe("hero-meta", () => {
     expect(rows.find((r) => r.element === "ai")?.detail).toBe("—");
   });
 
+  test("a prod-only WhatsApp or push pin does not show in dev", () => {
+    const rows = resolveHeroElements(
+      { drivers: { channel: { whatsapp: { prod: "wa-cloud" }, push: { prod: "fcm" } } } },
+      { docker: true },
+    );
+    expect(rows.find((r) => r.element === "channel")?.detail).toBe("email smtp");
+  });
+
   test("keel-shaped config with drivers.ai lights the eighth element", () => {
     const rows = resolveHeroElements(
       {

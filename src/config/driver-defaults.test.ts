@@ -7,7 +7,9 @@ import { describe, expect, test } from "bun:test";
 import { mergeEnvDriverMap } from "./index.ts";
 import {
   CHANNEL_EMAIL_DEFAULTS,
+  CHANNEL_PUSH_DEFAULTS,
   CHANNEL_SMS_DEFAULTS,
+  CHANNEL_WHATSAPP_DEFAULTS,
   CLOCK_DEFAULTS,
   JOURNAL_DEFAULTS,
   resolveEffectiveDrivers,
@@ -111,6 +113,8 @@ describe("resolveEffectiveDrivers", () => {
       channel: {
         email: CHANNEL_EMAIL_DEFAULTS,
         sms: CHANNEL_SMS_DEFAULTS,
+        whatsapp: CHANNEL_WHATSAPP_DEFAULTS,
+        push: CHANNEL_PUSH_DEFAULTS,
       },
       runs: RUNS_DEFAULTS,
     });

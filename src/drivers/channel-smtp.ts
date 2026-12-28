@@ -9,15 +9,15 @@ import type { ChannelDriver, ChannelOpenOptions } from "./channel-types.ts";
 /**
  * Open an SMTP channel driver.
  *
- * @param options - Host / port / auth
+ * @param options - Host / port / auth / implicit TLS
  */
 export function openSmtpChannel(options: ChannelOpenOptions = {}): ChannelDriver {
   if (!options.host) {
     throw new Error("smtp channel: host is required");
   }
   const port = options.port ?? 587;
-  // Implicit TLS only on the classic SMTPS port; Mailpit / local relays are plain.
-  const secure = port === 465;
+  // Implicit TLS on the classic SMTPS port or when asked; Mailpit / local relays are plain.
+  const secure = options.secure ?? port === 465;
   const transport = new SMTPTransport({
     host: options.host,
     port,

@@ -11,9 +11,10 @@
  * The scheduler reads the effective state from the Store, not the code.
  */
 
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
+import { withFileLock } from "../../kernel/file-lock.ts";
 import type { ClockDecl } from "./declare.ts";
 import { parsePerTenantCronName, perTenantCronName } from "./declare.ts";
 
@@ -329,35 +330,15 @@ interface FileCronSnapshot {
 /**
  * File-backed cron store for multi-process leader election / chaos tests.
  *
- * Every mutation runs under an exclusive lock directory next to `path` so
+ * Every mutation runs under {@link withFileLock} on `path` so
  * two OS processes sharing the same file cannot both win a lease race.
  * Does not cache rows across calls (each op re-reads disk).
  *
  * @param path - JSON snapshot path (`{ rows: CronRow[] }`)
  */
 export function createFileCronStore(path: string): CronStore {
-  const lockDir = `${path}.lock`;
-
-  async function withFileLock<T>(fn: () => Promise<T>): Promise<T> {
-    for (let attempt = 0; attempt < 2_000; attempt++) {
-      try {
-        await mkdir(lockDir);
-        break;
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException).code;
-        if (code !== "EEXIST") throw err;
-        await Bun.sleep(2);
-        if (attempt === 1_999) {
-          throw new Error(`createFileCronStore: lock timeout on ${lockDir}`);
-        }
-      }
-    }
-    try {
-      return await fn();
-    } finally {
-      await rm(lockDir, { recursive: true, force: true });
-    }
-  }
+  const locked = <T>(fn: () => Promise<T>): Promise<T> =>
+    withFileLock(path, "createFileCronStore", fn);
 
   async function loadUnlocked(): Promise<Map<string, CronRow>> {
     const map = new Map<string, CronRow>();
@@ -383,27 +364,27 @@ export function createFileCronStore(path: string): CronStore {
   return {
     kind: "file",
     async get(name) {
-      return withFileLock(async () => {
+      return locked(async () => {
         const map = await loadUnlocked();
         const r = map.get(name);
         return r ? structuredClone(r) : undefined;
       });
     },
     async put(row) {
-      await withFileLock(async () => {
+      await locked(async () => {
         const map = await loadUnlocked();
         map.set(row.name, structuredClone(row));
         await flushUnlocked(map);
       });
     },
     async list() {
-      return withFileLock(async () => {
+      return locked(async () => {
         const map = await loadUnlocked();
         return [...map.values()].map((r) => structuredClone(r));
       });
     },
     async acquireLease(name, instanceId, now, leaseMs) {
-      return withFileLock(async () => {
+      return locked(async () => {
         const map = await loadUnlocked();
         const row = map.get(name);
         if (!row) return false;
@@ -423,7 +404,7 @@ export function createFileCronStore(path: string): CronStore {
       });
     },
     async update(name, fn) {
-      await withFileLock(async () => {
+      await locked(async () => {
         const map = await loadUnlocked();
         const prev = map.get(name);
         map.set(name, structuredClone(fn(prev ? structuredClone(prev) : undefined)));

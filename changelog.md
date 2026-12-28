@@ -396,6 +396,18 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 🐛 Fixed
 
+- **A killed process no longer locks the file-backed cron and instance stores for good.** Their lock was a directory that a `SIGKILL` left behind, so every later call ended in `lock timeout`. The lock is now a SQLite transaction in `<path>.lockdb`, which the OS releases with the process. An old `<path>.lock` directory is ignored.
+
+#### Channel drivers
+
+- **An app with `email: "console"` and a real WhatsApp, SMS or push driver now sends for real.** The console inbox served every medium and was first in the list, so it took those sends and reported `ok: true`. A medium with its own driver now uses only that driver. A `channel.whatsapp` or `channel.push` env you leave unpinned no longer takes another env's pin: it uses the inbox when email is `console`, and has no driver otherwise.
+- **A `prod`-only channel pin no longer opens in `dev`.** `defineConfig` filled a missing `dev` pin from `prod`, so `whatsapp: { prod: "wa-cloud" }` sent to real people from `dev`. It now leaves `channel` as written. Pin `dev` too if you want the real provider there.
+- **`drivers.channel.push` opens `fcm` and `webpush` from env** (`FCM_PROJECT_ID`, `FCM_CLIENT_EMAIL`, `FCM_PRIVATE_KEY` / `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`). Before, the key was ignored. A missing variable or an unknown id now stops boot.
+- **`console` on `sms`, `whatsapp` or `push` sends to the inbox** when email is a real driver. Before, the send failed with no attempts.
+- **`fx.send` forwards `pushSubscription`**, so Web Push works from a Flow. Without `to`, the endpoint is the recipient.
+- **A send to a medium with no driver says so:** `ok: false` with `no driver for push: drivers.channel.push has no pin for this environment` on the result and the receipt. Email no longer throws `no email transport in driver chain`.
+- **`SMTP_URL` without a port uses 587, not 25.** `smtps://` is accepted (TLS from the first byte, port 465 by default). If your relay listens on 25, write the port.
+
 #### Rate limits
 
 - **A `fixed-window` denial gives `retryAfterMs` as the time to the end of the window.** Windows are aligned to the clock, but the value was the time left on a key set at the first hit, a full window: a first hit late in a window told the client to wait almost a window too long.

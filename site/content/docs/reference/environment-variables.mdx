@@ -116,7 +116,7 @@ Read when `drivers.channel.email` resolves to that driver id.
 
 | Variable                | Used for                                         |
 | ----------------------- | ------------------------------------------------ |
-| `SMTP_URL`              | `smtp` — full SMTP URL (`smtp://…`)              |
+| `SMTP_URL`              | `smtp` — `smtp://…` (587) or `smtps://…` (465)   |
 | `SMTP_USER`             | Overrides the user embedded in `SMTP_URL`        |
 | `SMTP_PASSWORD`         | Overrides the password in `SMTP_URL`             |
 | `OKE_CHANNEL_EMAIL_URL` | Alternative to `SMTP_URL`                        |
@@ -128,7 +128,7 @@ Read when `drivers.channel.email` resolves to that driver id.
 
 ## Channel (SMS) — boot binder
 
-Read when `drivers.channel.sms` resolves to that driver id (`console` opens nothing).
+Read when `drivers.channel.sms` resolves to that driver id (`console` reads nothing).
 
 | Variable               | Used for                         |
 | ---------------------- | -------------------------------- |
@@ -142,8 +142,33 @@ Read when `drivers.channel.sms` resolves to that driver id (`console` opens noth
 | `UNIFONIC_APP_SID`     | Alias for `UNIFONIC_APPSID`      |
 | `UNIFONIC_SENDER`      | Unifonic SenderID (optional)     |
 
-WhatsApp (`wa-cloud`) and push (`webpush` / `fcm`) are not opened from env at
-boot — pass them on `BootOptions.channel.drivers` with their open options.
+## Channel (WhatsApp) — boot binder
+
+Read when `drivers.channel.whatsapp` resolves to that driver id.
+
+| Variable                   | Used for                              |
+| -------------------------- | ------------------------------------- |
+| `WHATSAPP_TOKEN`           | `wa-cloud` token                      |
+| `WA_CLOUD_TOKEN`           | Alias for `WHATSAPP_TOKEN`            |
+| `WHATSAPP_PHONE_NUMBER_ID` | `wa-cloud` phone number id            |
+| `WA_CLOUD_PHONE_NUMBER_ID` | Alias for `WHATSAPP_PHONE_NUMBER_ID`  |
+| `TAQNYAT_WHATSAPP_TOKEN`   | `taqnyat-whatsapp` bearer token       |
+| `TAQNYAT_BEARER_TOKEN`     | Fallback for `TAQNYAT_WHATSAPP_TOKEN` |
+| `TAQNYAT_TOKEN`            | Fallback for the two above            |
+
+## Channel (push) — boot binder
+
+Read when `drivers.channel.push` resolves to that driver id. All of a driver's variables are
+required.
+
+| Variable            | Used for                                    |
+| ------------------- | ------------------------------------------- |
+| `FCM_PROJECT_ID`    | `fcm` project id                            |
+| `FCM_CLIENT_EMAIL`  | `fcm` service account email                 |
+| `FCM_PRIVATE_KEY`   | `fcm` service account PEM private key       |
+| `VAPID_PUBLIC_KEY`  | `webpush` VAPID public key                  |
+| `VAPID_PRIVATE_KEY` | `webpush` VAPID private key                 |
+| `VAPID_SUBJECT`     | `webpush` `mailto:` address or `https:` URL |
 
 ## Live test gates (opt-in, contributors)
 

@@ -109,7 +109,8 @@ function channelDetail(channel: DriversConfig["channel"], env: ConfigEnv): strin
   if (!channel) return "—";
   const parts: string[] = [];
   for (const medium of ["email", "sms", "whatsapp", "push"] as const) {
-    const id = resolveDriverId(channel[medium], env);
+    // Read the env's own slot: a channel pin is never borrowed from another env.
+    const id = resolveDriverId(channel[medium], env, {});
     if (id) parts.push(`${medium} ${id}`);
   }
   return parts.length > 0 ? parts.join(" · ") : "—";
@@ -202,8 +203,8 @@ export function resolveHeroElements(
       {
         email: effective.channel.email,
         sms: effective.channel.sms,
-        whatsapp: drivers?.channel?.whatsapp,
-        push: drivers?.channel?.push,
+        whatsapp: effective.channel.whatsapp,
+        push: effective.channel.push,
       },
       configEnv,
     ),

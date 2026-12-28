@@ -5,11 +5,12 @@
  * SIGKILL leaves a stale row until TTL (same physics as Clock / Journal).
  */
 
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import type { ConfigEnv } from "../config/index.ts";
 import type { CronStore } from "../elements/clock/reconcile.ts";
+import { withFileLock } from "./file-lock.ts";
 import type { JournalStore } from "./journal.ts";
 
 /** Heartbeat write interval — ride the 1s scheduler, write every 5s. */
@@ -316,34 +317,14 @@ interface FileInstanceSnapshot {
 /**
  * File-backed instance store — multi-process chaos on one host.
  *
- * Every mutation runs under an exclusive lock directory (same as the file
+ * Every mutation runs under {@link withFileLock} (same as the file
  * CronStore). Does not cache rows across calls.
  *
  * @param path - JSON snapshot path
  */
 export function createFileInstanceStore(path: string): InstanceStore {
-  const lockDir = `${path}.lock`;
-
-  async function withFileLock<T>(fn: () => Promise<T>): Promise<T> {
-    for (let attempt = 0; attempt < 2_000; attempt++) {
-      try {
-        await mkdir(lockDir);
-        break;
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException).code;
-        if (code !== "EEXIST") throw err;
-        await Bun.sleep(2);
-        if (attempt === 1_999) {
-          throw new Error(`createFileInstanceStore: lock timeout on ${lockDir}`);
-        }
-      }
-    }
-    try {
-      return await fn();
-    } finally {
-      await rm(lockDir, { recursive: true, force: true });
-    }
-  }
+  const locked = <T>(fn: () => Promise<T>): Promise<T> =>
+    withFileLock(path, "createFileInstanceStore", fn);
 
   async function loadUnlocked(): Promise<Map<string, InstanceRow>> {
     const map = new Map<string, InstanceRow>();
@@ -373,7 +354,7 @@ export function createFileInstanceStore(path: string): InstanceStore {
   return {
     kind: "file",
     async upsert(row) {
-      await withFileLock(async () => {
+      await locked(async () => {
         const map = await loadUnlocked();
         const existing = map.get(row.id);
         map.set(row.id, cloneRow(existing ? { ...row, startedAt: existing.startedAt } : row));
@@ -381,26 +362,26 @@ export function createFileInstanceStore(path: string): InstanceStore {
       });
     },
     async get(id) {
-      return withFileLock(async () => {
+      return locked(async () => {
         const map = await loadUnlocked();
         const row = map.get(id);
         return row ? cloneRow(row) : undefined;
       });
     },
     async list() {
-      return withFileLock(async () => {
+      return locked(async () => {
         const map = await loadUnlocked();
         return [...map.values()].map(cloneRow);
       });
     },
     async listAlive(now) {
-      return withFileLock(async () => {
+      return locked(async () => {
         const map = await loadUnlocked();
         return [...map.values()].filter((r) => r.leaseExpiresAt > now).map(cloneRow);
       });
     },
     async remove(id) {
-      await withFileLock(async () => {
+      await locked(async () => {
         const map = await loadUnlocked();
         map.delete(id);
         await flushUnlocked(map);
