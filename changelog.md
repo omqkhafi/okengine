@@ -12,6 +12,15 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ## Unreleased
 
+#### Channel drivers
+
+- **An app with `email: "console"` and a real WhatsApp, SMS or push driver now sends for real.** The console inbox served every medium and was first in the list, so it took those sends and reported `ok: true`. A medium with its own driver now uses only that driver. Because `channel.whatsapp` and `channel.push` fall back to another env's pin, `{ prod: "wa-cloud" }` also sends for real in `dev` and `test`; pin `console` there to keep the inbox.
+- **`drivers.channel.push` opens `fcm` and `webpush` from env** (`FCM_PROJECT_ID`, `FCM_CLIENT_EMAIL`, `FCM_PRIVATE_KEY` / `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`). Before, the key was ignored. A missing variable or an unknown id now stops boot.
+- **`console` on `sms`, `whatsapp` or `push` sends to the inbox** when email is a real driver. Before, the send failed with no attempts.
+- **`fx.send` forwards `pushSubscription`**, so Web Push works from a Flow. Without `to`, the endpoint is the recipient.
+- **A send to a medium with no driver says so:** `ok: false` with `no driver for push: set drivers.channel.push` on the result and the receipt. Email no longer throws `no email transport in driver chain`.
+- **`SMTP_URL` without a port uses 587, not 25.** `smtps://` is accepted (TLS from the first byte, port 465 by default). If your relay listens on 25, write the port.
+
 ### 💥 Breaking Changes
 
 #### Signed database context

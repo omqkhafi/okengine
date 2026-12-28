@@ -29,14 +29,18 @@ function formatAddressInput(input: AddressInput): string {
 /**
  * Open a console channel driver bound to an inbox.
  *
- * @param options - Optional shared inbox
+ * With `mediums`, the inbox serves only those (never `any`) and carries the
+ * email transport only when `email` is one of them. Without it, it serves
+ * every medium.
+ *
+ * @param options - Optional shared inbox and mediums
  */
 export function openConsoleChannel(options: ChannelOpenOptions = {}): ChannelDriver {
   const inbox = options.inbox ?? createChannelInbox();
 
   const channel: ChannelTransport = {
     provider: "console",
-    mediums: ["email", "sms", "whatsapp", "push", "any"],
+    mediums: options.mediums ?? ["email", "sms", "whatsapp", "push", "any"],
     async send(message: ChannelMessage): Promise<ChannelSendResult> {
       const id = crypto.randomUUID();
       inbox.push({
@@ -103,7 +107,8 @@ export function openConsoleChannel(options: ChannelOpenOptions = {}): ChannelDri
     },
   };
 
-  return { id: "console", transport, channel };
+  const email = channel.mediums.includes("email");
+  return { id: "console", ...(email ? { transport } : {}), channel };
 }
 
 /**

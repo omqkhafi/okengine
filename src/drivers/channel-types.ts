@@ -196,6 +196,8 @@ export interface ChannelSendResult {
   readonly messageId: string;
   readonly driverId: string;
   readonly attempts: readonly ChannelAttempt[];
+  /** Why nothing was tried: no driver serves the medium. */
+  readonly error?: string;
   /** Present when an email transport returned a sently {@link SendResult}. */
   readonly mail?: SendResult;
   /** Egress identity for the winning (or last) attempt. */
@@ -269,6 +271,10 @@ export interface ChannelOpenOptions {
   readonly fetch?: typeof globalThis.fetch;
   /** Dev inbox sink for console driver. */
   readonly inbox?: ChannelInbox;
+  /** Mediums the console driver serves (default: all). */
+  readonly mediums?: readonly ChannelMediumId[];
+  /** SMTP implicit TLS (default: only on port 465). */
+  readonly secure?: boolean;
 }
 
 /** Dev inbox entry. */

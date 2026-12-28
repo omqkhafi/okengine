@@ -13,8 +13,8 @@ For developers reaching users on Meta Cloud or Taqnyat WhatsApp — same Channel
 
 <Callout title="The one rule">
   Use `channel.whatsapp(…).template(…)` and set `drivers.channel.whatsapp` to `wa-cloud` or
-  `taqnyat-whatsapp`. Boot opens WhatsApp when configured; Push drivers are separate and not
-  auto-bound.
+  `taqnyat-whatsapp`. Boot opens WhatsApp when configured, and that driver alone serves the medium.
+  Push is pinned separately with `drivers.channel.push`.
 </Callout>
 
 ## Smallest Example
@@ -149,7 +149,7 @@ provider vs app mode.
 | ------------------ | --------------------------------------------------------------------------------------------- |
 | `wa-cloud`         | `WHATSAPP_TOKEN` / `WA_CLOUD_TOKEN` + `WHATSAPP_PHONE_NUMBER_ID` / `WA_CLOUD_PHONE_NUMBER_ID` |
 | `taqnyat-whatsapp` | `TAQNYAT_WHATSAPP_TOKEN` or `TAQNYAT_BEARER_TOKEN`                                            |
-| `console`          | Config id — opens **no** WhatsApp driver                                                      |
+| `console`          | None — dev inbox for WhatsApp                                                                 |
 
 ```text
 oke boot: wa-cloud channel needs WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID
@@ -182,9 +182,9 @@ oke boot: unknown whatsapp channel driver "…"
   Set the WhatsApp-specific token or reuse `TAQNYAT_BEARER_TOKEN`.
 </Accordion>
 
-<Accordion title="fx.send succeeds nowhere — no WhatsApp in chain">
-  `drivers.channel.whatsapp` unset for this env, or id is `console`. Pin `wa-cloud` or
-  `taqnyat-whatsapp`.
+<Accordion title="no driver for whatsapp: set drivers.channel.whatsapp">
+  `drivers.channel.whatsapp` is unset for this env and email is not `console`. Pin `wa-cloud`,
+  `taqnyat-whatsapp` or `console`.
 </Accordion>
 
 <Accordion title="channel: unknown template">

@@ -5,17 +5,16 @@ icon: "Bell"
 source: "docs/spec/unified-theory.md"
 ---
 
-Push (`channel.push`) delivers device notifications. Unlike email / SMS / WhatsApp, push
-drivers are **not** opened by the default boot binder — pass `webpush` / `fcm` drivers on
-`oke({ channel: { drivers } })`.
+Push (`channel.push`) delivers device notifications. Pin `drivers.channel.push` to `fcm` or
+`webpush` and boot opens it from env. There is no default.
 
-For developers notifying installed apps — FCM uses the device token as `to`; Web Push needs
-VAPID keys on the driver.
+For developers notifying installed apps — FCM uses the device token as `to`; Web Push takes the
+browser's `pushSubscription`.
 
 <Callout title="The one rule">
-  Declare with `channel.push().template(…)`. Bind push drivers yourself — `drivers.channel.push` in
-  config is not auto-opened today. WhatsApp is a different medium
-  ([WhatsApp](/docs/elements/channel/whatsapp)).
+  Declare with `channel.push().template(…)` and set `drivers.channel.push`. With no push driver a
+  send returns `ok: false` (unless email is `console`, then the dev inbox takes it). WhatsApp is a
+  different medium ([WhatsApp](/docs/elements/channel/whatsapp)).
 </Callout>
 
 ## Smallest Example
@@ -46,27 +45,24 @@ export const orderPush = push.template("order.status", {
 </Step>
 
 <Step>
-### Bind an FCM driver
+### Pin a push driver
 
-```typescript title="src/app.ts"
-import { oke } from "okengine";
-import { openFcmChannel } from "okengine/drivers";
+```typescript title="oke.config.ts"
+import { defineConfig } from "okengine/config";
 
-export const app = oke({
-  name: "shop",
-  channel: {
-    drivers: [
-      openFcmChannel({
-        projectId: process.env.FCM_PROJECT_ID,
-        clientEmail: process.env.FCM_CLIENT_EMAIL,
-        privateKey: process.env.FCM_PRIVATE_KEY,
-      }),
-    ],
+export default defineConfig({
+  drivers: {
+    channel: {
+      push: { prod: "fcm" },
+    },
   },
 });
 ```
 
-FCM maps catalog `subject` → notification title, `text` → body; `to` is the device token.
+Set `FCM_PROJECT_ID`, `FCM_CLIENT_EMAIL` and `FCM_PRIVATE_KEY`. FCM maps catalog `subject` →
+notification title, `text` → body; `to` is the device token.
+
+A pin on one env also applies to the envs you leave unset, as with `channel.whatsapp`.
 
 </Step>
 
@@ -90,36 +86,43 @@ await fx.send(orderPush, {
 
 <Tab value="FCM">
 
-`openFcmChannel` requires `projectId` (or `from`) plus either service-account
-`clientEmail` + `privateKey` or a pre-fetched access `token` / `apiKey`.
+Boot needs all three variables:
 
 ```text
-fcm channel: projectId (or from) is required
-fcm channel: clientEmail+privateKey (service account) or token (access token) required
+oke boot: fcm channel needs FCM_PROJECT_ID
+oke boot: fcm channel needs FCM_CLIENT_EMAIL
+oke boot: fcm channel needs FCM_PRIVATE_KEY
 ```
+
+To pass a pre-fetched access token instead, bind `openFcmChannel({ projectId, token })` on
+`oke({ channel: { drivers } })`.
 
 </Tab>
 
 <Tab value="Web Push">
 
-```typescript
-import { openWebPushChannel } from "okengine/drivers";
+Pin `push: { prod: "webpush" }` and set `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY` and
+`VAPID_SUBJECT` (a `mailto:` address or `https:` URL that reaches you). Then pass the
+subscription the browser gave you:
 
-openWebPushChannel({
-  vapidPublicKey: process.env.VAPID_PUBLIC_KEY,
-  vapidPrivateKey: process.env.VAPID_PRIVATE_KEY,
-  vapidSubject: "mailto:ops@example.com",
+```typescript
+await fx.send(orderPush, {
+  pushSubscription: {
+    endpoint: subscription.endpoint,
+    keys: { p256dh: subscription.keys.p256dh, auth: subscription.keys.auth },
+  },
+  data: { title: "Shipped", body: "Your order is on the way." },
 });
 ```
 
+Without `to`, the endpoint is the recipient on the receipt and for suppression.
+
 ```text
-webpush: vapidPublicKey and vapidPrivateKey are required
+oke boot: webpush channel needs VAPID_PUBLIC_KEY
+oke boot: webpush channel needs VAPID_PRIVATE_KEY
+oke boot: webpush channel needs VAPID_SUBJECT
 webpush: pushSubscription with endpoint + keys is required
 ```
-
-Web Push needs `pushSubscription` (`endpoint` + `p256dh` / `auth`) on the runtime send
-options — `fx.send` does not forward it. Prefer FCM for token-based `fx.send`, or bind
-Web Push where the subscription is supplied on the runtime path.
 
 </Tab>
 
@@ -140,15 +143,14 @@ is the body. Extra `data` fields pass through as FCM data payload when present.
 
 ## Drivers
 
-| Driver id | How it binds                             | Role                             |
-| --------- | ---------------------------------------- | -------------------------------- |
-| `fcm`     | `openFcmChannel(…)` in `channel.drivers` | Firebase Cloud Messaging HTTP v1 |
-| `webpush` | `openWebPushChannel(…)`                  | RFC 8030 + VAPID                 |
-| `console` | `openConsoleChannel()`                   | Dev inbox (all mediums)          |
+| Driver id | Env                                                        | Role                             |
+| --------- | ---------------------------------------------------------- | -------------------------------- |
+| `fcm`     | `FCM_PROJECT_ID` + `FCM_CLIENT_EMAIL` + `FCM_PRIVATE_KEY`  | Firebase Cloud Messaging HTTP v1 |
+| `webpush` | `VAPID_PUBLIC_KEY` + `VAPID_PRIVATE_KEY` + `VAPID_SUBJECT` | RFC 8030 + VAPID                 |
+| `console` | —                                                          | Dev inbox for push               |
 
-Config key `drivers.channel.push` exists for Manifest / tooling ids (`console` · `webpush` ·
-`fcm`) but the boot binder does **not** open push from that map yet — pass drivers on
-`CreateChannelRuntimeOptions.drivers`.
+An unknown id stops boot: `oke boot: unknown push channel driver "…"`. Drivers passed on
+`oke({ channel: { drivers } })` replace the whole boot chain, for every medium.
 
 ## Options Reference
 
@@ -167,19 +169,18 @@ Config key `drivers.channel.push` exists for Manifest / tooling ids (`console` �
 
 <Accordions>
 
-<Accordion title="Push template sends but nothing is delivered">
-  No push driver in `channel.drivers`. Email/SMS/WhatsApp boot chain does not include FCM or Web
-  Push — add `openFcmChannel` / `openWebPushChannel`.
+<Accordion title="no driver for push: set drivers.channel.push">
+  The send returned `ok: false` and the receipt carries this error. No push driver is pinned for
+  this env. Set `drivers.channel.push`.
 </Accordion>
 
-<Accordion title="fcm channel: projectId / credentials required">
-  Open options missing project id or service-account pair / access token. See Progressive Patterns →
-  FCM.
+<Accordion title="oke boot: fcm / webpush channel needs …">
+  The pinned driver is missing one of its variables. See the Drivers table.
 </Accordion>
 
 <Accordion title="webpush: pushSubscription with endpoint + keys is required">
-  Web Push driver received a message without subscription keys. Supply `pushSubscription` on the
-  runtime send path; token-only `to` is not enough for Web Push.
+  Web Push driver received a message without subscription keys. Pass `pushSubscription` to
+  `fx.send`; a `to` string alone is not enough for Web Push.
 </Accordion>
 
 <Accordion title="channel: unknown template">

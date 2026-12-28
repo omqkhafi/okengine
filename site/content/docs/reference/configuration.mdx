@@ -120,12 +120,15 @@ each take is a database statement); very high traffic or one very hot key wants 
 | `vault`            | env driver map | `env` · `vault` · `memory` · `managed`                                           |
 | `channel.email`    | env driver map | `console` · `smtp` · `resend` · `sndr` · `taqnyat-mail`                          |
 | `channel.sms`      | env driver map | `console` · `taqnyat` · `msegat` · `unifonic`                                    |
-| `channel.whatsapp` | env driver map | `console` · `wa-cloud`                                                           |
+| `channel.whatsapp` | env driver map | `console` · `wa-cloud` · `taqnyat-whatsapp`                                      |
 | `channel.push`     | env driver map | `console` · `webpush` · `fcm`                                                    |
 | `ai`               | env driver map | `mock` · `anthropic` · `openai-compatible` · `bedrock` · `vertex`                |
 | `decide`           | env driver map | `mock` in `test` when omitted. Unset `dev` and `prod` call the decider host.     |
 | `runs`             | env driver map | `memory` · `files` (Parquet + DuckDB at `.oke/runs`) · `postgres` · `clickhouse` |
 | `prod`             | `string[]`     | flat protocol list for the Manifest — nested maps are preferred                  |
+
+Each channel medium uses only its own driver. `console` takes the mediums pinned to it, and the
+unpinned ones when `channel.email` is `console`.
 
 ### Safety rules
 

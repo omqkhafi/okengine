@@ -101,7 +101,7 @@ if SMTP still accepts mail.
 
 The smtp binder refuses to start without `SMTP_URL` (or `OKE_CHANNEL_EMAIL_URL`). In
 under `oke dev` the error asks whether Compose wrote `.env.local`. Also rejects
-non-`smtp://` schemes: `oke boot: SMTP_URL must use smtp://`.
+schemes other than `smtp://` and `smtps://`: `oke boot: SMTP_URL must use smtp:// or smtps://`.
 
 </Accordion>
 <Accordion title="Messages send but UI is empty">

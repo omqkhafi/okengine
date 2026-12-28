@@ -174,7 +174,7 @@ Full routes and modes: [OTP plugin](/docs/plugins/otp).
 | `taqnyat`  | yes        | `TAQNYAT_BEARER_TOKEN` / `TAQNYAT_TOKEN` + `TAQNYAT_SENDER` |
 | `msegat`   | no         | `MSEGAT_USERNAME` / `MSEGAT_API_KEY` / `MSEGAT_SENDER`      |
 | `unifonic` | no         | `UNIFONIC_APPSID`                                           |
-| `console`  | —          | Config id that opens **no** SMS driver                      |
+| `console`  | —          | Dev inbox for SMS (no network)                              |
 
 Boot errors (verbatim):
 
@@ -191,7 +191,11 @@ Provider OTP without a Verify driver:
 channel: SMS driver "…" does not support provider-managed OTP; use exposeDevOtp locally or set drivers.channel.sms to "taqnyat"
 ```
 
-No SMS bound:
+`console` on `sms` sends to the dev inbox, as does an unset `sms` when email is `console`.
+Otherwise `fx.send` of an SMS template returns `ok: false` with
+`no driver for sms: set drivers.channel.sms`.
+
+No SMS bound, provider OTP:
 
 ```text
 channel: no SMS driver bound — bind drivers.channel.sms (e.g. taqnyat) to send provider OTP

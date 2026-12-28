@@ -140,12 +140,13 @@ export function createMessagingMethods(
           }
           if (options.channelRuntime) {
             const result = await options.channelRuntime.send(name, {
-              to: opts?.to ?? "",
+              to: opts?.to || opts?.pushSubscription?.endpoint || "",
               data: opts?.data,
               via: opts?.via?.map(resolveName),
               locale: opts?.locale ?? locale,
               profileLocale: opts?.profileLocale,
               acceptLanguage: opts?.acceptLanguage,
+              pushSubscription: opts?.pushSubscription,
             });
             sendExternal = result.external;
             return { ok: result.ok as true };

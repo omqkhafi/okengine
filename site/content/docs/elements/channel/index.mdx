@@ -262,6 +262,9 @@ overrides). Manifest stays free of copy.
 | `profileLocale`  | `string` | Profile locale step                          |
 | `acceptLanguage` | `string` | Raw `Accept-Language` header                 |
 
+`pushSubscription` (`endpoint` + `keys.p256dh` / `keys.auth`) is for Web Push; without `to`, its
+endpoint is the recipient.
+
 Dry-run records _would have fired_ and never contacts a provider. Undeclared send → **OKE1004**
 `UNDECLARED_SEND`.
 
@@ -286,12 +289,16 @@ export default defineConfig({
 });
 ```
 
-| Key                | Default (dev / test / prod) | Driver ids                                                       |
-| ------------------ | --------------------------- | ---------------------------------------------------------------- |
-| `channel.email`    | `smtp` / `console` / `smtp` | `console` · `smtp` · `resend` · `sndr` · `taqnyat-mail`          |
-| `channel.sms`      | none                        | `taqnyat` · `msegat` · `unifonic` (`console` opens nothing)      |
-| `channel.whatsapp` | none                        | `wa-cloud` · `taqnyat-whatsapp`                                  |
-| `channel.push`     | none — **not auto-bound**   | Pass `oke({ channel: { drivers: […] } })` with `webpush` / `fcm` |
+| Key                | Default (dev / test / prod) | Driver ids                                              |
+| ------------------ | --------------------------- | ------------------------------------------------------- |
+| `channel.email`    | `smtp` / `console` / `smtp` | `console` · `smtp` · `resend` · `sndr` · `taqnyat-mail` |
+| `channel.sms`      | none                        | `console` · `taqnyat` · `msegat` · `unifonic`           |
+| `channel.whatsapp` | none                        | `console` · `wa-cloud` · `taqnyat-whatsapp`             |
+| `channel.push`     | none                        | `console` · `webpush` · `fcm`                           |
+
+A medium with its own driver uses only that driver. The `console` inbox takes a medium when its
+id is `console`, or when it has no id and email is `console`. A medium with no driver returns
+`ok: false` with `no driver for <medium>: set drivers.channel.<medium>`, also on the receipt.
 
 Env knobs: [Environment variables](/docs/reference/environment-variables). Local SMTP catcher:
 [Mailpit](/docs/recipes/mailpit).
@@ -340,9 +347,9 @@ Env knobs: [Environment variables](/docs/reference/environment-variables). Local
   inside `do` (inference) or list `effects: { sends: ["link-created"] }`.
 </Accordion>
 
-<Accordion title="channel: no email transport in driver chain">
-  No email-capable driver is bound (or `via` filtered them all out). Check `drivers.channel.email`
-  and `SMTP_URL` / provider API keys for the active env.
+<Accordion title="no driver for <medium>: set drivers.channel.<medium>">
+  No bound driver serves that medium (or `via` filtered them all out). Check
+  `drivers.channel.<medium>` for the active env.
 </Accordion>
 
 <Accordion title="oke boot: smtp driver needs SMTP_URL">

@@ -8,6 +8,7 @@ import { affectedRows } from "../../drivers/affected-rows.ts";
 import { sharedPostgresClient, toPostgresParams } from "../../drivers/postgres.ts";
 import type { PostgresClientLike } from "../../drivers/postgres.ts";
 import { openConsoleChannel } from "../../drivers/channel-console.ts";
+import { openFcmChannel } from "../../drivers/channel-fcm.ts";
 import { openMsegatChannel } from "../../drivers/channel-msegat.ts";
 import { openResendChannel } from "../../drivers/channel-resend.ts";
 import { openSmtpChannel } from "../../drivers/channel-smtp.ts";
@@ -17,7 +18,12 @@ import { openTaqnyatMailChannel } from "../../drivers/channel-taqnyat-mail.ts";
 import { openTaqnyatWhatsAppChannel } from "../../drivers/channel-taqnyat-whatsapp.ts";
 import { openUnifonicChannel } from "../../drivers/channel-unifonic.ts";
 import { openWaCloudChannel } from "../../drivers/channel-wa-cloud.ts";
-import type { ChannelDriver, ChannelOpenOptions } from "../../drivers/channel-types.ts";
+import { openWebPushChannel } from "../../drivers/channel-webpush.ts";
+import type {
+  ChannelDriver,
+  ChannelMediumId,
+  ChannelOpenOptions,
+} from "../../drivers/channel-types.ts";
 import { createChannelRuntime, type ChannelRuntime } from "../../elements/channel.ts";
 import {
   openPostgresChannelLedger,
@@ -70,10 +76,11 @@ async function maybeLedger(
 }
 
 /**
- * Construct a Channel runtime (console inbox default).
+ * Construct a Channel runtime.
  *
- * When `options.channel.drivers` is omitted, opens the configured email driver
- * and, if `drivers.channel.sms` resolves, appends that SMS driver to the chain.
+ * When `options.channel.drivers` is omitted, each medium gets the driver
+ * `drivers.channel.<medium>` resolves to. The console inbox takes the mediums
+ * whose id is `console`, and the ones with no id when email is `console`.
  *
  * @param options - Boot options
  * @param env - Active environment
@@ -104,17 +111,26 @@ export async function bindChannel(
 }
 
 function defaultDrivers(options: BootOptions, env: ConfigEnv, docker: boolean): ChannelDriver[] {
-  const drivers: ChannelDriver[] = [emailDriverFor(options, env, docker)];
-  const sms = smsDriverFor(options, env);
-  if (sms) drivers.push(sms);
-  const whatsapp = whatsappDriverFor(options, env);
-  if (whatsapp) drivers.push(whatsapp);
+  const email = resolveEmailDriverId(options, env, docker);
+  const drivers: ChannelDriver[] = [];
+  const inbox: ChannelMediumId[] = [];
+  if (email === "console") inbox.push("email");
+  else drivers.push(emailDriverFor(email, docker));
+
+  const others = [
+    ["sms", resolveSmsDriverId(options, env), smsDriverFor],
+    ["whatsapp", resolveWhatsappDriverId(options, env), whatsappDriverFor],
+    ["push", resolvePushDriverId(options, env), pushDriverFor],
+  ] as const;
+  for (const [medium, id, open] of others) {
+    if (id === "console" || (!id && email === "console")) inbox.push(medium);
+    else if (id) drivers.push(open(id));
+  }
+  if (inbox.length > 0) drivers.unshift(openConsoleChannel({ mediums: inbox }));
   return drivers;
 }
 
-function emailDriverFor(options: BootOptions, env: ConfigEnv, docker: boolean): ChannelDriver {
-  const id = resolveEmailDriverId(options, env, docker);
-  if (id === "console") return openConsoleChannel();
+function emailDriverFor(id: string, docker: boolean): ChannelDriver {
   if (id === "smtp") return openSmtpChannel(smtpOptionsFromEnv(docker));
   if (id === "resend") return openResendChannel(resendOptionsFromEnv());
   if (id === "sndr") return openSndrChannel(sndrOptionsFromEnv());
@@ -122,9 +138,7 @@ function emailDriverFor(options: BootOptions, env: ConfigEnv, docker: boolean): 
   throw new Error(`oke boot: unknown email channel driver "${id}"`);
 }
 
-function smsDriverFor(options: BootOptions, env: ConfigEnv): ChannelDriver | undefined {
-  const id = resolveSmsDriverId(options, env);
-  if (!id || id === "console") return undefined;
+function smsDriverFor(id: string): ChannelDriver {
   if (id === "taqnyat") return openTaqnyatChannel(taqnyatOptionsFromEnv());
   if (id === "msegat") return openMsegatChannel(msegatOptionsFromEnv());
   if (id === "unifonic") return openUnifonicChannel(unifonicOptionsFromEnv());
@@ -168,12 +182,52 @@ export function resolveWhatsappDriverId(options: BootOptions, env: ConfigEnv): s
   return resolveDriverId(options.config?.drivers?.channel?.whatsapp, env);
 }
 
-function whatsappDriverFor(options: BootOptions, env: ConfigEnv): ChannelDriver | undefined {
-  const id = resolveWhatsappDriverId(options, env);
-  if (!id || id === "console") return undefined;
+function whatsappDriverFor(id: string): ChannelDriver {
   if (id === "taqnyat-whatsapp") return openTaqnyatWhatsAppChannel(taqnyatWhatsAppOptionsFromEnv());
   if (id === "wa-cloud") return openWaCloudChannel(waCloudOptionsFromEnv());
   throw new Error(`oke boot: unknown whatsapp channel driver "${id}"`);
+}
+
+/**
+ * Resolve the configured push driver for one environment. No default.
+ *
+ * @param options - Boot options
+ * @param env - Active environment
+ */
+export function resolvePushDriverId(options: BootOptions, env: ConfigEnv): string | undefined {
+  return resolveDriverId(options.config?.drivers?.channel?.push, env);
+}
+
+function pushDriverFor(id: string): ChannelDriver {
+  if (id === "fcm") return openFcmChannel(fcmOptionsFromEnv());
+  if (id === "webpush") return openWebPushChannel(webPushOptionsFromEnv());
+  throw new Error(`oke boot: unknown push channel driver "${id}"`);
+}
+
+/**
+ * Resolve FCM service-account options from env.
+ */
+export function fcmOptionsFromEnv(): ChannelOpenOptions {
+  const projectId = process.env.FCM_PROJECT_ID?.trim();
+  const clientEmail = process.env.FCM_CLIENT_EMAIL?.trim();
+  const privateKey = process.env.FCM_PRIVATE_KEY?.trim();
+  if (!projectId) throw new Error("oke boot: fcm channel needs FCM_PROJECT_ID");
+  if (!clientEmail) throw new Error("oke boot: fcm channel needs FCM_CLIENT_EMAIL");
+  if (!privateKey) throw new Error("oke boot: fcm channel needs FCM_PRIVATE_KEY");
+  return { projectId, clientEmail, privateKey };
+}
+
+/**
+ * Resolve Web Push (VAPID) options from env.
+ */
+export function webPushOptionsFromEnv(): ChannelOpenOptions {
+  const vapidPublicKey = process.env.VAPID_PUBLIC_KEY?.trim();
+  const vapidPrivateKey = process.env.VAPID_PRIVATE_KEY?.trim();
+  const vapidSubject = process.env.VAPID_SUBJECT?.trim();
+  if (!vapidPublicKey) throw new Error("oke boot: webpush channel needs VAPID_PUBLIC_KEY");
+  if (!vapidPrivateKey) throw new Error("oke boot: webpush channel needs VAPID_PRIVATE_KEY");
+  if (!vapidSubject) throw new Error("oke boot: webpush channel needs VAPID_SUBJECT");
+  return { vapidPublicKey, vapidPrivateKey, vapidSubject };
 }
 
 /**
@@ -220,14 +274,18 @@ export function smtpOptionsFromEnv(docker = false): ChannelOpenOptions {
     );
   }
   const url = new URL(raw);
-  if (url.protocol !== "smtp:") throw new Error(`oke boot: SMTP_URL must use smtp://`);
+  const tls = url.protocol === "smtps:";
+  if (!tls && url.protocol !== "smtp:") {
+    throw new Error("oke boot: SMTP_URL must use smtp:// or smtps://");
+  }
   const urlUser = url.username ? decodeURIComponent(url.username) : undefined;
   const urlPass = url.password ? decodeURIComponent(url.password) : undefined;
   const user = process.env.SMTP_USER ?? urlUser;
   const pass = process.env.SMTP_PASSWORD ?? urlPass;
   return {
     host: url.hostname,
-    port: url.port ? Number(url.port) : 25,
+    port: url.port ? Number(url.port) : tls ? 465 : 587,
+    ...(tls ? { secure: true } : {}),
     ...(user ? { user } : {}),
     ...(pass ? { pass } : {}),
   };
