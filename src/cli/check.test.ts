@@ -37,6 +37,27 @@ export const appSchema = schema({
 void okeTables; void okeVaultTables;
 `;
 
+const accessPath = new URL("../elements/store/access.ts", import.meta.url).pathname;
+const sessionPath = new URL("../elements/store/session.ts", import.meta.url).pathname;
+
+/** A schema whose `notes` table uses `policies`, under one tenancy. */
+const accessModule = (opts: { tenancy: "rls" | "column"; policies: string }) => `
+import { schema, table, t } from "okmodel/pg";
+import "okmodel/policy";
+import { columnTenancy, rlsTenancy } from "okmodel/tenancy";
+import { access } from ${JSON.stringify(accessPath)};
+import { okeSession } from ${JSON.stringify(sessionPath)};
+import { okeTables } from ${JSON.stringify(tablesIndex)};
+const session = okeSession({ keys: ["check-test-context-key-0123456789abcdef"] });
+const notes = table("notes", { id: t.identity(), title: t.text() }, { policies: ${opts.policies} });
+export const appSchema = schema({
+  tables: [...okeTables, notes],
+  tenancy: ${opts.tenancy}Tenancy({ key: "tenantId", type: "text" }),
+  session,
+});
+void columnTenancy; void rlsTenancy; void access;
+`;
+
 const appSource = (stores = ['store.sql("main", { schema: appSchema });'], extra = "") =>
   `import { store, vault } from "okengine";
 import { appSchema } from "../db/schema.ts";
@@ -53,6 +74,42 @@ async function check(options: { manifestPath?: string } = {}): Promise<{
   const code = await runCheck({ rootDir: root, json: true, write: (t) => (text += t), ...options });
   return { code, report: JSON.parse(text) as CheckReport, text };
 }
+
+describe("oke check and access()", () => {
+  const run = async (opts: Parameters<typeof accessModule>[0]) => {
+    await Bun.write(join(root, "db/schema.ts"), accessModule(opts));
+    await Bun.write(join(root, "src/app.ts"), appSource());
+    return check();
+  };
+  const read = 'access(session, "notes", { read: "any" })';
+  const shared = 'access(session, "notes", { shared: true, read: "any" })';
+
+  test("a table with no tenant policy needs shared: true (it shows no rows)", async () => {
+    const flagged = await run({ tenancy: "column", policies: read });
+    expect(flagged.code).toBe(CHECK_EXIT.findings);
+    expect(flagged.report.findings).toEqual([
+      expect.objectContaining({ code: "access-no-tenant", file: "db/schema.ts" }),
+    ]);
+    expect((await run({ tenancy: "column", policies: shared })).report.findings).toEqual([]);
+    expect((await run({ tenancy: "rls", policies: read })).report.findings).toEqual([]);
+  });
+
+  test("shared: true on a tenant table is refused", async () => {
+    const { code, report } = await run({ tenancy: "rls", policies: shared });
+    expect(code).toBe(CHECK_EXIT.couldNotRun);
+    expect(report.error?.message).toContain("must be restrictive");
+    expect(report.error?.message).toContain("shared: true");
+  });
+
+  test("a permissive policy on a tenant table is refused", async () => {
+    const { code, report } = await run({
+      tenancy: "rls",
+      policies: "() => ({ wide: { using: { id: 1n } } })",
+    });
+    expect(code).toBe(CHECK_EXIT.couldNotRun);
+    expect(report.error?.message).toContain("Policy wide on notes must be restrictive");
+  });
+});
 
 describe("oke check", () => {
   test("clean: exit 0, floor and extensions declared", async () => {

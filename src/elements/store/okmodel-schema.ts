@@ -33,6 +33,35 @@ export interface OkModelSchemaLike {
   };
 }
 
+/** Where `access()` keeps the scopes its policies name, on the function it returns. */
+export const ACCESS_SCOPES: unique symbol = Symbol.for("oke.access.scopes");
+
+/** A table whose policies came from `access()`. */
+export interface AccessTable {
+  readonly table: string;
+  /** Scopes the policies name (`invoices:read`, `invoices:read:own`). */
+  readonly scopes: readonly string[];
+}
+
+/**
+ * The tables of a schema that use `access()`, with the scopes they name.
+ *
+ * @param schema - An OKModel `schema()` result
+ */
+export function accessTablesOf(schema: OkModelSchemaLike): AccessTable[] {
+  const out: AccessTable[] = [];
+  for (const entry of schema.tables as readonly {
+    readonly name: string;
+    readonly options?: {
+      readonly policies?: { readonly [ACCESS_SCOPES]?: readonly string[] };
+    };
+  }[]) {
+    const scopes = entry?.options?.policies?.[ACCESS_SCOPES];
+    if (scopes !== undefined) out.push({ table: entry.name, scopes });
+  }
+  return out;
+}
+
 /** The settings `okeSession()` declares. */
 export const OKE_SESSION_KEYS = [
   "principal",

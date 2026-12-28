@@ -114,7 +114,7 @@ so `set app.tenant`, `set app.unscoped` and a hand-written context do nothing on
 | ----------- | --------------------------------------------------------------------------------- |
 | `principal` | The user id, `service:<key id>`, the operator id, or `system:<handler>`.          |
 | `kind`      | `user`, `service`, `operator`, `system`, or `anonymous` (which has no principal). |
-| `scopes`    | The scopes of the work.                                                           |
+| `scopes`    | The scopes of the work. A `console:` scope is signed only for an operator.        |
 | `surface`   | `http`, `mcp`, `worker`, `clock`, `console`, …                                    |
 | `actor`     | The operator or key creator behind the principal, when there is one.              |
 | `request`   | The request or run id.                                                            |
@@ -151,7 +151,87 @@ sees the policies applied.
 
 ## Access policies
 
-Add a PostgreSQL policy with OKModel's `policies` table option, and import `okmodel/policy` in the
+`access()` writes a table's row policies from the scopes the app already uses. It returns a plain
+OKModel `policies` function, so `oke db generate` prints exactly what PostgreSQL runs.
+
+```typescript title="src/db/schema.ts"
+import { access } from "okengine/access";
+import { index, table, t } from "okmodel/pg";
+import { session } from "./session";
+
+const invoices = table(
+  "invoices",
+  { id: t.identity(), ownerId: t.text() },
+  {
+    indexes: (c) => [index(c.ownerId)],
+    policies: access(session, "invoices", {
+      owner: "ownerId",
+      read: "own",
+      create: "own",
+      update: "own",
+      delete: "any",
+    }),
+  },
+);
+```
+
+| Rule     | Who the command is open to                                                                                         |
+| -------- | ------------------------------------------------------------------------------------------------------------------ |
+| `"any"`  | A caller that holds `invoices:read` (`:create`, `:update`, `:delete`).                                             |
+| `"own"`  | The same, or a caller that holds `invoices:read:own` and whose principal is the row's `owner`. Needs `owner`.      |
+| `"open"` | Every caller. No scope is needed, and the tenant still applies.                                                    |
+| left out | Nobody on the app login but an operator. PostgreSQL would leave a command with no policy open, so a deny is added. |
+
+- No scope implies another: `invoices:write` is not `create`, `update` or `delete`.
+- Operators: `console:store.sql:read` opens reads, and `console:store.sql:write` opens create,
+  update and delete, in every rule. PostgreSQL also applies the read rule to the rows an `update` or
+  `delete` looks for, so changing a row takes both. Only an operator is ever signed with a
+  `console:` scope.
+- A job runs as `system:<handler>` with the scopes it was granted. `unscoped()` crosses tenants, not
+  `access()`.
+- `"own"` cannot hand a row to another owner: an `update` is checked against the new row too.
+- A caller may create without reading: pass `{ returning: false }` to `insert`, or the refusal's
+  reason is `returning`.
+
+The policies are `access_read`, `access_create`, `access_update` and `access_delete`, with no `to`.
+On a tenant table they are `restrictive`, so they narrow what the tenant policy allows, and `"open"`
+needs none.
+
+### Shared tables
+
+A table with no tenant policy (`global(...)`, or a schema without `rlsTenancy`) passes
+`shared: true`, and the policies are `permissive`. Without it the table shows no rows, which
+[`oke check`](/docs/reference/check) reports.
+
+```typescript
+const products = table(
+  "products",
+  { id: t.identity(), name: t.text() },
+  {
+    tenancy: global("one catalog for every tenant"),
+    policies: access(session, "products", { shared: true, read: "open", create: "any" }),
+  },
+);
+```
+
+`"open"` on a shared table is a policy that matches every row, and `okm generate` stops at it
+(OKM1550). Acknowledge it once, with your reason:
+
+```bash
+oke db generate products -- --ack OKM1550="every tenant reads the catalog"
+```
+
+### The resource name
+
+The second argument is the [scope resource](/docs/elements/gate/scopes) of the table: its name, in
+`snake_case` when the name has capitals (`orderItems` is `order_items`). A boot with a Manifest
+fails on a resource the app does not have (OKE1401), as for any other scope. An unsigned session,
+`"own"` without `owner` and an unknown rule are refused when the schema loads
+([OKE1124](/docs/reference/errors#oke-numeric-codes)).
+
+### A policy by hand
+
+For a rule `access()` does not cover, add a PostgreSQL policy with OKModel's `policies` table option, and import `okmodel/policy` in the
 file that calls `schema()`. `oke db push` and `oke db migrate` apply it. Read the caller through the
 session's handles:
 

@@ -9,6 +9,8 @@
 import type { GateDecl } from "../elements/gate.ts";
 import type { ClockDecl } from "../elements/clock.ts";
 import type { SignalDecl } from "../elements/signal.ts";
+import type { StoreDecl } from "../elements/store/declare.ts";
+import { accessTablesOf, isOkModelSchema } from "../elements/store/okmodel-schema.ts";
 import type { Manifest } from "../manifest/types.ts";
 import {
   assertDeclaredScopes,
@@ -22,6 +24,8 @@ export interface BootScopeInput {
   readonly gates?: readonly GateDecl[];
   readonly signals?: readonly SignalDecl[];
   readonly clocks?: readonly ClockDecl[];
+  /** `access()` policies on an OKModel schema name scopes too. */
+  readonly stores?: readonly StoreDecl[];
   readonly manifest?: Manifest;
   /** What the app has. Default: derived from the Manifest; without one, grammar and plane only. */
   readonly scopes?: ScopeCatalog;
@@ -47,6 +51,14 @@ export function declaredScopesOf(input: BootScopeInput): DeclaredScope[] {
   for (const c of input.clocks ?? []) {
     for (const scope of c.grants ?? []) {
       out.push({ scope, where: `clock "${c.name}" grants`, plane: "user" });
+    }
+  }
+  for (const s of input.stores ?? []) {
+    if (s.facet !== "sql" || !isOkModelSchema(s.schema)) continue;
+    for (const { table, scopes } of accessTablesOf(s.schema)) {
+      for (const scope of scopes) {
+        out.push({ scope, where: `store "${s.name}" table "${table}" access()`, plane: "user" });
+      }
     }
   }
   const m = input.manifest;

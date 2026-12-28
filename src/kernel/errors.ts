@@ -380,6 +380,11 @@ const OKE_ERROR_ROWS = {
    */
   STORE_CONTEXT_REFUSED: { code: 1123, domain: "store" },
   /**
+   * `access()` was given an unsigned session or options that are not valid. Thrown when the
+   * schema module loads.
+   */
+  STORE_ACCESS_INVALID: { code: 1124, domain: "store" },
+  /**
    * A scope string is not in the scope grammar (`res:act`, `res:act:own`, `res.field:act`,
    * `console:name[:action]`). Refused at boot, and when a role or key is built from it.
    */

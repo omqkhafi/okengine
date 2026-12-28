@@ -260,9 +260,23 @@ const BUILTIN_OPERATOR: readonly string[] = [
 ];
 
 /**
+ * The resource a table's scopes name. A scope resource is lower case, so a
+ * table name with capitals is written in `snake_case`: `orderItems` is
+ * `order_items`, the name `casing: "snake"` stores it under.
+ *
+ * @param table - Table name
+ */
+export function scopeResourceOf(table: string): string {
+  return table
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .toLowerCase();
+}
+
+/**
  * Derive the catalog from a Manifest.
  *
- * Every store table is a resource: its columns are its fields, the standard
+ * Every store table is a resource ({@link scopeResourceOf}): its columns are its fields, the standard
  * actions are its actions, and `own` is its condition. Every flow `unit.name`
  * is a named action `name` of resource `unit`. Gate scopes are not read: a
  * scope cannot name itself into existence.
@@ -286,8 +300,9 @@ export function scopeCatalogOf(manifest: Manifest): ScopeCatalog {
   for (const store of Object.values(manifest.stores ?? {})) {
     if (store.facet !== "sql") continue;
     for (const [table, def] of Object.entries(store.tables ?? {})) {
-      const named = resources[table]?.actions ?? [];
-      resources[table] = {
+      const resource = scopeResourceOf(table);
+      const named = resources[resource]?.actions ?? [];
+      resources[resource] = {
         fields: Object.keys(def.columns ?? {}),
         actions: [...STANDARD_ACTIONS, ...named],
         conditions: ["own"],

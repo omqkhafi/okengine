@@ -23,6 +23,10 @@ It runs the [schema facts step](/docs/reference/schema-facts) first (a child pro
 | `missing-table-list`    | The built-in vault is on (`drivers.vault: "vault"`, secrets declared) and no OKModel store declares `okeVaultTables`. |
 | `no-engine-store`       | No OKModel `store.sql` declares all 20 tables of `okeTables`. Engine state stays on the 0.24 tables.                  |
 | `several-engine-stores` | More than one store declares them. The engine needs one.                                                              |
+| `access-no-tenant`      | A table has `access()` policies, no tenant policy and no `shared: true`, so it shows no rows.                         |
+
+A permissive policy on a tenant table, which `access({ shared: true })` there would be, is refused by
+OKModel while the schema loads: `oke check` exits `2` and names the policy.
 
 It also prints the lowest PostgreSQL major and the extensions the schema declares.
 
