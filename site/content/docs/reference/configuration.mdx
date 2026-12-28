@@ -104,7 +104,7 @@ servers without Redis use `postgres` (needs the [engine tables](/docs/reference/
 each take is a database statement); very high traffic or one very hot key wants `redis`. See
 [Rate limits](/docs/elements/gate/rate-limits#where-the-counters-live).
 
-`store.index`, `channel.whatsapp` / `push`, and `ai` have no single three-env default table — set them explicitly when you need them. `drivers.decide` defaults to `{ test: "mock" }`. Unset `dev` and `prod` call the decider host. create-oke templates pin `vault.dev: "vault"` (built-in) because the default `dev` driver is `env`.
+`store.index` and `ai` have no single three-env default table — set them explicitly when you need them. `channel.sms`, `whatsapp` and `push` have no default in any env. `drivers.decide` defaults to `{ test: "mock" }`. Unset `dev` and `prod` call the decider host. create-oke templates pin `vault.dev: "vault"` (built-in) because the default `dev` driver is `env`.
 
 ## Driver keys and ids
 
@@ -128,7 +128,8 @@ each take is a database statement); very high traffic or one very hot key wants 
 | `prod`             | `string[]`     | flat protocol list for the Manifest — nested maps are preferred                  |
 
 Each channel medium uses only its own driver. `console` takes the mediums pinned to it, and the
-unpinned ones when `channel.email` is `console`.
+unpinned ones when `channel.email` is `console`. An unpinned env takes no other env's channel pin.
+The `dev` fill from `prod` still applies, so pin `dev: "console"` to keep `dev` on the inbox.
 
 ### Safety rules
 

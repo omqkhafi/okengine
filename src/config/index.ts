@@ -565,8 +565,7 @@ export function defineConfig(config: OkeConfig): OkeConfig {
  * {@link mergeEnvDriverMap} and the active env's slot is read directly — a
  * key the developer never set keeps that driver's real default, full stop.
  *
- * Without `defaults` (legacy path — `store.index`, `channel.whatsapp` /
- * `push`, `ai`): cascade is `env → dev → prod → test`.
+ * Without `defaults` (legacy path — `store.index`, `ai`): cascade is `env → dev → prod → test`.
  *
  * @param map - Env → driver map (or bare ref)
  * @param env - Active environment

@@ -193,7 +193,7 @@ channel: SMS driver "…" does not support provider-managed OTP; use exposeDevOt
 
 `console` on `sms` sends to the dev inbox, as does an unset `sms` when email is `console`.
 Otherwise `fx.send` of an SMS template returns `ok: false` with
-`no driver for sms: set drivers.channel.sms`.
+`no driver for sms: drivers.channel.sms has no pin for this environment`.
 
 No SMS bound, provider OTP:
 

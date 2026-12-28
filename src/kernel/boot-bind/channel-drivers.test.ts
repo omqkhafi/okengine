@@ -4,6 +4,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { generateVapidKeys } from "sently/transports/webpush";
+import { defineConfig, type ConfigEnv, type DriversConfig } from "../../config/index.ts";
 import { channel } from "../../elements/channel/declare.ts";
 import { createReceiptLedger } from "../../elements/channel/receipts.ts";
 import { oke } from "../app.ts";
@@ -112,11 +113,13 @@ const templates = [
   channel.push().template("push"),
 ];
 
-const boot = (drivers: Record<string, string>): BootOptions =>
+type ChannelPins = NonNullable<DriversConfig["channel"]>;
+
+const boot = (drivers: ChannelPins): BootOptions =>
   ({ config: { drivers: { channel: drivers } }, channel: { templates } }) as BootOptions;
 
-const bind = (drivers: Record<string, string>) =>
-  bindChannel(boot(drivers), "test", () => 1, false);
+const bind = (drivers: ChannelPins, env: ConfigEnv = "test") =>
+  bindChannel(boot(drivers), env, () => 1, false);
 
 describe("a medium with its own driver next to email: console", () => {
   // `attempt` is the provider name the transport reports.
@@ -185,6 +188,71 @@ describe("push from config", () => {
   });
 });
 
+describe("a prod-only pin", () => {
+  const pins: ChannelPins = { email: "console", whatsapp: { prod: "wa-cloud" } };
+
+  for (const env of ["dev", "test"] as const) {
+    test(`whatsapp: ${env} goes to the inbox with no network call`, async () => {
+      const runtime = await bind(pins, env);
+      const result = await runtime.send("whatsapp", { to: "+966500000000" });
+      expect(result).toMatchObject({ ok: true, driverId: "console" });
+      expect(hosts).toEqual([]);
+    });
+  }
+
+  test("whatsapp: prod calls the provider", async () => {
+    const runtime = await bind(pins, "prod");
+    await runtime.send("whatsapp", { to: "+966500000000" });
+    expect(hosts).toEqual(["graph.facebook.com"]);
+  });
+
+  for (const env of ["dev", "test"] as const) {
+    test(`push: ${env} boots without the FCM variables`, async () => {
+      delete process.env.FCM_PROJECT_ID;
+      delete process.env.FCM_CLIENT_EMAIL;
+      delete process.env.FCM_PRIVATE_KEY;
+      const runtime = await bind({ email: "console", push: { prod: "fcm" } }, env);
+      expect(runtime.drivers.map((d) => d.id)).toEqual(["console"]);
+    });
+  }
+
+  test("push: prod without the FCM variables stops boot", async () => {
+    delete process.env.FCM_PROJECT_ID;
+    await expect(bind({ email: "console", push: { prod: "fcm" } }, "prod")).rejects.toThrow(
+      "oke boot: fcm channel needs FCM_PROJECT_ID",
+    );
+  });
+
+  test("next to email: smtp, dev has no driver", async () => {
+    const runtime = await bind({ email: "smtp", whatsapp: { prod: "wa-cloud" } }, "dev");
+    const result = await runtime.send("whatsapp", { to: "+966500000000" });
+    expect(result).toMatchObject({
+      ok: false,
+      attempts: [],
+      error: "no driver for whatsapp: drivers.channel.whatsapp has no pin for this environment",
+    });
+    expect(hosts).toEqual([]);
+  });
+
+  test("defineConfig fills dev from prod, so dev: console keeps the inbox", async () => {
+    const { drivers } = defineConfig({
+      drivers: { channel: { email: "console", whatsapp: { dev: "console", prod: "wa-cloud" } } },
+    });
+    const runtime = await bind(drivers!.channel!, "dev");
+    const result = await runtime.send("whatsapp", { to: "+966500000000" });
+    expect(result).toMatchObject({ ok: true, driverId: "console" });
+  });
+});
+
+describe("a bare string pin", () => {
+  for (const env of ["dev", "test", "prod"] as const) {
+    test(`applies in ${env}`, async () => {
+      const runtime = await bind({ email: "console", whatsapp: "wa-cloud", push: "fcm" }, env);
+      expect(runtime.drivers.map((d) => d.id)).toEqual(["console", "wa-cloud", "fcm"]);
+    });
+  }
+});
+
 describe("fx.send", () => {
   test("a booted app sends a Web Push to a subscription", async () => {
     resetBindings();
@@ -226,7 +294,7 @@ describe("fx.send", () => {
 describe("no driver for a medium", () => {
   test("the result and the receipt name the medium and the config key", async () => {
     const runtime = await bind({ email: "smtp" });
-    const error = "no driver for push: set drivers.channel.push";
+    const error = "no driver for push: drivers.channel.push has no pin for this environment";
     const result = await runtime.send("push", { to: "device" });
     expect(result).toMatchObject({ ok: false, attempts: [], error });
     expect(runtime.receipts.all()).toEqual([expect.objectContaining({ error })]);

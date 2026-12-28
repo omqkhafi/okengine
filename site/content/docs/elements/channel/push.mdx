@@ -62,7 +62,9 @@ export default defineConfig({
 Set `FCM_PROJECT_ID`, `FCM_CLIENT_EMAIL` and `FCM_PRIVATE_KEY`. FCM maps catalog `subject` →
 notification title, `text` → body; `to` is the device token.
 
-A pin on one env also applies to the envs you leave unset, as with `channel.whatsapp`.
+An env you leave unpinned takes no other env's pin: it uses the dev inbox when email is `console`.
+`defineConfig` fills a missing `dev` pin from `prod`, so the config above also opens `fcm` in `dev`.
+Pin `push: { dev: "console", prod: "fcm" }` to keep `dev` on the inbox.
 
 </Step>
 
@@ -169,9 +171,9 @@ An unknown id stops boot: `oke boot: unknown push channel driver "…"`. Drivers
 
 <Accordions>
 
-<Accordion title="no driver for push: set drivers.channel.push">
+<Accordion title="no driver for push: drivers.channel.push has no pin for this environment">
   The send returned `ok: false` and the receipt carries this error. No push driver is pinned for
-  this env. Set `drivers.channel.push`.
+  this env, even if another env has one. Pin `drivers.channel.push` for this env.
 </Accordion>
 
 <Accordion title="oke boot: fcm / webpush channel needs …">

@@ -6,9 +6,9 @@
  * protocols (Postgres, Redis, …); `test` uses PGLite for SQL and memory
  * drivers where the protocol is simple.
  *
- * `store.index`, `channel.whatsapp` / `push`, and `ai` are intentionally
- * absent — they don't have one established default across all three envs
- * and keep using {@link resolveDriverId}'s legacy cascade.
+ * `store.index` and `ai` are intentionally absent — they don't have one
+ * established default across all three envs and keep using
+ * {@link resolveDriverId}'s legacy cascade.
  * @module
  */
 
@@ -85,6 +85,12 @@ export const CHANNEL_EMAIL_DEFAULTS: EnvDriverMap = {
  */
 export const CHANNEL_SMS_DEFAULTS: EnvDriverMap = {};
 
+/** `drivers.channel.whatsapp` — opt-in; an unpinned env never borrows another env's pin. */
+export const CHANNEL_WHATSAPP_DEFAULTS: EnvDriverMap = {};
+
+/** `drivers.channel.push` — opt-in; an unpinned env never borrows another env's pin. */
+export const CHANNEL_PUSH_DEFAULTS: EnvDriverMap = {};
+
 /**
  * `drivers.runs` — Parquet + DuckDB for `dev`/`prod` (`.oke/runs`);
  * in-memory for `test`. Recording stays opt-in in prod; this is the
@@ -110,6 +116,8 @@ export const DRIVER_DEFAULTS = {
   channel: {
     email: CHANNEL_EMAIL_DEFAULTS,
     sms: CHANNEL_SMS_DEFAULTS,
+    whatsapp: CHANNEL_WHATSAPP_DEFAULTS,
+    push: CHANNEL_PUSH_DEFAULTS,
   },
   runs: RUNS_DEFAULTS,
 } as const;
@@ -134,6 +142,8 @@ export interface EffectiveDriversConfig {
   readonly channel: {
     readonly email: EnvDriverMap;
     readonly sms: EnvDriverMap;
+    readonly whatsapp: EnvDriverMap;
+    readonly push: EnvDriverMap;
   };
   readonly runs: EnvDriverMap;
 }
@@ -164,6 +174,8 @@ export function resolveEffectiveDrivers(
     channel: {
       email: merge(drivers?.channel?.email, CHANNEL_EMAIL_DEFAULTS),
       sms: merge(drivers?.channel?.sms, CHANNEL_SMS_DEFAULTS),
+      whatsapp: merge(drivers?.channel?.whatsapp, CHANNEL_WHATSAPP_DEFAULTS),
+      push: merge(drivers?.channel?.push, CHANNEL_PUSH_DEFAULTS),
     },
     runs: merge(drivers?.runs, RUNS_DEFAULTS),
   };

@@ -39,6 +39,10 @@ export default defineConfig({
 `wa-cloud` needs `WHATSAPP_TOKEN` (or `WA_CLOUD_TOKEN`) and `WHATSAPP_PHONE_NUMBER_ID`
 (or `WA_CLOUD_PHONE_NUMBER_ID`).
 
+An env you leave unpinned takes no other env's pin: it uses the dev inbox when email is `console`.
+`defineConfig` fills a missing `dev` pin from `prod`, so the config above also opens `wa-cloud` in
+`dev`. Pin `whatsapp: { dev: "console", prod: "wa-cloud" }` to keep `dev` on the inbox.
+
 </Step>
 
 <Step>
@@ -182,7 +186,7 @@ oke boot: unknown whatsapp channel driver "…"
   Set the WhatsApp-specific token or reuse `TAQNYAT_BEARER_TOKEN`.
 </Accordion>
 
-<Accordion title="no driver for whatsapp: set drivers.channel.whatsapp">
+<Accordion title="no driver for whatsapp: drivers.channel.whatsapp has no pin for this environment">
   `drivers.channel.whatsapp` is unset for this env and email is not `console`. Pin `wa-cloud`,
   `taqnyat-whatsapp` or `console`.
 </Accordion>

@@ -297,8 +297,11 @@ export default defineConfig({
 | `channel.push`     | none                        | `console` · `webpush` · `fcm`                           |
 
 A medium with its own driver uses only that driver. The `console` inbox takes a medium when its
-id is `console`, or when it has no id and email is `console`. A medium with no driver returns
-`ok: false` with `no driver for <medium>: set drivers.channel.<medium>`, also on the receipt.
+id is `console`, or when it has no id and email is `console`. An env you leave unpinned takes no
+other env's pin, but `defineConfig` fills a missing `dev` pin from `prod`: pin `dev: "console"` to
+keep `dev` on the inbox. A medium with no driver returns `ok: false` with
+`no driver for <medium>: drivers.channel.<medium> has no pin for this environment`, also on the
+receipt.
 
 Env knobs: [Environment variables](/docs/reference/environment-variables). Local SMTP catcher:
 [Mailpit](/docs/recipes/mailpit).
@@ -347,9 +350,9 @@ Env knobs: [Environment variables](/docs/reference/environment-variables). Local
   inside `do` (inference) or list `effects: { sends: ["link-created"] }`.
 </Accordion>
 
-<Accordion title="no driver for <medium>: set drivers.channel.<medium>">
-  No bound driver serves that medium (or `via` filtered them all out). Check
-  `drivers.channel.<medium>` for the active env.
+<Accordion title="no driver for <medium>: drivers.channel.<medium> has no pin for this environment">
+  No bound driver serves that medium. Pin `drivers.channel.<medium>` for the active env; a pin on
+  another env does not count. When `via` filtered every driver out, the error names `via`.
 </Accordion>
 
 <Accordion title="oke boot: smtp driver needs SMTP_URL">

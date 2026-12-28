@@ -3,7 +3,12 @@
  */
 
 import { resolveDriverId, type ConfigEnv } from "../../config/index.ts";
-import { CHANNEL_EMAIL_DEFAULTS, CHANNEL_SMS_DEFAULTS } from "../../config/driver-defaults.ts";
+import {
+  CHANNEL_EMAIL_DEFAULTS,
+  CHANNEL_PUSH_DEFAULTS,
+  CHANNEL_SMS_DEFAULTS,
+  CHANNEL_WHATSAPP_DEFAULTS,
+} from "../../config/driver-defaults.ts";
 import { affectedRows } from "../../drivers/affected-rows.ts";
 import { sharedPostgresClient, toPostgresParams } from "../../drivers/postgres.ts";
 import type { PostgresClientLike } from "../../drivers/postgres.ts";
@@ -179,7 +184,11 @@ export function resolveSmsDriverId(options: BootOptions, env: ConfigEnv): string
  * @param env - Active environment
  */
 export function resolveWhatsappDriverId(options: BootOptions, env: ConfigEnv): string | undefined {
-  return resolveDriverId(options.config?.drivers?.channel?.whatsapp, env);
+  return resolveDriverId(
+    options.config?.drivers?.channel?.whatsapp,
+    env,
+    CHANNEL_WHATSAPP_DEFAULTS,
+  );
 }
 
 function whatsappDriverFor(id: string): ChannelDriver {
@@ -195,7 +204,7 @@ function whatsappDriverFor(id: string): ChannelDriver {
  * @param env - Active environment
  */
 export function resolvePushDriverId(options: BootOptions, env: ConfigEnv): string | undefined {
-  return resolveDriverId(options.config?.drivers?.channel?.push, env);
+  return resolveDriverId(options.config?.drivers?.channel?.push, env, CHANNEL_PUSH_DEFAULTS);
 }
 
 function pushDriverFor(id: string): ChannelDriver {

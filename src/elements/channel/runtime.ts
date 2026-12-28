@@ -694,14 +694,16 @@ export function createChannelRuntime(options: CreateChannelRuntimeOptions = {}):
 
     const emailChain = chain.some((d) => d.transport);
     if (medium === "email" ? !emailChain : chain.length === 0) {
-      const via = opts.via?.length ? ` in via [${opts.via.join(", ")}]` : "";
+      const why = opts.via?.length
+        ? ` in via [${opts.via.join(", ")}]: set drivers.channel.${checkMedium}`
+        : `: drivers.channel.${checkMedium} has no pin for this environment`;
       attempts = [];
       result = {
         ok: false,
         messageId: crypto.randomUUID(),
         driverId: "none",
         attempts,
-        error: `no driver for ${checkMedium}${via}: set drivers.channel.${checkMedium}`,
+        error: `no driver for ${checkMedium}${why}`,
       };
     } else if (medium === "email" || (medium === "any" && emailChain)) {
       // Default sender must pass RFC/sently validation — `oke@localhost`
