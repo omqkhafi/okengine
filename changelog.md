@@ -396,6 +396,8 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 🐛 Fixed
 
+- **A killed process no longer locks the file-backed cron and instance stores for good.** Their lock was a directory that a `SIGKILL` left behind, so every later call ended in `lock timeout`. The lock is now a SQLite transaction in `<path>.lockdb`, which the OS releases with the process. An old `<path>.lock` directory is ignored.
+
 #### Channel drivers
 
 - **An app with `email: "console"` and a real WhatsApp, SMS or push driver now sends for real.** The console inbox served every medium and was first in the list, so it took those sends and reported `ok: true`. A medium with its own driver now uses only that driver. A `channel.whatsapp` or `channel.push` env you leave unpinned no longer takes another env's pin: it uses the inbox when email is `console`, and has no driver otherwise.
