@@ -206,7 +206,6 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
       const signed = await isolatedPostgres();
       const names = roleNames();
       let appUrl = "";
-      let contextKey = "";
       try {
         await signedApp(names);
         const { out } = await startDev({
@@ -218,10 +217,8 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
           },
         });
         expect(out()).not.toContain("okm push (dev) failed");
-        const written = await Bun.file(join(app.root, ".env.local")).text();
-        contextKey = /^OKE_CONTEXT_KEY=(.+)$/m.exec(written)![1]!.replaceAll(/^"|"$/g, "");
-
-        const session = okeSession({ keys: [contextKey] });
+        // The key `oke dev` set for the session: the one the push's schema read.
+        const session = okeSession({ keys: [process.env.OKE_CONTEXT_KEY] });
         const notes = table("notes", { id: t.identity(), title: t.text() });
         const client = connect(appUrl, {
           schema: schema({
