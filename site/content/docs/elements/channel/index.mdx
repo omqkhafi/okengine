@@ -298,8 +298,7 @@ export default defineConfig({
 
 A medium with its own driver uses only that driver. The `console` inbox takes a medium when its
 id is `console`, or when it has no id and email is `console`. An env you leave unpinned takes no
-other env's pin, but `defineConfig` fills a missing `dev` pin from `prod`: pin `dev: "console"` to
-keep `dev` on the inbox. A medium with no driver returns `ok: false` with
+other env's pin. A medium with no driver returns `ok: false` with
 `no driver for <medium>: drivers.channel.<medium> has no pin for this environment`, also on the
 receipt.
 

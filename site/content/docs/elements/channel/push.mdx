@@ -63,8 +63,6 @@ Set `FCM_PROJECT_ID`, `FCM_CLIENT_EMAIL` and `FCM_PRIVATE_KEY`. FCM maps catalog
 notification title, `text` → body; `to` is the device token.
 
 An env you leave unpinned takes no other env's pin: it uses the dev inbox when email is `console`.
-`defineConfig` fills a missing `dev` pin from `prod`, so the config above also opens `fcm` in `dev`.
-Pin `push: { dev: "console", prod: "fcm" }` to keep `dev` on the inbox.
 
 </Step>
 

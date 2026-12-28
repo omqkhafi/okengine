@@ -40,8 +40,6 @@ export default defineConfig({
 (or `WA_CLOUD_PHONE_NUMBER_ID`).
 
 An env you leave unpinned takes no other env's pin: it uses the dev inbox when email is `console`.
-`defineConfig` fills a missing `dev` pin from `prod`, so the config above also opens `wa-cloud` in
-`dev`. Pin `whatsapp: { dev: "console", prod: "wa-cloud" }` to keep `dev` on the inbox.
 
 </Step>
 

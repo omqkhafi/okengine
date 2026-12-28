@@ -487,7 +487,9 @@ export function fillDevFromProd(map: EnvDriverMap | undefined): EnvDriverMap | u
 }
 
 /**
- * Copy production driver pins onto `dev` wherever `dev` is omitted.
+ * Copy production driver pins onto `dev` wherever `dev` is omitted, except in
+ * the `channel` block, which stays as written: a channel provider has no local
+ * copy, so a filled `dev` pin would send to real people.
  *
  * @param drivers - Drivers block
  */
@@ -495,7 +497,10 @@ export function fillDriversDevFromProd(
   drivers: DriversConfig | undefined,
 ): DriversConfig | undefined {
   if (!drivers) return undefined;
-  return mapDriversSlots(drivers, (input) => fillDevFromProd(input as EnvDriverMap | undefined));
+  const filled = mapDriversSlots(drivers, (input) =>
+    fillDevFromProd(input as EnvDriverMap | undefined),
+  );
+  return drivers.channel ? { ...filled, channel: drivers.channel } : filled;
 }
 
 /**
@@ -542,7 +547,7 @@ export function assertDriverSafety(drivers: DriversConfig | undefined): void {
  * Define an `oke.config.ts` document.
  *
  * Bare string pins expand to all three envs. Missing `dev` pins fill from
- * `prod`. Rejects `sqlite` / `libsql` and non-`pglite` test SQL.
+ * `prod`, except under `channel`. Rejects `sqlite` / `libsql` and non-`pglite` test SQL.
  *
  * @param config - Driver / tenancy / i18n / topology
  */

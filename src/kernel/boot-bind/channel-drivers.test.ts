@@ -19,6 +19,7 @@ const KEYS = [
   "OKE_CHANNEL_EMAIL_URL",
   "SMTP_USER",
   "SMTP_PASSWORD",
+  "RESEND_API_KEY",
   "TAQNYAT_BEARER_TOKEN",
   "TAQNYAT_SENDER",
   "WHATSAPP_TOKEN",
@@ -72,6 +73,7 @@ async function setProviderEnv(): Promise<void> {
   const vapid = await generateVapidKeys();
   Object.assign(process.env, {
     SMTP_URL: "smtp://127.0.0.1:1",
+    RESEND_API_KEY: "key",
     TAQNYAT_BEARER_TOKEN: "token",
     TAQNYAT_SENDER: "Brand",
     WHATSAPP_TOKEN: "token",
@@ -233,15 +235,60 @@ describe("a prod-only pin", () => {
     });
     expect(hosts).toEqual([]);
   });
+});
 
-  test("defineConfig fills dev from prod, so dev: console keeps the inbox", async () => {
-    const { drivers } = defineConfig({
-      drivers: { channel: { email: "console", whatsapp: { dev: "console", prod: "wa-cloud" } } },
+/** The channel block as an `oke.config.ts` hands it to boot. */
+const defined = (pins: ChannelPins): ChannelPins =>
+  defineConfig({ drivers: { channel: pins } }).drivers!.channel!;
+
+describe("a prod-only pin through defineConfig", () => {
+  for (const [medium, id, host] of [
+    ["sms", "taqnyat", "api.taqnyat.sa"],
+    ["whatsapp", "wa-cloud", "graph.facebook.com"],
+  ] as const) {
+    const pins = () => defined({ email: "console", [medium]: { prod: id } });
+
+    test(`${medium}: dev goes to the inbox with no network call`, async () => {
+      const runtime = await bind(pins(), "dev");
+      const result = await runtime.send(medium, { to: "+966500000000" });
+      expect(result).toMatchObject({ ok: true, driverId: "console" });
+      expect(hosts).toEqual([]);
     });
-    const runtime = await bind(drivers!.channel!, "dev");
-    const result = await runtime.send("whatsapp", { to: "+966500000000" });
+
+    test(`${medium}: prod calls the provider`, async () => {
+      const runtime = await bind(pins(), "prod");
+      await runtime.send(medium, { to: "+966500000000" });
+      expect(hosts).toEqual([host]);
+    });
+  }
+
+  const push = () => defined({ email: "console", push: { prod: "fcm" } });
+
+  test("push: dev boots without the FCM variables", async () => {
+    delete process.env.FCM_PROJECT_ID;
+    delete process.env.FCM_CLIENT_EMAIL;
+    delete process.env.FCM_PRIVATE_KEY;
+    const runtime = await bind(push(), "dev");
+    const result = await runtime.send("push", { to: "device" });
     expect(result).toMatchObject({ ok: true, driverId: "console" });
+    expect(hosts).toEqual([]);
   });
+
+  test("push: prod calls the provider", async () => {
+    const runtime = await bind(push(), "prod");
+    await runtime.send("push", { to: "device" });
+    expect(hosts).toContain("fcm.googleapis.com");
+  });
+
+  for (const [env, id] of [
+    ["dev", "smtp"],
+    ["prod", "resend"],
+  ] as const) {
+    test(`email: ${env} opens ${id}`, async () => {
+      const runtime = await bind(defined({ email: { prod: "resend" } }), env);
+      expect(runtime.drivers.map((d) => d.id)).toEqual([id]);
+    });
+  }
 });
 
 describe("a bare string pin", () => {
