@@ -1,8 +1,9 @@
 /**
- * Databases for the signed-context suites. A signed `rlsTenancy` schema needs
- * `okm migrate apply`: it alone writes the signing keys, and `testing()` cannot
- * create it (OKModel 0.12.3). So a suite gets a throwaway app directory, with the
- * four roles of the starter, that `okm` runs in.
+ * Databases for the signed-context suites that need the four real logins: a
+ * signed `rlsTenancy` schema applied with `okm generate` and `okm migrate apply`,
+ * into its own database, from a throwaway app directory with the roles of the
+ * starter. `okmodel/testing` creates a signed schema too, but it runs as one role
+ * it makes itself; use it where separate logins are not the point.
  */
 import { mkdtemp, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -57,33 +58,6 @@ async function okm(root: string, args: readonly string[], overlay: Record<string
   const run = await runOkm(root, args, { overlay });
   if (run.envelope?.ok !== true) {
     throw new Error(`okm ${args.join(" ")} failed: ${JSON.stringify(run)}`);
-  }
-}
-
-/**
- * The statements of the first migration `okm generate` writes, for a database
- * with no login (PGlite). The role names must exist there before they run.
- *
- * @param names - Roles the grants name
- * @param schemaSource - Source of the schema module
- */
-export async function signedDdl(
-  names: RoleNames,
-  schemaSource: string,
-): Promise<readonly string[]> {
-  const root = await okmProject(names, schemaSource);
-  try {
-    await okm(root, ["generate", "init"], {
-      DATABASE_URL: "postgres://offline@127.0.0.1:1/offline",
-    });
-    const text = await Bun.file(join(root, "migrations/0001_init.sql")).text();
-    // One statement per step, each under its own `-- class:` header.
-    return text
-      .split(/^-- class: .*$/m)
-      .map((step) => step.replaceAll(/^--.*$/gm, "").trim())
-      .filter((step) => step !== "");
-  } finally {
-    await rm(root, { recursive: true, force: true });
   }
 }
 

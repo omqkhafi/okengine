@@ -106,7 +106,7 @@ composite tenancy.
 
 ## Signed context
 
-`okeSession({ keys, maxAge })` is OKModel's [signed session](https://github.com/omqkhafi/okmodel/blob/v0.12.3/site/content/docs/operate/session-settings.mdx)
+`okeSession({ keys, maxAge })` is OKModel's [signed session](https://github.com/omqkhafi/okmodel/blob/v0.12.4/site/content/docs/operate/session-settings.mdx)
 with OKE's settings. The tenant and the caller travel as one HMAC-signed value the database verifies,
 so `set app.tenant`, `set app.unscoped` and a hand-written context do nothing on the app login.
 
@@ -130,29 +130,24 @@ tenant predicate, raw SQL on the app login reads every tenant, and it needs no k
 ### The key
 
 `OKE_CONTEXT_KEY` is 32 bytes or more (`openssl rand -base64 48`). `oke dev` writes one into
-`.env.local`. `oke migrate` stores two derived values per key in `okm_session_keys`, a table the app
+`.env.local`. `oke migrate` and `oke db push` store two derived values per key in `okm_session_keys`, a table the app
 login has no access to; the key itself never reaches the database.
 
-To rotate, apply before any instance signs with the new key:
+To rotate, apply before any instance signs with the new key, and after the last one stops signing
+with the old one:
 
 1. Set `OKE_CONTEXT_KEY` to the new key and `OKE_CONTEXT_KEY_PREVIOUS` to the old one where
    `oke migrate` runs, and run it. The database now accepts both.
 2. Deploy the app with the same two variables.
-3. When no instance signs with the old key, unset `OKE_CONTEXT_KEY_PREVIOUS`, run `oke migrate`,
-   and deploy.
+3. When no instance signs with the old key, deploy the app without `OKE_CONTEXT_KEY_PREVIOUS`,
+   then unset it where `oke migrate` runs and run it. The database now drops the old key.
 
 An instance that signs with a key the database does not hold fails every request with reason `key`
 ([OKE1123](/docs/reference/errors#oke-numeric-codes)).
 
-<Callout type="warn" title="Two OKModel 0.12.3 limits">
-  `okm push`, which `oke dev` runs, creates the key table but does not write the keys, and
-  `okmodel/testing`'s `testing()` (used by `createTestApp`) cannot create a signed `rlsTenancy`
-  schema. Until OKModel fixes both, apply a signed schema with `oke db generate` and `oke migrate`
-  on an empty database.
-</Callout>
-
 PGlite runs the same code and gives no isolation: it shares a process with the app, which can read the
-keys.
+keys. `createTestApp` runs an `rlsTenancy` schema there under a role that owns nothing, so a test
+sees the policies applied.
 
 ## Access policies
 

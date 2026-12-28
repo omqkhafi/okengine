@@ -296,7 +296,7 @@ export function scopeModelClient(
   let client = root;
   if (hasOkeSession(schema)) {
     if (root.with === undefined) {
-      throw new Error("oke store: the OKModel client has no with(); okmodel >= 0.12.3 is required");
+      throw new Error("oke store: the OKModel client has no with(); okmodel >= 0.12.4 is required");
     }
     client = root.with({ ...sessionValuesOf(principal) });
   }

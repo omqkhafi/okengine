@@ -14,9 +14,14 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 💥 Breaking Changes
 
+#### OKModel 0.12.4
+
+- **`okmodel` `^0.12.4` is required.** After upgrading, run `oke db generate` and apply the migration before the new app version starts: it replaces the context functions of a signed session, and with `roles.reporting` a policy without `to` also covers the reporting role. A database kept with `oke db push` needs one push, which rebuilds expression indexes that 0.12.3 built without part of their declaration. The [OKModel v0.12.4 upgrade notes](https://github.com/omqkhafi/okmodel/blob/v0.12.4/changelog.md) list the rest (partitioned tables, `auditDdl()`, `compositeTenancy()`).
+- To drop an old signing key, deploy the app without `OKE_CONTEXT_KEY_PREVIOUS` first, then run `oke migrate`. The documented order was the reverse.
+
 #### Signed database context
 
-- **An app with `rlsTenancy` on PostgreSQL must declare `session: okeSession(...)` in its `schema()`**, or it stops at boot (OKE1122). Before, the tenant was a plain setting that any SQL on the `oke_app` login could change. The context is now HMAC-signed by OKModel 0.12.3 and verified in the database, so `SET app.tenant` and `SET app.unscoped` do nothing. Set `OKE_CONTEXT_KEY` (32 bytes or more) and run `oke migrate` before the app signs with it. `columnTenancy` needs no key and has no database boundary.
+- **An app with `rlsTenancy` on PostgreSQL must declare `session: okeSession(...)` in its `schema()`**, or it stops at boot (OKE1122). Before, the tenant was a plain setting that any SQL on the `oke_app` login could change. The context is now HMAC-signed by OKModel 0.12.4 and verified in the database, so `SET app.tenant` and `SET app.unscoped` do nothing. Set `OKE_CONTEXT_KEY` (32 bytes or more) and run `oke migrate` before the app signs with it. `columnTenancy` needs no key and has no database boundary.
   ```typescript
   import { okeSession } from "okengine/session-context";
 
@@ -32,7 +37,6 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - On a signed schema, `system` and `operator` callers may call `unscoped()` and `trusted()`.
 - Policies read the caller: `principal`, `kind`, `scopes`, `surface`, `actor`, `request`. A refused context (stale, or an unknown key) is `503` with the reason only in the log (OKE1123).
 - `oke dev` writes `OKE_CONTEXT_KEY` to `.env.local`; `oke doctor` reports a missing or short key, a key table the app login can reach, and clock skew.
-- Known limits of OKModel 0.12.3: `okm push` (`oke dev`) does not write the signing keys, and `testing()` (`createTestApp`) cannot create a signed `rlsTenancy` schema.
 
 ### ✨ Added
 
@@ -178,7 +182,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### OKModel 0.12.3
 
-- **OKModel 0.12.3.** `okmodel` is `^0.12.3` and Bun 1.5.0 is its floor too (`okmodel/pg/bun` refuses an older Bun, OKM1947). Upgrade: run `oke db generate`, apply it with `oke db migrate` before the new version starts, and run `oke db migrate` once even when nothing is pending, so `okm_meta` records the schema's tenancy (it then holds 2 rows: a query of your own that assumes one needs `where id = 'head'`). The catalog hash of a schema with `watch.feed` changes. `close()` now ends what is still open after 5 s: a read rejects with OKM1805 and a sent write with OKM1402 (outcome unknown), so a statement that used to finish during shutdown can be cut. See OKModel's changelog for the rest of its breaking changes.
+- **Changes from OKModel 0.12.3.** Bun 1.5.0 is its floor too (`okmodel/pg/bun` refuses an older Bun, OKM1947). Upgrade: run `oke db generate`, apply it with `oke db migrate` before the new version starts, and run `oke db migrate` once even when nothing is pending, so `okm_meta` records the schema's tenancy (it then holds 2 rows: a query of your own that assumes one needs `where id = 'head'`). The catalog hash of a schema with `watch.feed` changes. `close()` now ends what is still open after 5 s: a read rejects with OKM1805 and a sent write with OKM1402 (outcome unknown), so a statement that used to finish during shutdown can be cut. See OKModel's changelog for the rest of its breaking changes.
 - **`memberOf` names a role key.** In `okmodel.config.ts`, write `memberOf: ["app"]`, not the SQL name (`["oke_app"]`); the SQL name is now OKM1910. Change it in an app made from an earlier starter.
 - **`okengine/okid` is `okmodel/ids`.** It exports `okid`, `uuidv7`, `uuidv4`, and `OkidOptions`, and OKE's own copy is deleted. `okid()` now returns a generator, not a string: `.default(okid({ prefix: "usr_" }))` on a column, or `const newKey = okid(); newKey()`. `okid(16)` is OKM1120 (pass `okid({ length: 16 })`), and `OKID_ALPHABET` and the other constants are no longer exported.
 
@@ -395,6 +399,13 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Linting runs on Bun's built-in `bun lint --type-aware` instead of the `oxlint` and `oxlint-tsgolint` packages (`lint:repo`, `lint:fix`). `.oxlintrc.json` stays: Bun reads it, and `bun lint --doctor` reports 204 rules native, none in JavaScript. The effective root config is the same 111 rules at the same levels. The gate (`--quiet`, errors only) gives the same result as before, including on an injected `react/jsx-key` error. Warning counts differ on two rules, because Bun's engine is newer than `oxlint` 1.98: `typescript/no-meaningless-void-operator` 40 → 1 and `jsx-a11y/prefer-tag-over-role` 2 → 10 (827 → 796 warnings in all). The type-aware rules run without the `tsgolint` binary. `oxlint` and `oxlint-tsgolint` leave the root `devDependencies`.
 
 ### 🐛 Fixed
+
+#### OKModel 0.12.4
+
+- `oke dev` works for an `rlsTenancy` app on an empty database: the schema push writes the signing keys, so scoped statements are accepted.
+- `createTestApp` runs an `rlsTenancy` schema, signed or not, where it was refused (OKM1707). Its statements run on PGlite under a role that owns nothing, so the policies apply.
+- `oke doctor` reads the context's `maxAge` from a database migrated with OKModel 0.12.4, and still from one not migrated since 0.12.3.
+- Keel: a migration revokes the app login's grants on the vault tables and gives them to `oke_vault`.
 
 - **A killed process no longer locks the file-backed cron and instance stores for good.** Their lock was a directory that a `SIGKILL` left behind, so every later call ended in `lock timeout`. The lock is now a SQLite transaction in `<path>.lockdb`, which the OS releases with the process. An old `<path>.lock` directory is ignored.
 

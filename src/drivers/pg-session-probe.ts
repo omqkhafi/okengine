@@ -14,6 +14,24 @@ export interface SessionContextFacts {
   readonly skewMs: number;
 }
 
+/**
+ * The verifier's age check, as `okmodel` writes it. 0.12.4 writes
+ * `<= maxAge) is not true`; a database that has not been migrated since still
+ * holds the 0.12.3 function, which writes `> maxAge`.
+ */
+const MAX_AGE = /OPERATOR\(pg_catalog\.(?:<=\)\s+(\d+)\)\s+is\s+not\s+true|>\)\s+(\d+))\s+then/;
+
+/**
+ * The `maxAge` written into the verifier `okm_ctx`, in milliseconds.
+ *
+ * @param verifier - The function's source
+ * @returns The value, or `undefined` when the text holds no age check
+ */
+export function maxAgeOfVerifier(verifier: string): number | undefined {
+  const found = MAX_AGE.exec(verifier);
+  return found === null ? undefined : Number(found[1] ?? found[2]);
+}
+
 const SESSION_SQL = `
 SELECT
   EXISTS (
@@ -45,10 +63,9 @@ export async function probeSessionContext(url: string): Promise<SessionContextFa
     const after = Date.now();
     const row = rows[0];
     if (row === undefined || Number(row.key_tables) === 0) return undefined;
-    const maxAge = /OPERATOR\(pg_catalog\.>\)\s+(\d+)\s+then/.exec(String(row.verifier ?? ""))?.[1];
     return {
       keysReachable: row.keys_reachable === true,
-      maxAgeMs: maxAge === undefined ? undefined : Number(maxAge),
+      maxAgeMs: maxAgeOfVerifier(String(row.verifier ?? "")),
       skewMs: Number(row.now_ms) - (before + after) / 2,
     };
   } finally {

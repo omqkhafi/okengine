@@ -17,6 +17,10 @@
  *   objects are dropped and the new catalog is applied by `okmodel/testing`, which
  *   is exact for every object kind.
  *
+ * **`rlsTenancy` schemas:** PGlite's login is a superuser, which OKModel refuses
+ * there (OKM1707), so the app's client is the one `okmodel/testing` made: it runs
+ * every statement under a role that owns nothing, and the policies bind it.
+ *
  * The schemas are compared by identity (`schema()` returns one value per call), so
  * the fast path can never reuse tables of a catalog that merely looks alike.
  *
@@ -39,6 +43,8 @@ type DriverPool = {
 
 /** An applied catalog from `okmodel/testing`. */
 interface Applied {
+  /** The harness's client: under a plain role when the schema has row security. */
+  readonly db: object;
   close(): Promise<void>;
 }
 
@@ -233,16 +239,18 @@ export async function leaseSharedModelDb(
     throw error;
   }
 
+  const held = resident!;
   const { connect: connectPglite } = await import("okmodel/pg/pglite");
   const shared = await sharedPool();
   const clients = new Set<object>();
   const connect: ModelConnect = async (_target, options) => {
-    const client = (await connectPglite(
-      shared as never,
-      {
-        schema: options["schema"] as never,
-      } as never,
-    )) as object;
+    const schema = options["schema"] as OkModelSchemaLike;
+    const own =
+      schema.tenancy?.strategy === "rls"
+        ? held.applied[held.schemas.indexOf(schema)]?.db
+        : undefined;
+    const client =
+      own ?? ((await connectPglite(shared as never, { schema: schema as never })) as object);
     clients.add(client);
     return new Proxy(client, {
       get(target, key) {
