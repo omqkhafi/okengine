@@ -1,5 +1,5 @@
 /**
- * Databases for the signed-context suites that need the four real logins: a
+ * Databases for the signed-context suites that need the five real logins: a
  * signed `rlsTenancy` schema applied with `okm generate` and `okm migrate apply`,
  * into its own database, from a throwaway app directory with the roles of the
  * starter. `okmodel/testing` creates a signed schema too, but it runs as one role
@@ -13,7 +13,7 @@ import { runOkm } from "../cli/okmodel/okm.ts";
 import { provisionDevRoles } from "../cli/okmodel/roles.ts";
 import { devRoleUrls, OKE_DB_URL_ENV, type OkeDbRoleKey } from "../drivers/pg-roles.ts";
 
-/** The four role names of one suite. */
+/** The five role names of one suite. */
 export type RoleNames = Readonly<Record<OkeDbRoleKey, string>>;
 
 /** Fresh role names, so a shared server never meets another suite's. */
@@ -24,16 +24,32 @@ export function roleNames(): RoleNames {
     app: `oke_app_${id}`,
     console: `oke_console_${id}`,
     vault: `oke_vault_${id}`,
+    viewer: `oke_viewer_${id}`,
   };
 }
 
-/** A throwaway app directory `okm` runs in. */
-async function okmProject(names: RoleNames, schemaSource: string): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "oke-signed-"));
-  await symlink(
-    new URL("../../node_modules", import.meta.url).pathname,
-    join(root, "node_modules"),
-  );
+/** The `roles` of the starter's `okmodel.config.ts`. */
+function starterRoles(names: RoleNames): string {
+  return `{
+    migration: { name: "${names.migrate}", env: "MIGRATE_DATABASE_URL" },
+    app: { name: "${names.app}", env: "DATABASE_URL" },
+    reporting: { name: "${names.viewer}", env: "VIEWER_DATABASE_URL" },
+    console: { name: "${names.console}", env: "CONSOLE_DATABASE_URL", memberOf: [{ role: "app", inherit: false }] },
+    vault: { name: "${names.vault}", env: "VAULT_DATABASE_URL" },
+  }`;
+}
+
+/** The starter's roles before the viewer login: the Console's login skipped policies. */
+function previousRoles(names: RoleNames): string {
+  return `{
+    migration: { name: "${names.migrate}", env: "MIGRATE_DATABASE_URL" },
+    app: { name: "${names.app}", env: "DATABASE_URL" },
+    console: { name: "${names.console}", env: "CONSOLE_DATABASE_URL", bypassRls: "the Console operator reads across tenants", memberOf: ["app"] },
+    vault: { name: "${names.vault}", env: "VAULT_DATABASE_URL" },
+  }`;
+}
+
+async function writeConfig(root: string, roles: string): Promise<void> {
   await Bun.write(
     join(root, "okmodel.config.ts"),
     `import { defineConfig } from "okmodel/migrate";
@@ -41,15 +57,20 @@ export default defineConfig({
   schema: "./schema.ts",
   migrations: "./migrations",
   database: process.env.MIGRATE_DATABASE_URL ?? process.env.DATABASE_URL!,
-  roles: {
-    migration: { name: "${names.migrate}", env: "MIGRATE_DATABASE_URL" },
-    app: { name: "${names.app}", env: "DATABASE_URL" },
-    console: { name: "${names.console}", env: "CONSOLE_DATABASE_URL", bypassRls: "Console data admin", memberOf: ["app"] },
-    vault: { name: "${names.vault}", env: "VAULT_DATABASE_URL" },
-  },
+  roles: ${roles},
 });
 `,
   );
+}
+
+/** A throwaway app directory `okm` runs in. */
+async function okmProject(schemaSource: string, roles: string): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "oke-signed-"));
+  await symlink(
+    new URL("../../node_modules", import.meta.url).pathname,
+    join(root, "node_modules"),
+  );
+  await writeConfig(root, roles);
   await Bun.write(join(root, "schema.ts"), schemaSource);
   return root;
 }
@@ -61,7 +82,7 @@ async function okm(root: string, args: readonly string[], overlay: Record<string
   }
 }
 
-/** A database with the four roles and the schema applied. */
+/** A database with the five roles and the schema applied. */
 export interface SignedPostgres {
   /** The admin URL of the database. */
   readonly adminUrl: string;
@@ -75,6 +96,11 @@ export interface SignedPostgres {
   readonly urls: Readonly<Record<OkeDbRoleKey, string>>;
   /** `okm migrate apply` again, with these variables for the schema module. */
   apply(env: Record<string, string>): Promise<void>;
+  /**
+   * What an app made with `previousRoles` does to upgrade: the starter's config, then
+   * `oke dev` (the roles), `okm generate` and `okm migrate apply`.
+   */
+  upgrade(): Promise<void>;
   /** Drop the database, the roles, and the directory. */
   drop(): Promise<void>;
 }
@@ -87,12 +113,14 @@ export interface SignedPostgres {
  * @param schemaSource - Source of the schema module
  * @param env - Variables the schema module reads
  * @param generate - More arguments of `okm generate` (`--ack CODE="reason"`)
+ * @param options - `previousRoles` starts from the four roles of the release before
  */
 export async function signedPostgres(
   server: string,
   schemaSource: string,
   env: Record<string, string> = {},
   generate: readonly string[] = [],
+  options: { readonly previousRoles?: boolean } = {},
 ): Promise<SignedPostgres> {
   const names = roleNames();
   const database = `oke_signed_${process.pid}_${names.app.slice(-8)}`;
@@ -110,19 +138,25 @@ export async function signedPostgres(
   const adminUrl = url.toString();
   const role = devRoleUrls(adminUrl, names);
   const overlay = { ...role, ...env };
-  const root = await okmProject(names, schemaSource);
-  // `okm roles apply` imports the schema module in a child that inherits this env.
-  const saved = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
-  Object.assign(process.env, env);
-  try {
-    const roles = await provisionDevRoles({ cwd: root, adminUrl, roles: names });
-    if (!roles.ok) throw new Error(`okm roles apply failed: ${roles.reason}`);
-  } finally {
-    for (const [key, value] of Object.entries(saved)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
+  const root = await okmProject(
+    schemaSource,
+    options.previousRoles === true ? previousRoles(names) : starterRoles(names),
+  );
+  const applyRoles = async () => {
+    // `okm roles apply` imports the schema module in a child that inherits this env.
+    const saved = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+    Object.assign(process.env, env);
+    try {
+      const roles = await provisionDevRoles({ cwd: root, adminUrl, roles: names });
+      if (!roles.ok) throw new Error(`okm roles apply failed: ${roles.reason}`);
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
     }
-  }
+  };
+  await applyRoles();
   await okm(root, ["generate", "init", ...generate], overlay);
   await okm(root, ["migrate", "apply"], overlay);
   return {
@@ -134,8 +168,15 @@ export async function signedPostgres(
       migrate: role[OKE_DB_URL_ENV.migrate]!,
       console: role[OKE_DB_URL_ENV.console]!,
       vault: role[OKE_DB_URL_ENV.vault]!,
+      viewer: role[OKE_DB_URL_ENV.viewer]!,
     },
     apply: (next) => okm(root, ["migrate", "apply"], { ...role, ...next }),
+    async upgrade() {
+      await writeConfig(root, starterRoles(names));
+      await applyRoles();
+      await okm(root, ["generate", "viewer"], overlay);
+      await okm(root, ["migrate", "apply"], overlay);
+    },
     async drop() {
       await onServer(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`);
       for (const name of Object.values(names)) {

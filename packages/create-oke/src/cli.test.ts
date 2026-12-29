@@ -630,17 +630,19 @@ describe("scaffold structure", () => {
         expect(okm).not.toContain("OKE_STORE_SQL_URL");
         expect(okm).toContain("MIGRATE_DATABASE_URL");
         expect(okm).toContain("DATABASE_URL");
-        // Four roles, one per kind of database work.
+        // Five roles, one per kind of database work.
         expect(okm).toContain('name: "oke_migrate", env: "MIGRATE_DATABASE_URL"');
         expect(okm).toContain('name: "oke_app", env: "DATABASE_URL"');
         expect(okm).toContain('name: "oke_console"');
         expect(okm).toContain('vault: { name: "oke_vault", env: "VAULT_DATABASE_URL" }');
-        expect(okm).toContain('bypassRls: "Console data admin"');
-        expect(okm).toContain('memberOf: ["app"]');
+        expect(okm).toContain('reporting: { name: "oke_viewer", env: "VIEWER_DATABASE_URL" }');
+        expect(okm).toContain('memberOf: [{ role: "app", inherit: false }]');
+        expect(okm).not.toContain("bypassRls:");
         const envExample = readFileSync(join(result.targetDir, ".env.example"), "utf8");
         expect(envExample).toContain("MIGRATE_DATABASE_URL=");
         expect(envExample).toContain("CONSOLE_DATABASE_URL=");
         expect(envExample).toContain("VAULT_DATABASE_URL=");
+        expect(envExample).toContain("VIEWER_DATABASE_URL=");
         expect(okm).toContain("./src/db/schema.ts");
         expect(pkg.dependencies.okmodel).toBe("^0.12.4");
         expect(pkg.dependencies["drizzle-orm"]).toBeUndefined();

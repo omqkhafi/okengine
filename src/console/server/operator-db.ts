@@ -37,7 +37,7 @@ import { requireEngineTables } from "../../drivers/pg-ddl.ts";
 import { isPostgresUrl, OKE_DB_ROLES, OKE_DB_URL_ENV } from "../../drivers/pg-roles.ts";
 import type { SqlConnection } from "../../drivers/types.ts";
 import { throwOke } from "../../kernel/errors.ts";
-import { consoleDatabaseUrl } from "./console-db.ts";
+import { consoleDatabaseUrl, viewerDatabaseUrl } from "./console-db.ts";
 
 /** Relative paths under project cwd. */
 export const CONSOLE_OKE_DIR = ".oke";
@@ -181,21 +181,30 @@ export async function openConsolePersistence(
  *
  * @param env - Environment to read
  * @throws OkeError `STORE_CONSOLE_URL_MISSING` (OKE1117) when `DATABASE_URL` is Postgres and the console URL is not set
+ * @throws OkeError `STORE_CONSOLE_VIEWER_URL_MISSING` (OKE1125) when it is Postgres and the viewer URL is not set
  */
 export function resolveConsoleSqlUrl(
   env: Readonly<Record<string, string | undefined>>,
 ): string | undefined {
   const consoleUrl = consoleDatabaseUrl(env);
-  if (consoleUrl !== undefined) return consoleUrl;
   const appUrl = (env.DATABASE_URL ?? env.OKE_STORE_SQL_URL)?.trim();
   if (appUrl !== undefined && isPostgresUrl(appUrl)) {
-    throwOke("STORE_CONSOLE_URL_MISSING", {
-      url: OKE_DB_URL_ENV.console,
-      console: OKE_DB_ROLES.console,
-      app: OKE_DB_ROLES.app,
-    });
+    if (consoleUrl === undefined) {
+      throwOke("STORE_CONSOLE_URL_MISSING", {
+        url: OKE_DB_URL_ENV.console,
+        console: OKE_DB_ROLES.console,
+        app: OKE_DB_ROLES.app,
+      });
+    }
+    // The data browser and the SQL box read with it: no login that could write stands in.
+    if (viewerDatabaseUrl(env) === undefined) {
+      throwOke("STORE_CONSOLE_VIEWER_URL_MISSING", {
+        url: OKE_DB_URL_ENV.viewer,
+        viewer: OKE_DB_ROLES.viewer,
+      });
+    }
   }
-  return appUrl === "" ? undefined : appUrl;
+  return consoleUrl ?? (appUrl === "" ? undefined : appUrl);
 }
 
 /**

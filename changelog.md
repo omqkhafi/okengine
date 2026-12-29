@@ -14,6 +14,25 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 💥 Breaking Changes
 
+#### Console database logins
+
+- **The Console reads through a new read-only login, and `oke_console` no longer has `BYPASSRLS`.** Add the viewer role to `okmodel.config.ts` and set `VIEWER_DATABASE_URL`; a Postgres app without it does not start the Console (OKE1125). The engine tables grant it, so `oke db generate` fails (OKM1910) without the role.
+  ```typescript
+  roles: {
+    reporting: { name: "oke_viewer", env: "VIEWER_DATABASE_URL" },
+    console: {
+      name: "oke_console",
+      env: "CONSOLE_DATABASE_URL",
+      memberOf: [{ role: "app", inherit: false }], // was: bypassRls + memberOf: ["app"]
+    },
+  }
+  ```
+- Upgrading an existing database: run `alter role oke_console nobypassrls;` as an admin (`oke dev` does it locally), then `okm roles apply`, `oke db generate`, and apply the migration.
+- **The operator now sees what the app's row policies allow.** A hand-written policy that checks only the owner hides its rows until it also allows `includes(session.handles.scopes, "console:store.sql:read")`. Browsing and the SQL box sign `console:store.sql:read`, edits `console:store.sql:write` when the operator holds it.
+- **SQL box reads are read-only.** They return at most 500 rows, `select *` on a table with a hidden column is refused, and a failed statement returns `StoreRefused` with PostgreSQL's message.
+- A Console edit or delete that changes no row fails with "no row was changed", and a failed browse shows the error instead of an empty table.
+- `oke doctor` reports an error for a console login with `BYPASSRLS` or that inherits `oke_app`, and for a viewer that can write or is a member of another role.
+
 #### OKModel 0.12.4
 
 - **`okmodel` `^0.12.4` is required.** After upgrading, run `oke db generate` and apply the migration before the new app version starts: it replaces the context functions of a signed session, and with `roles.reporting` a policy without `to` also covers the reporting role. A database kept with `oke db push` needs one push, which rebuilds expression indexes that 0.12.3 built without part of their declaration. The [OKModel v0.12.4 upgrade notes](https://github.com/omqkhafi/okmodel/blob/v0.12.4/changelog.md) list the rest (partitioned tables, `auditDdl()`, `compositeTenancy()`).

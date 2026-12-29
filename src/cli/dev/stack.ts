@@ -343,7 +343,7 @@ export async function startDevStack(args: {
         bootProgress.set("compose", formatStatusLine("docker compose up", undefined, "ready"));
       }
 
-      // Three database roles (`oke_migrate`, `oke_app`, `oke_console`) on the local
+      // The five database roles on the local
       // database: idempotent, so a project that never ran SQL by hand just works.
       if (stackEnv.OKE_STORE_SQL_URL !== undefined || stackEnv.DATABASE_URL !== undefined) {
         const provision =
@@ -354,7 +354,7 @@ export async function startDevStack(args: {
           "roles",
           roles.ok
             ? formatStatusLine(
-                "database roles oke_migrate · oke_app · oke_console",
+                "database roles oke_migrate · oke_app · oke_console · oke_viewer · oke_vault",
                 undefined,
                 "ready",
               )

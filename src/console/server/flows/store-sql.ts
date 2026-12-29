@@ -22,6 +22,7 @@ import {
   StoreSqlAdviseIn,
   StoreKvStatsIn,
 } from "./store-sql-schemas.ts";
+import { statementError } from "../statement-error.ts";
 import { requireTenantIfDeclared, consoleStoreRls } from "./store.ts";
 
 export function createStoreSql(state: ConsoleState) {
@@ -53,6 +54,7 @@ export function createStoreSql(state: ConsoleState) {
           allowWrite: input.allowWrite === true,
           revealPii: input.revealPii === true,
           tenant: input.tenant,
+          operator: fx.operator.id,
           ...(input.asGate !== undefined ? { asGate: input.asGate } : {}),
           ...(input.asUserId !== undefined ? { asUserId: input.asUserId } : {}),
           ...(assumed.rls ? { rls: assumed.rls } : {}),
@@ -68,9 +70,7 @@ export function createStoreSql(state: ConsoleState) {
         });
         return result;
       } catch (err) {
-        return fail("StoreNotFound", {
-          ref: `${input.ref}: ${err instanceof Error ? err.message : String(err)}`,
-        });
+        return fail("StoreRefused", { reason: statementError(err) });
       }
     },
   });

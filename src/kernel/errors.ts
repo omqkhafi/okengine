@@ -385,6 +385,12 @@ const OKE_ERROR_ROWS = {
    */
   STORE_ACCESS_INVALID: { code: 1124, domain: "store" },
   /**
+   * The Console reads a postgres store as `VIEWER_DATABASE_URL` (the `oke_viewer` login, which
+   * can only `SELECT`), and it is not set. The Console refuses to start: falling back to a login
+   * that skips row-level security or can write is not done.
+   */
+  STORE_CONSOLE_VIEWER_URL_MISSING: { code: 1125, domain: "store" },
+  /**
    * A scope string is not in the scope grammar (`res:act`, `res:act:own`, `res.field:act`,
    * `console:name[:action]`). Refused at boot, and when a role or key is built from it.
    */

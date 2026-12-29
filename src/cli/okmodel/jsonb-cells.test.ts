@@ -21,7 +21,11 @@ const PG_URL = (await isolatedPostgres())?.url;
 
 /** Roles are cluster-wide: names of this run only, dropped with its database. */
 const RUN = crypto.randomUUID().replaceAll("-", "").slice(0, 8);
-const ROLES = { migration: `oke_jc_mig_${RUN}`, app: `oke_jc_app_${RUN}` };
+const ROLES = {
+  migration: `oke_jc_mig_${RUN}`,
+  app: `oke_jc_app_${RUN}`,
+  reporting: `oke_jc_view_${RUN}`,
+};
 
 const apps: OkModelFixture[] = [];
 afterAll(async () => {
@@ -48,7 +52,7 @@ function as(url: string, role: string): string {
 async function engineApp(url: string): Promise<OkModelFixture> {
   const app = await okModelApp({
     config: `database: ${JSON.stringify(url)}, migrations: "./db/migrations",
-  roles: { migration: { name: "${ROLES.migration}", env: "MIGRATE_DATABASE_URL" }, app: { name: "${ROLES.app}", env: "DATABASE_URL" } },`,
+  roles: { migration: { name: "${ROLES.migration}", env: "MIGRATE_DATABASE_URL" }, app: { name: "${ROLES.app}", env: "DATABASE_URL" }, reporting: { name: "${ROLES.reporting}", env: "VIEWER_DATABASE_URL" } },`,
   });
   apps.push(app);
   const tables = new URL("../../tables/index.ts", import.meta.url).pathname;
@@ -71,6 +75,7 @@ async function okm(app: OkModelFixture, ...args: string[]): Promise<void> {
       ADMIN_URL: url,
       MIGRATE_DATABASE_URL: as(url, ROLES.migration),
       DATABASE_URL: as(url, ROLES.app),
+      VIEWER_DATABASE_URL: as(url, ROLES.reporting),
     },
     stdout: "pipe",
     stderr: "pipe",
@@ -125,7 +130,7 @@ describe("oke db generate --jsonb-cells", () => {
     async () => {
       const app = await engineApp(PG_URL!);
       await okm(app, "generate", "init");
-      await okm(app, "roles", "apply", "--admin-env", "ADMIN_URL");
+      await okm(app, "roles", "apply", "--admin-env", "ADMIN_URL", "--transfer-schema-ownership");
       await okm(app, "migrate", "apply");
 
       const admin = new Bun.SQL(PG_URL!, { max: 1 });

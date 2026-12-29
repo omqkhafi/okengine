@@ -82,7 +82,9 @@ const audit = table(
   {
     id: t.id(),
     // An insert draws from the sequence, so it follows the table: the vault login only.
-    seq: sequence("oke_vault_audit_seq_seq", { grants: { app: [], vault: ["usage"] } }).column(),
+    seq: sequence("oke_vault_audit_seq_seq", {
+      grants: { app: [], vault: ["usage"], reporting: [] },
+    }).column(),
     action: t.text(),
     path: t.text().nullable(),
     actorType: t.text().default("unknown").sqlName("actor_type"),

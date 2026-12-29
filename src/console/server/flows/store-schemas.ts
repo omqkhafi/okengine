@@ -7,6 +7,8 @@
 import { z } from "zod";
 
 export const StoreNotFound = z.object({ ref: z.string() });
+/** A browse, a statement or an edit the database or a policy refused, in its own words. */
+export const StoreRefused = z.object({ reason: z.string() });
 
 const WillNotFireOut = z.object({
   writerFlowIds: z.array(z.string()),
@@ -113,6 +115,7 @@ export const StoreQueryOut = z.object({
     .optional(),
   masked: z.boolean(),
   routedRole: z.enum(["primary", "replica"]).optional(),
+  appPolicies: z.boolean().optional(),
   rls: StoreRlsOut.optional(),
 });
 

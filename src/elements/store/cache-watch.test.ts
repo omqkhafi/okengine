@@ -16,7 +16,6 @@ import { columnTenancy, global } from "okmodel/tenancy";
 import { testing } from "okmodel/testing";
 
 import { postgresDriver } from "../../drivers/postgres.ts";
-import { openConsoleData } from "../../console/server/console-db.ts";
 import { oke } from "../../kernel/app.ts";
 import { flow, type AnyFlowDef } from "../../kernel/flow.ts";
 import type { Binding } from "../../kernel/on.ts";
@@ -323,22 +322,23 @@ describe.skipIf(!LIVE_PG)("two instances on one PostgreSQL", () => {
     });
   });
 
-  test("the Console path (its own connection, and its app-role transaction) drops B's cached read", async () => {
+  test("the Console path (another connection, and a transaction that sets the app role) drops B's cached read", async () => {
     const admin = new Bun.SQL(url, { max: 1 });
     const role = `watch_app_${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
     await admin.unsafe(`CREATE ROLE ${role} NOLOGIN`);
     await admin.unsafe(`GRANT ALL ON ALL TABLES IN SCHEMA public TO ${role}`);
-    const consoleData = await openConsoleData(url, role);
+    const consoleData = new Bun.SQL(url, { max: 1 });
     try {
       await withInstances(async (_a, b) => {
         expect(await b.read()).toEqual([]);
-        await consoleData.connection.exec(
+        await consoleData.unsafe(
           `INSERT INTO notes (id, body) VALUES ('console', 'console-direct')`,
         );
         await until(async () => (await b.read()).includes("console-direct"));
-        await consoleData.asApp((tx) =>
-          tx.exec(`INSERT INTO notes (id, body) VALUES ('as-app', 'console-as-app')`),
-        );
+        await consoleData.begin(async (tx) => {
+          await tx.unsafe(`SET LOCAL ROLE ${role}`);
+          await tx.unsafe(`INSERT INTO notes (id, body) VALUES ('as-app', 'console-as-app')`);
+        });
         await until(async () => (await b.read()).includes("console-as-app"));
       });
     } finally {

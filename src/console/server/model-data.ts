@@ -2,31 +2,42 @@
  * The Console data browser on an OKModel `store.sql`.
  *
  * Tables are read and written through the OKModel client, with column facts from
- * the same schema facts `validators(app)` reads. Two ways in:
+ * the same schema facts `validators(app)` reads. No path writes SQL by hand.
  *
- * - **As the operator:** on the `oke_console` login (`CONSOLE_DATABASE_URL`), every
- *   tenant or the selected one. Without that URL, on the store's own login.
- * - **View as:** the client a flow gets (`runtime.modelClient`) for the principal's
- *   tenant, on the app login, so it shows what that principal's query shows.
+ * On postgres the Console has two logins of its own:
  *
- * OKModel refuses any scoped client of an `rlsTenancy` schema on a `BYPASSRLS`
- * login (OKM1707). There the operator path runs the same statements as SQL on the
- * `oke_console` connection, over the same visible columns.
+ * - **Reads** (`VIEWER_DATABASE_URL`, `oke_viewer`): `readOnly`, signed as the operator with
+ *   `console:store.sql:read`, every tenant or the selected one. **View as** is the same login
+ *   signed as the assumed principal, inside its tenant.
+ * - **Edits** (`CONSOLE_DATABASE_URL`, `oke_console`): each transaction sets the role
+ *   `oke_app`, always inside the row's tenant, so row-level security applies to an edit.
+ *   An edit while viewing as a principal runs on the app login, as that principal's flow would.
+ *
+ * PGlite has no roles: the store's own client serves both.
  */
 import type { SqlStoreDecl } from "../../elements/store/declare.ts";
-import { buildClassificationMap, maskRows } from "../../elements/store/classify.ts";
+import { buildClassificationMap, maskRows, tableFromSql } from "../../elements/store/classify.ts";
 import { scopeModelClient, type StoreModelClient } from "../../elements/store/okmodel.ts";
 import { isOkModelSchema, type OkModelSchemaLike } from "../../elements/store/okmodel-schema.ts";
 import type { StoreRuntime } from "../../elements/store/runtime.ts";
-import type { SqlStoreHandle } from "../../elements/store/sql-session.ts";
-import { isPostgresUrl } from "../../drivers/pg-roles.ts";
+import { OKE_DB_ROLES, OKE_DB_URL_ENV } from "../../drivers/pg-roles.ts";
+import { throwOke } from "../../kernel/errors.ts";
 import { newId } from "../../kernel/new-id.ts";
 import { identityOf, type Principal } from "../../kernel/principal.ts";
 import type { ResourceRef } from "../../manifest/types.ts";
-import { consoleDatabaseUrl, openConsoleData } from "./console-db.ts";
+import { consoleDatabaseUrl, viewerDatabaseUrl } from "./console-db.ts";
+import { statementError } from "./statement-error.ts";
 
-/** Why the operator's cross-tenant client is unscoped (on the OKModel call record). */
-const UNSCOPED_REASON = "console data browser";
+/** Why the operator's cross-tenant clients are unscoped (on the OKModel call record). */
+const BROWSE_REASON = "console: browse";
+const SQL_REASON = "console: sql";
+
+/** The operator scopes `access()` policies open reads and writes to. */
+const READ_SCOPE = "console:store.sql:read";
+const WRITE_SCOPE = "console:store.sql:write";
+
+/** Rows the SQL console returns at most. */
+export const SQL_CONSOLE_ROWS = 500;
 
 /** One column, as the schema facts describe it. */
 interface ModelColumn {
@@ -50,6 +61,22 @@ interface ModelShape {
   readonly columns: readonly ModelColumn[];
   /** The single-column key a row is addressed by. */
   readonly key: ModelColumn | undefined;
+  /** The columns the table's `grants.reporting` names, when it lists them. */
+  readonly viewerColumns: ReadonlySet<string> | undefined;
+  /** The schema's tenancy filters it: not a `global()` table, and it has the key. */
+  readonly tenantColumn: ModelColumn | undefined;
+  /** The table declares row policies, which apply to the Console's reads too. */
+  readonly policies: boolean;
+}
+
+/** What `schema().tables` carries about one table. */
+interface TableEntry {
+  readonly name: string;
+  readonly options?: {
+    readonly tenancy?: object;
+    readonly policies?: unknown;
+    readonly grants?: { readonly reporting?: { readonly select?: readonly string[] } | unknown };
+  };
 }
 
 /** An OKModel table behind a Console `sql:` child. */
@@ -75,18 +102,28 @@ export interface ModelAccess {
   readonly viewAs?: ModelViewAs | undefined;
   /** The operator's id. */
   readonly operator?: string | undefined;
+  /** The scopes the operator's session holds. */
+  readonly scopes?: readonly string[] | undefined;
 }
 
 /** Table calls the Console makes. */
 interface TableClient {
   find(options: object): Promise<Record<string, unknown>[]>;
-  insert(row: object): Promise<unknown>;
-  update(options: object): Promise<unknown>;
-  delete(options: object): Promise<unknown>;
+  insert(row: object, options: object): Promise<unknown>;
+  update(options: object): Promise<{ readonly count: number }>;
+  delete(options: object): Promise<{ readonly count: number }>;
 }
 
 type Client = Record<string, unknown> & {
   tx<R>(fn: (tx: Record<string, unknown>) => Promise<R>): Promise<R>;
+  adhoc(
+    text: string,
+    options: { readonly limit: number },
+  ): Promise<{
+    readonly columns: readonly string[];
+    readonly rows: readonly (readonly (string | null)[])[];
+    readonly truncated: boolean;
+  }>;
 };
 
 /** Column facts, derived once per schema. */
@@ -105,6 +142,7 @@ function shapesOf(schema: OkModelSchemaLike): Promise<ReadonlyMap<string, ModelS
 async function buildShapes(schema: OkModelSchemaLike): Promise<ReadonlyMap<string, ModelShape>> {
   const { schemaFactsInProcess } = await import("../../schema-facts/describe.ts");
   const facts = await schemaFactsInProcess(schema);
+  const entries = new Map((schema.tables as readonly TableEntry[]).map((t) => [t.name, t]));
   return new Map(
     facts.tables.map((table) => {
       const columns = table.columns.map((c) => ({
@@ -117,11 +155,25 @@ async function buildShapes(schema: OkModelSchemaLike): Promise<ReadonlyMap<strin
         nullable: c.nullable,
       }));
       // Column tenancy puts the tenant column in the primary key; the scope supplies it.
-      const keys = columns.filter((c) => c.primaryKey && c.field !== schema.tenancy?.key);
+      const tenant = schema.tenancy?.key;
+      const keys = columns.filter((c) => c.primaryKey && c.field !== tenant);
       const key = keys.length === 1 ? keys[0] : columns.find((c) => c.name === "id");
+      const options = (entries.get(table.declared ?? table.name) ?? entries.get(table.name))
+        ?.options;
+      const granted = (options?.grants?.reporting as { select?: readonly string[] } | undefined)
+        ?.select;
       return [
         table.name,
-        { name: table.name, client: table.declared ?? table.name, columns, key },
+        {
+          name: table.name,
+          client: table.declared ?? table.name,
+          columns,
+          key,
+          viewerColumns: granted === undefined ? undefined : new Set(granted),
+          tenantColumn:
+            options?.tenancy === undefined ? columns.find((c) => c.field === tenant) : undefined,
+          policies: options?.policies !== undefined,
+        },
       ] as const;
     }),
   );
@@ -147,115 +199,132 @@ export async function modelTable(
   return { runtime, decl: decl as ModelTable["decl"], shape };
 }
 
-/** The `oke_console` URL, when the store's adapter can log in with it. */
-function operatorUrl(): string | undefined {
+/** True when the store is on postgres, so the Console's own logins serve it. */
+function onPostgres(runtime: StoreRuntime, decl: SqlStoreDecl): boolean {
+  return runtime.modelUrl(decl.name) !== undefined;
+}
+
+/** The viewer's root client. It never falls back to a login that skips policies. */
+async function viewerRoot(runtime: StoreRuntime, decl: SqlStoreDecl): Promise<StoreModelClient> {
+  const url = viewerDatabaseUrl();
+  if (url === undefined) {
+    throwOke("STORE_CONSOLE_VIEWER_URL_MISSING", {
+      url: OKE_DB_URL_ENV.viewer,
+      viewer: OKE_DB_ROLES.viewer,
+    });
+  }
+  return runtime.consoleClient(decl.name, url, "viewer");
+}
+
+/** The editor's root client: `oke_console`, with the app's role in each transaction. */
+async function editorRoot(runtime: StoreRuntime, decl: SqlStoreDecl): Promise<StoreModelClient> {
   const url = consoleDatabaseUrl();
-  return url !== undefined && isPostgresUrl(url) ? url : undefined;
+  if (url === undefined) {
+    throwOke("STORE_CONSOLE_URL_MISSING", {
+      url: OKE_DB_URL_ENV.console,
+      console: OKE_DB_ROLES.console,
+      app: OKE_DB_ROLES.app,
+    });
+  }
+  return runtime.consoleClient(decl.name, url, "editor");
+}
+
+/** The store's own client, for PGlite. */
+async function ownRoot(runtime: StoreRuntime, decl: SqlStoreDecl): Promise<StoreModelClient> {
+  await runtime.startModels();
+  return runtime.model(decl.name)!;
 }
 
 /**
- * Who the Console's call runs as: the assumed identity with the operator behind
- * it, or the operator.
+ * The operator, signed with the store scopes alone: `access()` opens rows to these exact
+ * scopes, and the session's `console:*` would not match them.
  *
- * @param access - Operator or principal
- * @param tenant - Tenant the operator works in, or `null` for every tenant
+ * @param access - Who is asking
+ * @param tenant - Tenant worked in, or `null` for every tenant
+ * @param write - Sign the write scope too, when the operator holds it
  */
-function consolePrincipal(access: ModelAccess, tenant: string | null): Principal {
-  const operator = access.operator ?? "operator:console";
-  const viewAs = access.viewAs;
-  if (viewAs === undefined) {
-    const facts = { userId: null, operatorId: operator, scopes: [] };
-    return identityOf("console", newId(), tenant, facts);
-  }
+function operatorPrincipal(access: ModelAccess, tenant: string | null, write: boolean): Principal {
+  const held = access.scopes ?? [];
+  const scopes =
+    write && (held.includes(WRITE_SCOPE) || held.includes("console:*"))
+      ? [READ_SCOPE, WRITE_SCOPE]
+      : [READ_SCOPE];
+  const facts = { userId: null, operatorId: access.operator ?? "operator:console", scopes };
+  return identityOf("console", newId(), tenant, facts);
+}
+
+/** The assumed identity, with the operator behind it. */
+function viewPrincipal(access: ModelAccess, viewAs: ModelViewAs): Principal {
   const facts = { userId: viewAs.user, operatorId: null, scopes: viewAs.scopes };
-  return { ...identityOf("console", newId(), viewAs.tenant, facts), actor: operator };
+  return {
+    ...identityOf("console", newId(), viewAs.tenant, facts),
+    actor: access.operator ?? "operator:console",
+  };
 }
 
-/**
- * The client a browse or edit runs on.
- *
- * @param target - Table
- * @param access - Operator or principal
- * @param rowTenant - Tenant of the row being inserted, when the patch names one
- */
-async function clientFor(
-  target: ModelTable,
-  access: ModelAccess,
-  rowTenant?: string,
-): Promise<Client> {
+/** The client a browse reads on. */
+async function readClient(target: ModelTable, access: ModelAccess): Promise<Client> {
   const { runtime, decl } = target;
-  if (access.viewAs !== undefined) {
-    await runtime.startModels();
-    // The derivation a flow run gets; the Console holds no capability token to check.
-    const principal = consolePrincipal(access, access.viewAs.tenant);
-    return runtime.modelClient(decl, principal, () => {}) as unknown as Client;
+  const viewAs = access.viewAs;
+  const postgres = onPostgres(runtime, decl);
+  if (viewAs !== undefined) {
+    const principal = viewPrincipal(access, viewAs);
+    if (!postgres) {
+      await runtime.startModels();
+      // The derivation a flow run gets; the Console holds no capability token to check.
+      return runtime.modelClient(decl, principal, () => {}) as unknown as Client;
+    }
+    const root = await viewerRoot(runtime, decl);
+    return scopeModelClient(root, decl.schema, principal) as unknown as Client;
   }
-  const url = operatorUrl();
-  let root: StoreModelClient;
-  if (url !== undefined) root = await runtime.modelClientAt(decl.name, url);
-  else {
-    await runtime.startModels();
-    root = runtime.model(decl.name)!;
-  }
-  const tenant =
-    decl.schema.tenancy?.strategy === "composite" ? null : (access.tenant ?? rowTenant ?? null);
+  const root = postgres ? await viewerRoot(runtime, decl) : await ownRoot(runtime, decl);
+  // One column can name the selected tenant; composite tenancy reads them all.
+  const tenant = decl.schema.tenancy?.strategy === "composite" ? null : (access.tenant ?? null);
   return scopeModelClient(
     root,
     decl.schema,
-    consolePrincipal(access, tenant),
-    tenant === null ? UNSCOPED_REASON : undefined,
+    operatorPrincipal(access, tenant, false),
+    tenant === null ? BROWSE_REASON : undefined,
   ) as unknown as Client;
 }
 
-/** OKModel refused the login: row-level security would not apply to it. */
-function isRoleRefusal(error: unknown): boolean {
-  return (error as { code?: unknown } | null)?.code === "OKM1707";
-}
-
-/** Run one statement (`?` placeholders). */
-type RawRun = (sql: string, params: readonly unknown[]) => Promise<Record<string, unknown>[]>;
-
 /**
- * The raw path of the operator on an `rlsTenancy` schema behind `BYPASSRLS`: the
- * `oke_console` connection, or the store's own handle without one.
- *
- * @param target - Table
- * @param transaction - Run `work` in one transaction
- * @param work - Statements
+ * The client an edit writes on, inside `tenant`. `null` is a table no tenant owns, or
+ * composite tenancy, which one id cannot scope.
  */
-async function operatorSql<T>(
+async function writeClient(
   target: ModelTable,
-  transaction: boolean,
-  work: (run: RawRun) => Promise<T>,
-): Promise<T> {
-  const url = operatorUrl();
-  if (url === undefined) {
-    const handle = (await target.runtime.open(target.decl, {
-      effects: { reads: [target.decl.ref], writes: [target.decl.ref] },
-      revealPii: true,
-    })) as SqlStoreHandle;
-    if (!transaction) return work((sql, params) => handle.raw(sql, params));
-    return handle.transaction((tx) => work((sql, params) => tx.raw(sql, params)));
+  access: ModelAccess,
+  tenant: string | null,
+): Promise<Client> {
+  const { runtime, decl, shape } = target;
+  if (access.viewAs !== undefined) {
+    await runtime.startModels();
+    const principal = viewPrincipal(access, access.viewAs);
+    return runtime.modelClient(decl, principal, () => {}) as unknown as Client;
   }
-  const { connection, close } = await openConsoleData(url);
-  try {
-    if (!transaction) return await work((sql, params) => connection.query(sql, params));
-    return await connection.transaction!((tx) => work((sql, params) => tx.query(sql, params)));
-  } finally {
-    await close();
-  }
+  const root = onPostgres(runtime, decl)
+    ? await editorRoot(runtime, decl)
+    : await ownRoot(runtime, decl);
+  const composite = decl.schema.tenancy?.strategy === "composite";
+  return scopeModelClient(
+    root,
+    decl.schema,
+    operatorPrincipal(access, tenant, true),
+    composite && shape.tenantColumn !== undefined ? "console: edit" : undefined,
+  ) as unknown as Client;
 }
 
-const quote = (name: string): string => `"${name.replaceAll('"', '""')}"`;
-
-/** `tenant_id` column of the schema's single-column tenancy, when the table has it. */
-function tenantColumn(target: ModelTable): ModelColumn | undefined {
-  const key = target.decl.schema.tenancy?.key;
-  return typeof key === "string" ? target.shape.columns.find((c) => c.field === key) : undefined;
+/** A write that the policies, the tenant or the key left with nothing to change. */
+export class NoRowChanged extends Error {
+  constructor() {
+    super("no row was changed: there is no such row here, or a row policy refused the write");
+    this.name = "NoRowChanged";
+  }
 }
 
 /**
- * Rows of one table: visible columns only, by SQL name, PII masked unless revealed.
+ * Rows of one table: the columns the reader may see, by SQL name, PII masked unless revealed.
  *
  * @param target - Table
  * @param options - Access, row cap, key filter, reveal
@@ -268,40 +337,58 @@ export async function browseModelTable(
     readonly revealPii?: boolean;
   },
 ): Promise<Record<string, unknown>[]> {
-  const { shape, decl } = target;
-  const visible = shape.columns.filter((c) => !c.hidden);
+  const { shape, decl, runtime } = target;
+  const granted = onPostgres(runtime, decl) ? shape.viewerColumns : undefined;
+  const visible = shape.columns.filter(
+    (c) => !c.hidden && (granted === undefined || granted.has(c.name)),
+  );
   const where = options.id !== undefined ? keyWhere(shape, options.id) : undefined;
-  let rows: Record<string, unknown>[];
-  try {
-    const client = await clientFor(target, options);
-    const found = await (client[shape.client] as TableClient).find({
-      limit: options.limit,
-      ...(where !== undefined ? { where } : {}),
-    });
-    rows = found.map((row) => Object.fromEntries(visible.map((c) => [c.name, row[c.field]])));
-  } catch (error) {
-    if (options.viewAs !== undefined || !isRoleRefusal(error)) throw error;
-    const filters: string[] = [];
-    const params: unknown[] = [];
-    const tenant = tenantColumn(target);
-    if (options.tenant !== undefined && tenant !== undefined) {
-      filters.push(`${quote(tenant.name)} = ?`);
-      params.push(options.tenant);
-    }
-    if (options.id !== undefined && shape.key !== undefined) {
-      filters.push(`${quote(shape.key.name)} = ?`);
-      params.push(options.id);
-    }
-    const select =
-      `SELECT ${visible.map((c) => quote(c.name)).join(", ")} FROM ${quote(shape.name)}` +
-      `${filters.length > 0 ? ` WHERE ${filters.join(" AND ")}` : ""} LIMIT ${Math.trunc(options.limit)}`;
-    rows = await operatorSql(target, false, (run) => run(select, params));
-  }
+  const client = await readClient(target, options);
+  const found = await (client[shape.client] as TableClient).find({
+    limit: options.limit,
+    ...(granted !== undefined ? { select: visible.map((c) => c.field) } : {}),
+    ...(where !== undefined ? { where } : {}),
+  });
+  const rows = found.map((row) => Object.fromEntries(visible.map((c) => [c.name, row[c.field]])));
   return maskRows(rows, {
     classifications: buildClassificationMap(decl.classify ?? {}),
     table: shape.name,
     ...(options.revealPii === true ? { revealPii: true } : {}),
   });
+}
+
+/** True when the app's own row policies decide which rows a browse shows. */
+export function hasRowPolicies(target: ModelTable): boolean {
+  return target.shape.policies && onPostgres(target.runtime, target.decl);
+}
+
+/**
+ * The tenant an edit works in: the selected one, the one the patch names, or the row's own,
+ * read with the viewer first (`unscoped()` cannot write under row-level security).
+ */
+async function tenantOfWrite(
+  target: ModelTable,
+  access: ModelAccess,
+  id: string | undefined,
+  named: string | undefined,
+): Promise<string | null> {
+  const column = target.shape.tenantColumn;
+  if (access.viewAs !== undefined) return access.viewAs.tenant;
+  if (column === undefined || target.decl.schema.tenancy?.strategy === "composite") return null;
+  const known = access.tenant ?? named;
+  if (known !== undefined) return known;
+  if (id === undefined) {
+    throw new Error(`select a tenant, or name ${column.name} in the patch`);
+  }
+  const client = await readClient(target, access);
+  const rows = await (client[target.shape.client] as TableClient).find({
+    select: [column.field],
+    where: keyWhere(target.shape, id),
+    limit: 2,
+  });
+  if (rows.length === 0) throw new NoRowChanged();
+  if (rows.length > 1) throw new Error(`more than one tenant has "${id}": select one`);
+  return String(rows[0]![column.field]);
 }
 
 /** A form value as the column type takes it: OKModel does not coerce text. */
@@ -353,6 +440,7 @@ class Rollback extends Error {}
  *
  * @param target - Table
  * @param options - Access, key, patch by SQL name, preview flag
+ * @throws {NoRowChanged} when the update matched no row the writer may change
  */
 export async function writeModelRow(
   target: ModelTable,
@@ -364,62 +452,36 @@ export async function writeModelRow(
 ): Promise<void> {
   const { shape } = target;
   const values = fieldsOf(shape, options.patch);
-  let rowTenant: string | undefined;
-  const tenant = tenantColumn(target);
+  const tenantColumn = shape.tenantColumn;
+  let named: string | undefined;
   if (options.id === undefined) {
     if (shape.key !== undefined && !shape.key.hasDefault && !(shape.key.field in values)) {
       throw new Error(`sql insert requires ${shape.key.name} in the patch`);
     }
     // The scope sets the tenant key, so a key named in the patch picks the scope.
-    if (tenant !== undefined && values[tenant.field] !== undefined) {
-      rowTenant = String(values[tenant.field]);
-      if (options.tenant !== undefined && options.tenant !== rowTenant) {
-        throw new Error(`the patch names tenant "${rowTenant}", not the selected one`);
+    if (tenantColumn !== undefined && values[tenantColumn.field] !== undefined) {
+      named = String(values[tenantColumn.field]);
+      if (options.tenant !== undefined && options.tenant !== named) {
+        throw new Error(`the patch names tenant "${named}", not the selected one`);
       }
-      delete values[tenant.field];
+      delete values[tenantColumn.field];
     }
   }
+  const tenant = await tenantOfWrite(target, options, options.id, named);
   const run = async (table: TableClient): Promise<void> => {
-    if (options.id === undefined) await table.insert(values);
-    else await table.update({ where: keyWhere(shape, options.id), set: values });
+    // `returning: false`: a read policy that hides the new row must not fail the insert.
+    if (options.id === undefined) await table.insert(values, { returning: false });
+    else {
+      const { count } = await table.update({ where: keyWhere(shape, options.id), set: values });
+      if (count === 0) throw new NoRowChanged();
+    }
   };
+  const client = await writeClient(target, options, tenant);
+  if (options.dryRun !== true) return await run(client[shape.client] as TableClient);
   try {
-    const client = await clientFor(target, options, rowTenant);
-    if (options.dryRun !== true) return await run(client[shape.client] as TableClient);
     await client.tx(async (tx) => {
       await run(tx[shape.client] as TableClient);
       throw new Rollback();
-    });
-  } catch (error) {
-    if (error instanceof Rollback) return;
-    if (options.viewAs !== undefined || !isRoleRefusal(error)) throw error;
-    await writeSql(target, options);
-  }
-}
-
-/** The raw write of an `rlsTenancy` table on the `oke_console` connection. */
-async function writeSql(
-  target: ModelTable,
-  options: {
-    readonly id?: string | undefined;
-    readonly patch: Readonly<Record<string, unknown>>;
-    readonly dryRun?: boolean;
-  },
-): Promise<void> {
-  const { shape } = target;
-  const names = Object.keys(options.patch);
-  const unknown = names.find((name) => !shape.columns.some((c) => c.name === name));
-  if (unknown !== undefined) throw new Error(`table "${shape.name}" has no column "${unknown}"`);
-  const params = names.map((name) => options.patch[name]);
-  const statement =
-    options.id === undefined
-      ? `INSERT INTO ${quote(shape.name)} (${names.map(quote).join(", ")}) VALUES (${names.map(() => "?").join(", ")})`
-      : `UPDATE ${quote(shape.name)} SET ${names.map((n) => `${quote(n)} = ?`).join(", ")} WHERE ${quote(shape.key!.name)} = ?`;
-  if (options.id !== undefined) params.push(options.id);
-  try {
-    await operatorSql(target, true, async (run) => {
-      await run(statement, params);
-      if (options.dryRun === true) throw new Rollback();
     });
   } catch (error) {
     if (!(error instanceof Rollback)) throw error;
@@ -432,7 +494,8 @@ async function writeSql(
  * @param target - Table
  * @param ids - Key values
  * @param access - Operator or principal
- * @returns How many ids were sent
+ * @returns How many rows were deleted
+ * @throws {NoRowChanged} when none of the keys named a row the writer may delete
  */
 export async function deleteModelRows(
   target: ModelTable,
@@ -442,15 +505,113 @@ export async function deleteModelRows(
   const { shape } = target;
   let deleted = 0;
   for (const id of ids) {
+    let tenant: string | null;
     try {
-      const client = await clientFor(target, access);
-      await (client[shape.client] as TableClient).delete({ where: keyWhere(shape, id) });
+      tenant = await tenantOfWrite(target, access, id, undefined);
     } catch (error) {
-      if (access.viewAs !== undefined || !isRoleRefusal(error)) throw error;
-      const statement = `DELETE FROM ${quote(shape.name)} WHERE ${quote(shape.key!.name)} = ?`;
-      await operatorSql(target, false, (run) => run(statement, [id]));
+      if (error instanceof NoRowChanged) continue;
+      throw error;
     }
-    deleted++;
+    const client = await writeClient(target, access, tenant);
+    const result = await (client[shape.client] as TableClient).delete({
+      where: keyWhere(shape, id),
+    });
+    deleted += result.count;
   }
+  if (ids.length > 0 && deleted === 0) throw new NoRowChanged();
   return deleted;
+}
+
+/** Tables with hidden columns that `text` names, for the refusal of `select *`. */
+async function hiddenColumnHint(decl: ModelTable["decl"], text: string): Promise<string> {
+  const hints: string[] = [];
+  for (const shape of (await shapesOf(decl.schema)).values()) {
+    const hidden = shape.columns.filter((c) => c.hidden).map((c) => c.name);
+    if (hidden.length === 0 || !new RegExp(`\\b${shape.name}\\b`, "i").test(text)) continue;
+    hints.push(`${shape.name} has hidden columns (${hidden.join(", ")})`);
+  }
+  return hints.length === 0 ? "" : `. ${hints.join("; ")}: name the columns you select`;
+}
+
+/** `EXPLAIN` without `ANALYZE` (either spelling). */
+const EXPLAIN = /^explain\b/i;
+
+/**
+ * `adhoc()` refuses `EXPLAIN`: it runs in a `READ ONLY` transaction on the viewer login.
+ * One statement only, so nothing can follow a `COMMIT`.
+ */
+async function explain(text: string): Promise<Record<string, unknown>[]> {
+  if (text.includes(";")) throw new Error("EXPLAIN takes one statement, without ;");
+  const sql = new Bun.SQL(viewerDatabaseUrl()!, { max: 1, connectionTimeout: 10 });
+  try {
+    return await sql.begin("read only", async (tx) => [
+      ...((await tx.unsafe(text)) as Record<string, unknown>[]),
+    ]);
+  } finally {
+    await sql.close();
+  }
+}
+
+/** What a read in the SQL console returns. */
+export interface ModelSqlRead {
+  readonly rows: Record<string, unknown>[];
+  /** The statement had more rows than {@link SQL_CONSOLE_ROWS}. */
+  readonly truncated: boolean;
+}
+
+/**
+ * One read statement of the SQL console on a postgres OKModel store: `adhoc()` on the viewer
+ * login, read-only, across every tenant, or as the assumed principal. Cells are text, and
+ * PII is masked by column name (`adhoc()` does not mask).
+ *
+ * @param runtime - Store runtime
+ * @param decl - OKModel store
+ * @param text - One statement
+ * @param access - Operator or principal, and reveal
+ */
+export async function readModelSql(
+  runtime: StoreRuntime,
+  decl: ModelTable["decl"],
+  text: string,
+  access: ModelAccess & { readonly revealPii?: boolean },
+): Promise<ModelSqlRead> {
+  try {
+    const root = await viewerRoot(runtime, decl);
+    const viewAs = access.viewAs;
+    const client = (viewAs !== undefined
+      ? scopeModelClient(root, decl.schema, viewPrincipal(access, viewAs))
+      : scopeModelClient(
+          root,
+          decl.schema,
+          operatorPrincipal(access, null, false),
+          SQL_REASON,
+        )) as unknown as Client;
+    let rows: Record<string, unknown>[];
+    let truncated = false;
+    if (EXPLAIN.test(text)) rows = await explain(text);
+    else {
+      const result = await client.adhoc(text, { limit: SQL_CONSOLE_ROWS });
+      // A join can repeat a column name; a later one is numbered so none is lost.
+      const seen = new Map<string, number>();
+      const names = result.columns.map((name) => {
+        const nth = (seen.get(name) ?? 0) + 1;
+        seen.set(name, nth);
+        return nth === 1 ? name : `${name}_${nth}`;
+      });
+      rows = result.rows.map((cells) => Object.fromEntries(names.map((n, i) => [n, cells[i]])));
+      truncated = result.truncated;
+    }
+    return {
+      rows: maskRows(rows, {
+        classifications: buildClassificationMap(decl.classify ?? {}),
+        table: tableFromSql(text),
+        revealPii: access.revealPii === true,
+      }),
+      truncated,
+    };
+  } catch (error) {
+    const message = statementError(error);
+    const hint = /permission denied/i.test(message) ? await hiddenColumnHint(decl, text) : "";
+    throw new Error(`${message}${hint}`, { cause: error });
+  }
 }

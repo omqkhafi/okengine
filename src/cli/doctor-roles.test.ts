@@ -23,7 +23,14 @@ const logins: Record<string, LoginRole> = {
   "postgres://con/db": {
     name: "oke_console",
     superuser: false,
-    bypassRls: true,
+    bypassRls: false,
+    ownsTables: false,
+    canCreate: false,
+  },
+  "postgres://view/db": {
+    name: "oke_viewer",
+    superuser: false,
+    bypassRls: false,
     ownsTables: false,
     canCreate: false,
   },
@@ -49,6 +56,7 @@ describe("rolesReport", () => {
         DATABASE_URL: "postgres://app/db",
         MIGRATE_DATABASE_URL: "postgres://mig/db",
         CONSOLE_DATABASE_URL: "postgres://con/db",
+        VIEWER_DATABASE_URL: "postgres://view/db",
       }),
       probe,
     });
@@ -56,7 +64,8 @@ describe("rolesReport", () => {
     expect(report?.lines).toEqual([
       "DATABASE_URL          connects as oke_app",
       "MIGRATE_DATABASE_URL  connects as oke_migrate (owns tables · can run DDL)",
-      "CONSOLE_DATABASE_URL  connects as oke_console (BYPASSRLS)",
+      "CONSOLE_DATABASE_URL  connects as oke_console",
+      "VIEWER_DATABASE_URL   connects as oke_viewer",
     ]);
   });
 
@@ -65,6 +74,7 @@ describe("rolesReport", () => {
       DATABASE_URL: "postgres://app/db",
       MIGRATE_DATABASE_URL: "postgres://mig/db",
       CONSOLE_DATABASE_URL: "postgres://con/db",
+      VIEWER_DATABASE_URL: "postgres://view/db",
     });
     const report = await rolesReport({ env, probe, builtinVault: true });
     expect(report?.lines.at(-1)).toBe("VAULT_DATABASE_URL    not set");
@@ -72,7 +82,7 @@ describe("rolesReport", () => {
     expect(report?.findings[0]?.severity).toBe("error");
     expect(report?.findings[0]?.message).toContain("OKE1121");
     expect(report?.findings[0]?.message).toContain("oke_vault");
-    expect((await rolesReport({ env, probe }))?.lines).toHaveLength(3);
+    expect((await rolesReport({ env, probe }))?.lines).toHaveLength(4);
   });
 
   test("without CONSOLE_DATABASE_URL: the Console does not start, and how to set it", async () => {
@@ -80,12 +90,41 @@ describe("rolesReport", () => {
       env: reader({ DATABASE_URL: "postgres://app/db", MIGRATE_DATABASE_URL: "postgres://mig/db" }),
       probe,
     });
-    expect(report?.lines.at(-1)).toBe("CONSOLE_DATABASE_URL  not set");
+    expect(report?.lines.at(-2)).toBe("CONSOLE_DATABASE_URL  not set");
+    expect(report?.lines.at(-1)).toBe("VIEWER_DATABASE_URL   not set");
+    expect(report?.findings.find((f) => f.message.startsWith("VIEWER_"))?.message).toContain(
+      "OKE1125",
+    );
     const finding = report?.findings.find((f) => f.message.startsWith("CONSOLE_DATABASE_URL"));
     expect(finding?.severity).toBe("warn");
     expect(finding?.message).toContain("the Console will not start (OKE1117)");
     expect(finding?.message).toContain("oke_console");
     expect(finding?.message).toContain("okm roles apply");
+  });
+
+  test("BYPASSRLS or an inherited app role on the console, and a viewer that writes, are errors", async () => {
+    const report = await rolesReport({
+      env: reader({
+        DATABASE_URL: "postgres://app/db",
+        MIGRATE_DATABASE_URL: "postgres://mig/db",
+        CONSOLE_DATABASE_URL: "postgres://old-con/db",
+        VIEWER_DATABASE_URL: "postgres://view/db",
+      }),
+      probe: async (url) =>
+        url === "postgres://old-con/db"
+          ? { ...(await probe("postgres://con/db")), bypassRls: true }
+          : probe(url),
+      reachProbe: async (url) =>
+        url === "postgres://view/db"
+          ? { memberOf: ["oke_app"], inherits: [], canWrite: true }
+          : { memberOf: ["oke_app"], inherits: ["oke_app"], canWrite: true },
+    });
+    expect(report?.findings.map((f) => f.severity)).toEqual(["error", "error", "error", "error"]);
+    const messages = report?.findings.map((f) => f.message).join("\n");
+    expect(messages).toContain("alter role oke_console nobypassrls");
+    expect(messages).toContain("oke_console inherits oke_app");
+    expect(messages).toContain("oke_viewer can write");
+    expect(messages).toContain("oke_viewer is a member of oke_app");
   });
 
   test("a superuser DATABASE_URL is an error that says which URL to set", async () => {

@@ -260,6 +260,9 @@ export interface TextIndexStoreFxHandle {
 /** Index handle on `fx.store` — discriminated by `driverId`. */
 export type IndexStoreFxHandle = VectorIndexStoreFxHandle | TextIndexStoreFxHandle;
 
+/** The two Console logins of {@link StoreRuntime.consoleClient}. */
+export type ConsoleClientMode = "viewer" | "editor";
+
 /** Store runtime. */
 export interface StoreRuntime {
   /** Shared multi-tier cache. */
@@ -380,15 +383,23 @@ export interface StoreRuntime {
    */
   engineModel(): Promise<StoreModelClient | undefined>;
   /**
-   * A second OKModel client of a store, logged in as `url` instead of the store's
-   * own login. The Console reads tables this way as `oke_console`; no flow gets it.
-   * One per store and URL, closed by {@link close}.
+   * A Console client of a store, logged in as `url` instead of the store's own login:
+   * `"viewer"` reads only, `"editor"` sets the store login's role in each transaction.
+   * No flow gets either. One per store, URL and mode, closed by {@link close}.
    *
    * @param name - `store.sql` declaration name
-   * @param url - Postgres URL of the other login
-   * @throws when `name` is not an OKModel-schema store
+   * @param url - `VIEWER_DATABASE_URL` or `CONSOLE_DATABASE_URL`
+   * @param mode - Which Console login
+   * @throws when `name` is not an OKModel-schema store on postgres
    */
-  modelClientAt(name: string, url: string): Promise<StoreModelClient>;
+  consoleClient(name: string, url: string, mode: ConsoleClientMode): Promise<StoreModelClient>;
+  /**
+   * The postgres URL the client of an OKModel store logs in with, or `undefined`
+   * (PGlite, or no such store). Decides how the Console reads the store.
+   *
+   * @param name - `store.sql` declaration name
+   */
+  modelUrl(name: string): string | undefined;
   /** Close all open connections. */
   close(): Promise<void>;
   /**
@@ -771,20 +782,39 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     };
   }
 
-  async function modelClientAt(name: string, url: string): Promise<StoreModelClient> {
-    const key = `${name}\n${url}`;
+  /** The adapter the OKModel clients open through. */
+  const modelAdapterId = (): DbDriverId =>
+    options.modelAdapter ?? (options.drivers.sql?.id === "pglite" ? "pglite" : "bun");
+
+  /** The postgres URL of an OKModel store's own login. */
+  function modelUrl(name: string): string | undefined {
+    const url = options.sql?.[name]?.primary.url ?? options.sqlUrl;
+    return modelAdapterId() !== "pglite" && url !== undefined && /^postgres(ql)?:/i.test(url)
+      ? url
+      : undefined;
+  }
+
+  async function consoleClient(
+    name: string,
+    url: string,
+    mode: ConsoleClientMode,
+  ): Promise<StoreModelClient> {
+    const key = `${mode}\n${name}\n${url}`;
     let lifecycle = otherLogins.get(key);
     if (lifecycle === undefined) {
       const decl = modelDecls().find((d) => d.name === name);
-      if (decl === undefined) throw new Error(`store.sql "${name}" declares no OKModel schema`);
+      const storeUrl = modelUrl(name);
+      if (decl === undefined || storeUrl === undefined) {
+        throw new Error(`store.sql "${name}" is not an OKModel schema on postgres`);
+      }
+      const { consoleLogin } = await import("./console-login.ts");
+      const login = await consoleLogin(decl.schema, mode === "viewer" ? url : storeUrl, mode);
       const { createModelLifecycle } = await import("./okmodel.ts");
-      const adapter =
-        options.modelAdapter ?? (options.drivers.sql?.id === "pglite" ? "pglite" : "bun");
       lifecycle =
         otherLogins.get(key) ??
         createModelLifecycle(
-          adapter,
-          () => [{ name, schema: decl.schema, url, poolMax: 2 }],
+          modelAdapterId(),
+          () => [{ name, schema: decl.schema, url, poolMax: 2, console: login }],
           options.modelConnect,
         );
       otherLogins.set(key, lifecycle);
@@ -796,7 +826,8 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
   }
 
   const runtime: StoreRuntime = {
-    modelClientAt,
+    consoleClient,
+    modelUrl,
     cache,
     kvDriverId: options.kvOnSql ? "postgres" : options.drivers.kv?.id,
     indexDriverId: options.drivers.index?.id,

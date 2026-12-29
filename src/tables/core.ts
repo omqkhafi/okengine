@@ -76,7 +76,22 @@ const idempotency = table(
     expiresAt: ms().sqlName("expires_at"),
   },
   {
-    ...engineTable("write"),
+    ...engineTable("write", {
+      select: [
+        "tenant",
+        "principal",
+        "flow",
+        "key",
+        "fingerprint",
+        "status",
+        "claim_token",
+        "lease_expires_at",
+        "run_id",
+        "response_status",
+        "created_at",
+        "expires_at",
+      ],
+    }),
     primaryKey: ["tenant", "principal", "flow", "key"],
     indexes: (c) => [index(c.expiresAt).name("oke_idempotency_expires")],
   },
@@ -208,7 +223,7 @@ const runs = table(
 const channelConsent = table(
   "oke_channel_consent",
   { subject: t.text().sensitive(), medium: t.text(), at: ms() },
-  { ...engineTable("write"), primaryKey: ["subject", "medium"] },
+  { ...engineTable("write", { select: ["medium", "at"] }), primaryKey: ["subject", "medium"] },
 );
 
 /** Channel bounces. */
@@ -216,7 +231,7 @@ const channelConsent = table(
 const channelBounce = table(
   "oke_channel_bounce",
   { subject: t.text().sensitive(), medium: t.text(), at: ms() },
-  { ...engineTable("write"), primaryKey: ["subject", "medium"] },
+  { ...engineTable("write", { select: ["medium", "at"] }), primaryKey: ["subject", "medium"] },
 );
 
 /** Channel delivery receipts. */
@@ -230,7 +245,7 @@ const channelReceipt = table(
     messageId: t.text().nullable().sqlName("message_id"),
   },
   {
-    ...engineTable(["select", "insert", "update"]),
+    ...engineTable(["select", "insert", "update"], { select: ["id", "updated_at", "message_id"] }),
     indexes: (c) => [
       index(c.messageId).name("oke_channel_receipt_message_id_idx"),
       index(c.updatedAt).name("oke_channel_receipt_updated_at_idx"),

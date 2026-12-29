@@ -171,7 +171,12 @@ export const OKE_ERROR_TEXT: Readonly<Record<string, OkeErrorText>> = {
   STORE_CONSOLE_URL_MISSING: {
     cause:
       "The Console operator store needs {url}, the {console} login, and it is not set. The app login ({app}) has no grant on the Console tables.",
-    fix: "Set {url} to the {console} login. `oke dev` creates it and writes it to .env.local; elsewhere `okm roles apply` creates it from okmodel.config.ts. `oke doctor` shows the three role URLs.",
+    fix: "Set {url} to the {console} login. `oke dev` creates it and writes it to .env.local; elsewhere `okm roles apply` creates it from okmodel.config.ts. `oke doctor` shows the role URLs.",
+  },
+  STORE_CONSOLE_VIEWER_URL_MISSING: {
+    cause:
+      "The Console reads the database as {url}, the {viewer} login, and it is not set. That login can only read.",
+    fix: "Set {url} to the {viewer} login, and declare `roles.reporting` in okmodel.config.ts. `oke dev` creates it and writes it to .env.local; elsewhere `okm roles apply` creates it. `oke doctor` shows the role URLs.",
   },
   STORE_VAULT_URL_MISSING: {
     cause:

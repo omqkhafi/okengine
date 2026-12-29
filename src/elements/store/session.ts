@@ -44,6 +44,37 @@ export interface OkeSessionOptions {
  * @throws OkmError OKM1709 when the first key is missing or a key is shorter than 32 bytes
  */
 export function okeSession(options: OkeSessionOptions) {
+  const session = signedSession(options);
+  // The Console's edits set a role per transaction: the same settings and keys, read
+  // only by {@link sessionAsRole}. Nothing hands the keys out.
+  return Object.defineProperty({ ...session }, AS_ROLE, {
+    value: (role: string) => signedSession(options, role),
+  }) as typeof session;
+}
+
+/** Where `okeSession()` keeps the maker of its role variant. */
+const AS_ROLE: unique symbol = Symbol.for("oke.session.asRole");
+
+/**
+ * The session a Console edit connects with: what `session` signs, plus
+ * `set_config('role', role)` at the start of every transaction. A schema with no
+ * session gets one that only sets the role.
+ *
+ * @param session - The schema's session, or `undefined`
+ * @param role - SQL name of the role
+ * @throws when the schema's session is not an `okeSession()`: its settings cannot be rebuilt
+ */
+export function sessionAsRole(session: object | undefined, role: string): object {
+  if (session === undefined) return sessionSettings({}, { role });
+  const asRole = (session as { [AS_ROLE]?: (role: string) => object })[AS_ROLE];
+  if (asRole === undefined) {
+    throw new Error("oke console: editing needs the schema's session to be an okeSession()");
+  }
+  return asRole(role);
+}
+
+/** The signed session, with or without a role. */
+function signedSession(options: OkeSessionOptions, role?: string) {
   const [current, ...previous] = options.keys;
   return sessionSettings(
     {
@@ -60,6 +91,7 @@ export function okeSession(options: OkeSessionOptions) {
         maxAge: options.maxAge ?? "30s",
       },
       hatches: { by: "kind", unscoped: ["system", "operator"], trusted: ["system", "operator"] },
+      ...(role !== undefined ? { role } : {}),
     },
   );
 }

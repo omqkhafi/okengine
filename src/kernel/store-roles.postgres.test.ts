@@ -1,9 +1,9 @@
 /**
- * The four database roles on a real PostgreSQL (`OKE_TEST_POSTGRES_URL`, an admin login;
+ * The five database roles on a real PostgreSQL (`OKE_TEST_POSTGRES_URL`, an admin login;
  * skipped without one).
  *
  * Roles are cluster-wide and other suites use `oke_app`, so this suite declares the same
- * four roles under a unique suffix and runs everything the real names would: `okm roles
+ * five roles under a unique suffix and runs everything the real names would: `okm roles
  * apply` (through `provisionDevRoles`), `okm push` as the migration role, then each login.
  * What the names themselves are is pinned in `pg-roles.test.ts`.
  */
@@ -14,7 +14,6 @@ import { join } from "node:path";
 
 import { connect } from "okmodel/pg/bun";
 
-import { openConsoleData, type ConsoleData } from "../console/server/console-db.ts";
 import { openConsolePersistence } from "../console/server/operator-db.ts";
 import { provisionDevRoles, provisionDevRolesIntoStack } from "../cli/okmodel/roles.ts";
 import { runOkm } from "../cli/okmodel/okm.ts";
@@ -23,7 +22,12 @@ import { issueSession } from "../auth/sessions.ts";
 import { createPostgresJournalStore } from "../drivers/journal-postgres.ts";
 import { assertAppLogin } from "../elements/store/app-role.ts";
 import { builtinVaultDriver, openBuiltinVaultAdapter } from "../drivers/vault-builtin.ts";
-import { devRoleUrls, OKE_DB_URL_ENV, probeLoginRole } from "../drivers/pg-roles.ts";
+import {
+  devRoleUrls,
+  OKE_DB_URL_ENV,
+  probeLoginReach,
+  probeLoginRole,
+} from "../drivers/pg-roles.ts";
 import { okeAuthTables, okeConsoleTables, okeTables, okeVaultTables } from "../tables/index.ts";
 import { isolatedPostgres, OKE_TEST_POSTGRES_URL } from "../tables/test-helpers.ts";
 
@@ -37,12 +41,14 @@ const names = {
   app: `oke_app_${suffix}`,
   console: `oke_console_${suffix}`,
   vault: `oke_vault_${suffix}`,
+  viewer: `oke_viewer_${suffix}`,
 } as const;
 const urls = available ? devRoleUrls(adminUrl, names) : undefined;
 const MIGRATE = urls?.[OKE_DB_URL_ENV.migrate] ?? "";
 const APP = urls?.[OKE_DB_URL_ENV.app] ?? "";
 const CONSOLE = urls?.[OKE_DB_URL_ENV.console] ?? "";
 const VAULT = urls?.[OKE_DB_URL_ENV.vault] ?? "";
+const VIEWER = urls?.[OKE_DB_URL_ENV.viewer] ?? "";
 
 const repoNodeModules = new URL("../../node_modules", import.meta.url).pathname;
 let root = "";
@@ -90,7 +96,8 @@ export default defineConfig({
   roles: {
     migration: { name: "${names.migrate}", env: "MIGRATE_DATABASE_URL" },
     app: { name: "${names.app}", env: "DATABASE_URL" },
-    console: { name: "${names.console}", env: "CONSOLE_DATABASE_URL", bypassRls: "Console data admin", memberOf: ["app"] },
+    reporting: { name: "${names.viewer}", env: "VIEWER_DATABASE_URL" },
+    console: { name: "${names.console}", env: "CONSOLE_DATABASE_URL", memberOf: [{ role: "app", inherit: false }] },
     vault: { name: "${names.vault}", env: "VAULT_DATABASE_URL" },
   },
 });
@@ -100,6 +107,7 @@ const ENGINE_APP = () => engineUrls[OKE_DB_URL_ENV.app]!;
 const ENGINE_MIGRATE = () => engineUrls[OKE_DB_URL_ENV.migrate]!;
 const CONSOLE_ENGINE = () => engineUrls[OKE_DB_URL_ENV.console]!;
 const VAULT_ENGINE = () => engineUrls[OKE_DB_URL_ENV.vault]!;
+const VIEWER_ENGINE = () => engineUrls[OKE_DB_URL_ENV.viewer]!;
 
 async function as<T>(url: string, fn: (sql: Bun.SQL) => Promise<T>): Promise<T> {
   const sql = new Bun.SQL(url, { max: 1 });
@@ -124,7 +132,6 @@ async function failure(url: string, statement: string): Promise<string | undefin
 
 describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
   let provisioned: Awaited<ReturnType<typeof provisionDevRoles>>;
-  let console_: ConsoleData | undefined;
 
   beforeAll(async () => {
     root = await mkdtemp(join(tmpdir(), "oke-roles-"));
@@ -159,14 +166,13 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
         throw new Error(`okm push (${file}) failed: ${JSON.stringify(pushed)}`);
       }
     }
-    // Two tenants' rows, written by the console login (it bypasses RLS).
-    await as(CONSOLE, async (sql) => {
+    // Two tenants' rows, written by the admin login (it bypasses RLS).
+    await as(adminUrl, async (sql) => {
       await sql.unsafe(`INSERT INTO notes ("tenantId", title) VALUES ('t1', 'one'), ('t2', 'two')`);
     });
   });
 
   afterAll(async () => {
-    await console_?.close();
     await db?.drop();
     await as(OKE_TEST_POSTGRES_URL!, async (sql) => {
       for (const role of Object.values(names)) {
@@ -177,7 +183,7 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
     for (const dir of extraRoots) await rm(dir, { recursive: true, force: true });
   });
 
-  test("oke dev provisioning creates the four roles with the declared attributes", async () => {
+  test("oke dev provisioning creates the five roles with the declared attributes", async () => {
     expect(provisioned.ok).toBe(true);
     const rows = await as(adminUrl, (sql) =>
       sql.unsafe(
@@ -198,7 +204,8 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
       expect(byName.get(name)?.rolcanlogin).toBe(true);
       expect(byName.get(name)?.rolsuper).toBe(false);
     }
-    expect(byName.get(names.console)?.rolbypassrls).toBe(true);
+    expect(byName.get(names.console)?.rolbypassrls).toBe(false);
+    expect(byName.get(names.viewer)?.rolbypassrls).toBe(false);
     expect(byName.get(names.app)?.rolbypassrls).toBe(false);
     expect(byName.get(names.vault)?.rolbypassrls).toBe(false);
     expect(byName.get(names.migrate)?.rolbypassrls).toBe(false);
@@ -215,7 +222,7 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
     expect((await probeLoginRole(APP)).name).toBe(names.app);
   });
 
-  test("the dev stack is pointed at the four role URLs and `.env.local` is merged, admin kept", async () => {
+  test("the dev stack is pointed at the five role URLs and `.env.local` is merged, admin kept", async () => {
     await Bun.write(
       join(root, ".env.local"),
       `OKE_STORE_SQL_URL=${adminUrl}\nDATABASE_URL=${adminUrl}\nKEEP=1\n`,
@@ -232,6 +239,7 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
     expect(file).toContain(`MIGRATE_DATABASE_URL=${MIGRATE}`);
     expect(file).toContain(`CONSOLE_DATABASE_URL=${CONSOLE}`);
     expect(file).toContain(`VAULT_DATABASE_URL=${VAULT}`);
+    expect(file).toContain(`VIEWER_DATABASE_URL=${VIEWER}`);
     expect(file).toContain(`OKE_STORE_SQL_URL=${adminUrl}`);
     expect(file).toContain("KEEP=1");
   });
@@ -263,46 +271,79 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
     expect(login).toMatchObject({ superuser: false, bypassRls: false, ownsTables: false });
   });
 
-  test("oke_console sees every tenant and cannot run DDL", async () => {
-    const all = await as(CONSOLE, (sql) => sql.unsafe(`SELECT count(*)::int AS n FROM notes`));
-    expect((all as { n: number }[])[0]?.n).toBe(2);
-    expect(await failure(CONSOLE, "CREATE TABLE intruder (id int)")).toMatch(/permission denied/);
-    expect(await failure(CONSOLE, "ALTER TABLE notes ADD COLUMN x int")).toMatch(/must be owner/);
-    expect(await failure(CONSOLE, "DROP TABLE notes")).toMatch(/must be owner/);
+  test("the bare oke_console login reads and writes no app table, and sets oke_app", async () => {
+    for (const statement of [
+      `SELECT count(*) FROM notes`,
+      `INSERT INTO notes ("tenantId", title) VALUES ('t1', 'x')`,
+      `UPDATE notes SET title = 'x'`,
+      `DELETE FROM notes`,
+      "CREATE TABLE intruder (id int)",
+    ]) {
+      expect(await failure(CONSOLE, statement)).toMatch(/permission denied/);
+    }
     const login = await probeLoginRole(CONSOLE);
-    expect(login).toMatchObject({ superuser: false, bypassRls: true, ownsTables: false });
-  });
-
-  test("SET LOCAL ROLE oke_app works on the console connection and resets after commit and after an error", async () => {
-    // `openConsoleData(url, appRole)` issues `SET LOCAL ROLE <appRole>`; the suite's app role carries the suffix.
-    console_ = await openConsoleData(CONSOLE, names.app);
-    const open = console_;
-    const who = async () =>
-      ((await open.connection.query("SELECT current_user AS u")) as { u: string }[])[0]?.u;
-    const count = async () =>
-      ((await open.connection.query("SELECT count(*)::int AS n FROM notes")) as { n: number }[])[0]
-        ?.n;
-    expect(await who()).toBe(names.console);
-    expect(await count()).toBe(2);
-
-    const inside = await open.asApp(async (tx) => ({
-      user: ((await tx.query("SELECT current_user AS u")) as { u: string }[])[0]?.u,
-      rows: ((await tx.query("SELECT count(*)::int AS n FROM notes")) as { n: number }[])[0]?.n,
-    }));
-    expect(inside).toEqual({ user: names.app, rows: 0 }); // the app role, under RLS
-    expect(await who()).toBe(names.console); // after COMMIT
-    expect(await count()).toBe(2); // the bypass is back
-
-    await expect(
-      open.asApp(async (tx) => {
-        await tx.exec("SELECT 1/0");
+    expect(login).toMatchObject({ superuser: false, bypassRls: false, ownsTables: false });
+    expect(await probeLoginReach(CONSOLE)).toMatchObject({
+      memberOf: [names.app],
+      inherits: [],
+    });
+    // Inside a transaction it is the app role, under row-level security.
+    const inside = await as(CONSOLE, (sql) =>
+      sql.begin(async (tx) => {
+        await tx.unsafe(`SET LOCAL ROLE "${names.app}"`);
+        return tx.unsafe(`SELECT count(*)::int AS n, current_user AS u FROM notes`);
       }),
-    ).rejects.toThrow();
-    expect(await who()).toBe(names.console); // after an error
-    expect(await count()).toBe(2);
+    );
+    expect((inside as { n: number; u: string }[])[0]).toEqual({ n: 0, u: names.app });
   });
 
-  test("OKM1707 still refuses the OKModel client on the console role (and on the owner)", async () => {
+  test("the viewer login only reads, and is a member of no role", async () => {
+    for (const statement of [
+      `INSERT INTO notes ("tenantId", title) VALUES ('t1', 'x')`,
+      `UPDATE notes SET title = 'x'`,
+      `DELETE FROM notes`,
+      "CREATE TABLE intruder (id int)",
+    ]) {
+      expect(await failure(VIEWER, statement)).toMatch(/permission denied/);
+    }
+    for (const role of [names.app, names.console, names.migrate, names.vault]) {
+      expect(await failure(VIEWER, `SET ROLE "${role}"`)).toMatch(/permission denied/);
+    }
+    expect(await probeLoginReach(VIEWER)).toEqual({ memberOf: [], inherits: [], canWrite: false });
+    expect(await failure(VIEWER, "SELECT * FROM okm_session_keys")).toMatch(
+      /permission denied|does not exist/,
+    );
+  });
+
+  test("the viewer reads engine tables without their hidden and sensitive columns", async () => {
+    expect(
+      await failure(VIEWER_ENGINE(), "SELECT id, plane, name FROM oke_api_keys"),
+    ).toBeUndefined();
+    for (const statement of [
+      "SELECT hash FROM oke_api_keys",
+      "SELECT email FROM oke_identities",
+      "SELECT password_hash FROM oke_credentials",
+      "SELECT response_body FROM oke_idempotency",
+      "SELECT count(*) FROM oke_console.oke_operators",
+      "SELECT count(*) FROM sealed_log",
+      ...okeVaultTables.map((tbl) => `SELECT count(*) FROM "${tbl.name}"`),
+    ]) {
+      expect([statement, await failure(VIEWER_ENGINE(), statement)]).toEqual([
+        statement,
+        expect.stringMatching(/permission denied/),
+      ]);
+    }
+    for (const tbl of okeTables) {
+      const column = (tbl.options as { grants: { reporting: unknown } }).grants.reporting;
+      const columns = column === "read" ? "*" : (column as { select: string[] }).select.join(", ");
+      expect([
+        tbl.name,
+        await failure(VIEWER_ENGINE(), `SELECT ${columns} FROM "${tbl.name}"`),
+      ]).toEqual([tbl.name, undefined]);
+    }
+  });
+
+  test("OKM1707 refuses the OKModel client on the owner of the tables", async () => {
     const { appSchema } = (await import(join(root, "db/schema.ts"))) as {
       appSchema: Parameters<typeof connect>[1]["schema"];
     };
@@ -319,7 +360,6 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
         await client.close();
       }
     };
-    await expect(open(CONSOLE)).rejects.toMatchObject({ code: "OKM1707" });
     await expect(open(MIGRATE)).rejects.toMatchObject({ code: "OKM1707" });
     // The app login is the one OKModel accepts.
     expect(await open(APP)).toHaveLength(1);
@@ -342,9 +382,6 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
     const owner = await refusal(MIGRATE);
     expect(owner?.code).toBe(1114);
     expect(owner?.message).toContain("the owner of the tables");
-    const bypass = await refusal(CONSOLE);
-    expect(bypass?.code).toBe(1114);
-    expect(bypass?.message).toContain("BYPASSRLS");
     expect(await refusal(APP)).toBeUndefined();
   });
 
@@ -360,7 +397,11 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
     try {
       // The Console store opens as `oke_console`, never as the app login.
       const persistence = await openConsolePersistence(cwd, {
-        env: { DATABASE_URL: ENGINE_APP(), CONSOLE_DATABASE_URL: CONSOLE_ENGINE() },
+        env: {
+          DATABASE_URL: ENGINE_APP(),
+          CONSOLE_DATABASE_URL: CONSOLE_ENGINE(),
+          VIEWER_DATABASE_URL: VIEWER_ENGINE(),
+        },
         envSecret: "test-secret",
       });
       try {
@@ -396,7 +437,7 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
     ]) {
       expect(await failure(ENGINE_APP(), statement)).toMatch(/permission denied for table/);
     }
-    // The Console login inherits from the app role, so it holds nothing here either.
+    // The Console login holds nothing here either: it inherits no role.
     expect(await failure(CONSOLE_ENGINE(), `SELECT count(*) FROM sealed_log`)).toMatch(
       /permission denied for table/,
     );
@@ -430,7 +471,11 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
 
   test("the Console store reads and writes its tables as oke_console", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "oke-console-store-"));
-    const env = { DATABASE_URL: ENGINE_APP(), CONSOLE_DATABASE_URL: CONSOLE_ENGINE() };
+    const env = {
+      DATABASE_URL: ENGINE_APP(),
+      CONSOLE_DATABASE_URL: CONSOLE_ENGINE(),
+      VIEWER_DATABASE_URL: VIEWER_ENGINE(),
+    };
     try {
       const first = await openConsolePersistence(cwd, { env, envSecret: "test-secret" });
       try {
@@ -698,7 +743,11 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
       try {
         await expect(
           openConsolePersistence(cwd, {
-            env: { DATABASE_URL: empty.url, CONSOLE_DATABASE_URL: empty.url },
+            env: {
+              DATABASE_URL: empty.url,
+              CONSOLE_DATABASE_URL: empty.url,
+              VIEWER_DATABASE_URL: empty.url,
+            },
             envSecret: "test-secret",
           }),
         ).rejects.toMatchObject({ code: 1115 });

@@ -291,9 +291,11 @@ export interface ConsoleState {
       readonly asGate?: string;
       readonly asUserId?: string;
       readonly rls?: import("../../drivers/pg-rls.ts").RlsIdentity;
+      readonly operator?: string;
     },
   ) => Promise<{
     readonly rows: readonly Record<string, unknown>[];
+    readonly truncatedAt?: number;
     readonly masked: boolean;
     readonly routedRole: "primary" | "replica";
     readonly asGate: string | null;
@@ -972,7 +974,10 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
       if (!state.storeRuntime) {
         throw new Error("Store runtime not bound");
       }
-      return store.runStoreSql(state.storeRuntime, ref, sqlText, options);
+      return store.runStoreSql(state.storeRuntime, ref, sqlText, {
+        ...options,
+        manifest: state.manifest,
+      });
     },
     queryStoreSqlStats: async (ref) => {
       const stats = await import("./store-stats.ts");

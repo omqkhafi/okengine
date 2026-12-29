@@ -310,11 +310,11 @@ export const switchTenant = on(
 
 `fx.store(db)` enters the caller's tenant before the Flow gets the client: `find` returns that
 tenant's rows and `insert` stamps the key. [RLS](/docs/elements/gate/rls) compares the two
-strategies and lists the database roles (`oke_migrate`, `oke_app`, `oke_console`, `oke_vault`) and access
+strategies and lists the database roles (`oke_migrate`, `oke_app`, `oke_console`, `oke_viewer`, `oke_vault`) and access
 policies.
 
-In the Console, the operator sees the selected tenant through `oke_console`; "view as" a user shows
-that user's tenant through `oke_app`.
+In the Console, the operator sees the selected tenant through `oke_viewer`, and "view as" a user
+reads through the same login, signed as that user. Neither skips row-level security.
 
 ## Principal
 

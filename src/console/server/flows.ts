@@ -162,6 +162,7 @@ import {
   StoreQueryIn,
   StoreQueryOut,
   StoreNotFound,
+  StoreRefused,
   StoreRevealIn,
   StoreRevealOut,
   StoreFileGetIn,
@@ -523,7 +524,7 @@ export function createConsoleBindings(state: ConsoleState): ConsoleBindings {
       http.query("/console/store/query", {
         in: StoreQueryIn,
         out: StoreQueryOut,
-        errors: { AuthFailed, TenantRequired, StoreNotFound },
+        errors: { AuthFailed, TenantRequired, StoreNotFound, StoreRefused },
       }),
       storeQuery,
     ),
@@ -531,7 +532,7 @@ export function createConsoleBindings(state: ConsoleState): ConsoleBindings {
       http.post("/console/store/reveal", {
         in: StoreRevealIn,
         out: StoreRevealOut,
-        errors: { AuthFailed, TenantRequired, StoreNotFound },
+        errors: { AuthFailed, TenantRequired, StoreNotFound, StoreRefused },
       }),
       storeReveal,
     ),
@@ -547,7 +548,7 @@ export function createConsoleBindings(state: ConsoleState): ConsoleBindings {
       http.post("/console/store/edit", {
         in: StoreEditIn,
         out: StoreEditOut,
-        errors: { AuthFailed, TenantRequired, ConfirmRequired, StoreNotFound },
+        errors: { AuthFailed, TenantRequired, ConfirmRequired, StoreNotFound, StoreRefused },
       }),
       storeEdit,
     ),
@@ -555,7 +556,7 @@ export function createConsoleBindings(state: ConsoleState): ConsoleBindings {
       http.post("/console/store/delete", {
         in: StoreDeleteIn,
         out: StoreDeleteOut,
-        errors: { AuthFailed, TenantRequired, ConfirmRequired },
+        errors: { AuthFailed, TenantRequired, ConfirmRequired, StoreRefused },
       }),
       storeDelete,
     ),
@@ -571,7 +572,7 @@ export function createConsoleBindings(state: ConsoleState): ConsoleBindings {
       http.post("/console/store/sql", {
         in: StoreSqlIn,
         out: StoreSqlOut,
-        errors: { AuthFailed, TenantRequired, StoreNotFound },
+        errors: { AuthFailed, TenantRequired, StoreNotFound, StoreRefused },
       }),
       storeSql,
     ),

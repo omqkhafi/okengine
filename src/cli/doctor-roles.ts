@@ -3,8 +3,9 @@
  *
  * `DATABASE_URL` (the runtime) must be the app login — the runtime refuses a superuser,
  * a `BYPASSRLS` role or the table owner (OKE1114), and doctor says so before boot does.
- * `MIGRATE_DATABASE_URL` and `CONSOLE_DATABASE_URL` are reported as they are. Without the
- * console URL, the Console does not start (OKE1117). An app on the built-in vault also
+ * `MIGRATE_DATABASE_URL` is reported as it is. The Console needs `CONSOLE_DATABASE_URL`
+ * (OKE1117) and `VIEWER_DATABASE_URL` (OKE1125); a console login with `BYPASSRLS` or that
+ * inherits the app role, and a viewer that can write or belongs to a role, are errors. An app on the built-in vault also
  * needs `VAULT_DATABASE_URL`, or it does not boot (OKE1121).
  */
 import {
@@ -12,7 +13,9 @@ import {
   isPostgresUrl,
   OKE_DB_ROLES,
   OKE_DB_URL_ENV,
+  probeLoginReach,
   probeLoginRole,
+  type LoginReach,
   type LoginRole,
   type OkeDbRoleKey,
 } from "../drivers/pg-roles.ts";
@@ -28,6 +31,8 @@ export interface RoleUrlReport {
   readonly set: boolean;
   /** What the URL connects as. Absent when unset or not reachable. */
   readonly login?: LoginRole;
+  /** Memberships and writes, of the Console's two logins. */
+  readonly reach?: LoginReach;
   /** Why there is no `login` although the URL is set. */
   readonly unreachable?: string;
 }
@@ -47,6 +52,8 @@ export interface RolesReportOptions {
   readonly builtinVault?: boolean;
   /** Reads the login behind a URL (tests inject one). */
   readonly probe?: (url: string) => Promise<LoginRole>;
+  /** Reads what a Console login reaches (tests inject one). */
+  readonly reachProbe?: (url: string) => Promise<LoginReach>;
   /** Reads the signed context behind the app URL (tests inject one). */
   readonly sessionProbe?: (url: string) => Promise<SessionContextFacts | undefined>;
 }
@@ -70,7 +77,9 @@ export async function rolesReport(options: RolesReportOptions): Promise<
   const probe = options.probe ?? probeLoginRole;
   const urls: RoleUrlReport[] = [];
   const findings: RoleFinding[] = [];
-  for (const key of ["app", "migrate", "console", "vault"] as const) {
+  const reachProbe =
+    options.reachProbe ?? (options.probe === undefined ? probeLoginReach : undefined);
+  for (const key of ["app", "migrate", "console", "viewer", "vault"] as const) {
     const variable = OKE_DB_URL_ENV[key];
     const expected = OKE_DB_ROLES[key];
     const value = options.env(variable)?.trim();
@@ -81,7 +90,19 @@ export async function rolesReport(options: RolesReportOptions): Promise<
       continue;
     }
     try {
-      urls.push({ key, url: variable, expected, set: true, login: await probe(value) });
+      const login = await probe(value);
+      const reach =
+        (key === "console" || key === "viewer") && reachProbe !== undefined
+          ? await reachProbe(value)
+          : undefined;
+      urls.push({
+        key,
+        url: variable,
+        expected,
+        set: true,
+        login,
+        ...(reach !== undefined ? { reach } : {}),
+      });
     } catch (error) {
       urls.push({
         key,
@@ -117,6 +138,14 @@ export async function rolesReport(options: RolesReportOptions): Promise<
         message: `CONSOLE_DATABASE_URL is not set — the Console will not start (OKE1117): its operator tables are closed to ${OKE_DB_ROLES.app}. Set it to the ${entry.expected} login (\`oke dev\` creates it and writes it to .env.local; elsewhere \`okm roles apply\` creates it from okmodel.config.ts)`,
       });
     }
+    if (entry.key === "viewer" && !entry.set) {
+      findings.push({
+        code: "db_role",
+        severity: "warn",
+        message: `VIEWER_DATABASE_URL is not set — the Console will not start (OKE1125): it reads the database as the ${entry.expected} login. Declare \`roles.reporting\` in okmodel.config.ts and set it (\`oke dev\` creates it and writes it to .env.local; elsewhere \`okm roles apply\`)`,
+      });
+    }
+    findings.push(...consoleLoginFindings(entry, urls));
     if (entry.key === "vault" && !entry.set) {
       findings.push({
         code: "db_role",
@@ -142,6 +171,37 @@ export async function rolesReport(options: RolesReportOptions): Promise<
     return `${entry.url.padEnd(21)} ${status}`;
   });
   return { urls, findings, lines };
+}
+
+/** What makes a Console login more than it should be. */
+function consoleLoginFindings(entry: RoleUrlReport, urls: readonly RoleUrlReport[]): RoleFinding[] {
+  const { key, login, reach } = entry;
+  if (login === undefined) return [];
+  const problems: string[] = [];
+  const app = urls.find((e) => e.key === "app")?.login?.name ?? OKE_DB_ROLES.app;
+  if (key === "console") {
+    if (login.bypassRls) {
+      problems.push(
+        `${login.name} has BYPASSRLS — run \`alter role ${login.name} nobypassrls\` as an admin`,
+      );
+    }
+    if (reach?.inherits.includes(app) === true) {
+      problems.push(
+        `${login.name} inherits ${app} — declare \`memberOf: [{ role: "app", inherit: false }]\` and run \`okm roles apply\``,
+      );
+    }
+  }
+  if (key === "viewer" && reach !== undefined) {
+    if (reach.canWrite) problems.push(`${login.name} can write — it must hold SELECT only`);
+    if (reach.memberOf.length > 0) {
+      problems.push(`${login.name} is a member of ${reach.memberOf.join(", ")} — revoke it`);
+    }
+  }
+  return problems.map((problem) => ({
+    code: "db_role",
+    severity: "error",
+    message: `${entry.url}: ${problem}`,
+  }));
 }
 
 /** The signed context's findings. Names variables, never their values. */

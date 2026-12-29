@@ -299,8 +299,18 @@ describe("console operator persistence", () => {
       resolveConsoleSqlUrl({
         DATABASE_URL: "postgres://oke_app@h/db",
         CONSOLE_DATABASE_URL: "postgres://oke_console@h/db",
+        VIEWER_DATABASE_URL: "postgres://oke_viewer@h/db",
       }),
     ).toBe("postgres://oke_console@h/db");
+  });
+
+  test("a postgres app without VIEWER_DATABASE_URL stops with OKE1125", () => {
+    expect(() =>
+      resolveConsoleSqlUrl({
+        DATABASE_URL: "postgres://oke_app@h/db",
+        CONSOLE_DATABASE_URL: "postgres://oke_console@h/db",
+      }),
+    ).toThrow("VIEWER_DATABASE_URL");
   });
 
   test("with no postgres URL at all the local PGlite store still opens (no roles exist there)", () => {

@@ -1,4 +1,4 @@
-/** Names, URL variables and the refusal rule of the three database roles. */
+/** Names, URL variables and the refusal rule of the five database roles. */
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 
@@ -22,19 +22,21 @@ const login = (over: Partial<LoginRole>): LoginRole => ({
   ...over,
 });
 
-describe("the four roles", () => {
+describe("the five roles", () => {
   test("names and URL variables", () => {
     expect(OKE_DB_ROLES).toEqual({
       migrate: "oke_migrate",
       app: "oke_app",
       console: "oke_console",
       vault: "oke_vault",
+      viewer: "oke_viewer",
     });
     expect(OKE_DB_URL_ENV).toEqual({
       migrate: "MIGRATE_DATABASE_URL",
       app: "DATABASE_URL",
       console: "CONSOLE_DATABASE_URL",
       vault: "VAULT_DATABASE_URL",
+      viewer: "VIEWER_DATABASE_URL",
     });
   });
 
@@ -59,16 +61,11 @@ describe("the four roles", () => {
         expect(config.roles.console).toMatchObject({
           name: "oke_console",
           env: "CONSOLE_DATABASE_URL",
-          bypassRls: "Console data admin",
-          memberOf: ["app"],
+          memberOf: [{ role: "app", inherit: false }],
         });
+        expect(config.roles.reporting).toEqual({ name: "oke_viewer", env: "VIEWER_DATABASE_URL" });
         // The console role is a plain login: nothing here gives it DDL.
-        expect(Object.keys(config.roles.console!).sort()).toEqual([
-          "bypassRls",
-          "env",
-          "memberOf",
-          "name",
-        ]);
+        expect(Object.keys(config.roles.console!).sort()).toEqual(["env", "memberOf", "name"]);
         // Nothing is a member of the vault role, and it is a member of nothing.
         expect(config.roles.vault).toEqual({ name: "oke_vault", env: "VAULT_DATABASE_URL" });
       }
@@ -99,20 +96,22 @@ describe("URLs", () => {
     expect(url).toBe("postgres://oke_app:pw-1@127.0.0.1:5433/mydb?sslmode=disable");
   });
 
-  test("devRoleUrls gives the four roles distinct long dev passwords", () => {
+  test("devRoleUrls gives the five roles distinct long dev passwords", () => {
     const urls = devRoleUrls("postgres://oke:secret@127.0.0.1:5433/mydb");
     expect(Object.keys(urls).sort()).toEqual([
       "CONSOLE_DATABASE_URL",
       "DATABASE_URL",
       "MIGRATE_DATABASE_URL",
       "VAULT_DATABASE_URL",
+      "VIEWER_DATABASE_URL",
     ]);
     expect(new URL(urls.DATABASE_URL).username).toBe("oke_app");
     expect(new URL(urls.MIGRATE_DATABASE_URL).username).toBe("oke_migrate");
     expect(new URL(urls.CONSOLE_DATABASE_URL).username).toBe("oke_console");
     expect(new URL(urls.VAULT_DATABASE_URL).username).toBe("oke_vault");
     const passwords = Object.values(urls).map((u) => new URL(u).password);
-    expect(new Set(passwords).size).toBe(4);
+    expect(new URL(urls.VIEWER_DATABASE_URL).username).toBe("oke_viewer");
+    expect(new Set(passwords).size).toBe(5);
     for (const password of passwords) expect(password.length).toBeGreaterThanOrEqual(16);
     for (const url of Object.values(urls)) expect(url).toContain("127.0.0.1:5433/mydb");
   });

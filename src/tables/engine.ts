@@ -11,39 +11,48 @@ import { global } from "okmodel/tenancy";
 export type AppGrant = "read" | "write" | readonly ("select" | "insert" | "update" | "delete")[];
 
 /**
+ * What the Console's read login (`oke_viewer`) selects: `"read"` for every column, or the
+ * columns by SQL name. A table with a `.hidden()` or `.sensitive()` column names the rest.
+ */
+export type ViewerGrant = "read" | { readonly select: readonly string[] };
+
+/**
  * Table options every engine table carries.
  *
  * Engine state is global: rows that belong to a tenant keep a plain `tenant` text column, never
  * the schema's key. `app` is what `oke_app` really does to the table at runtime, read off the
- * code that touches it; `[]` would mean the runtime never touches it. The Console data login
- * (`oke_console`) is a member of `oke_app` and takes these rights as they are, so a table the
- * runtime uses declares no grant for it (see "Grants" in the engine tables doc).
+ * code that touches it; `[]` would mean the runtime never touches it. The Console edits a row
+ * as `oke_app` (`SET ROLE`), so a table the runtime uses declares no grant for `oke_console`.
+ * The Console reads it as `oke_viewer` (`roles.reporting` in `okmodel.config.ts`; a config
+ * without it fails OKM1910).
  *
  * @param app - The app role's grant
+ * @param reporting - The viewer's grant
  */
-export const engineTable = (app: AppGrant) =>
-  ({ tenancy: global("engine state"), grants: { app } }) as const;
+export const engineTable = (app: AppGrant, reporting: ViewerGrant = "read") =>
+  ({ tenancy: global("engine state"), grants: { app, reporting } }) as const;
 
 /**
- * Table options of a table only the Console touches: `oke_app` gets nothing, `oke_console` gets
- * what the Console does to it. The `console` key is the `roles.console` entry of `okmodel.config.ts`
- * (every starter declares it; a config without it fails OKM1910).
+ * Table options of a table only the Console's operator store touches: `oke_app` and
+ * `oke_viewer` get nothing, `oke_console` gets what the Console does to it. The `console` key
+ * is the `roles.console` entry of `okmodel.config.ts` (every starter declares it; a config
+ * without it fails OKM1910).
  *
  * @param console - The Console login's grant
  */
 export const consoleOnlyTable = (console: AppGrant) =>
-  ({ tenancy: global("engine state"), grants: { app: [], console } }) as const;
+  ({ tenancy: global("engine state"), grants: { app: [], console, reporting: [] } }) as const;
 
 /**
- * Table options of a vault table: `oke_app` and `oke_console` get nothing, and the vault login
- * (`oke_vault`, `VAULT_DATABASE_URL`) gets what the built-in vault does to it. The `vault` key is
- * the `roles.vault` entry of `okmodel.config.ts` (every starter declares it; a config without it
- * fails OKM1910).
+ * Table options of a vault table: `oke_app`, `oke_console` and `oke_viewer` get nothing, and
+ * the vault login (`oke_vault`, `VAULT_DATABASE_URL`) gets what the built-in vault does to it.
+ * The `vault` key is the `roles.vault` entry of `okmodel.config.ts` (every starter declares
+ * it; a config without it fails OKM1910).
  *
  * @param vault - The vault login's grant
  */
 export const vaultOnlyTable = (vault: AppGrant) =>
-  ({ tenancy: global("engine state"), grants: { app: [], vault } }) as const;
+  ({ tenancy: global("engine state"), grants: { app: [], vault, reporting: [] } }) as const;
 
 /** Epoch-millisecond column. The engine stores times as `BIGINT` numbers. */
 export const ms = () => t.bigint({ as: "number" });
