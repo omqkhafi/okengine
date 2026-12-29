@@ -12,6 +12,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AUTH_TABLES } from "../auth/tables.ts";
+import { engineRef } from "../drivers/engine-schema.ts";
 import { gate } from "../elements/gate.ts";
 import { resetStores, store } from "../elements/store/declare.ts";
 import { copyEngineTablesTo } from "../tables/test-helpers.ts";
@@ -100,10 +101,12 @@ describe("host identity persist via store.sql()", () => {
       expect(session.data.userId).toBe(signedUp.data.userId);
 
       const conn = await second.bootResult?.store?.primarySql();
-      const identities = await conn?.query(`SELECT id, email FROM ${AUTH_TABLES.identities}`);
+      const identities = await conn?.query(
+        `SELECT id, email FROM ${engineRef(AUTH_TABLES.identities)}`,
+      );
       expect(identities?.some((r) => r.email === "persist@example.com")).toBe(true);
       const credentials = await conn?.query(
-        `SELECT user_id, provider, provider_account_id FROM ${AUTH_TABLES.credentials}`,
+        `SELECT user_id, provider, provider_account_id FROM ${engineRef(AUTH_TABLES.credentials)}`,
       );
       expect(credentials?.some((r) => r.provider === "credential")).toBe(true);
 

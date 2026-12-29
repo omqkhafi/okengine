@@ -94,6 +94,15 @@ function quoted(name: string): string {
 }
 
 /**
+ * The schema each table lives in, by SQL name. A table's `namespace` option is on the
+ * model; the catalog of `schema()` still says `public` for it.
+ */
+function tableHomes(schema: OkModelSchemaLike): ReadonlyMap<string, string> {
+  const model = schema.model as Readonly<Record<string, { sql: string; namespace?: string }>>;
+  return new Map(Object.values(model).map((t) => [t.sql, t.namespace ?? "public"]));
+}
+
+/**
  * The statements that empty an applied schema, or `undefined` when its catalog
  * holds anything a truncate does not reset (and the next app drops and applies).
  *
@@ -105,6 +114,7 @@ function resetStatements(schemas: readonly OkModelSchemaLike[]): readonly string
   for (const schema of schemas) {
     const objects = (schema.catalog as { readonly objects?: readonly CatalogObject[] }).objects;
     if (objects === undefined) return undefined;
+    const homes = tableHomes(schema);
     for (const object of objects) {
       if (!RESETTABLE_KINDS.has(object.kind)) return undefined;
       const identity = object.identity;
@@ -113,7 +123,12 @@ function resetStatements(schemas: readonly OkModelSchemaLike[]): readonly string
       if (identity === undefined || namespace?.form !== "static" || namespace.name !== "public") {
         return undefined;
       }
-      (object.kind === "table" ? tables : sequences).push(quoted(identity.name));
+      // An owned sequence is named after its table, and lives beside it.
+      const owner = [...homes.keys()]
+        .filter((name) => identity.name === name || identity.name.startsWith(`${name}_`))
+        .sort((x, y) => y.length - x.length)[0];
+      const qualified = `${quoted(homes.get(owner ?? "") ?? "public")}.${quoted(identity.name)}`;
+      (object.kind === "table" ? tables : sequences).push(qualified);
     }
   }
   const statements: string[] = [];

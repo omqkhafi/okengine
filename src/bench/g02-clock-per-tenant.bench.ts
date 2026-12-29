@@ -48,7 +48,7 @@ beforeAll(async () => {
 afterAll(async () => {
   if (!store) return;
   // Delete only rows this bench seeded.
-  await store.sql.exec(`DELETE FROM oke_crons WHERE name LIKE ?`, [`${TEMPLATE}#%`]);
+  await store.sql.exec(`DELETE FROM oke.oke_crons WHERE name LIKE ?`, [`${TEMPLATE}#%`]);
   await store.close();
 });
 
@@ -151,7 +151,7 @@ describe.skipIf(!process.env.OKE_BENCH || !LIVE_PG)("G2 — perTenant lease cont
 /** Fallback leader read when the CronRow mapping hides the lease columns. */
 async function rawLeader(): Promise<string | null> {
   const sql: PostgresCronSql = store.sql;
-  const rows = await sql.query(`SELECT locked_by FROM oke_crons WHERE name = ?`, [
+  const rows = await sql.query(`SELECT locked_by FROM oke.oke_crons WHERE name = ?`, [
     perTenantCronName(TEMPLATE, "dupe-check"),
   ]);
   return (rows[0] as { locked_by?: string | null } | undefined)?.locked_by ?? null;

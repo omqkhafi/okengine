@@ -28,8 +28,8 @@ describe("applySqlTableRls", () => {
     const out = applySqlTableRls(
       [child("comments"), child("customer_requests"), child("policies", "policy")],
       new Map([
-        ["comments", true],
-        ["customer_requests", false],
+        ["public.comments", true],
+        ["public.customer_requests", false],
       ]),
     );
     expect(out.find((row) => row.name === "comments")?.rls).toBe(true);
@@ -43,18 +43,41 @@ describe("applySqlTableRls", () => {
   });
 
   test("Manifest declared RLS wins when live catalog is empty", () => {
-    const out = applySqlTableRls([child("bookings")], new Map(), new Map([["bookings", true]]));
+    const out = applySqlTableRls(
+      [child("bookings")],
+      new Map(),
+      new Map([["public.bookings", true]]),
+    );
     expect(out[0]?.rls).toBe(true);
   });
 
   test("stamps policy counts on tables and leaves catalog folders alone", () => {
     const out = applySqlTableRls(
       [child("comments"), child("policies", "policy")],
-      new Map([["comments", true]]),
+      new Map([["public.comments", true]]),
       undefined,
-      new Map([["comments", 2]]),
+      new Map([["public.comments", 2]]),
     );
     expect(out.find((row) => row.name === "comments")?.rlsPolicyCount).toBe(2);
     expect(out.find((row) => row.name === "policies")?.rlsPolicyCount).toBeUndefined();
+  });
+
+  test("two tables with one name in two schemas keep their own flags", () => {
+    const out = applySqlTableRls(
+      [
+        { ...child("events"), schema: "public" },
+        { ...child("events"), schema: "audit" },
+      ],
+      new Map([
+        ["public.events", false],
+        ["audit.events", true],
+      ]),
+      undefined,
+      new Map([["audit.events", 3]]),
+    );
+    expect(out.map((row) => [row.rls, row.rlsPolicyCount])).toEqual([
+      [false, 0],
+      [true, 3],
+    ]);
   });
 });

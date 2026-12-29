@@ -51,7 +51,7 @@ describe.skipIf(!process.env.OKE_BENCH || !LIVE_PG)("G8b — durable KV (openDur
     try {
       const conn = await runtime?.primarySql();
       // Only our own namespace.
-      await conn?.exec(`DELETE FROM oke_kv WHERE namespace = ?`, [ns.ref.slice(3)]);
+      await conn?.exec(`DELETE FROM oke.oke_kv WHERE namespace = ?`, [ns.ref.slice(3)]);
     } catch {
       /* best-effort cleanup */
     }

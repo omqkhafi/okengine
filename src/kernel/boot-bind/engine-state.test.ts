@@ -77,7 +77,7 @@ describe("engineStateOf", () => {
 
 for (const variant of okeModelVariants()) {
   describe(`boot binders on the engine client — ${variant.name}`, () => {
-    test("instances: the fleet registry heartbeats into oke_instances", async () => {
+    test("instances: the fleet registry heartbeats into oke.oke_instances", async () => {
       const harness = await variant.open();
       try {
         const source = { engineModel: async () => harness.db };

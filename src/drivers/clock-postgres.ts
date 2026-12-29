@@ -18,6 +18,7 @@ import {
   type PostgresClientLike,
   type PostgresQueryResult,
 } from "./postgres.ts";
+import { ENGINE_SCHEMA, engineRef } from "./engine-schema.ts";
 
 /** Row shape in `oke_crons` (lease columns mirror `oke_signal_messages`). */
 interface CronDbRow {
@@ -57,7 +58,7 @@ export interface PostgresCronSql {
  * Claimable when unlocked, same holder renewing, or lease expired
  * (lazy reclaim — matches Signal's once-claim predicate).
  */
-const CLAIM_LEASE_SQL = `SELECT * FROM oke_crons WHERE name=? AND ((locked_by IS NULL) OR (locked_by=?) OR (lease_expires_at IS NOT NULL AND lease_expires_at<=?)) FOR UPDATE SKIP LOCKED`;
+const CLAIM_LEASE_SQL = `SELECT * FROM ${ENGINE_SCHEMA}.oke_crons WHERE name=? AND ((locked_by IS NULL) OR (locked_by=?) OR (lease_expires_at IS NOT NULL AND lease_expires_at<=?)) FOR UPDATE SKIP LOCKED`;
 
 /** Options for {@link createPostgresCronStore}. */
 export interface CreatePostgresCronStoreOptions {
@@ -185,7 +186,7 @@ export function createPostgresCronFake(): PostgresCronSql & {
       }
 
       const byName =
-        /^SELECT\s+\*\s+FROM\s+oke_crons\s+WHERE\s+name\s*=\s*\?(?:\s+FOR\s+UPDATE)?\s*$/i.exec(
+        /^SELECT\s+\*\s+FROM\s+oke\.oke_crons\s+WHERE\s+name\s*=\s*\?(?:\s+FOR\s+UPDATE)?\s*$/i.exec(
           text,
         );
       if (byName) {
@@ -198,7 +199,7 @@ export function createPostgresCronFake(): PostgresCronSql & {
         return state.rows.filter((r) => r.name === name).map((r) => ({ ...r }));
       }
 
-      const all = /^SELECT\s+\*\s+FROM\s+oke_crons\s*$/i.exec(text);
+      const all = /^SELECT\s+\*\s+FROM\s+oke\.oke_crons\s*$/i.exec(text);
       if (all) {
         return state.rows.map((r) => ({ ...r }));
       }
@@ -212,7 +213,7 @@ export function createPostgresCronFake(): PostgresCronSql & {
       if (/pg_advisory_xact_lock/i.test(text)) return { changes: 0 };
 
       const upsert =
-        /^INSERT\s+INTO\s+oke_crons\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)\s*ON\s+CONFLICT\s*\(\s*name\s*\)\s*DO\s+UPDATE\s+SET\s+.+$/i.exec(
+        /^INSERT\s+INTO\s+oke\.oke_crons\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)\s*ON\s+CONFLICT\s*\(\s*name\s*\)\s*DO\s+UPDATE\s+SET\s+.+$/i.exec(
           text,
         );
       if (upsert) {
@@ -254,7 +255,7 @@ export function createPostgresCronFake(): PostgresCronSql & {
       }
 
       const updLease =
-        /^UPDATE\s+oke_crons\s+SET\s+locked_by\s*=\s*\?,\s*lease_expires_at\s*=\s*\?\s+WHERE\s+name\s*=\s*\?\s*$/i.exec(
+        /^UPDATE\s+oke\.oke_crons\s+SET\s+locked_by\s*=\s*\?,\s*lease_expires_at\s*=\s*\?\s+WHERE\s+name\s*=\s*\?\s*$/i.exec(
           text,
         );
       if (updLease) {
@@ -310,7 +311,7 @@ export function createPostgresCronFake(): PostgresCronSql & {
   return api;
 }
 
-const UPSERT_SQL = `INSERT INTO oke_crons (name, declared_cron, declared_every, override_cron, override_every, effective_cron, effective_every, timezone, overridable, status, locked_by, lease_expires_at, last_run_at, next_run_at, dst_ambiguity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET declared_cron = EXCLUDED.declared_cron, declared_every = EXCLUDED.declared_every, override_cron = EXCLUDED.override_cron, override_every = EXCLUDED.override_every, effective_cron = EXCLUDED.effective_cron, effective_every = EXCLUDED.effective_every, timezone = EXCLUDED.timezone, overridable = EXCLUDED.overridable, status = EXCLUDED.status, locked_by = EXCLUDED.locked_by, lease_expires_at = EXCLUDED.lease_expires_at, last_run_at = EXCLUDED.last_run_at, next_run_at = EXCLUDED.next_run_at, dst_ambiguity = EXCLUDED.dst_ambiguity`;
+const UPSERT_SQL = `INSERT INTO ${ENGINE_SCHEMA}.oke_crons (name, declared_cron, declared_every, override_cron, override_every, effective_cron, effective_every, timezone, overridable, status, locked_by, lease_expires_at, last_run_at, next_run_at, dst_ambiguity) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET declared_cron = EXCLUDED.declared_cron, declared_every = EXCLUDED.declared_every, override_cron = EXCLUDED.override_cron, override_every = EXCLUDED.override_every, effective_cron = EXCLUDED.effective_cron, effective_every = EXCLUDED.effective_every, timezone = EXCLUDED.timezone, overridable = EXCLUDED.overridable, status = EXCLUDED.status, locked_by = EXCLUDED.locked_by, lease_expires_at = EXCLUDED.lease_expires_at, last_run_at = EXCLUDED.last_run_at, next_run_at = EXCLUDED.next_run_at, dst_ambiguity = EXCLUDED.dst_ambiguity`;
 
 /**
  * Open a postgres-backed CronStore (multi-host leader election).
@@ -327,13 +328,15 @@ export async function createPostgresCronStore(
         sharedPostgresClient(resolvePostgresUrl(options.url))) as PostgresClientLike,
     );
 
-  await requireEngineTables(sql, "the postgres clock driver", ["oke_crons"]);
+  await requireEngineTables(sql, "the postgres clock driver", [engineRef("oke_crons")]);
 
   const store: CronStore & { readonly sql: PostgresCronSql; close(): Promise<void> } = {
     kind: "postgres",
     sql,
     async get(name) {
-      const rows = await sql.query(`SELECT * FROM oke_crons WHERE name = ?`, [name]);
+      const rows = await sql.query(`SELECT * FROM ${ENGINE_SCHEMA}.oke_crons WHERE name = ?`, [
+        name,
+      ]);
       if (!rows[0]) return undefined;
       return rowToCron(rows[0]);
     },
@@ -341,7 +344,7 @@ export async function createPostgresCronStore(
       await sql.exec(UPSERT_SQL, cronToParams(row));
     },
     async list() {
-      const rows = await sql.query(`SELECT * FROM oke_crons`);
+      const rows = await sql.query(`SELECT * FROM ${ENGINE_SCHEMA}.oke_crons`);
       return rows.map((r) => rowToCron(r));
     },
     async acquireLease(name, instanceId, now, leaseMs) {
@@ -349,17 +352,19 @@ export async function createPostgresCronStore(
         const claimed = await tx.query(CLAIM_LEASE_SQL, [name, instanceId, now]);
         if (!claimed[0]) return false;
         const until = now + leaseMs;
-        await tx.exec(`UPDATE oke_crons SET locked_by = ?, lease_expires_at = ? WHERE name = ?`, [
-          instanceId,
-          until,
-          name,
-        ]);
+        await tx.exec(
+          `UPDATE ${ENGINE_SCHEMA}.oke_crons SET locked_by = ?, lease_expires_at = ? WHERE name = ?`,
+          [instanceId, until, name],
+        );
         return true;
       });
     },
     async update(name, fn) {
       return sql.begin(async (tx) => {
-        const locked = await tx.query(`SELECT * FROM oke_crons WHERE name = ? FOR UPDATE`, [name]);
+        const locked = await tx.query(
+          `SELECT * FROM ${ENGINE_SCHEMA}.oke_crons WHERE name = ? FOR UPDATE`,
+          [name],
+        );
         const prev = locked[0] ? rowToCron(locked[0]) : undefined;
         await tx.exec(UPSERT_SQL, cronToParams(fn(prev)));
       });

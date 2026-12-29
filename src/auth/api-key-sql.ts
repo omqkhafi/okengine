@@ -1,7 +1,7 @@
 /**
  * SQL persist / hydrate for {@link ApiKeyRow} on `oke_api_keys`.
  *
- * Host path: public schema on the app `store.sql()` connection
+ * Host path: schema `oke` on the app `store.sql()` connection
  * (`sharedSqlConn` / `DATABASE_URL`). Console attaches that same
  * {@link ApiKeyStore} — it does not own a second key table.
  */
@@ -9,6 +9,7 @@
 import { requireEngineTables } from "../drivers/pg-ddl.ts";
 import type { SqlConnection } from "../drivers/types.ts";
 import type { ApiKeyRow } from "./tables.ts";
+import { engineRef } from "../drivers/engine-schema.ts";
 import { AUTH_TABLES } from "./tables.ts";
 import type { ApiKeyStore } from "./api-keys.ts";
 
@@ -28,7 +29,7 @@ export interface ApiKeySqlExec {
 export async function persistApiKeyRow(
   sql: ApiKeySqlExec,
   row: ApiKeyRow,
-  table: string = AUTH_TABLES.apiKeys,
+  table: string = engineRef(AUTH_TABLES.apiKeys),
 ): Promise<void> {
   await sql.execute(
     `INSERT INTO ${table} (
@@ -76,7 +77,7 @@ export async function persistApiKeyRow(
 export async function hydrateApiKeyStore(
   sql: ApiKeySqlExec,
   store: ApiKeyStore,
-  table: string = AUTH_TABLES.apiKeys,
+  table: string = engineRef(AUTH_TABLES.apiKeys),
 ): Promise<void> {
   const rows = await sql.all(`SELECT * FROM ${table}`);
   for (const raw of rows) {
@@ -95,7 +96,7 @@ export async function hydrateApiKeyStore(
 export function bindApiKeySqlPersist(
   store: ApiKeyStore,
   sql: ApiKeySqlExec,
-  table: string = AUTH_TABLES.apiKeys,
+  table: string = engineRef(AUTH_TABLES.apiKeys),
 ): void {
   store.persist = (row) => persistApiKeyRow(sql, row, table);
   store.reload = () => hydrateApiKeyStore(sql, store, table);
@@ -129,7 +130,7 @@ export function apiKeySqlExec(conn: SqlConnection): ApiKeySqlExec {
  */
 export async function requireApiKeyTable(
   conn: SqlConnection,
-  table: string = AUTH_TABLES.apiKeys,
+  table: string = engineRef(AUTH_TABLES.apiKeys),
 ): Promise<void> {
   await requireEngineTables(conn, "the API key store", [table]);
 }
@@ -141,12 +142,12 @@ export async function requireApiKeyTable(
  *
  * @param conn - App SQL connection (`sharedSqlConn`)
  * @param store - `gate.auth.apiKeyStore`
- * @param table - Physical table (`oke_api_keys` in `public`)
+ * @param table - Physical table (`oke.oke_api_keys`)
  */
 export async function bindHostApiKeySql(
   conn: SqlConnection,
   store: ApiKeyStore,
-  table: string = AUTH_TABLES.apiKeys,
+  table: string = engineRef(AUTH_TABLES.apiKeys),
 ): Promise<void> {
   await requireApiKeyTable(conn, table);
   const exec = apiKeySqlExec(conn);

@@ -50,6 +50,24 @@ const probe = async (url: string): Promise<LoginRole> => {
 const reader = (env: Record<string, string>) => (name: string) => env[name];
 
 describe("rolesReport", () => {
+  test("reports schema oke owned by another login than the migration role", async () => {
+    const env = reader({
+      DATABASE_URL: "postgres://app/db",
+      MIGRATE_DATABASE_URL: "postgres://mig/db",
+      CONSOLE_DATABASE_URL: "postgres://con/db",
+      VIEWER_DATABASE_URL: "postgres://view/db",
+    });
+    const owned = async (owner: string | undefined) =>
+      (await rolesReport({ env, probe, schemaOwnerProbe: async () => owner }))?.findings
+        .map((f) => f.message)
+        .filter((message) => message.startsWith("schema oke "));
+    expect(await owned("oke_app")).toEqual([
+      expect.stringContaining("alter schema oke owner to oke_migrate"),
+    ]);
+    expect(await owned("oke_migrate")).toEqual([]);
+    expect(await owned(undefined)).toEqual([]);
+  });
+
   test("reports each URL and the role it connects as", async () => {
     const report = await rolesReport({
       env: reader({

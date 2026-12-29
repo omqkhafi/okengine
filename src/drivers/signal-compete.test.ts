@@ -153,7 +153,7 @@ function memoryLedgerSql(): ChannelLedgerSql {
       return [];
     },
     async exec(sql, params = []) {
-      if (sql.includes("INSERT INTO oke_channel_consent")) {
+      if (sql.includes("INSERT INTO oke.oke_channel_consent")) {
         consent.set(pair(params), {
           subject: String(params[0]),
           medium: String(params[1]),
@@ -161,11 +161,11 @@ function memoryLedgerSql(): ChannelLedgerSql {
         });
         return { changes: 1 };
       }
-      if (sql.includes("DELETE FROM oke_channel_consent")) {
+      if (sql.includes("DELETE FROM oke.oke_channel_consent")) {
         consent.delete(pair(params));
         return { changes: 1 };
       }
-      if (sql.includes("INSERT INTO oke_channel_bounce")) {
+      if (sql.includes("INSERT INTO oke.oke_channel_bounce")) {
         bounce.set(pair(params), {
           subject: String(params[0]),
           medium: String(params[1]),
@@ -173,15 +173,15 @@ function memoryLedgerSql(): ChannelLedgerSql {
         });
         return { changes: 1 };
       }
-      if (sql.includes("DELETE FROM oke_channel_bounce")) {
+      if (sql.includes("DELETE FROM oke.oke_channel_bounce")) {
         bounce.delete(pair(params));
         return { changes: 1 };
       }
-      if (sql.includes("INSERT INTO oke_channel_receipt")) {
+      if (sql.includes("INSERT INTO oke.oke_channel_receipt")) {
         receipts.set(String(params[0]), String(params[1]));
         return { changes: 1 };
       }
-      if (sql.includes("UPDATE oke_channel_receipt")) {
+      if (sql.includes("UPDATE oke.oke_channel_receipt")) {
         receipts.set(String(params[1]), String(params[0]));
         return { changes: 1 };
       }

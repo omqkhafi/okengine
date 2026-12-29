@@ -5,6 +5,7 @@
  * import `okmodel`. The engine takes its client from the one store whose schema
  * carries every engine table; `okengine/tables` (`okeTables`) declares them.
  */
+import { CONSOLE_SCHEMA, ENGINE_SCHEMA } from "../../drivers/engine-schema.ts";
 import type { OkModelSchemaLike } from "./okmodel-schema.ts";
 
 /**
@@ -81,6 +82,20 @@ const ENGINE_TABLE_NAMES: ReadonlySet<string> = new Set<string>([
  */
 export function isEngineTable(name: string): boolean {
   return ENGINE_TABLE_NAMES.has(name);
+}
+
+/**
+ * The PostgreSQL schema an engine table lives in.
+ *
+ * @param name - Table name
+ * @returns `oke_console` for a Console table, `oke` for any other engine table, `undefined`
+ *   for an application table
+ */
+export function engineTableSchema(name: string): string | undefined {
+  if (!isEngineTable(name)) return undefined;
+  return (ENGINE_OPTIONAL_TABLES.console as readonly string[]).includes(name)
+    ? CONSOLE_SCHEMA
+    : ENGINE_SCHEMA;
 }
 
 /** More than one OKModel store carries the engine tables, so the engine cannot pick one. */

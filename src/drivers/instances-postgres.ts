@@ -15,6 +15,7 @@ import {
   toPostgresParams,
   type PostgresQueryResult,
 } from "./postgres.ts";
+import { ENGINE_SCHEMA, engineRef } from "./engine-schema.ts";
 
 /** Minimal SQL surface for the postgres instance store. */
 export interface PostgresInstanceSql {
@@ -39,7 +40,7 @@ export interface BunInstanceClient {
   close?(options?: { timeout?: number }): Promise<void>;
 }
 
-const UPSERT_SQL = `INSERT INTO oke_instances (id, started_at, heartbeat_at, lease_expires_at, env, pid) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET heartbeat_at = EXCLUDED.heartbeat_at, lease_expires_at = EXCLUDED.lease_expires_at, env = EXCLUDED.env, pid = EXCLUDED.pid`;
+const UPSERT_SQL = `INSERT INTO ${ENGINE_SCHEMA}.oke_instances (id, started_at, heartbeat_at, lease_expires_at, env, pid) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET heartbeat_at = EXCLUDED.heartbeat_at, lease_expires_at = EXCLUDED.lease_expires_at, env = EXCLUDED.env, pid = EXCLUDED.pid`;
 
 function wrapBunClient(client: BunInstanceClient): PostgresInstanceSql {
   return {
@@ -93,7 +94,7 @@ export async function createPostgresInstanceStore(
         (sharedPostgresClient(resolvePostgresUrl(options.url)) as unknown as BunInstanceClient),
     );
 
-  await requireEngineTables(sql, "the postgres instance registry", ["oke_instances"]);
+  await requireEngineTables(sql, "the postgres instance registry", [engineRef("oke_instances")]);
 
   const store: InstanceStore & { readonly sql: PostgresInstanceSql } = {
     kind: "postgres",
@@ -109,20 +110,25 @@ export async function createPostgresInstanceStore(
       ]);
     },
     async get(id) {
-      const rows = await sql.query(`SELECT * FROM oke_instances WHERE id = ?`, [id]);
+      const rows = await sql.query(`SELECT * FROM ${ENGINE_SCHEMA}.oke_instances WHERE id = ?`, [
+        id,
+      ]);
       if (!rows[0]) return undefined;
       return rowFromDb(rows[0]);
     },
     async list() {
-      const rows = await sql.query(`SELECT * FROM oke_instances`);
+      const rows = await sql.query(`SELECT * FROM ${ENGINE_SCHEMA}.oke_instances`);
       return rows.map(rowFromDb);
     },
     async listAlive(now) {
-      const rows = await sql.query(`SELECT * FROM oke_instances WHERE lease_expires_at > ?`, [now]);
+      const rows = await sql.query(
+        `SELECT * FROM ${ENGINE_SCHEMA}.oke_instances WHERE lease_expires_at > ?`,
+        [now],
+      );
       return rows.map(rowFromDb);
     },
     async remove(id) {
-      await sql.exec(`DELETE FROM oke_instances WHERE id = ?`, [id]);
+      await sql.exec(`DELETE FROM ${ENGINE_SCHEMA}.oke_instances WHERE id = ?`, [id]);
     },
     async close() {
       await sql.close();

@@ -207,8 +207,8 @@ describe("chaos — 2. concurrent rotateMaster", () => {
     }>(
       `SELECT k.encrypted_dek, k.dek_iv, k.dek_auth_tag, k.kek_version,
               s.path, s.version, k.algorithm
-       FROM oke_vault_keys k
-       JOIN oke_vault_secrets s ON s.id = k.secret_id`,
+       FROM oke.oke_vault_keys k
+       JOIN oke.oke_vault_secrets s ON s.id = k.secret_id`,
     );
     const toBytes = (value: unknown): Uint8Array => {
       if (value instanceof Uint8Array) return value;

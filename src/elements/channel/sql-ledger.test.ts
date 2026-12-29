@@ -117,7 +117,7 @@ function ledgerSqlFake(): LedgerSqlFake {
     },
     { pattern: /^CREATE TABLE/, run: () => ({ changes: 0 }) },
     {
-      pattern: /INSERT INTO oke_channel_consent/,
+      pattern: /INSERT INTO oke.oke_channel_consent/,
       run: (params) => {
         consent.set(pair(params), {
           subject: sqlText(params[0]),
@@ -128,14 +128,14 @@ function ledgerSqlFake(): LedgerSqlFake {
       },
     },
     {
-      pattern: /DELETE FROM oke_channel_consent/,
+      pattern: /DELETE FROM oke.oke_channel_consent/,
       run: (params) => {
         consent.delete(pair(params));
         return { changes: 1 };
       },
     },
     {
-      pattern: /INSERT INTO oke_channel_bounce/,
+      pattern: /INSERT INTO oke.oke_channel_bounce/,
       run: (params) => {
         bounce.set(pair(params), {
           subject: sqlText(params[0]),
@@ -146,14 +146,14 @@ function ledgerSqlFake(): LedgerSqlFake {
       },
     },
     {
-      pattern: /DELETE FROM oke_channel_bounce/,
+      pattern: /DELETE FROM oke.oke_channel_bounce/,
       run: (params) => {
         bounce.delete(pair(params));
         return { changes: 1 };
       },
     },
     {
-      pattern: /UPDATE oke_channel_receipt SET message_id/,
+      pattern: /UPDATE oke.oke_channel_receipt SET message_id/,
       run: (params) => {
         const id = sqlText(params[1]);
         const prev = receipts.get(id);
@@ -163,7 +163,7 @@ function ledgerSqlFake(): LedgerSqlFake {
       },
     },
     {
-      pattern: /INSERT INTO oke_channel_receipt/,
+      pattern: /INSERT INTO oke.oke_channel_receipt/,
       run: (params) => {
         const id = sqlText(params[0]);
         receipts.set(id, {
@@ -176,7 +176,7 @@ function ledgerSqlFake(): LedgerSqlFake {
       },
     },
     {
-      pattern: /UPDATE oke_channel_receipt/,
+      pattern: /UPDATE oke.oke_channel_receipt/,
       run: (params) => {
         const id = sqlText(params[2]);
         const prev = receipts.get(id);
@@ -439,7 +439,7 @@ describe("postgres channel receipt ledger", () => {
     // The SQL fake guards statement text; the model path has no SQL text to guard.
     const sql = ledgerSqlFake();
     await expect(sql.query("SELECT 1")).rejects.toThrow(/unknown SQL/);
-    await expect(sql.exec("DROP TABLE oke_channel_receipt")).rejects.toThrow(/unknown SQL/);
+    await expect(sql.exec("DROP TABLE oke.oke_channel_receipt")).rejects.toThrow(/unknown SQL/);
   });
 
   for (const impl of impls) {
@@ -818,7 +818,7 @@ describe.skipIf(!OKE_TEST_POSTGRES_URL)("channel ledger — two postgres connect
       ).toMatchObject({ id: directId, status: "fallback" });
 
       const rows = await sql.query(
-        `SELECT id, body FROM oke_channel_receipt WHERE id = ? OR id = ?`,
+        `SELECT id, body FROM oke.oke_channel_receipt WHERE id = ? OR id = ?`,
         [id, directId],
       );
       const byId = new Map(
@@ -831,7 +831,7 @@ describe.skipIf(!OKE_TEST_POSTGRES_URL)("channel ledger — two postgres connect
       expect(byId.get(directId)?.status).toBe("fallback");
       expect(reader.receipts.byMessageId(directMessage)?.status).toBe("fallback");
     } finally {
-      await sql.exec(`DELETE FROM oke_channel_receipt WHERE id = ? OR id = ?`, [id, directId]);
+      await sql.exec(`DELETE FROM oke.oke_channel_receipt WHERE id = ? OR id = ?`, [id, directId]);
       await engine.close();
     }
   });

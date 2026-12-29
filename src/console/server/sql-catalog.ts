@@ -4,6 +4,8 @@
  */
 
 import type { Manifest } from "../../manifest/types.ts";
+import { CONSOLE_SCHEMA, ENGINE_SCHEMA } from "../../drivers/engine-schema.ts";
+import { isEngineTable } from "../../elements/store/engine-model.ts";
 import type { ResourceRef } from "../../manifest/types.ts";
 import type { SqlStoreHandle } from "../../elements/store/sql-session.ts";
 import {
@@ -24,6 +26,7 @@ import {
   buildDropPolicySql,
   buildRowSecuritySql,
   isPgIdent,
+  isPgTableRef,
   parseSqlPolicyBehavior,
   parseSqlPolicyCommand,
   parseSqlPolicyRoles,
@@ -92,13 +95,13 @@ export function sqlCatalogStoreChildren(storeRef: ResourceRef): ConsoleStoreChil
 }
 
 /**
- * Live RLS flags (`pg_class.relrowsecurity`) keyed by table name.
+ * Live RLS flags (`pg_class.relrowsecurity`) keyed by `schema.table`.
  *
  * @param sql - Open SQL handle
  */
 export async function listSqlTableRls(sql: SqlStoreHandle): Promise<ReadonlyMap<string, boolean>> {
   const texts = [
-    `SELECT c.relname AS name, c.relrowsecurity AS rls FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema')`,
+    `SELECT n.nspname AS schema, c.relname AS name, c.relrowsecurity AS rls FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema')`,
     `SELECT relname AS name, relrowsecurity AS rls FROM pg_class`,
   ];
   for (const text of texts) {
@@ -108,7 +111,7 @@ export async function listSqlTableRls(sql: SqlStoreHandle): Promise<ReadonlyMap<
       for (const row of rows) {
         const name = stringOrNull(row.name);
         const rls = asCatalogBool(row.rls);
-        if (name !== null && rls !== null) out.set(name, rls);
+        if (name !== null && rls !== null) out.set(tableKey(row.schema, name), rls);
       }
       return out;
     } catch {
@@ -119,7 +122,7 @@ export async function listSqlTableRls(sql: SqlStoreHandle): Promise<ReadonlyMap<
 }
 
 /**
- * Live RLS policy counts (`pg_policies`) keyed by table name.
+ * Live RLS policy counts (`pg_policies`) keyed by `schema.table`.
  *
  * Counts in process — memory SQL has no `GROUP BY` / `COUNT(*)::int`.
  *
@@ -135,7 +138,8 @@ export async function listSqlTablePolicyCounts(
       if (!isAppCatalogSchema(row)) continue;
       const name = stringOrNull(row.tablename ?? row.table);
       if (name === null) continue;
-      out.set(name, (out.get(name) ?? 0) + 1);
+      const key = tableKey(row.schema ?? row.schemaname, name);
+      out.set(key, (out.get(key) ?? 0) + 1);
     }
     return out;
   } catch {
@@ -148,9 +152,9 @@ export async function listSqlTablePolicyCounts(
  * are unchanged.
  *
  * @param children - Store list children
- * @param rlsByTable - Table name → RLS enabled
- * @param declared - Manifest RLS when live catalog is empty
- * @param policyCounts - Table name → live + declared policy count
+ * @param rlsByTable - `schema.table` → RLS enabled
+ * @param declared - Manifest RLS by `schema.table`, when the live catalog is empty
+ * @param policyCounts - `schema.table` → live + declared policy count
  */
 export function applySqlTableRls(
   children: readonly ConsoleStoreChild[],
@@ -160,12 +164,23 @@ export function applySqlTableRls(
 ): ConsoleStoreChild[] {
   return children.map((child) => {
     if (child.kind !== "table") return child;
+    const key = tableKey(child.schema, child.name);
     return {
       ...child,
-      rls: rlsByTable.get(child.name) ?? declared?.get(child.name) ?? child.rls === true,
-      rlsPolicyCount: policyCounts?.get(child.name) ?? child.rlsPolicyCount ?? 0,
+      rls: rlsByTable.get(key) ?? declared?.get(key) ?? child.rls === true,
+      rlsPolicyCount: policyCounts?.get(key) ?? child.rlsPolicyCount ?? 0,
     };
   });
+}
+
+/**
+ * Key of one table in the RLS and policy maps: two schemas may hold the same table name.
+ *
+ * @param schema - Schema from the catalog row or child (`public` when it has none)
+ * @param table - Table name
+ */
+export function tableKey(schema: unknown, table: string): string {
+  return `${stringOrNull(schema) ?? "public"}.${table}`;
 }
 
 function asCatalogBool(value: unknown): boolean | null {
@@ -217,6 +232,7 @@ export async function createSqlPolicy(
     // Memory / engines without CREATE FUNCTION — CREATE POLICY may still run.
   }
   const spec = parseSqlPolicySpec(patch);
+  refuseEngineSchema(spec.table);
   if (patch.enableRls === true) {
     await sql.raw(buildRowSecuritySql(spec.table, true));
   }
@@ -231,9 +247,10 @@ export async function createSqlPolicy(
  */
 export async function dropSqlPolicy(sql: SqlStoreHandle, id: string): Promise<void> {
   const { table, name } = parseSqlPolicyRowId(id);
-  if (!isPgIdent(table) || !name.trim()) {
+  if (!isPgTableRef(table) || !name.trim()) {
     throw new Error(`invalid policy id "${id}"`);
   }
+  refuseEngineSchema(table);
   await sql.raw(buildDropPolicySql(name, table));
 }
 
@@ -251,9 +268,10 @@ export async function alterSqlPolicy(
   patch: Readonly<Record<string, unknown>>,
 ): Promise<void> {
   const { table, name } = parseSqlPolicyRowId(id);
-  if (!isPgIdent(table) || !name.trim()) {
+  if (!isPgTableRef(table) || !name.trim()) {
     throw new Error(`invalid policy id "${id}"`);
   }
+  refuseEngineSchema(table);
   const rows = await listSqlCatalog(sql, "policy", null, "", 500);
   const current = rows.find((row) => String(row.id) === id);
   if (!current) throw new Error(`policy "${id}" not found`);
@@ -317,8 +335,18 @@ export async function setSqlRowSecurity(
   table: string,
   enabled: boolean,
 ): Promise<void> {
-  if (!isPgIdent(table)) throw new Error(`invalid table name "${table}"`);
+  if (!isPgTableRef(table)) throw new Error(`invalid table name "${table}"`);
+  refuseEngineSchema(table);
   await sql.raw(buildRowSecuritySql(table, enabled));
+}
+
+/** Row security on an engine table would hide the engine's own rows from it. */
+function refuseEngineSchema(table: string): void {
+  const dot = table.indexOf(".");
+  const schema = dot > 0 ? table.slice(0, dot) : "";
+  if (ENGINE_SCHEMAS.has(schema) || isEngineTable(table.slice(dot + 1))) {
+    throw new Error(`"${table}" is an engine table: the Console only reads it`);
+  }
 }
 
 /** Optional `CREATE EXTENSION` clauses. */
@@ -411,6 +439,7 @@ function catalogColumnDescriptions(kind: SqlCatalogKind): Readonly<Record<string
   if (kind === "index") {
     return {
       name: "Index name",
+      schema: "Schema",
       table: "Table",
       columns: "Key columns",
       unique: "Unique / primary",
@@ -428,6 +457,7 @@ function catalogColumnDescriptions(kind: SqlCatalogKind): Readonly<Record<string
   if (kind === "trigger") {
     return {
       name: "Trigger",
+      schema: "Schema",
       table: "Table",
       function: "Function",
       enabled: "Enabled",
@@ -436,6 +466,7 @@ function catalogColumnDescriptions(kind: SqlCatalogKind): Readonly<Record<string
   if (kind === "policy") {
     return {
       name: "Policy",
+      schema: "Schema",
       table: "Table",
       origin: "Declared or live-only",
       command: "Command",
@@ -480,13 +511,13 @@ async function tryLiveCatalog(
 
 function liveCatalogSql(kind: SqlCatalogKind, limit: number): string {
   if (kind === "index") {
-    return `SELECT indexname AS name, tablename AS "table", indexdef AS def FROM pg_indexes WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY tablename, indexname LIMIT ${limit}`;
+    return `SELECT indexname AS name, schemaname AS schema, tablename AS "table", indexdef AS def FROM pg_indexes WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY (schemaname IN (${ENGINE_SCHEMA_LIST})), schemaname, tablename, indexname LIMIT ${limit}`;
   }
   if (kind === "function") {
     return `SELECT p.proname AS name, n.nspname AS schema, pg_get_function_identity_arguments(p.oid) AS args, l.lanname AS language FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1 LIMIT ${limit}`;
   }
   if (kind === "trigger") {
-    return `SELECT t.tgname AS name, c.relname AS "table", p.proname AS function, t.tgenabled AS enabled FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid WHERE NOT t.tgisinternal AND n.nspname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1 LIMIT ${limit}`;
+    return `SELECT t.tgname AS name, n.nspname AS schema, c.relname AS "table", p.proname AS function, t.tgenabled AS enabled FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid WHERE NOT t.tgisinternal AND n.nspname NOT IN ('pg_catalog', 'information_schema') ORDER BY (n.nspname IN (${ENGINE_SCHEMA_LIST})), n.nspname, c.relname, t.tgname LIMIT ${limit}`;
   }
   if (kind === "policy") {
     // Memory SQL has no `NOT IN`. Filter system schemas after the read.
@@ -496,6 +527,10 @@ function liveCatalogSql(kind: SqlCatalogKind, limit: number): string {
 }
 
 const SYSTEM_SCHEMAS = new Set(["pg_catalog", "information_schema"]);
+
+/** The engine's schemas: listed after the app's, and never edited. */
+const ENGINE_SCHEMAS: ReadonlySet<string> = new Set([ENGINE_SCHEMA, CONSOLE_SCHEMA]);
+const ENGINE_SCHEMA_LIST = [...ENGINE_SCHEMAS].map((name) => `'${name}'`).join(", ");
 
 function isAppCatalogSchema(row: Record<string, unknown>): boolean {
   const schema = stringOrNull(row.schema ?? row.schemaname) ?? "public";
@@ -510,11 +545,13 @@ function projectPolicyRow(row: Record<string, unknown>): Record<string, unknown>
   const using = stringOrNull(row.using ?? row.qual);
   const withCheck = stringOrNull(row.with_check);
   const permissive = stringOrNull(row.permissive) ?? "PERMISSIVE";
+  const schema = stringOrNull(row.schema ?? row.schemaname) ?? "public";
+  const ref = schema === "public" ? table : `${schema}.${table}`;
   return {
-    id: sqlPolicyRowId(table, name),
+    id: sqlPolicyRowId(ref, name),
     name,
     table,
-    schema: stringOrNull(row.schema ?? row.schemaname) ?? "public",
+    schema,
     command,
     roles,
     permissive,
@@ -616,6 +653,7 @@ function projectTriggerRow(row: Record<string, unknown>): Record<string, unknown
   const enabled = row.enabled;
   return {
     name: stringOrNull(row.name) ?? "",
+    schema: stringOrNull(row.schema) ?? "public",
     table: stringOrNull(row.table) ?? "",
     function: stringOrNull(row.function) ?? "",
     enabled: enabled !== "D" && enabled !== false && enabled !== 0,
@@ -701,6 +739,7 @@ function manifestIndexes(manifest: Manifest | null, storeName: string): Record<s
       if (!pk && !unique) continue;
       out.push({
         name: pk ? `${table}_pkey` : `${table}_${col}_key`,
+        schema: "public",
         table,
         columns: col,
         unique: true,

@@ -18,6 +18,7 @@ import type {
   RunsStore,
   WideEvent,
 } from "./types.ts";
+import { engineRef } from "../drivers/engine-schema.ts";
 
 /** Options for {@link createRunsRuntime}. */
 export interface CreateRunsRuntimeOptions extends RunsOpenOptions {
@@ -119,7 +120,7 @@ export function resolveRunsDriver(driver?: RunsDriverId | RunsDriver): RunsDrive
     if (driver === "postgres") {
       throwOke("STORE_ENGINE_TABLES_MISSING", {
         what: "the postgres runs driver",
-        tables: "oke_runs",
+        tables: engineRef("oke_runs"),
       });
     }
     if (!d) throw new Error(`unknown runs driver: ${driver}`);

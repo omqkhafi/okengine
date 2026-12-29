@@ -13,6 +13,7 @@ import { dirname } from "node:path";
 import { requireEngineTables } from "../drivers/pg-ddl.ts";
 import type { DecisionCandidate, DecisionLabel } from "../elements/ai/decisions/certificate.ts";
 import { OkeError } from "./errors.ts";
+import { ENGINE_SCHEMA, engineRef } from "../drivers/engine-schema.ts";
 
 /** SQL surface the postgres journal client already exposes. */
 export interface DecisionLabelSql {
@@ -237,7 +238,7 @@ export async function createPostgresDecisionLabelStore(
   sql: DecisionLabelSql,
 ): Promise<DecisionLabelStore> {
   try {
-    await requireEngineTables(sql, "the decision label store", DECISION_TABLES);
+    await requireEngineTables(sql, "the decision label store", DECISION_TABLES.map(engineRef));
   } catch (cause) {
     // OKE1115 is its own answer (run the migrations); any other failure is the driver's.
     if (cause instanceof OkeError) throw cause;
@@ -263,7 +264,7 @@ export async function createPostgresDecisionLabelStore(
   return {
     async insert(label, at) {
       await exec(
-        `INSERT INTO oke_decision_labels
+        `INSERT INTO ${ENGINE_SCHEMA}.oke_decision_labels
           (decision_id, question, value, propensity, reviewer, locale, model, tenant, score, loss, raw, at, input, review_id)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
@@ -298,7 +299,7 @@ export async function createPostgresDecisionLabelStore(
       const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
       const found = await query(
         `SELECT decision_id, question, value, propensity, reviewer, locale, model, tenant, score, loss, raw, at, input, review_id
-         FROM oke_decision_labels ${where}`,
+         FROM ${ENGINE_SCHEMA}.oke_decision_labels ${where}`,
         args,
       );
       return found.map((row) => ({
@@ -320,7 +321,7 @@ export async function createPostgresDecisionLabelStore(
     },
     async drift() {
       const rows = await query(
-        `SELECT decision_id, suspended, certified_at FROM oke_decision_drift`,
+        `SELECT decision_id, suspended, certified_at FROM ${ENGINE_SCHEMA}.oke_decision_drift`,
       );
       const flags: Record<string, DecisionDriftFlag> = {};
       for (const row of rows) {
@@ -335,26 +336,29 @@ export async function createPostgresDecisionLabelStore(
     },
     async setDrift(decision, next) {
       if (!next.suspended) {
-        await exec(`DELETE FROM oke_decision_drift WHERE decision_id = ?`, [decision]);
+        await exec(`DELETE FROM ${ENGINE_SCHEMA}.oke_decision_drift WHERE decision_id = ?`, [
+          decision,
+        ]);
         return;
       }
       await exec(
-        `INSERT INTO oke_decision_drift (decision_id, suspended, certified_at) VALUES (?, ?, ?)
+        `INSERT INTO ${ENGINE_SCHEMA}.oke_decision_drift (decision_id, suspended, certified_at) VALUES (?, ?, ?)
          ON CONFLICT (decision_id) DO UPDATE SET suspended = excluded.suspended, certified_at = excluded.certified_at`,
         [decision, 1, next.certifiedAt],
       );
     },
     async putCandidate(decision, entry) {
       await exec(
-        `INSERT INTO oke_decision_candidates (decision_id, body) VALUES (?, ?)
+        `INSERT INTO ${ENGINE_SCHEMA}.oke_decision_candidates (decision_id, body) VALUES (?, ?)
          ON CONFLICT (decision_id) DO UPDATE SET body = excluded.body`,
         [decision, JSON.stringify(entry)],
       );
     },
     async getCandidate(decision) {
-      const rows = await query(`SELECT body FROM oke_decision_candidates WHERE decision_id = ?`, [
-        decision,
-      ]);
+      const rows = await query(
+        `SELECT body FROM ${ENGINE_SCHEMA}.oke_decision_candidates WHERE decision_id = ?`,
+        [decision],
+      );
       const body = rows[0]?.body;
       if (typeof body !== "string") return undefined;
       const parsed = JSON.parse(body) as DecisionCandidate;
@@ -362,7 +366,7 @@ export async function createPostgresDecisionLabelStore(
       return parsed;
     },
     async listCandidates() {
-      const rows = await query(`SELECT decision_id FROM oke_decision_candidates`);
+      const rows = await query(`SELECT decision_id FROM ${ENGINE_SCHEMA}.oke_decision_candidates`);
       return rows.map((row) => String(row.decision_id));
     },
   };

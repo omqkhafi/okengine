@@ -33,6 +33,7 @@ describe.skipIf(URL_ === undefined)(
     /** Drop everything a previous test created. */
     async function reset(): Promise<void> {
       await admin.unsafe("DROP SCHEMA public CASCADE");
+      await admin.unsafe("DROP SCHEMA IF EXISTS oke CASCADE");
       await admin.unsafe("CREATE SCHEMA public");
     }
 
@@ -150,7 +151,7 @@ describe.skipIf(URL_ === undefined)(
       });
       await old.flush();
       // A pre-`message_id` row: `updated_at` takes DEFAULT 0 and `message_id` stays NULL.
-      await sql.exec(`INSERT INTO oke_channel_receipt (id, body) VALUES (?, ?)`, [
+      await sql.exec(`INSERT INTO oke.oke_channel_receipt (id, body) VALUES (?, ?)`, [
         "legacy",
         JSON.stringify({
           id: "legacy",
@@ -174,7 +175,7 @@ describe.skipIf(URL_ === undefined)(
       expect(model.receipts.byMessageId("pm-legacy")?.id).toBe("legacy");
       // The model ledger backfilled the legacy row's message_id.
       const filled = await sql.query(
-        `SELECT message_id, updated_at FROM oke_channel_receipt WHERE id = ?`,
+        `SELECT message_id, updated_at FROM oke.oke_channel_receipt WHERE id = ?`,
         ["legacy"],
       );
       expect(filled[0]?.message_id).toBe("pm-legacy");
@@ -202,9 +203,10 @@ describe.skipIf(URL_ === undefined)(
       expect(old.suppression.isSuppressed("b@example.com", "email")).toEqual({ suppressed: false });
       expect(old.receipts.byMessageId("pm-2")?.id).toBe("r2");
       expect(old.receipts.byMessageId("pm-1")?.status).toBe("hard-bounce");
-      const stamped = await sql.query(`SELECT updated_at FROM oke_channel_receipt WHERE id = ?`, [
-        "r2",
-      ]);
+      const stamped = await sql.query(
+        `SELECT updated_at FROM oke.oke_channel_receipt WHERE id = ?`,
+        ["r2"],
+      );
       expect(Number(stamped[0]?.updated_at)).toBeGreaterThan(1_700_000_000_000);
     });
 

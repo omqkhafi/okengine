@@ -538,8 +538,8 @@ export function QueryConsole({
     setActiveSet(0);
   };
 
-  const insertSchema = (name: string): void => {
-    setText(isSql ? defaultSqlQuery(name) : defaultKvQuery(`${name}:`));
+  const insertSchema = (name: string, schema?: string): void => {
+    setText(isSql ? defaultSqlQuery(name, schema) : defaultKvQuery(`${name}:`));
   };
 
   const addTab = (): void => {

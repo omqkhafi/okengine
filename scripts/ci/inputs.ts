@@ -64,7 +64,10 @@ export const DATA_INPUTS: readonly DataInput[] = [
     tests: ["src/manifest/validate.test.ts", "src/shared/zod.test.ts"],
   },
   { when: ["tsconfig.json"], tests: ["src/cli/client-add.test.ts"] },
-  { when: ["src/**/*.{ts,tsx}"], tests: ["src/shared/zod.test.ts"] },
+  {
+    when: ["src/**/*.{ts,tsx}"],
+    tests: ["src/shared/zod.test.ts", "src/drivers/engine-schema.test.ts"],
+  },
   { when: ["src/plugins/**", "src/drivers/**"], tests: ["src/release/exports.test.ts"] },
   { when: ["src/kernel/errors*.ts"], tests: ["src/kernel/errors.registry.test.ts"] },
   { when: ["src/console/**/*.ts"], tests: ["src/console/server/dry-run.audit.test.ts"] },

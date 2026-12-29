@@ -13,6 +13,7 @@ import { throwOke } from "../errors.ts";
 import type { BootOptions } from "../boot.ts";
 import { engineStateOf, type EngineModelSource } from "./engine-state.ts";
 import { resolveKvDriverId } from "./kv-driver.ts";
+import { engineRef } from "../../drivers/engine-schema.ts";
 
 /** Namespace for gate rate-limit counters (never shares an app kv declaration). */
 export const GATE_KV_NAMESPACE = "oke:gates";
@@ -79,7 +80,7 @@ export async function bindGate(
       if (!engine) {
         throwOke("STORE_ENGINE_TABLES_MISSING", {
           what: 'drivers.store.kv "postgres"',
-          tables: "oke_kv",
+          tables: engineRef("oke_kv"),
         });
       }
       const { createModelRateLimiter } = await import("../../engine-state/rate.ts");

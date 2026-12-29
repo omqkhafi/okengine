@@ -1,5 +1,6 @@
 /**
- * Shorter's OKModel schema — `links`, `daily`, and the engine's own tables.
+ * Shorter's OKModel schema — `links`, `daily`, and the engine's own tables
+ * (in the PostgreSQL schemas `oke` and `oke_console`, apart from yours).
  *
  * `okmodel.config.ts` points `okm` here. Field keys are camelCase (`userId`);
  * `casing: "snake"` writes the SQL columns as `user_id`.
@@ -7,7 +8,7 @@
  * After a change, `oke dev` pushes it; for production run `oke db generate`
  * and commit the migration.
  */
-import { okeTables } from "okengine/tables";
+import { okeConsoleTables, okeTables } from "okengine/tables";
 import { schema } from "okmodel/pg";
 import { columnTenancy } from "okmodel/tenancy";
 
@@ -19,7 +20,7 @@ export { daily, links };
 
 export const appSchema = schema({
   casing: "snake",
-  tables: [...okeTables, links, daily],
+  tables: [...okeTables, ...okeConsoleTables, links, daily],
   tenancy: columnTenancy({ key: "tenantId", type: "text" }),
 });
 

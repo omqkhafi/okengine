@@ -954,6 +954,10 @@ export type StoreListChild = {
   readonly name: string;
   readonly effectRef: string;
   readonly kind?: "table" | "index" | "function" | "trigger" | "extension" | "policy";
+  /** PostgreSQL schema of a SQL table. */
+  readonly schema?: string;
+  /** True for one of the engine's own tables, which the Console only reads. */
+  readonly engine?: boolean;
   readonly writers: readonly string[];
   readonly readers: readonly string[];
   readonly cache: StoreChildCache;

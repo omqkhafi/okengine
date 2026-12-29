@@ -102,7 +102,7 @@ const opts = (
 });
 
 async function count(ctl: Ctl): Promise<number> {
-  const result = (await ctl.sql("select count(*)::int as n from oke_kv")) as unknown;
+  const result = (await ctl.sql("select count(*)::int as n from oke.oke_kv")) as unknown;
   const rows = (Array.isArray(result) ? result : (result as { rows: unknown[] }).rows) as unknown[];
   const first = rows[0] as { n?: number } | number[];
   return Number(Array.isArray(first) ? first[0] : first.n);
@@ -212,7 +212,7 @@ for (const variant of countingVariants) {
       test(`${strategy}: a denied take whose row is gone stays denied, for a full window`, async () => {
         await withLimiter(variant.driver, async (limiter, ctl) => {
           await limiter.take(opts(strategy, ctl.clock, { max: 1 }));
-          ctl.beforeRead = () => ctl.sql("delete from oke_kv");
+          ctl.beforeRead = () => ctl.sql("delete from oke.oke_kv");
           const denied = await limiter.take(opts(strategy, ctl.clock, { max: 1 }));
           expect(denied).toEqual({ allowed: false, remaining: 0, retryAfterMs: 60_000 });
           expect(await count(ctl)).toBe(0);
@@ -265,9 +265,9 @@ for (const variant of countingVariants) {
     test("expiry stays put inside a window", async () => {
       await withLimiter(variant.driver, async (limiter, ctl) => {
         const expiry = async () =>
-          JSON.stringify(await ctl.sql("select expires_at::text as e from oke_kv"));
+          JSON.stringify(await ctl.sql("select expires_at::text as e from oke.oke_kv"));
         for (const strategy of ALL_RATE_STRATEGIES) {
-          await ctl.sql("delete from oke_kv");
+          await ctl.sql("delete from oke.oke_kv");
           await limiter.take(opts(strategy, ctl.clock));
           const first = await expiry();
           await limiter.take(opts(strategy, ctl.clock + 1));
@@ -283,7 +283,7 @@ for (const variant of countingVariants) {
           "create or replace function oke_rate_probe() returns trigger language plpgsql as $$ begin insert into oke_rate_probe values (current_setting('synchronous_commit')); return new; end $$",
         );
         await ctl.sql(
-          "create trigger oke_rate_probe before insert on oke_kv for each row execute function oke_rate_probe()",
+          "create trigger oke_rate_probe before insert on oke.oke_kv for each row execute function oke_rate_probe()",
         );
         try {
           const show = async () => JSON.stringify(await ctl.sql("show synchronous_commit"));
@@ -296,7 +296,7 @@ for (const variant of countingVariants) {
           for (let i = 0; i < 20; i++) expect(await show()).toBe(before);
           expect(before).toContain("on");
         } finally {
-          await ctl.sql("drop trigger oke_rate_probe on oke_kv");
+          await ctl.sql("drop trigger oke_rate_probe on oke.oke_kv");
           await ctl.sql("drop function oke_rate_probe()");
           await ctl.sql("drop table oke_rate_probe");
         }

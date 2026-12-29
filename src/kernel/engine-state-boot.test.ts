@@ -294,7 +294,7 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
         } as never);
         const booted = app.bootResult!;
         try {
-          // the clock reconciled its schedule into oke_crons
+          // the clock reconciled its schedule into oke.oke_crons
           expect((await harness.db.oke_crons.find({ limit: 10 })).map((row) => row.name)).toEqual([
             "boot-nightly",
           ]);

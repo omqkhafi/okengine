@@ -424,7 +424,7 @@ describe.skipIf(!LIVE_URL)("chaos — postgres journal multi-process boot", () =
     const leaseMs = 300;
 
     const schema = await createPostgresJournalStore({ url });
-    await schema.sql.exec(`DELETE FROM oke_journal_runs WHERE flow LIKE 'chaos.journal.%'`);
+    await schema.sql.exec(`DELETE FROM oke.oke_journal_runs WHERE flow LIKE 'chaos.journal.%'`);
     await schema.close();
 
     try {
@@ -479,7 +479,7 @@ describe.skipIf(!LIVE_URL)("chaos — postgres journal multi-process boot", () =
     } finally {
       await rm(dir, { recursive: true, force: true });
       const cleanup = await createPostgresJournalStore({ url });
-      await cleanup.sql.exec(`DELETE FROM oke_journal_runs WHERE flow LIKE 'chaos.journal.%'`);
+      await cleanup.sql.exec(`DELETE FROM oke.oke_journal_runs WHERE flow LIKE 'chaos.journal.%'`);
       await cleanup.close();
     }
   });
@@ -494,7 +494,7 @@ describe.skipIf(!LIVE_URL)("chaos — postgres journal multi-process boot", () =
     const leaseMs = 60_000;
 
     const schema = await createPostgresJournalStore({ url });
-    await schema.sql.exec(`DELETE FROM oke_journal_runs WHERE flow LIKE 'chaos.journal.%'`);
+    await schema.sql.exec(`DELETE FROM oke.oke_journal_runs WHERE flow LIKE 'chaos.journal.%'`);
     await schema.close();
 
     try {
@@ -535,7 +535,7 @@ describe.skipIf(!LIVE_URL)("chaos — postgres journal multi-process boot", () =
     } finally {
       await rm(dir, { recursive: true, force: true });
       const cleanup = await createPostgresJournalStore({ url });
-      await cleanup.sql.exec(`DELETE FROM oke_journal_runs WHERE flow LIKE 'chaos.journal.%'`);
+      await cleanup.sql.exec(`DELETE FROM oke.oke_journal_runs WHERE flow LIKE 'chaos.journal.%'`);
       await cleanup.close();
     }
   });
@@ -544,9 +544,9 @@ describe.skipIf(!LIVE_URL)("chaos — postgres journal multi-process boot", () =
     const url = LIVE_URL!;
     resetFlowSeq();
     const store = await createPostgresJournalStore({ url });
-    await store.sql.exec(`DELETE FROM oke_journal_entries WHERE run_id = 'fence-stale'`);
+    await store.sql.exec(`DELETE FROM oke.oke_journal_entries WHERE run_id = 'fence-stale'`);
     await store.sql.exec(
-      `DELETE FROM oke_journal_runs WHERE flow IN ('fence.steps', 'fence.stale')`,
+      `DELETE FROM oke.oke_journal_runs WHERE flow IN ('fence.steps', 'fence.stale')`,
     );
     const steps: string[] = [];
     const charge = flow("fence.steps", {
@@ -609,7 +609,7 @@ describe.skipIf(!LIVE_URL)("chaos — postgres journal multi-process boot", () =
         { kind: "step", name: "held", value: 1, at: now },
         { lockedBy: "A", leaseToken: token!, now },
       );
-      await store.sql.exec(`UPDATE oke_journal_runs SET lease_expires_at = ? WHERE id = ?`, [
+      await store.sql.exec(`UPDATE oke.oke_journal_runs SET lease_expires_at = ? WHERE id = ?`, [
         now - 1,
         stale.id,
       ]);
@@ -629,9 +629,9 @@ describe.skipIf(!LIVE_URL)("chaos — postgres journal multi-process boot", () =
       expect((caught as OkeError).code).toBe(1074);
     } finally {
       await app.stop();
-      await store.sql.exec(`DELETE FROM oke_journal_entries WHERE run_id = 'fence-stale'`);
+      await store.sql.exec(`DELETE FROM oke.oke_journal_entries WHERE run_id = 'fence-stale'`);
       await store.sql.exec(
-        `DELETE FROM oke_journal_runs WHERE flow IN ('fence.steps', 'fence.stale')`,
+        `DELETE FROM oke.oke_journal_runs WHERE flow IN ('fence.steps', 'fence.stale')`,
       );
       await store.close();
       resetFlowSeq();

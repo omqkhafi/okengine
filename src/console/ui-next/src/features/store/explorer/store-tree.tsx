@@ -74,6 +74,7 @@ import {
   groupSqlChildren,
   storeChildLabel,
   storeChildShowsRls,
+  qualifiedChildName,
 } from "../lib/sql-catalog.ts";
 import type { StoreQueryFacet } from "../state/store-selection.ts";
 
@@ -543,6 +544,7 @@ function SqlStoreChildren({
   readonly onSelect: (effectRef: string) => void;
 }): JSX.Element {
   const grouped = groupSqlChildren(node.children);
+  const [engineOpen, setEngineOpen] = useState(false);
   if (node.store.facet !== "sql" || grouped.catalog.length === 0) {
     return (
       <ul className="flex flex-col">
@@ -604,6 +606,47 @@ function SqlStoreChildren({
           </CollapsibleContent>
         </Collapsible>
       </li>
+      {grouped.engine.length > 0 ? (
+        <li>
+          <Collapsible open={engineOpen} onOpenChange={setEngineOpen}>
+            <CollapsibleTrigger
+              nativeButton={false}
+              className={cn(EXPLORER_GROUP_ROW_CLASS, "group/tables group/store pl-6")}
+              data-slot="store-engine-toggle"
+              render={(props) => (
+                <div {...props}>
+                  <TreeChevron open={engineOpen} />
+                  <HugeiconsIcon
+                    icon={TableIcon}
+                    className={cn(EXPLORER_ICON_CLASS, explorerIconInk(facetWellClass))}
+                    aria-hidden
+                  />
+                  <span className="min-w-0 flex-1 truncate font-medium text-foreground">
+                    Engine
+                  </span>
+                  <span className={EXPLORER_COUNT_CLASS}>{grouped.engine.length}</span>
+                </div>
+              )}
+            />
+            <CollapsibleContent>
+              <ul className="flex flex-col">
+                {grouped.engine.map((child) => (
+                  <ChildListItem
+                    key={child.effectRef}
+                    child={child}
+                    label={qualifiedChildName(child)}
+                    wellClass={facetWellClass}
+                    icon={FileSpreadsheetIcon}
+                    nest="deep"
+                    selected={selectedEffectRef === child.effectRef}
+                    onSelect={onSelect}
+                  />
+                ))}
+              </ul>
+            </CollapsibleContent>
+          </Collapsible>
+        </li>
+      ) : null}
       {grouped.catalog.map((child) => (
         <ChildListItem
           key={child.effectRef}
@@ -892,9 +935,12 @@ function ChildListItem({
   selected,
   onSelect,
   hint,
+  label,
   nest = "child",
 }: {
   readonly child: StoreListChild;
+  /** Shown instead of the child's own label. */
+  readonly label?: string;
   readonly wellClass: string;
   readonly icon: ElementHugeIcon;
   readonly selected: boolean;
@@ -930,7 +976,7 @@ function ChildListItem({
           aria-hidden
         />
         <span className="min-w-0 flex-1 truncate font-medium text-foreground">
-          {storeChildLabel(child)}
+          {label ?? storeChildLabel(child)}
         </span>
         {hint ? (
           <span className="shrink-0 text-[10px] tracking-[0.08em] text-muted-foreground/70 uppercase">

@@ -32,6 +32,8 @@ export type SchemaGraphColumn = {
 export type SchemaGraphTable = {
   readonly id: string;
   readonly name: string;
+  /** PostgreSQL schema, shown on the card. */
+  readonly schema?: string;
   readonly storeName: string;
   readonly storeRef: string;
   readonly columns: readonly SchemaGraphColumn[];
@@ -139,11 +141,13 @@ export function schemaGraphTables(
   for (const store of stores) {
     if (store.facet !== "sql") continue;
     for (const child of store.children) {
-      if (isSqlCatalogChild(child)) continue;
+      // The visualizer draws the app's model; the engine's tables are grouped in the tree.
+      if (isSqlCatalogChild(child) || child.engine === true) continue;
       const declared = manifest?.stores?.[store.name]?.tables?.[child.name];
       out.push({
         id: child.effectRef,
         name: child.name,
+        ...(child.schema !== undefined ? { schema: child.schema } : {}),
         storeName: store.name,
         storeRef: store.ref,
         rls: declared?.rls === true || Object.keys(declared?.policies ?? {}).length > 0,

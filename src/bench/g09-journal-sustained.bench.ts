@@ -37,7 +37,7 @@ let failedRuns = 0;
 beforeAll(async () => {
   if (!LIVE_PG) throw new Error("G9 needs live Postgres: set OKE_TEST_POSTGRES=1 + DATABASE_URL");
   journal = await createPostgresJournalStore({ url: LIVE_PG });
-  await journal.sql.exec(`DELETE FROM oke_journal_runs WHERE flow LIKE '${FLOW_PREFIX}%'`);
+  await journal.sql.exec(`DELETE FROM oke.oke_journal_runs WHERE flow LIKE '${FLOW_PREFIX}%'`);
 
   // Exact journal write accounting: wrap put().
   const counted = {
@@ -82,7 +82,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   try {
-    await journal?.sql.exec(`DELETE FROM oke_journal_runs WHERE flow LIKE '${FLOW_PREFIX}%'`);
+    await journal?.sql.exec(`DELETE FROM oke.oke_journal_runs WHERE flow LIKE '${FLOW_PREFIX}%'`);
     await journal?.close();
   } catch {
     /* best-effort cleanup */
@@ -105,7 +105,7 @@ describe.skipIf(!process.env.OKE_BENCH || !LIVE_PG)("G9 — journal sustained", 
         while (sampling) {
           try {
             const rows = await journal.sql.query(
-              `SELECT COUNT(*) AS c FROM oke_journal_runs
+              `SELECT COUNT(*) AS c FROM oke.oke_journal_runs
                WHERE flow LIKE ? AND status IN ('running','sleeping','compensating')`,
               [`${FLOW_PREFIX}%`],
             );

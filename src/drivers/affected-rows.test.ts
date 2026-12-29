@@ -75,9 +75,9 @@ describe("postgres exec wrappers", () => {
       const store = await createPostgresJournalStore({
         client: bunClient(mode, 2) as BunJournalClient,
       });
-      expect((await store.sql.exec("UPDATE oke_journal_runs SET status = 'running'")).changes).toBe(
-        2,
-      );
+      expect(
+        (await store.sql.exec("UPDATE oke.oke_journal_runs SET status = 'running'")).changes,
+      ).toBe(2);
       await store.close();
     }
   });
@@ -87,7 +87,7 @@ describe("postgres exec wrappers", () => {
       const store = await createPostgresCronStore({
         client: bunClient(mode, 2) as BunCronClient,
       });
-      expect((await store.sql.exec("UPDATE oke_crons SET status = 'active'")).changes).toBe(2);
+      expect((await store.sql.exec("UPDATE oke.oke_crons SET status = 'active'")).changes).toBe(2);
       await store.close();
     }
   });
@@ -97,7 +97,7 @@ describe("postgres exec wrappers", () => {
       const store = await createPostgresInstanceStore({
         client: bunClient(mode, 2) as BunInstanceClient,
       });
-      expect((await store.sql.exec("UPDATE oke_instances SET env = 'dev'")).changes).toBe(2);
+      expect((await store.sql.exec("UPDATE oke.oke_instances SET env = 'dev'")).changes).toBe(2);
       await store.close?.();
     }
   });
@@ -105,7 +105,7 @@ describe("postgres exec wrappers", () => {
   test("channel ledger exec reads each Bun shape", async () => {
     for (const mode of MODES) {
       const sql = asChannelSql(bunClient(mode, 2));
-      expect((await sql.exec("UPDATE oke_channel_receipt SET body = '{}'")).changes).toBe(2);
+      expect((await sql.exec("UPDATE oke.oke_channel_receipt SET body = '{}'")).changes).toBe(2);
     }
   });
 });

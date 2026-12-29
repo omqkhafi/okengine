@@ -108,7 +108,7 @@ describe.skipIf(!LIVE_PG)("changed() flows from the change feed, PostgreSQL", ()
     await admin.unsafe(`TRUNCATE notes`);
     await admin.unsafe(`DELETE FROM okm_changes`);
     await admin.unsafe(`DELETE FROM okm_cursors`);
-    await admin.unsafe(`DELETE FROM oke_signal_messages`);
+    await admin.unsafe(`DELETE FROM oke.oke_signal_messages`);
     const seen: Seen[] = [];
     const hosts = Array.from({ length: count }, (_, i) => instance(`cdc-${i}`, seen, run));
     try {
@@ -184,7 +184,7 @@ describe.skipIf(!LIVE_PG)("changed() flows from the change feed, PostgreSQL", ()
         let dead: unknown[] = [];
         await until(async () => {
           dead = await admin.unsafe(
-            `SELECT signal, ordering_key FROM oke_signal_messages WHERE status = 'dead'`,
+            `SELECT signal, ordering_key FROM oke.oke_signal_messages WHERE status = 'dead'`,
           );
           return dead.length > 0;
         });

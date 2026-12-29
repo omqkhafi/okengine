@@ -27,6 +27,7 @@ import { emitBootWarn } from "../../runtime/boot-warn.ts";
 import { throwOke } from "../errors.ts";
 import type { BootOptions } from "../boot.ts"; // type-only — no cycle at runtime
 import { resolveKvDriverId, type KvDriverId } from "./kv-driver.ts";
+import { engineRef } from "../../drivers/engine-schema.ts";
 
 export { resolveKvDriverId };
 
@@ -85,7 +86,7 @@ function warnKvCacheShaped(names: readonly string[]): void {
   emitBootWarn(
     `oke boot: store.kv ${listed}${extra} is cache-shaped — a Redis recreate drops keys ` +
       "(no AOF). Declare `{ durable: true }` on a separate namespace to persist in " +
-      "your SQL database (`oke_kv`).",
+      "your SQL database (`oke.oke_kv`).",
   );
 }
 
@@ -229,7 +230,7 @@ export async function assertKvTables(
   if (await store?.engineModel()) return;
   throwOke("STORE_ENGINE_TABLES_MISSING", {
     what: 'drivers.store.kv "postgres"',
-    tables: "oke_kv",
+    tables: engineRef("oke_kv"),
   });
 }
 

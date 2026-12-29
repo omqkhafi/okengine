@@ -128,10 +128,10 @@ describe.skipIf(!LIVE)("horizontal — two OS processes, Postgres + Redis", () =
     const leaseMs = 400;
 
     const cron = await createPostgresCronStore({ url: pg });
-    await cron.sql.exec(`DELETE FROM oke_crons WHERE name = 'horizontal-cron'`);
+    await cron.sql.exec(`DELETE FROM oke.oke_crons WHERE name = 'horizontal-cron'`);
     await cron.close();
     const journal = await createPostgresJournalStore({ url: pg });
-    await journal.sql.exec(`DELETE FROM oke_journal_runs WHERE flow LIKE 'horizontal.%'`);
+    await journal.sql.exec(`DELETE FROM oke.oke_journal_runs WHERE flow LIKE 'horizontal.%'`);
     await journal.sql.exec(`DROP TABLE IF EXISTS oke_horizontal_writes`);
     await journal.close();
 
@@ -351,11 +351,11 @@ describe.skipIf(!LIVE)("horizontal — two OS processes, Postgres + Redis", () =
       await Promise.allSettled([a.exited, b.exited]);
       await rm(dir, { recursive: true, force: true });
       const cleanupJ = await createPostgresJournalStore({ url: pg });
-      await cleanupJ.sql.exec(`DELETE FROM oke_journal_runs WHERE flow LIKE 'horizontal.%'`);
+      await cleanupJ.sql.exec(`DELETE FROM oke.oke_journal_runs WHERE flow LIKE 'horizontal.%'`);
       await cleanupJ.sql.exec(`DROP TABLE IF EXISTS oke_horizontal_writes`);
       await cleanupJ.close();
       const cleanupC = await createPostgresCronStore({ url: pg });
-      await cleanupC.sql.exec(`DELETE FROM oke_crons WHERE name = 'horizontal-cron'`);
+      await cleanupC.sql.exec(`DELETE FROM oke.oke_crons WHERE name = 'horizontal-cron'`);
       await cleanupC.close();
     }
   }, 90_000);

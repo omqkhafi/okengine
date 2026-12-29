@@ -52,6 +52,7 @@ import {
   type PostgresClientLike,
   type PostgresQueryResult,
 } from "./postgres.ts";
+import { ENGINE_SCHEMA, engineRef } from "./engine-schema.ts";
 
 /** Row shape in `oke_journal_runs` (lease columns mirror `oke_crons`). */
 interface JournalDbRow {
@@ -103,32 +104,32 @@ export interface PostgresJournalSql {
  * Claimable when unlocked, same holder renewing, or lease expired
  * (lazy reclaim — matches the cron lease predicate).
  */
-const CLAIM_LEASE_SQL = `SELECT * FROM oke_journal_runs WHERE id=? AND ((locked_by IS NULL) OR (locked_by=?) OR (lease_expires_at IS NOT NULL AND lease_expires_at<=?)) FOR UPDATE SKIP LOCKED`;
+const CLAIM_LEASE_SQL = `SELECT * FROM ${ENGINE_SCHEMA}.oke_journal_runs WHERE id=? AND ((locked_by IS NULL) OR (locked_by=?) OR (lease_expires_at IS NOT NULL AND lease_expires_at<=?)) FOR UPDATE SKIP LOCKED`;
 
 /**
  * Claim the next due sleep — Signal-shaped queue drain: `sleeping`, wake time
  * reached, no live lease; oldest wake first.
  */
-const CLAIM_DUE_SQL = `SELECT * FROM oke_journal_runs WHERE status='sleeping' AND wake_at<=? AND ((locked_by IS NULL) OR (lease_expires_at IS NOT NULL AND lease_expires_at<=?)) ORDER BY wake_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED`;
+const CLAIM_DUE_SQL = `SELECT * FROM ${ENGINE_SCHEMA}.oke_journal_runs WHERE status='sleeping' AND wake_at<=? AND ((locked_by IS NULL) OR (lease_expires_at IS NOT NULL AND lease_expires_at<=?)) ORDER BY wake_at ASC LIMIT 1 FOR UPDATE SKIP LOCKED`;
 
 /** Boot-time orphan discovery: running/sleeping runs with no live lease. */
-const ORPHANS_SQL = `SELECT * FROM oke_journal_runs WHERE (status='running' OR status='sleeping' OR status='compensating') AND ((locked_by IS NULL) OR (lease_expires_at IS NOT NULL AND lease_expires_at<=?))`;
+const ORPHANS_SQL = `SELECT * FROM ${ENGINE_SCHEMA}.oke_journal_runs WHERE (status='running' OR status='sleeping' OR status='compensating') AND ((locked_by IS NULL) OR (lease_expires_at IS NOT NULL AND lease_expires_at<=?))`;
 
-const UPDATE_LEASE_SQL = `UPDATE oke_journal_runs SET locked_by = ?, lease_expires_at = ?, lease_token = COALESCE(lease_token, 0) + 1 WHERE id = ?`;
+const UPDATE_LEASE_SQL = `UPDATE ${ENGINE_SCHEMA}.oke_journal_runs SET locked_by = ?, lease_expires_at = ?, lease_token = COALESCE(lease_token, 0) + 1 WHERE id = ?`;
 
-const HEARTBEAT_SQL = `UPDATE oke_journal_runs SET lease_expires_at = GREATEST(COALESCE(lease_expires_at, 0), ?) WHERE id = ? AND locked_by = ? AND lease_token = ? AND lease_expires_at > ?`;
+const HEARTBEAT_SQL = `UPDATE ${ENGINE_SCHEMA}.oke_journal_runs SET lease_expires_at = GREATEST(COALESCE(lease_expires_at, 0), ?) WHERE id = ? AND locked_by = ? AND lease_token = ? AND lease_expires_at > ?`;
 
-const INSERT_ENTRY_SQL = `INSERT INTO oke_journal_entries (run_id, seq, kind, name, resource, value, at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (run_id, seq) DO NOTHING`;
+const INSERT_ENTRY_SQL = `INSERT INTO ${ENGINE_SCHEMA}.oke_journal_entries (run_id, seq, kind, name, resource, value, at) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (run_id, seq) DO NOTHING`;
 
 /** One entry row, inserted only while the caller's fence still holds. */
-const APPEND_ENTRY_FENCED_SQL = `INSERT INTO oke_journal_entries (run_id, seq, kind, name, resource, value, at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM oke_journal_runs WHERE id = ? AND locked_by = ? AND lease_token = ? AND lease_expires_at > ? FOR SHARE) ON CONFLICT (run_id, seq) DO NOTHING`;
+const APPEND_ENTRY_FENCED_SQL = `INSERT INTO ${ENGINE_SCHEMA}.oke_journal_entries (run_id, seq, kind, name, resource, value, at) SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ${ENGINE_SCHEMA}.oke_journal_runs WHERE id = ? AND locked_by = ? AND lease_token = ? AND lease_expires_at > ? FOR SHARE) ON CONFLICT (run_id, seq) DO NOTHING`;
 
-const UPDATE_ENTRY_FENCED_SQL = `UPDATE oke_journal_entries SET kind = ?, name = ?, resource = ?, value = ?, at = ? WHERE run_id = ? AND seq = ? AND EXISTS (SELECT 1 FROM oke_journal_runs WHERE id = ? AND locked_by = ? AND lease_token = ? AND lease_expires_at > ? FOR SHARE)`;
+const UPDATE_ENTRY_FENCED_SQL = `UPDATE ${ENGINE_SCHEMA}.oke_journal_entries SET kind = ?, name = ?, resource = ?, value = ?, at = ? WHERE run_id = ? AND seq = ? AND EXISTS (SELECT 1 FROM ${ENGINE_SCHEMA}.oke_journal_runs WHERE id = ? AND locked_by = ? AND lease_token = ? AND lease_expires_at > ? FOR SHARE)`;
 
-const FENCED_HEADER_SQL = `UPDATE oke_journal_runs SET flow = ?, input = ?, status = ?, entries = ?, wake_at = ?, error = ?, output = ?, locked_by = ?, lease_expires_at = ?, updated_at = ?, tenant = ?, lease_token = GREATEST(COALESCE(lease_token, 0), ?), code_version = ? WHERE id = ? AND locked_by = ? AND lease_token = ? AND lease_expires_at > ?`;
+const FENCED_HEADER_SQL = `UPDATE ${ENGINE_SCHEMA}.oke_journal_runs SET flow = ?, input = ?, status = ?, entries = ?, wake_at = ?, error = ?, output = ?, locked_by = ?, lease_expires_at = ?, updated_at = ?, tenant = ?, lease_token = GREATEST(COALESCE(lease_token, 0), ?), code_version = ? WHERE id = ? AND locked_by = ? AND lease_token = ? AND lease_expires_at > ?`;
 
 /** Header write inside `cas`, which already holds the row `FOR UPDATE`. */
-const CAS_HEADER_SQL = `UPDATE oke_journal_runs SET flow = ?, input = ?, status = ?, entries = ?, wake_at = ?, error = ?, output = ?, locked_by = ?, lease_expires_at = ?, updated_at = ?, tenant = ?, lease_token = GREATEST(COALESCE(lease_token, 0), ?), code_version = ? WHERE id = ? AND COALESCE(lease_token, 0) = ?`;
+const CAS_HEADER_SQL = `UPDATE ${ENGINE_SCHEMA}.oke_journal_runs SET flow = ?, input = ?, status = ?, entries = ?, wake_at = ?, error = ?, output = ?, locked_by = ?, lease_expires_at = ?, updated_at = ?, tenant = ?, lease_token = GREATEST(COALESCE(lease_token, 0), ?), code_version = ? WHERE id = ? AND COALESCE(lease_token, 0) = ?`;
 
 /**
  * Every statement the journal driver sends. The in-memory fake must match
@@ -152,10 +153,10 @@ export function postgresJournalStatements(): readonly string[] {
   ];
 }
 
-const SELECT_ENTRIES_SQL = `SELECT * FROM oke_journal_entries WHERE run_id = ? ORDER BY seq ASC`;
+const SELECT_ENTRIES_SQL = `SELECT * FROM ${ENGINE_SCHEMA}.oke_journal_entries WHERE run_id = ? ORDER BY seq ASC`;
 
 /** Guarded release — never clears another holder's lease. */
-const RELEASE_LEASE_SQL = `UPDATE oke_journal_runs SET locked_by = NULL, lease_expires_at = NULL WHERE id = ? AND locked_by = ?`;
+const RELEASE_LEASE_SQL = `UPDATE ${ENGINE_SCHEMA}.oke_journal_runs SET locked_by = NULL, lease_expires_at = NULL WHERE id = ? AND locked_by = ?`;
 
 /** Options for {@link createPostgresJournalStore}. */
 export interface CreatePostgresJournalStoreOptions {
@@ -277,7 +278,9 @@ function runToParams(run: JournalRun): unknown[] {
 }
 
 /** Tables of `okeTables` the journal, its idempotency records, and agent state use. */
-const JOURNAL_TABLES = ["oke_journal_runs", "oke_journal_entries", "oke_idempotency"] as const;
+const JOURNAL_TABLES = ["oke_journal_runs", "oke_journal_entries", "oke_idempotency"].map(
+  engineRef,
+);
 
 /**
  * In-memory Postgres-protocol fake with transactions + SKIP LOCKED for tests.
@@ -483,7 +486,9 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
         return [{ ...row }];
       }
 
-      const byId = /^SELECT\s+\*\s+FROM\s+oke_journal_runs\s+WHERE\s+id\s*=\s*\?\s*$/i.exec(text);
+      const byId = /^SELECT\s+\*\s+FROM\s+oke\.oke_journal_runs\s+WHERE\s+id\s*=\s*\?\s*$/i.exec(
+        text,
+      );
       if (byId) {
         return state.rows.filter((r) => r.id === params[0]).map((r) => ({ ...r }));
       }
@@ -502,7 +507,7 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
           .map((r) => ({ ...r }));
       }
 
-      const all = /^SELECT\s+\*\s+FROM\s+oke_journal_runs\s*$/i.exec(text);
+      const all = /^SELECT\s+\*\s+FROM\s+oke\.oke_journal_runs\s*$/i.exec(text);
       if (all) {
         return state.rows.map((r) => ({ ...r }));
       }
@@ -513,7 +518,7 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
           .map((row) => ({ ...row }) as Record<string, unknown>);
       }
 
-      if (/FROM\s+oke_decision_labels/i.test(text)) {
+      if (/FROM\s+oke\.oke_decision_labels/i.test(text)) {
         let labels = state.labels;
         let arg = 0;
         if (/decision_id\s*=\s*\?/i.test(text)) {
@@ -527,11 +532,11 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
         return labels.map((row) => ({ ...row }));
       }
 
-      if (/FROM\s+oke_decision_drift/i.test(text)) {
+      if (/FROM\s+oke\.oke_decision_drift/i.test(text)) {
         return state.drift.map((row) => ({ ...row }));
       }
 
-      if (/FROM\s+oke_decision_candidates/i.test(text)) {
+      if (/FROM\s+oke\.oke_decision_candidates/i.test(text)) {
         if (/decision_id\s*=\s*\?/i.test(text)) {
           const id = String(params[0] ?? "");
           return state.candidates
@@ -541,13 +546,13 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
         return state.candidates.map((row) => ({ ...row }));
       }
 
-      if (/FROM\s+oke_agent_run\b/i.test(text)) {
+      if (/FROM\s+oke\.oke_agent_run\b/i.test(text)) {
         if (!/WHERE/i.test(text)) return state.agentRuns.map((row) => ({ ...row }));
         const id = String(params[0] ?? "");
         return state.agentRuns.filter((row) => row.run_id === id).map((row) => ({ ...row }));
       }
 
-      if (/FROM\s+oke_agent_event\b/i.test(text)) {
+      if (/FROM\s+oke\.oke_agent_event\b/i.test(text)) {
         const id = String(params[0] ?? "");
         if (/MAX\s*\(\s*seq\s*\)/i.test(text)) {
           const max = state.agentEvents
@@ -572,7 +577,7 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
           .map((row) => ({ ...row }));
       }
 
-      if (/FROM\s+oke_journal_entries/i.test(text)) {
+      if (/FROM\s+oke\.oke_journal_entries/i.test(text)) {
         const runId = String(params[0] ?? "");
         const seq = /seq\s*=\s*\?/i.test(text) ? Number(params[1]) : undefined;
         return state.entries
@@ -590,7 +595,7 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
       if (/pg_advisory_xact_lock/i.test(text)) return { changes: 0 };
 
       const upsert =
-        /^INSERT\s+INTO\s+oke_journal_runs\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)\s*ON\s+CONFLICT\s*\(\s*id\s*\)\s*DO\s+UPDATE\s+SET\s+.+$/i.exec(
+        /^INSERT\s+INTO\s+oke\.oke_journal_runs\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)\s*ON\s+CONFLICT\s*\(\s*id\s*\)\s*DO\s+UPDATE\s+SET\s+.+$/i.exec(
           text,
         );
       if (upsert) {
@@ -643,7 +648,7 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
         return { changes: 1 };
       }
 
-      if (/^UPDATE\s+oke_journal_runs\s+SET\s+lease_expires_at\s*=\s*GREATEST/i.test(text)) {
+      if (/^UPDATE\s+oke\.oke_journal_runs\s+SET\s+lease_expires_at\s*=\s*GREATEST/i.test(text)) {
         const id = String(params[1]);
         const row = state.rows.find((r) => r.id === id);
         if (
@@ -658,7 +663,7 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
       }
 
       const updLease =
-        /^UPDATE\s+oke_journal_runs\s+SET\s+locked_by\s*=\s*\?,\s*lease_expires_at\s*=\s*\?/i.exec(
+        /^UPDATE\s+oke\.oke_journal_runs\s+SET\s+locked_by\s*=\s*\?,\s*lease_expires_at\s*=\s*\?/i.exec(
           text,
         );
       if (updLease && /WHERE\s+id\s*=\s*\?/i.test(text) && !/locked_by\s*=\s*NULL/i.test(text)) {
@@ -672,11 +677,11 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
         return { changes: 1 };
       }
 
-      if (/^UPDATE\s+oke_journal_runs\s+SET\s+flow\s*=/i.test(text)) {
+      if (/^UPDATE\s+oke\.oke_journal_runs\s+SET\s+flow\s*=/i.test(text)) {
         return applyFencedHeader(state, text, params);
       }
 
-      if (/^UPDATE\s+oke_journal_entries\s+SET\s+kind\s*=/i.test(text)) {
+      if (/^UPDATE\s+oke\.oke_journal_entries\s+SET\s+kind\s*=/i.test(text)) {
         const runId = String(params[5]);
         const seq = Number(params[6]);
         const fenceRun = String(params[7]);
@@ -695,7 +700,7 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
         return { changes: 1 };
       }
 
-      if (/^INSERT\s+INTO\s+oke_journal_entries\b/i.test(text)) {
+      if (/^INSERT\s+INTO\s+oke\.oke_journal_entries\b/i.test(text)) {
         const fenced = /WHERE\s+EXISTS/i.test(text);
         const row: JournalEntryDbRow = {
           run_id: String(params[0]),
@@ -729,7 +734,7 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
       }
 
       const release =
-        /^UPDATE\s+oke_journal_runs\s+SET\s+locked_by\s*=\s*NULL,\s*lease_expires_at\s*=\s*NULL\s+WHERE\s+id\s*=\s*\?\s+AND\s+locked_by\s*=\s*\?\s*$/i.exec(
+        /^UPDATE\s+oke\.oke_journal_runs\s+SET\s+locked_by\s*=\s*NULL,\s*lease_expires_at\s*=\s*NULL\s+WHERE\s+id\s*=\s*\?\s+AND\s+locked_by\s*=\s*\?\s*$/i.exec(
           text,
         );
       if (release) {
@@ -740,7 +745,7 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
         return { changes: 1 };
       }
 
-      const del = /^DELETE\s+FROM\s+oke_journal_runs\s+WHERE\s+id\s*=\s*\?\s*$/i.exec(text);
+      const del = /^DELETE\s+FROM\s+oke\.oke_journal_runs\s+WHERE\s+id\s*=\s*\?\s*$/i.exec(text);
       if (del) {
         const idx = state.rows.findIndex((r) => r.id === params[0]);
         if (idx >= 0) {
@@ -834,7 +839,7 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
         row.run_id = String(params[0]);
         return { changes: 1 };
       }
-      if (/^INSERT\s+INTO\s+oke_decision_labels\b/i.test(text)) {
+      if (/^INSERT\s+INTO\s+oke\.oke_decision_labels\b/i.test(text)) {
         state.labels.push({
           decision_id: String(params[0]),
           question: String(params[1]),
@@ -854,7 +859,7 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
         return { changes: 1 };
       }
 
-      if (/^INSERT\s+INTO\s+oke_decision_candidates\b/i.test(text)) {
+      if (/^INSERT\s+INTO\s+oke\.oke_decision_candidates\b/i.test(text)) {
         const decisionId = String(params[0]);
         const body = String(params[1]);
         const idx = state.candidates.findIndex((row) => row.decision_id === decisionId);
@@ -863,16 +868,16 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
         return { changes: 1 };
       }
 
-      if (/^UPDATE\s+oke_decision_drift\b/i.test(text)) return { changes: 0 };
+      if (/^UPDATE\s+oke\.oke_decision_drift\b/i.test(text)) return { changes: 0 };
 
-      if (/^DELETE\s+FROM\s+oke_decision_drift\b/i.test(text)) {
+      if (/^DELETE\s+FROM\s+oke\.oke_decision_drift\b/i.test(text)) {
         const id = String(params[0] ?? "");
         const before = state.drift.length;
         state.drift = state.drift.filter((row) => row.decision_id !== id);
         return { changes: before - state.drift.length };
       }
 
-      if (/^INSERT\s+INTO\s+oke_decision_drift\b/i.test(text)) {
+      if (/^INSERT\s+INTO\s+oke\.oke_decision_drift\b/i.test(text)) {
         const decisionId = String(params[0]);
         const next = {
           decision_id: decisionId,
@@ -885,7 +890,7 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
         return { changes: 1 };
       }
 
-      if (/^UPDATE\s+oke_agent_run\s+SET\s+sweep_claim_at\b/i.test(text)) {
+      if (/^UPDATE\s+oke\.oke_agent_run\s+SET\s+sweep_claim_at\b/i.test(text)) {
         const until = Number(params[0]);
         const runId = String(params[1] ?? "");
         const now = Number(params[2]);
@@ -896,7 +901,7 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
         return { changes: 1 };
       }
 
-      if (/^INSERT\s+INTO\s+oke_agent_run\b/i.test(text)) {
+      if (/^INSERT\s+INTO\s+oke\.oke_agent_run\b/i.test(text)) {
         const runId = String(params[0]);
         const existing = state.agentRuns.find((row) => row.run_id === runId);
         const next = {
@@ -910,7 +915,7 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
         return { changes: 1 };
       }
 
-      if (/^INSERT\s+INTO\s+oke_agent_event\b/i.test(text)) {
+      if (/^INSERT\s+INTO\s+oke\.oke_agent_event\b/i.test(text)) {
         const runId = String(params[0]);
         const seq = Number(params[1]);
         if (state.agentEvents.some((row) => row.run_id === runId && row.seq === seq)) {
@@ -926,14 +931,14 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
         return { changes: 1 };
       }
 
-      if (/^DELETE\s+FROM\s+oke_agent_event\b/i.test(text)) {
+      if (/^DELETE\s+FROM\s+oke\.oke_agent_event\b/i.test(text)) {
         const id = String(params[0] ?? "");
         const before = state.agentEvents.length;
         state.agentEvents = state.agentEvents.filter((row) => row.run_id !== id);
         return { changes: before - state.agentEvents.length };
       }
 
-      if (/^DELETE\s+FROM\s+oke_agent_run\b/i.test(text)) {
+      if (/^DELETE\s+FROM\s+oke\.oke_agent_run\b/i.test(text)) {
         const id = String(params[0] ?? "");
         const before = state.agentRuns.length;
         state.agentRuns = state.agentRuns.filter((row) => row.run_id !== id);
@@ -997,7 +1002,7 @@ export function createPostgresJournalFake(): PostgresJournalSql & {
   return api;
 }
 
-const UPSERT_SQL = `INSERT INTO oke_journal_runs (id, flow, input, status, entries, wake_at, error, output, locked_by, lease_expires_at, created_at, updated_at, tenant, lease_token, code_version, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET flow = EXCLUDED.flow, input = EXCLUDED.input, status = EXCLUDED.status, entries = EXCLUDED.entries, wake_at = EXCLUDED.wake_at, error = EXCLUDED.error, output = EXCLUDED.output, locked_by = EXCLUDED.locked_by, lease_expires_at = EXCLUDED.lease_expires_at, created_at = oke_journal_runs.created_at, updated_at = EXCLUDED.updated_at, tenant = EXCLUDED.tenant, lease_token = GREATEST(COALESCE(oke_journal_runs.lease_token, 0), COALESCE(EXCLUDED.lease_token, 0)), code_version = EXCLUDED.code_version`;
+const UPSERT_SQL = `INSERT INTO ${ENGINE_SCHEMA}.oke_journal_runs (id, flow, input, status, entries, wake_at, error, output, locked_by, lease_expires_at, created_at, updated_at, tenant, lease_token, code_version, origin) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET flow = EXCLUDED.flow, input = EXCLUDED.input, status = EXCLUDED.status, entries = EXCLUDED.entries, wake_at = EXCLUDED.wake_at, error = EXCLUDED.error, output = EXCLUDED.output, locked_by = EXCLUDED.locked_by, lease_expires_at = EXCLUDED.lease_expires_at, created_at = oke_journal_runs.created_at, updated_at = EXCLUDED.updated_at, tenant = EXCLUDED.tenant, lease_token = GREATEST(COALESCE(oke_journal_runs.lease_token, 0), COALESCE(EXCLUDED.lease_token, 0)), code_version = EXCLUDED.code_version`;
 
 /** Postgres journal store with run-level lease coordination. */
 export type PostgresJournalStore = JournalStore &
@@ -1110,7 +1115,9 @@ export async function createPostgresJournalStore(
     decisions: lazyDecisionLabels(sql),
     agentEvents: lazyAgentEvents(sql),
     async get(runId) {
-      const rows = await sql.query(`SELECT * FROM oke_journal_runs WHERE id = ?`, [runId]);
+      const rows = await sql.query(`SELECT * FROM ${ENGINE_SCHEMA}.oke_journal_runs WHERE id = ?`, [
+        runId,
+      ]);
       if (!rows[0]) return undefined;
       return hydrate(rows[0]);
     },
@@ -1144,7 +1151,7 @@ export async function createPostgresJournalStore(
       ]);
       if (wrote.changes === 1) return;
       const stored = await sql.query(
-        `SELECT * FROM oke_journal_entries WHERE run_id = ? AND seq = ?`,
+        `SELECT * FROM ${ENGINE_SCHEMA}.oke_journal_entries WHERE run_id = ? AND seq = ?`,
         [runId, seq],
       );
       const row = stored[0];
@@ -1170,7 +1177,7 @@ export async function createPostgresJournalStore(
       if (wrote.changes === 0) throwOke("JOURNAL_STALE_LEASE", { runId });
     },
     async list() {
-      const rows = await sql.query(`SELECT * FROM oke_journal_runs`);
+      const rows = await sql.query(`SELECT * FROM ${ENGINE_SCHEMA}.oke_journal_runs`);
       const runs: JournalRun[] = [];
       for (const row of rows) runs.push(await hydrate(row));
       return runs;
@@ -1188,7 +1195,10 @@ export async function createPostgresJournalStore(
         const claimed = await tx.query(CLAIM_LEASE_SQL, [runId, instanceId, now]);
         const row = claimed[0];
         if (!row) {
-          const exists = await tx.query(`SELECT * FROM oke_journal_runs WHERE id = ?`, [runId]);
+          const exists = await tx.query(
+            `SELECT * FROM ${ENGINE_SCHEMA}.oke_journal_runs WHERE id = ?`,
+            [runId],
+          );
           const held = exists[0];
           if (!held) return "missing";
           const current = rowToRun(held);

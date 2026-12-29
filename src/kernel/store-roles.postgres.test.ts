@@ -317,16 +317,16 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
 
   test("the viewer reads engine tables without their hidden and sensitive columns", async () => {
     expect(
-      await failure(VIEWER_ENGINE(), "SELECT id, plane, name FROM oke_api_keys"),
+      await failure(VIEWER_ENGINE(), "SELECT id, plane, name FROM oke.oke_api_keys"),
     ).toBeUndefined();
     for (const statement of [
-      "SELECT hash FROM oke_api_keys",
-      "SELECT email FROM oke_identities",
-      "SELECT password_hash FROM oke_credentials",
-      "SELECT response_body FROM oke_idempotency",
+      "SELECT hash FROM oke.oke_api_keys",
+      "SELECT email FROM oke.oke_identities",
+      "SELECT password_hash FROM oke.oke_credentials",
+      "SELECT response_body FROM oke.oke_idempotency",
       "SELECT count(*) FROM oke_console.oke_operators",
       "SELECT count(*) FROM sealed_log",
-      ...okeVaultTables.map((tbl) => `SELECT count(*) FROM "${tbl.name}"`),
+      ...okeVaultTables.map((tbl) => `SELECT count(*) FROM "oke"."${tbl.name}"`),
     ]) {
       expect([statement, await failure(VIEWER_ENGINE(), statement)]).toEqual([
         statement,
@@ -338,7 +338,7 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
       const columns = column === "read" ? "*" : (column as { select: string[] }).select.join(", ");
       expect([
         tbl.name,
-        await failure(VIEWER_ENGINE(), `SELECT ${columns} FROM "${tbl.name}"`),
+        await failure(VIEWER_ENGINE(), `SELECT ${columns} FROM oke."${tbl.name}"`),
       ]).toEqual([tbl.name, undefined]);
     }
   });
@@ -545,7 +545,7 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
           grant === "write" ? ["select", "insert", "update", "delete"] : (grant as string[]);
         for (const privilege of ["select", "insert", "update", "delete"]) {
           const rows = (await sql.unsafe(
-            `SELECT has_table_privilege(current_user, '"${tbl.name}"', '${privilege}') AS yes`,
+            `SELECT has_table_privilege(current_user, 'oke."${tbl.name}"', '${privilege}') AS yes`,
           )) as { yes: boolean }[];
           expect([tbl.name, privilege, rows[0]?.yes]).toEqual([
             tbl.name,
@@ -563,7 +563,7 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
       [ENGINE_APP(), false],
       [CONSOLE_ENGINE(), false],
     ] as const) {
-      const error = await failure(url, `SELECT nextval('oke_vault_audit_seq_seq')`);
+      const error = await failure(url, `SELECT nextval('oke.oke_vault_audit_seq_seq')`);
       expect(error === undefined).toBe(allowed);
     }
   });
@@ -583,7 +583,7 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
       for (const tbl of all) {
         const qualified = consoleNames.has(tbl.name)
           ? `oke_console."${tbl.name}"`
-          : `"${tbl.name}"`;
+          : `oke."${tbl.name}"`;
         const want = declared((tbl.options as { grants: { app: unknown } }).grants.app);
         for (const privilege of ["select", "insert", "update", "delete"]) {
           const rows = (await sql.unsafe(
@@ -603,15 +603,20 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
     expect(okeVaultTables).toHaveLength(5);
     for (const tbl of okeVaultTables) {
       for (const statement of [
-        `SELECT count(*) FROM "${tbl.name}"`,
-        `INSERT INTO "${tbl.name}" DEFAULT VALUES`,
-        `UPDATE "${tbl.name}" SET id = id`,
-        `DELETE FROM "${tbl.name}"`,
+        `SELECT count(*) FROM oke."${tbl.name}"`,
+        `INSERT INTO oke."${tbl.name}" DEFAULT VALUES`,
+        `UPDATE oke."${tbl.name}" SET id = id`,
+        `DELETE FROM oke."${tbl.name}"`,
       ]) {
         for (const url of [ENGINE_APP(), CONSOLE_ENGINE()]) {
           expect([tbl.name, await failure(url, statement)]).toEqual([
             tbl.name,
-            expect.stringMatching(/permission denied for table/),
+            // The Console login cannot even use schema `oke`.
+            expect.stringMatching(
+              url === ENGINE_APP()
+                ? /permission denied for table/
+                : /permission denied for schema oke/,
+            ),
           ]);
         }
       }
@@ -704,15 +709,17 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
     const opened = await openBuiltinVaultAdapter({ env, masterKey: "" });
     // A store of its own, so the lifecycle test's key does not matter.
     await as(ENGINE_MIGRATE(), async (sql) => {
-      await sql.unsafe(`TRUNCATE oke_vault_secrets, oke_vault_keys, oke_vault_master CASCADE`);
-      await sql.unsafe(`UPDATE oke_vault_status SET initialized = false`);
+      await sql.unsafe(
+        `TRUNCATE oke.oke_vault_secrets, oke.oke_vault_keys, oke.oke_vault_master CASCADE`,
+      );
+      await sql.unsafe(`UPDATE oke.oke_vault_status SET initialized = false`);
     });
     const { masterKey } = await opened.adapter.initialize();
     await opened.close();
     const bag = await builtinVaultDriver.open({
       env: { ...env, OKE_VAULT_MASTER_KEY: masterKey },
     });
-    const revoke = `ON oke_vault_secrets FROM "${names.vault}"`;
+    const revoke = `ON oke.oke_vault_secrets FROM "${names.vault}"`;
     await as(ENGINE_MIGRATE(), (sql) => sql.unsafe(`REVOKE INSERT, UPDATE ${revoke}`));
     try {
       await bag.set!("REFUSED", "value").then(
@@ -726,7 +733,7 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
       await expect(bag.delete!("REFUSED")).rejects.toMatchObject({ code: "PERMISSION_DENIED" });
     } finally {
       await as(ENGINE_MIGRATE(), (sql) =>
-        sql.unsafe(`GRANT INSERT, UPDATE ON oke_vault_secrets TO "${names.vault}"`),
+        sql.unsafe(`GRANT INSERT, UPDATE ON oke.oke_vault_secrets TO "${names.vault}"`),
       );
       await bag.close!();
     }

@@ -48,7 +48,12 @@ export function SchemaTableNode({ data }: NodeProps<SchemaTableNode>): JSX.Eleme
         }}
       >
         <span className="size-2 shrink-0 rounded-full" style={{ background: hex }} aria-hidden />
-        <span className="min-w-0 truncate font-semibold text-foreground">{table.name}</span>
+        <span className="min-w-0 truncate font-semibold text-foreground">
+          {table.schema ? (
+            <span className="font-normal text-muted-foreground">{table.schema}.</span>
+          ) : null}
+          {table.name}
+        </span>
         <span
           data-slot="store-schema-rls"
           data-rls={table.rls === true ? "on" : "off"}

@@ -22,6 +22,7 @@ import {
   schemaColumnsForChild,
   type QuerySchemaColumn,
 } from "../lib/query-schema.ts";
+import { qualifiedChildName } from "../lib/sql-catalog.ts";
 import { SchemaColumnMarks } from "../schema/schema-constraint-icon.tsx";
 import type { StoreQueryFacet } from "../state/store-selection.ts";
 
@@ -30,7 +31,7 @@ export interface QuerySchemaPanelProps {
   readonly store: StoreListStore | null | undefined;
   readonly facet: StoreQueryFacet;
   readonly manifest: Manifest | null;
-  readonly onPickTable: (name: string) => void;
+  readonly onPickTable: (name: string, schema?: string) => void;
   readonly onPickColumn: (table: string, column: string) => void;
   readonly onCollapse?: () => void;
   readonly tenant?: string | null;
@@ -83,9 +84,15 @@ export function QuerySchemaPanel({
         {children.length === 0 ? (
           <li className="px-2 py-4 text-[11px] text-muted-foreground">No resources.</li>
         ) : (
-          children.map((child) => (
+          [
+            ...children.filter((child) => child.engine !== true),
+            ...children.filter((child) => child.engine === true),
+          ].map((child, index, ordered) => (
             <SchemaChild
               key={child.effectRef}
+              heading={
+                child.engine === true && ordered[index - 1]?.engine !== true ? "Engine" : undefined
+              }
               store={store}
               child={child}
               facet={facet}
@@ -104,6 +111,7 @@ export function QuerySchemaPanel({
 }
 
 function SchemaChild({
+  heading,
   store,
   child,
   facet,
@@ -114,12 +122,14 @@ function SchemaChild({
   tenant,
   tenancyDeclared,
 }: {
+  /** Group label above the first engine table. */
+  readonly heading?: string;
   readonly store: StoreListStore | null | undefined;
   readonly child: StoreListChild;
   readonly facet: StoreQueryFacet;
   readonly manifest: Manifest | null;
   readonly sqlColumns?: readonly QuerySchemaColumn[];
-  readonly onPickTable: (name: string) => void;
+  readonly onPickTable: (name: string, schema?: string) => void;
   readonly onPickColumn: (table: string, column: string) => void;
   readonly tenant: string | null;
   readonly tenancyDeclared: boolean;
@@ -131,6 +141,14 @@ function SchemaChild({
 
   return (
     <li>
+      {heading ? (
+        <p
+          className={cn(SECTION_HEAD_CLASS, "border-t border-border/60 px-2 py-1 font-mono")}
+          data-slot="store-query-schema-engine"
+        >
+          {heading}
+        </p>
+      ) : null}
       <div className="flex items-center">
         {expandable ? (
           <button
@@ -150,10 +168,11 @@ function SchemaChild({
         )}
         <button
           type="button"
-          onClick={() => onPickTable(child.name)}
+          onClick={() => onPickTable(child.name, child.schema)}
           className="min-w-0 flex-1 truncate px-2 py-1.5 text-left font-mono text-[11px] text-foreground hover:bg-muted/50"
-          title={isSql ? `SELECT * FROM "${child.name}"` : `list ${child.name}:`}
+          title={isSql ? `SELECT * FROM ${qualifiedChildName(child)}` : `list ${child.name}:`}
         >
+          {child.schema ? <span className="text-muted-foreground">{child.schema}.</span> : null}
           {child.name}
         </button>
       </div>
