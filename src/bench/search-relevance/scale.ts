@@ -1,6 +1,7 @@
 /**
- * Query time, index size and build time on 100k rows, and HNSW build time and
- * recall on 100k vectors. Real PostgreSQL only.
+ * Query time and index size on 100k rows through `okengine/search` in a flow, the
+ * same for the OKModel variants, and HNSW build time and recall on 100k vectors.
+ * Real PostgreSQL only.
  *
  *   OKE_TEST_POSTGRES_URL=postgres://… bun src/bench/search-relevance/scale.ts
  *
@@ -15,15 +16,21 @@ import { testing } from "okmodel/testing";
 import {
   VARIANTS,
   anyWordOf,
-  applyEngineTables,
-  backfillCurrent,
-  currentEngine,
   variantEngine,
   variantSchema,
   type Engine,
   type Variant,
 } from "./engines.ts";
 import { dropDatabases, freshDatabase } from "./server.ts";
+import { postgresDriver } from "../../drivers/postgres.ts";
+import {
+  searchApp,
+  searchSchema,
+} from "../../elements/store/search.fixture.ts";
+import { createStoreRuntime } from "../../elements/store/runtime.ts";
+import { oke } from "../../kernel/app.ts";
+import { signedPostgres } from "../../kernel/signed-db.fixture.ts";
+import { createTestApp, type TestApp } from "../../test/create-test-app.ts";
 import { loadDocuments, loadQueries, type Doc } from "./testset.ts";
 import { percentile } from "../lib/report.ts";
 
@@ -101,49 +108,105 @@ async function latency(engine: Engine) {
     samples: samples.length,
     p50Ms: percentile(samples, 50),
     p95Ms: percentile(samples, 95),
-    p95ByGroup: Object.fromEntries([...byGroup].map(([g, s]) => [g, percentile(s, 95)])),
+    p95ByGroup: Object.fromEntries(
+      [...byGroup].map(([g, s]) => [g, percentile(s, 95)]),
+    ),
   };
 }
 
-async function measureCurrent(docs: readonly Doc[]) {
-  const url = await freshDatabase("scale");
-  await applyEngineTables(url);
-  const db = new Bun.SQL(url, { max: 1 });
-  await db`create table docs (id text primary key, title text not null, body text not null)`;
-  await load(db, docs);
-  await db.unsafe("vacuum analyze docs");
-  const before = await tableBytes(db, "docs");
-  const buildSeconds = await seconds(() => backfillCurrent(url));
-  await db.unsafe("vacuum analyze");
-  const [sizes] = await db.unsafe(`select
-    pg_relation_size('docs___oke_tsv_gin')::float8 as index_bytes,
-    (pg_total_relation_size('oke.oke_search_df') + pg_total_relation_size('oke.oke_search_stats'))::float8 as stats_bytes,
-    (select count(*) from oke.oke_search_df)::float8 as terms`);
-  const columnBytes = (await tableBytes(db, "docs")) - before;
+const KEY = "search-relevance-scale-signing-key-0123456789";
+const TENANT = "a";
 
-  // How often the 50-row candidate cap (no ORDER BY) drops matching rows.
-  let capped = 0;
-  for (const q of loadQueries()) {
-    const [row] = await db.unsafe(
-      "select count(*)::float8 as n from docs where __oke_tsv @@ plainto_tsquery('english', $1)",
-      [q.text],
+/**
+ * `okengine/search` as an app runs it: the app's login, column tenancy with one
+ * tenant, `searchFor()` inside a flow, `limit` 20.
+ */
+async function measureSearch(docs: readonly Doc[]) {
+  const fixture = new URL(
+    "../../elements/store/search.fixture.ts",
+    import.meta.url,
+  ).pathname;
+  const database = await signedPostgres(
+    process.env.OKE_TEST_POSTGRES_URL!,
+    `import { searchSchema } from ${JSON.stringify(fixture)};
+export const appSchema = searchSchema("column", [process.env.OKE_CONTEXT_KEY!]).schema;
+`,
+    { OKE_CONTEXT_KEY: KEY },
+  );
+  const db = new Bun.SQL(database.adminUrl, { max: 1 });
+  let harness: TestApp | undefined;
+  try {
+    for (let at = 0; at < docs.length; at += BATCH) {
+      await db.unsafe(
+        `insert into articles (id, title, body, "tenantId")
+         select id, title, body, $2 from json_to_recordset($1::text::json) as r(id text, title text, body text)`,
+        [JSON.stringify(docs.slice(at, at + BATCH)), TENANT],
+      );
+    }
+    await db.unsafe("vacuum analyze articles");
+    const [sizes] = await db.unsafe(
+      `select pg_relation_size(indexrelid)::float8 as index_bytes from pg_index
+       where indrelid = 'articles'::regclass and pg_get_indexdef(indexrelid) like '%gin%'`,
     );
-    if (row.n > 50) capped++;
+
+    const { db: store, bindings } = searchApp(
+      searchSchema("column", [KEY]).schema,
+    );
+    const app = oke({
+      name: "search-scale",
+      stores: [store],
+      bindings,
+      autoBoot: false,
+      gate: { auth: { tenant: true } },
+    });
+    harness = await createTestApp(app, {
+      capability: "open",
+      boot: {
+        elements: {
+          store: createStoreRuntime({
+            drivers: { sql: postgresDriver },
+            sql: { app: { name: "app", primary: { url: database.urls.app } } },
+            modelAdapter: "bun",
+          }),
+        },
+        config: { drivers: { store: { sql: { test: "postgres" } } } },
+      },
+    });
+    const search = harness.api["articles"]!["search"]!;
+    // A word no document holds makes every call a new input, so none is answered from
+    // the flow cache; it matches nothing, so the rows and their order stay.
+    let call = 0;
+    let fewest = Number.POSITIVE_INFINITY;
+    const engine: Engine = {
+      name: "okengine/search, one tenant, limit 20",
+      search: async (q) => {
+        const result = await search(
+          { q: `${q} zzq${call++}` },
+          { tenant: TENANT },
+        );
+        const rows = result.data as Array<{ id: string }> | null;
+        if (!rows) throw new Error(JSON.stringify(result.error));
+        fewest = Math.min(fewest, rows.length);
+        return rows.map((r) => r.id);
+      },
+      close: async () => {},
+    };
+    const measured = await latency(engine);
+    if (fewest < 1)
+      throw new Error(
+        "a query found nothing: the timing would not be a search",
+      );
+    return {
+      name: engine.name,
+      indexBytes: sizes.index_bytes,
+      fewestRows: fewest,
+      ...measured,
+    };
+  } finally {
+    await harness?.app.stop();
+    await db.close();
+    await database.drop();
   }
-  await db.close();
-  const engine = await currentEngine(url);
-  const result = {
-    name: "current",
-    buildSeconds,
-    indexBytes: sizes.index_bytes,
-    columnBytes,
-    statsBytes: sizes.stats_bytes,
-    terms: sizes.terms,
-    queriesOverCandidateCap: capped,
-    ...(await latency(engine)),
-  };
-  await engine.close();
-  return result;
 }
 
 async function measureVariant(variant: Variant, docs: readonly Doc[]) {
@@ -161,9 +224,12 @@ async function measureVariant(variant: Variant, docs: readonly Doc[]) {
     "select indexname as name, indexdef as ddl from pg_indexes where tablename = 'docs' and indexdef like '%gin%'",
   );
   if (columns.length === 0 || indexes.length !== columns.length) {
-    throw new Error(`${variant.name}: expected one generated column and one GIN index each`);
+    throw new Error(
+      `${variant.name}: expected one generated column and one GIN index each`,
+    );
   }
-  for (const c of columns) await db.unsafe(`alter table docs drop column ${c.name}`);
+  for (const c of columns)
+    await db.unsafe(`alter table docs drop column ${c.name}`);
   await load(db, docs);
   await db.unsafe("vacuum analyze docs");
   const before = await tableBytes(db, "docs");
@@ -176,7 +242,9 @@ async function measureVariant(variant: Variant, docs: readonly Doc[]) {
   await db.unsafe("vacuum analyze docs");
   let indexBytes = 0;
   for (const i of indexes) {
-    const [row] = await db.unsafe(`select pg_relation_size('${i.name}')::float8 as n`);
+    const [row] = await db.unsafe(
+      `select pg_relation_size('${i.name}')::float8 as n`,
+    );
     indexBytes += row.n;
   }
   const columnBytes = (await tableBytes(db, "docs")) - before;
@@ -219,7 +287,9 @@ async function measureHnsw() {
     { id: t.integer(), embedding: vector.vector(DIMS) },
     { indexes: (c) => [vector.hnsw(c.embedding, { metric: "cosine" })] },
   );
-  await testing(open({ url }), { schema: schema({ tables: [items], extensions: [vector] }) });
+  await testing(open({ url }), {
+    schema: schema({ tables: [items], extensions: [vector] }),
+  });
   const db = new Bun.SQL(url, { max: 1 });
   const [index] = await db.unsafe(
     "select indexname as name, indexdef as ddl from pg_indexes where indexdef like '%hnsw%'",
@@ -243,19 +313,27 @@ async function measureHnsw() {
   );
 
   const query = vectorSource(3);
-  const queries = Array.from({ length: VECTOR_QUERIES }, () => `[${query().join(",")}]`);
+  const queries = Array.from(
+    { length: VECTOR_QUERIES },
+    () => `[${query().join(",")}]`,
+  );
   const top = async (sql: string, q: string) => {
     const t0 = performance.now();
     const rows: Array<{ id: number }> = await db.unsafe(sql, [q]);
     return { ids: rows.map((r) => r.id), ms: performance.now() - t0 };
   };
   // `+ 0` hides the operator from the index: an exact scan.
-  const exactSql = "select id from items order by (embedding <=> $1::vector) + 0 limit 10";
-  const approxSql = "select id from items order by embedding <=> $1::vector limit 10";
+  const exactSql =
+    "select id from items order by (embedding <=> $1::vector) + 0 limit 10";
+  const approxSql =
+    "select id from items order by embedding <=> $1::vector limit 10";
   const exact: Array<{ ids: number[]; ms: number }> = [];
   for (const q of queries) exact.push(await top(exactSql, q));
-  const [plan] = await db.unsafe(`explain (format json) ${approxSql}`, [queries[0]]);
-  if (!JSON.stringify(plan).includes(index.name)) throw new Error("the HNSW index is not used");
+  const [plan] = await db.unsafe(`explain (format json) ${approxSql}`, [
+    queries[0],
+  ]);
+  if (!JSON.stringify(plan).includes(index.name))
+    throw new Error("the HNSW index is not used");
 
   const search = [];
   for (const efSearch of [40, 100, 200]) {
@@ -289,13 +367,27 @@ async function measureHnsw() {
   };
 }
 
-const out = join(import.meta.dir, "..", "results", "search-relevance-scale.json");
+const out = join(
+  import.meta.dir,
+  "..",
+  "results",
+  "search-relevance-scale.json",
+);
 try {
   const docs = corpus();
-  const lexical: object[] = [await measureCurrent(docs)];
+  const lexical: object[] = [await measureSearch(docs)];
   console.log(lexical.at(-1));
-  for (const name of ["two: arabic, english", "two: arabic+fold, english", "arabic"]) {
-    lexical.push(await measureVariant(anyWordOf(VARIANTS.find((v) => v.name === name)!), docs));
+  for (const name of [
+    "two: arabic, english",
+    "two: arabic+fold, english",
+    "arabic",
+  ]) {
+    lexical.push(
+      await measureVariant(
+        anyWordOf(VARIANTS.find((v) => v.name === name)!),
+        docs,
+      ),
+    );
     console.log(lexical.at(-1));
   }
   // The default all-words match, to price what any-word matching costs.
