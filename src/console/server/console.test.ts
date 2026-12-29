@@ -488,7 +488,7 @@ describe("console boot under oke dev compose env", () => {
   const isolatedDevConfig = {
     drivers: {
       store: {
-        sql: { dev: "memory" },
+        sql: "pglite",
         kv: { dev: "memory" },
         files: { dev: "memory" },
         index: { dev: "memory" },

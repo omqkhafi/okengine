@@ -3,7 +3,6 @@
  * extensions / RLS policies).
  */
 
-import type { Manifest } from "../../../../../../manifest/types.ts";
 import type { StoreListChild } from "@/client.ts";
 
 /** Catalog kind on a SQL store child. */
@@ -48,21 +47,12 @@ export function storeChildShowsRls(child: StoreListChild): boolean {
 }
 
 /**
- * Policy count for the resource-header RLS chip.
- *
- * Prefers the store list's count; falls back to Manifest `table.policies`.
+ * Policy count for the resource-header RLS chip, as the store list reports it.
  *
  * @param child - Store-list child
- * @param manifest - Current Manifest, or null
- * @param storeName - Manifest store key
  */
-export function storeChildRlsPolicyCount(
-  child: StoreListChild,
-  manifest: Manifest | null,
-  storeName: string,
-): number {
-  if (typeof child.rlsPolicyCount === "number") return child.rlsPolicyCount;
-  return Object.keys(manifest?.stores?.[storeName]?.tables?.[child.name]?.policies ?? {}).length;
+export function storeChildRlsPolicyCount(child: StoreListChild): number {
+  return child.rlsPolicyCount ?? 0;
 }
 
 /**

@@ -107,7 +107,7 @@ describe("openFiles maps S3 throws", () => {
       files: { uploads: { client: fake } },
     });
     runtime.register(uploads);
-    const handle = (await runtime.open(uploads, { effects: {} })) as FilesStoreFxHandle;
+    const handle = (await runtime.open(uploads)) as FilesStoreFxHandle;
     try {
       await handle.put("a.bin", new Uint8Array([1]));
       throw new Error("expected mapped failure");
@@ -130,7 +130,7 @@ describe("openFiles maps S3 throws", () => {
       files: { escapes: { root: `${process.env.TMPDIR ?? "/tmp"}/oke-files-escape` } },
     });
     runtime.register(uploads);
-    const handle = (await runtime.open(uploads, { effects: {} })) as FilesStoreFxHandle;
+    const handle = (await runtime.open(uploads)) as FilesStoreFxHandle;
     try {
       await handle.put("../secret", "x");
       throw new Error("expected mapped failure");

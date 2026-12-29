@@ -377,10 +377,7 @@ async function executeInLocale(
     requestId: runId,
     ...(extras?.job ? { job: extras.job } : {}),
     flowTenantScoped,
-    ...(extras?.trustedInvoke === true && extras.revealPii === true ? { revealPii: true } : {}),
-    rlsGateNames: gateNamesOf(trigger),
-    rlsBypass: extras?.bypassGates === true || flowDef.plane === "operator",
-    ...(extras?.rls ? { rls: extras.rls } : {}),
+    gateNames: gateNamesOf(trigger),
     ...(capability ? { capability } : {}),
     ...(booted
       ? {
@@ -410,9 +407,6 @@ async function executeInLocale(
           locale: resolvedLocale,
           parentId: runId,
           ...(tenantEnabled ? { tenant: { id: fx.tenant.id } } : {}),
-          ...(extras?.trustedInvoke === true && extras.revealPii === true
-            ? { trustedInvoke: true, revealPii: true }
-            : {}),
         },
       );
       if (inner.failure) return inner.failure;

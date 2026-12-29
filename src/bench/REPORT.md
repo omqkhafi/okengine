@@ -29,6 +29,8 @@ Harness-only bugs (no product impact, each fixed before final runs, sustained re
 
 ## G1 — Serialized RLS queue (PGlite)
 
+> **Removed.** The bench measured the 0.24 store handle, which is gone. The numbers are kept as a record.
+
 **Command:** `OKE_BENCH=1 bun test ./src/bench/g01-rls-stamp.bench.ts --timeout 120000`
 Sweep N ∈ {10,50,100,200,500} × bind shapes {3,4 binds} on one PGlite connection behind `withRlsStampLock`.
 
@@ -99,6 +101,8 @@ Ping 4,381 rps (**−20.4 % vs G5 baseline** under contention), live SSE fan-out
 
 ## G8 — Raw Store SQL
 
+> **G8a and G8c removed.** They measured the 0.24 store handle, which is gone; `g19-okmodel-store-crud` measures the same operations on OKModel. G8b (durable KV) still runs.
+
 **Command:** `OKE_BENCH=1 OKE_TEST_POSTGRES=1 DATABASE_URL=$DATABASE_URL bun test ./src/bench/g08-{store-sql,store-kv-durable,conn-oversubscribe}.bench.ts --timeout 300000`
 
 - **G8a sustained SQL:** insert ~4,100/s (p99 0.99 ms), update 3,083/s (p99 0.95 ms), mixed read+write 1,782/s. Artifact: `G8a-…json`
@@ -143,6 +147,8 @@ Artifacts: `G13{a,b,c,d}-…json` (G13d carries both issue→fix→re-measured t
 Full `load-child serve` + `installGracefulShutdown`; 220 held SSE + 60 workers (~122k reqs, 3,026 RLS stamp writes) → frozen batch of 50 stamp writes → SIGTERM mid-handler: **50/50 in-flight drained, 0 dropped**, all SSE closed, time-to-exit ~202–219 ms. Methodology note in artifact: first calibration miscounted post-SIGTERM new-connection refusals as dropped work → replaced with frozen-batch design (harness-only change). Artifact: `G14-graceful-shutdown-…json`
 
 ## G15 — Cascading failure (slow Postgres)
+
+> **Removed.** The bench measured the 0.24 store handle, which is gone. The numbers are kept as a record.
 
 **Command:** `OKE_BENCH=1 OKE_BENCH_PG_DELAY_MS=500 OKE_TEST_POSTGRES=1 DATABASE_URL=$DATABASE_URL bun test ./src/bench/g15-postgres-degradation.bench.ts --timeout 300000`
 Test-only `delayedPostgresDriver()` wrapper sleeps before every query; live pgdog PG only.

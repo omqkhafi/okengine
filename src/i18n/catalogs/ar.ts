@@ -84,10 +84,6 @@ export const builtinAr = {
       cause: "{where} يستدعي trusted() بلا سبب نصي صريح.",
       fix: 'مرّر سبباً نصياً صريحاً: trusted(client, "ملء عمود البحث"). يُسجَّل في سجل التشغيل وفي البيان.',
     },
-    "1110": {
-      cause: "جدول النطاق غير موجود — لم تُطبَّق الترحيلات.",
-      fix: "شغّل `oke db migrate` على هذه البيئة.",
-    },
     "1111": {
       cause: 'التدفق "{flow}" لا يستطيع {action} "{resource}" عبر fx.store: {reason}.',
       fix: "{fix}",

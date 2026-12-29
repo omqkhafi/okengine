@@ -7,7 +7,7 @@
  * (journal, signals, durable KV, runs) and `fx.store(db)` on one PGlite that the
  * harness starts once per test process. Each `createTestApp` gets the schema
  * applied and empty; `t.close()` gives the database back to the next one. An app
- * with no OKModel store keeps the in-process memory SQL driver.
+ * that declares no `store.sql` opens no SQL database.
  *
  * @example
  * ```ts
@@ -44,7 +44,6 @@ import type { SignalDecl } from "../elements/signal.ts";
 import type { VaultSecretDecl } from "../elements/vault.ts";
 import { extractManifest } from "../compiler/extract.ts";
 import { carriesEngineTables } from "../elements/store/engine-model.ts";
-import { isOkModelSchema } from "../elements/store/okmodel-schema.ts";
 import type { StoreRuntime } from "../elements/store.ts";
 import type { OkeApp } from "../kernel/app.ts";
 import type { BootOptions } from "../kernel/boot.ts";
@@ -264,8 +263,7 @@ async function isTestAppRoot(dir: string): Promise<boolean> {
 /**
  * Boot `app` with memory / frozen / console / mock drivers.
  *
- * When a `store.sql` of the app (or of `options.boot.stores`) is an OKModel schema,
- * that store, the engine state (journal, signals, durable KV, runs) and `fx.store(db)`
+ * A `store.sql` of the app (or of `options.boot.stores`), the engine state (journal, signals, durable KV, runs) and `fx.store(db)`
  * run on the PGlite the harness shares across the test process, with the schema
  * applied and empty. Spread `okeTables` into the schema to put the engine state
  * there too. One OKModel app holds the database at a time: `await t.close()` (or
@@ -308,14 +306,10 @@ export async function createTestApp<App extends OkeApp>(
     return out;
   };
 
-  // Harness contract is in-process memory SQL (same as vault/channel/ai/runs).
-  // Global `STORE_SQL_DEFAULTS.test` is PGLite for real app boots — do not inherit
-  // that here, or every insert pays cold WASM+pgvector init (~seconds). Dialects
-  // that need PGLite pass `boot.config.drivers.store.sql` explicitly.
   const bootConfig = options.boot?.config;
   const stores = options.boot?.stores ?? appOpts.stores;
   const modelSchemas = (stores ?? []).flatMap((decl) =>
-    decl.facet === "sql" && isOkModelSchema(decl.schema) ? [decl.schema] : [],
+    decl.facet === "sql" ? [decl.schema] : [],
   );
   // An OKModel store runs on the process-wide PGlite unless the config names a
   // SQL driver (an explicit `drivers.store.sql` wins and boots as it says).
@@ -326,10 +320,6 @@ export async function createTestApp<App extends OkeApp>(
     ...(sharedModel ? { db: { ...(bootConfig?.db ?? {}), driver: "pglite" as const } } : {}),
     drivers: {
       ...(bootConfig?.drivers ?? {}),
-      store: {
-        ...(bootConfig?.drivers?.store ?? {}),
-        sql: bootConfig?.drivers?.store?.sql ?? { test: "memory" },
-      },
       // Engine state in the app's own store: durable flows, queued signals and
       // runs go through its OKModel client, the way a `postgres` boot does.
       ...(engineOnModel

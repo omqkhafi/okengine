@@ -1,11 +1,11 @@
 /**
- * Store seeding demo — env → seed blocks + upsert idempotency.
+ * Store seeding demo — env → seed blocks + a second run.
  *
  * Claim: essential always runs; ConfigEnv `dev` lights seed `dev`; `prod`
- * lights seed `prod`; `test` lights essential only. Upsert inserts once, then
- * already-existed unless onExisting:"update".
+ * lights seed `prod`; `test` lights essential only. `insert` with `onConflict`
+ * inserts once, then updates the row that is there.
  *
- * Source: resolveSeedCategory + SqlStoreHandle.upsert.
+ * Source: resolveSeedCategory + OKModel `insert(…, { onConflict })`.
  */
 
 "use client";
@@ -30,28 +30,27 @@ function categoryFor(env: SeedEnv): "dev" | "prod" | null {
 
 const BLOCKS = ["essential", "dev", "prod"] as const;
 
-const UPSERT_PHASES = [
-  { status: "upserted", label: "first run — insert" },
-  { status: "already-existed", label: "repeat — no-op" },
-  { status: "changed", label: 'onExisting: "update"' },
+const RUN_PHASES = [
+  { status: "inserted", label: "first run — a new row" },
+  { status: "updated", label: "next run — the same row, no duplicate" },
 ] as const;
 
 /**
- * Ambient demo: which seed blocks fire per ConfigEnv, plus upsert outcomes.
+ * Ambient demo: which seed blocks fire per ConfigEnv, plus what a repeated run does.
  */
 export function StoreSeeding() {
   const tick = useTick(TICK_MS);
-  // Reduced motion: settled local + already-existed (idempotent re-run).
+  // Reduced motion: settled local + updated (a repeated run).
   const envIndex = tick === null ? 0 : tick % ENVS.length;
   const env = ENVS[envIndex]!;
   const category = categoryFor(env);
-  const upsertPhase = tick === null ? 1 : Math.floor(tick / ENVS.length) % UPSERT_PHASES.length;
-  const upsert = UPSERT_PHASES[upsertPhase]!;
+  const runPhase = tick === null ? 1 : Math.floor(tick / ENVS.length) % RUN_PHASES.length;
+  const run = RUN_PHASES[runPhase]!;
 
   return (
     <figure
       className="@container not-prose my-0 w-full max-w-full min-w-0 overflow-hidden rounded-xl border border-fd-border bg-fd-card"
-      aria-label="oke db seed: essential always runs; dev lights the dev block; prod lights prod; test runs essential only. Upsert inserts once, then already-existed unless onExisting update."
+      aria-label="oke db seed: essential always runs; dev lights the dev block; prod lights prod; test runs essential only. A second run inserts nothing twice: onConflict updates the row that is there."
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-fd-border px-4 py-2.5 sm:px-5">
         <p className="text-sm font-medium text-fd-foreground">Seed blocks by env</p>
@@ -139,11 +138,9 @@ export function StoreSeeding() {
 
       <div className="border-t border-fd-border px-4 py-3 sm:px-5">
         <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-          <p className="text-xs font-medium text-fd-foreground">
-            upsert — existence, not correction
-          </p>
+          <p className="text-xs font-medium text-fd-foreground">a seed can run again</p>
           <code className="font-mono text-[10px] text-fd-muted-foreground">
-            matchOn → {upsert.status}
+            onConflict → {run.status}
           </code>
         </div>
         <RevealGroup
@@ -158,12 +155,12 @@ export function StoreSeeding() {
             notes id=&quot;welcome&quot;
           </RevealItem>
           <RevealItem as="div" className="flex flex-wrap gap-1.5">
-            {UPSERT_PHASES.map((p, i) => (
+            {RUN_PHASES.map((p, i) => (
               <code
                 key={p.status}
                 className={cn(
                   "rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors duration-300",
-                  i === upsertPhase ? tone.active : "border-fd-border text-fd-muted-foreground",
+                  i === runPhase ? tone.active : "border-fd-border text-fd-muted-foreground",
                 )}
               >
                 {p.status}
@@ -174,7 +171,7 @@ export function StoreSeeding() {
             as="div"
             className="text-[11px] leading-relaxed text-pretty text-fd-muted-foreground @min-[28rem]:ml-auto"
           >
-            {upsert.label}
+            {run.label}
           </RevealItem>
         </RevealGroup>
       </div>

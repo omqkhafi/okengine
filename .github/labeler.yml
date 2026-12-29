@@ -36,9 +36,6 @@
           - "src/drivers/meilisearch.integration.test.ts"
           - "src/drivers/pg-extensions.ts"
           - "src/drivers/pg-extensions.test.ts"
-          - "src/drivers/pg-rls.ts"
-          - "src/drivers/pg-rls.test.ts"
-          - "src/drivers/pg-rls-row-passes.ts"
           - "src/drivers/kv-lua.ts"
 
 "area: channel":

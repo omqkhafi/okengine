@@ -4,9 +4,10 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
+import { schema, t as c, table } from "okmodel/pg";
 import { z } from "zod";
 import { gate } from "../elements/gate.ts";
-import { field, id, now, store } from "../elements/store.ts";
+import { store } from "../elements/store.ts";
 import { createTestApp, type TestApiCall, type TestApp } from "../test/create-test-app.ts";
 import { isStoreResourceRef } from "../elements/store/cache.ts";
 import type { Effects } from "../manifest/types.ts";
@@ -22,11 +23,8 @@ afterEach(() => {
   resetNoEffectsWarnForTests();
 });
 
-const notes = store.schema.table("notes", {
-  id: field.text().primaryKey().defaultFn(id),
-  title: field.text().notNull(),
-  createdAt: field.integer().notNull().defaultFn(now),
-});
+const notes = table("notes", { id: c.text().primaryKey(), title: c.text() });
+const notesSchema = schema({ tables: [notes] });
 
 const NoteOut = z.object({ id: z.string(), title: z.string() });
 
@@ -42,7 +40,7 @@ describe("automatic tier-1 cache from effects", () => {
   test("read-only flow caches the second call without cache: on the flow", async () => {
     resetBindings();
     resetFlowSeq();
-    const db = store.sql("app", { schema: { notes } });
+    const db = store.sql("app", { schema: notesSchema });
     let lists = 0;
     const list = on(
       http.get("/notes", { out: z.array(NoteOut) }).public(),
@@ -76,10 +74,10 @@ describe("automatic tier-1 cache from effects", () => {
     await t.close();
   });
 
-  test("execute reports cache; revealPii trusted invoke is not a hit", async () => {
+  test("execute reports cache: a miss, then a hit", async () => {
     resetBindings();
     resetFlowSeq();
-    const db = store.sql("app", { schema: { notes } });
+    const db = store.sql("app", { schema: notesSchema });
     const list = on(
       http.get("/notes", { out: z.array(NoteOut) }).public(),
       flow("notes.list", {
@@ -101,19 +99,13 @@ describe("automatic tier-1 cache from effects", () => {
     const second = await app.execute(list, {}, trigger);
     expect(first.cache).toBe("miss");
     expect(second.cache).toBe("hit");
-
-    const revealed = await app.execute(list, {}, trigger, {
-      trustedInvoke: true,
-      revealPii: true,
-    });
-    expect(revealed.cache).not.toBe("hit");
     await t.close();
   });
 
   test("cache: false opts out", async () => {
     resetBindings();
     resetFlowSeq();
-    const db = store.sql("app", { schema: { notes } });
+    const db = store.sql("app", { schema: notesSchema });
     let lists = 0;
     const list = on(
       http.get("/notes").public(),
@@ -144,15 +136,14 @@ describe("automatic tier-1 cache from effects", () => {
   test("read-only flow without declared effects caches from ledgered store reads", async () => {
     resetBindings();
     resetFlowSeq();
-    const db = store.sql("app", { schema: { notes } });
+    const db = store.sql("app", { schema: notesSchema });
     let lists = 0;
     const list = on(
       http.get("/notes", { out: z.array(NoteOut) }).public(),
       flow("notes.list", {
         do: async (_input, fx) => {
           lists += 1;
-          const rows = await fx.store(db).select().from(notes);
-          return rows.map((row) => ({ id: String(row.id), title: String(row.title) }));
+          return fx.store(db).notes.find({ limit: 50 });
         },
       }),
     );
@@ -189,7 +180,7 @@ describe("automatic tier-1 cache from effects", () => {
   test("a write invalidates the cached read", async () => {
     resetBindings();
     resetFlowSeq();
-    const db = store.sql("app", { schema: { notes } });
+    const db = store.sql("app", { schema: notesSchema });
     let lists = 0;
     const list = on(
       http.get("/notes").public(),
@@ -229,15 +220,14 @@ describe("automatic tier-1 cache from effects", () => {
   test("a write without declared effects still invalidates the cached read", async () => {
     resetBindings();
     resetFlowSeq();
-    const db = store.sql("app", { schema: { notes } });
+    const db = store.sql("app", { schema: notesSchema });
     let lists = 0;
     const list = on(
       http.get("/notes", { out: z.array(NoteOut) }).public(),
       flow("notes.list", {
         do: async (_input, fx) => {
           lists += 1;
-          const rows = await fx.store(db).select().from(notes);
-          return rows.map((row) => ({ id: String(row.id), title: String(row.title) }));
+          return fx.store(db).notes.find({ limit: 50 });
         },
       }),
     );
@@ -246,7 +236,7 @@ describe("automatic tier-1 cache from effects", () => {
       flow("notes.create", {
         do: async (input, fx) => {
           const id = `n-${lists + 1}`;
-          await fx.store(db).insert(notes).values({ id, title: input.title });
+          await fx.store(db).notes.insert({ id, title: input.title });
           return { id, title: input.title };
         },
       }),
@@ -271,7 +261,7 @@ describe("automatic tier-1 cache from effects", () => {
   test("omitted cache caches a pure store read", async () => {
     resetBindings();
     resetFlowSeq();
-    const db = store.sql("app", { schema: { notes } });
+    const db = store.sql("app", { schema: notesSchema });
     let lists = 0;
     const list = on(
       http.get("/notes").public(),
@@ -299,7 +289,7 @@ describe("automatic tier-1 cache from effects", () => {
   test("cache.auto false turns automatic caching off", async () => {
     resetBindings();
     resetFlowSeq();
-    const db = store.sql("app", { schema: { notes } });
+    const db = store.sql("app", { schema: notesSchema });
     let lists = 0;
     const list = on(
       http.get("/notes").public(),
@@ -328,7 +318,7 @@ describe("automatic tier-1 cache from effects", () => {
   test("cache: true opts one flow in without the app switch", async () => {
     resetBindings();
     resetFlowSeq();
-    const db = store.sql("app", { schema: { notes } });
+    const db = store.sql("app", { schema: notesSchema });
     let lists = 0;
     const list = on(
       http.get("/notes", { out: z.array(NoteOut) }).public(),
@@ -368,7 +358,7 @@ describe("automatic tier-1 cache from effects", () => {
     test(`${side.kind} effects run the handler on every call`, async () => {
       resetBindings();
       resetFlowSeq();
-      const db = store.sql("app", { schema: { notes } });
+      const db = store.sql("app", { schema: notesSchema });
       let lists = 0;
       const list = on(
         http.get("/notes").public(),
@@ -398,14 +388,14 @@ describe("automatic tier-1 cache from effects", () => {
   test("a ledgered call beside a store read is not cached", async () => {
     resetBindings();
     resetFlowSeq();
-    const db = store.sql("app", { schema: { notes } });
+    const db = store.sql("app", { schema: notesSchema });
     let lists = 0;
     const list = on(
       http.get("/notes", { out: z.array(NoteOut) }).public(),
       flow("notes.list", {
         do: async (_input, fx) => {
           lists += 1;
-          await fx.store(db).select().from(notes);
+          await fx.store(db).notes.find({ limit: 50 });
           await fx.call("notes.missing", {});
           return [{ id: "n1", title: "Harbor" }];
         },
@@ -428,7 +418,7 @@ describe("automatic tier-1 cache from effects", () => {
   test("two tenants do not share a cache hit", async () => {
     resetBindings();
     resetFlowSeq();
-    const db = store.sql("app", { schema: { notes } });
+    const db = store.sql("app", { schema: notesSchema });
     let lists = 0;
     const list = on(
       http.get("/notes").public(),
@@ -460,7 +450,7 @@ describe("automatic tier-1 cache from effects", () => {
   test("two locales do not share a cache hit", async () => {
     resetBindings();
     resetFlowSeq();
-    const db = store.sql("app", { schema: { notes } });
+    const db = store.sql("app", { schema: notesSchema });
     let lists = 0;
     const list = on(
       http.get("/notes").public(),

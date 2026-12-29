@@ -6,13 +6,14 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { schema, t, table } from "okmodel/pg";
 import { z } from "zod";
 import { gate } from "../../elements/gate.ts";
 import { oke } from "../../kernel/app.ts";
 import { flow, resetFlowSeq } from "../../kernel/flow.ts";
 import { on, resetBindings } from "../../kernel/on.ts";
 import { http } from "../../kernel/triggers.ts";
-import { field, store } from "../../elements/store.ts";
+import { store } from "../../elements/store.ts";
 import { PII_MASK } from "../../elements/store/classify.ts";
 import { createTestApp } from "../../test/create-test-app.ts";
 import type { Manifest } from "../../manifest/types.ts";
@@ -562,12 +563,12 @@ describe("console flows invoke", () => {
 
   test("revealPii unmasks store-classified columns the handler reads", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "oke-console-flows-store-pii-"));
-    const views = store.schema.table("views", {
-      id: field.text().primaryKey(),
-      name: field.text().notNull(),
-      ownerEmail: field.text().pii(),
+    const views = table("views", {
+      id: t.text().primaryKey(),
+      name: t.text(),
+      ownerEmail: t.text(),
     });
-    const db = store.sql("db", { schema: { views } });
+    const db = store.sql("db", { schema: schema({ tables: [views], casing: "snake" }) });
     resetBindings();
     resetFlowSeq();
     on(
@@ -583,7 +584,7 @@ describe("console flows invoke", () => {
         .gate(member),
       flow("views.seed", {
         do: async (input, fx) => {
-          await fx.store(db).insert(views).values(input);
+          await fx.store(db).views.insert(input);
           return { id: input.id };
         },
       }),
@@ -605,14 +606,7 @@ describe("console flows invoke", () => {
         .gate(member),
       flow("views.list", {
         do: async (_input, fx) => {
-          const items = await fx.store(db).select().from(views);
-          return {
-            items: items.map((row) => ({
-              id: String(row.id),
-              name: String(row.name),
-              ownerEmail: typeof row.ownerEmail === "string" ? row.ownerEmail : null,
-            })),
-          };
+          return { items: await fx.store(db).views.find({ limit: 50 }) };
         },
       }),
     );
@@ -621,7 +615,6 @@ describe("console flows invoke", () => {
       gate: { policies: [member] },
       env: "test",
       stores: [db],
-      config: { drivers: { store: { sql: { test: "pglite" } } } },
       startScheduler: false,
     });
     const harness = await createTestApp(host, { capability: "open" });
@@ -703,11 +696,8 @@ describe("console flows invoke", () => {
 
   test("invoke envelope reports host cache without inventing a hit", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "oke-console-flows-cache-"));
-    const notes = store.schema.table("notes", {
-      id: field.text().primaryKey(),
-      title: field.text().notNull(),
-    });
-    const db = store.sql("app", { schema: { notes } });
+    const notes = table("notes", { id: t.text().primaryKey(), title: t.text() });
+    const db = store.sql("app", { schema: schema({ tables: [notes] }) });
     resetBindings();
     resetFlowSeq();
     on(
@@ -727,7 +717,6 @@ describe("console flows invoke", () => {
       gate: { policies: [member] },
       env: "test",
       stores: [db],
-      config: { drivers: { store: { sql: { test: "pglite" } } } },
       startScheduler: false,
     });
     const harness = await createTestApp(host, { capability: "open" });
@@ -779,19 +768,6 @@ describe("console flows invoke", () => {
         data: { cache?: "hit" | "miss" | "none" };
       };
       expect(secondBody.data.cache).toBe("hit");
-
-      const revealedRes = await handle.app.fetch(
-        new Request("http://console.test/console/flows/invoke", {
-          method: "POST",
-          headers: auth,
-          body: JSON.stringify({ flowId: "notes.list", body: {}, revealPii: true }),
-        }),
-      );
-      expect(revealedRes.status).toBe(200);
-      const revealedBody = (await revealedRes.json()) as {
-        data: { cache?: "hit" | "miss" | "none" };
-      };
-      expect(revealedBody.data.cache).not.toBe("hit");
     } finally {
       await harness.close();
       await handle.app.stop();

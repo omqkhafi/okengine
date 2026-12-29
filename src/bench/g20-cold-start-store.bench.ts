@@ -4,10 +4,10 @@
  * Fresh `bun run src/bench/cold-start-probe.ts <arm>` processes, 10 per arm after
  * one discarded warm-up round, arms rotated so none always goes first:
  *   none     no store — the row `g11` / `src/release/measure.ts` measure
- *   legacy   a 0.24 `store.sql`, journal and runs on PostgreSQL
  *   okmodel  an OKModel `store.sql` of 33 tables (22 engine, 3 auth, 5 vault, 3 application)
  *            with the engine state on it
- * Each store arm has its own database on the one server, tables already in place.
+ * The store arm has its own database, tables already in place. A 0.24 `store.sql` arm ran
+ * here until the table-map store was removed; its numbers are in `ADDENDUM-0.25.md`.
  * Reported per arm (median, min, max of 10): server listening, boot, first request,
  * all three, and RSS after boot and after the first request; the `okmodel` arm adds
  * its first write on the engine client (`firstWriteMs`).
@@ -28,7 +28,7 @@ import { DISCLAIMER, HARDWARE, median, writeArtifact } from "./lib/report.ts";
 const ENABLED = process.env.OKE_BENCH === "1" && LIVE_PG !== undefined;
 const ROUNDS = process.env.OKE_BENCH_CAL === "1" ? 3 : 10;
 const ROOT = `${import.meta.dir}/../..`;
-const ARMS = ["none", "legacy", "okmodel"] as const;
+const ARMS = ["none", "okmodel"] as const;
 type Arm = (typeof ARMS)[number];
 const FIELDS = [
   "serveMs",
@@ -43,7 +43,7 @@ interface Sample {
   readonly serveMs: number;
   readonly bootMs: number;
   readonly firstRequestMs: number;
-  /** The first write on the engine client; 0 for the arms that have none. */
+  /** The first write on the engine client; 0 for `none`. */
   readonly firstWriteMs: number;
   readonly readyMs: number;
   readonly rssBootMb: number;
@@ -51,13 +51,11 @@ interface Sample {
   readonly engineOnModel: boolean;
 }
 
-const iso = ENABLED
-  ? { legacy: await isolatedPostgres(LIVE_PG), okmodel: await isolatedPostgres(LIVE_PG) }
-  : undefined;
+const iso = ENABLED ? await isolatedPostgres(LIVE_PG) : undefined;
 
 /** Boot one fresh process of `arm`. */
 async function probe(arm: Arm): Promise<Sample> {
-  const url = arm === "none" ? undefined : iso![arm]!.url;
+  const url = arm === "none" ? undefined : iso!.url;
   const proc = Bun.spawn(["bun", "run", "src/bench/cold-start-probe.ts", arm], {
     cwd: ROOT,
     stdout: "pipe",
@@ -77,9 +75,8 @@ async function probe(arm: Arm): Promise<Sample> {
 
 describe.skipIf(!ENABLED)("G20 — cold start and memory with a store", () => {
   test(`${ROUNDS} fresh processes per arm`, async () => {
-    // The OKModel tables come from its migrations; the legacy ones from its run-time DDL, on first boot.
-    await testing(open({ url: iso!.okmodel!.url }), { schema: benchAppSchema() });
-    const samples: Record<Arm, Sample[]> = { none: [], legacy: [], okmodel: [] };
+    await testing(open({ url: iso!.url }), { schema: benchAppSchema() });
+    const samples: Record<Arm, Sample[]> = { none: [], okmodel: [] };
 
     for (let round = -1; round < ROUNDS; round++) {
       const turn = Math.max(round, 0) % ARMS.length;
@@ -118,6 +115,5 @@ describe.skipIf(!ENABLED)("G20 — cold start and memory with a store", () => {
     console.log(`[G20] artifact: ${path}`);
 
     expect(samples.okmodel.every((s) => s.engineOnModel)).toBe(true);
-    expect(samples.legacy.some((s) => s.engineOnModel)).toBe(false);
   }, 600_000);
 });

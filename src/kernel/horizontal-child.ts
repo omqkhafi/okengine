@@ -18,12 +18,13 @@ import { mkdirSync } from "node:fs";
 import { appendFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
+import { schema, t, table } from "okmodel/pg";
+
 import { createPostgresCronStore } from "../drivers/clock-postgres.ts";
 import { createPostgresJournalStore } from "../drivers/journal-postgres.ts";
 import { lockRelation, PG_DDL_LOCK } from "../drivers/pg-ddl.ts";
 import { memorySignalDriver } from "../drivers/signal-memory.ts";
 import { createBunSignalRedisClient, redisSignalDriver } from "../drivers/signal-redis.ts";
-import { postgresDriver } from "../drivers/postgres.ts";
 import { redisDriver } from "../drivers/redis.ts";
 import { clock } from "../elements/clock/declare.ts";
 import { createClockRuntime } from "../elements/clock/runtime.ts";
@@ -33,7 +34,6 @@ import { signal } from "../elements/signal/declare.ts";
 import { createSignalRuntime } from "../elements/signal/runtime.ts";
 import { createStoreRuntime } from "../elements/store/runtime.ts";
 import { sql } from "../elements/store/declare.ts";
-import { defineTable } from "../elements/store/table.ts";
 import { oke } from "./app.ts";
 import { flow, type AnyFlowDef } from "./flow.ts";
 import type { Binding } from "./on.ts";
@@ -71,12 +71,13 @@ const rateGate = gate.rate({
   description: "horizontal rate",
 });
 
-const db = sql("db");
-const writesTable = defineTable("oke_horizontal_writes", {
-  id: true,
-  instance_id: true,
-  at: true,
+const writes = table("oke_horizontal_writes", {
+  id: t.text().primaryKey(),
+  instanceId: t.text(),
+  at: t.bigint({ as: "number" }),
 });
+const writesSchema = schema({ tables: [writes], casing: "snake" });
+const db = sql("db", { schema: writesSchema });
 
 const BOOT_DEADLINE_MS = 15_000;
 
@@ -166,8 +167,9 @@ try {
   });
 
   const storeRt = createStoreRuntime({
-    drivers: { sql: postgresDriver },
-    sql: { db: { name: "db", primary: { url: pgUrl } } },
+    drivers: {},
+    modelAdapter: "bun",
+    sqlUrl: pgUrl,
     now: () => Date.now(),
   });
   storeRt.register(db);
@@ -179,14 +181,10 @@ try {
     do: () => ({ ok: true as const, instanceId }),
   });
   const write = flow("horizontal.write", {
-    effects: { writes: ["sql:db"] },
+    effects: { writes: ["sql:oke_horizontal_writes"] },
     do: async (_input, fx) => {
       const id = newId();
-      await fx
-        .store(db)
-        .insert(writesTable)
-        .values({ id, instance_id: instanceId, at: Date.now() })
-        .execute();
+      await fx.store(db).oke_horizontal_writes.insert({ id, instanceId, at: Date.now() });
       const line = `${JSON.stringify({ instanceId, kind: "write", id, at: Date.now() })}\n`;
       const path = join(workDir, "writes.jsonl");
       await appendFile(path, line);

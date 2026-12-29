@@ -19,12 +19,7 @@ import type { ExtractManifestOptions, ProjectScope } from "./extract/types.ts";
 import { readSources, warnUnresolvedImport } from "./extract/sources.ts";
 import { collectDeclarations, finalizeRefs } from "./extract/collect.ts";
 import { collectFlows, assertOnceSignalSingleFlow } from "./extract/flows.ts";
-import {
-  sortRecord,
-  applyTenancyDefaults,
-  applyHandlerGrants,
-  assertTenantSafeSchema,
-} from "./extract/project-config.ts";
+import { sortRecord, applyTenancyDefaults, applyHandlerGrants } from "./extract/project-config.ts";
 
 export type { SourceFile, ExtractManifestOptions } from "./extract/types.ts";
 export { lineAt } from "./extract/ast.ts";
@@ -46,7 +41,6 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
     bindings: new Map(),
     signals: {},
     stores: {},
-    schemaTables: new Map(),
     modelRefs: [],
     validatorWarned: new Set(),
     constInitsByFile: new Map(),
@@ -181,7 +175,6 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
 
   applyTenancyDefaults(manifest);
   applyHandlerGrants(manifest);
-  assertTenantSafeSchema(manifest);
 
   return manifest;
 }

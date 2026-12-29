@@ -67,6 +67,8 @@ A second sample of the `once` sweep (run alone, afterwards): legacy 2.66 / 3.06 
 
 ## Store CRUD (`g08-store-sql` against `g19-okmodel-store-crud`)
 
+> `g08-store-sql` was removed with the 0.24 store handle. `g19-okmodel-store-crud` still runs.
+
 Same table shape and DDL (`id TEXT PRIMARY KEY, n BIGINT, at BIGINT`), 2,000 rows per phase, one op at a time. The 0.24 numbers are the existing store SQL bench through `createSqlStoreHandle` (it now also times selects); the OKModel numbers are a bare OKModel client, the floor a later step compares `fx.store` against. **Median of 5 alternating rounds** of each file (the two files alternated: 0.24, OKModel, 0.24, …).
 
 | Operation                               | 0.24 path ops/s (p50 / p99 ms) | OKModel client ops/s (p50 / p99 ms) |

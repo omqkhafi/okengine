@@ -56,12 +56,6 @@ describe("configSource — box semantics", () => {
     expect(outcome).toEqual({ source: "kv" });
     expect(source.current()).toEqual({ enabled: true, retryAfter: 60 });
   });
-
-  test("a store without an OKModel schema is refused when the source is made", () => {
-    expect(() =>
-      configSource({ plugin: "headers", code: {}, db: { store: store.sql("plain") } }),
-    ).toThrow(/needs an OKModel schema that declares "headers_config"/);
-  });
 });
 
 const headers = table("headers_config", { key: t.text().primaryKey(), value: t.text() });

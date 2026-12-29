@@ -34,9 +34,6 @@ updates:
     target-branch: main
     schedule:
       interval: weekly
-    # drizzle-orm (test-only now) leaves with the table-map store in 0.25.
-    ignore:
-      - dependency-name: "drizzle-orm"
     groups:
       bun:
         patterns:

@@ -34,13 +34,6 @@ export interface InvokeUserFlowInput {
   /** Operator card — skip the flow's gate chain (trusted invoke only). */
   readonly bypassGates?: boolean;
   /**
-   * Open host store handles with cleartext PII (audited by Call API).
-   * Envelope remask is skipped separately when this is true.
-   */
-  readonly revealPii?: boolean;
-  /** Same bag as SQL console / browse — stamped onto host `fx.store`. */
-  readonly rls?: ConsoleViewAs;
-  /**
    * The assumed identity's own tenant (`null`: none). Set for every invoke-as, never the
    * operator's: the host runs the flow in this tenant or in none. Absent for an Operator invoke.
    */
@@ -486,8 +479,6 @@ export function bindHostInvokeUserFlow(app: InvokeHostApp): ConsoleInvokeUserFlo
       runId,
       ...(request !== undefined ? { request } : {}),
       ...(input.bypassGates === true ? { bypassGates: true } : {}),
-      ...(input.revealPii === true ? { revealPii: true } : {}),
-      ...(input.rls ? { rls: input.rls } : {}),
       ...(input.viewAs !== undefined ? { viewAs: input.viewAs } : {}),
       principal: {
         plane: "user",

@@ -142,12 +142,11 @@ async function boot(app = build()): Promise<TestApp> {
   return harness;
 }
 
-/** A fx for the app's store with the privileged flags `oke db seed` uses. */
+/** A fx for the app's store, as `oke db seed` opens it. */
 function seedFx(app: TestApp) {
   return createFx({
     flow: "oke.db.seed",
     storeRuntime: app.app.bootResult!.store!,
-    rlsBypass: true,
   });
 }
 

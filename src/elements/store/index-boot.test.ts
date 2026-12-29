@@ -7,15 +7,11 @@ import { describe, expect, test } from "bun:test";
 import { bindStore } from "../../kernel/boot-bind/store.ts";
 import { index as declareIndex, type VectorIndexStoreFxHandle } from "../store.ts";
 
-const WRITE_CTX = (name: string) => ({
-  effects: { reads: [`index:${name}` as const], writes: [`index:${name}` as const] },
-});
-
 describe("store.index boot wiring — memory", () => {
   test("boot with no configured index driver resolves memory end to end", async () => {
     const kb = declareIndex("kb", { dims: 3 });
     const runtime = bindStore({ stores: [kb] }, "test", () => Date.now());
-    const handle = (await runtime.open(kb, WRITE_CTX("kb"))) as VectorIndexStoreFxHandle;
+    const handle = (await runtime.open(kb)) as VectorIndexStoreFxHandle;
     expect(handle.driverId).toBe("memory");
     await handle.upsert("near", [1, 0, 0]);
     await handle.upsert("far", [0, 1, 0]);
@@ -58,7 +54,7 @@ describe("store.index boot wiring — fail loud", () => {
       );
       // No live server in unit tests: opening must fail loud (unreachable),
       // proving the binding pointed at HTTP, not silently degraded to memory.
-      await expect(runtime.open(kb, WRITE_CTX("kb"))).rejects.toThrow(/meilisearch index/);
+      await expect(runtime.open(kb)).rejects.toThrow(/meilisearch index/);
       await runtime.close();
     } finally {
       if (prevUrl === undefined) delete process.env.OKE_STORE_INDEX_URL;

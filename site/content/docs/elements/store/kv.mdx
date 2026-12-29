@@ -439,8 +439,8 @@ export const save = on(
   `expires_at`, `updated_at`), declared in `okeTables` and made by your migrations. A namespace uses
   the client of the OKModel `store.sql` that declares the engine tables
   ([Engine tables](/docs/reference/engine-tables#engine-state-runs-on-your-okmodel-store)). With no
-  such store, opening a durable namespace stops with OKE1115. On the `memory` SQL driver (tests) it
-  is a process-local map. `value` holds the value itself: object key order is not kept, and text with
+  such store, opening a durable namespace stops with OKE1115. In a test app
+  with no `store.sql` it is a process-local map. `value` holds the value itself: object key order is not kept, and text with
   U+0000 is refused ([JSONB cells](/docs/reference/engine-tables#jsonb-cells)).
 
 | Fact                     | Detail                                                                                                                                                                |

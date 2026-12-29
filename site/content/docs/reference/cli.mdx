@@ -355,11 +355,6 @@ inside the project (`o1`), not the parent `oke` directory.
   explicitly so the plan has one pairing. The database is untouched; `okmExit` is `3` in `--json`.
 </Accordion>
 
-<Accordion title="OKE1110 after deploy">
-  Domain tables are missing in prod (no auto-DDL). Run `oke db migrate` against that environment —
-  see [Errors](/docs/reference/errors).
-</Accordion>
-
 <Accordion title="Claim code missing for first Console operator">
   The setup claim code prints on the `oke dev` TTY board and is mirrored to gitignored
   `.oke/claim-code`. Run `oke console claim-code` while setup is open.

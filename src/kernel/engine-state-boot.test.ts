@@ -3,7 +3,7 @@
  *
  * - One store that carries them: the engine-state stores, the journal, the
  *   clock, and the signal queue use its client.
- * - No such store: boot is unchanged and the OKModel path stays unopened.
+ * - No such store: the app boots, and there is no engine client.
  * - Two such stores: the start fails, naming both.
  *
  * The positive case needs a real PostgreSQL (`OKE_TEST_POSTGRES_URL`): boot
@@ -12,11 +12,12 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { schema, t, table } from "okmodel/pg";
 import { z } from "zod";
 import { clock } from "../elements/clock/declare.ts";
 import { gate } from "../elements/gate.ts";
 import { signal } from "../elements/signal/declare.ts";
-import { store, field, id } from "../elements/store.ts";
+import { store } from "../elements/store.ts";
 import { resetStores } from "../elements/store/declare.ts";
 import { EngineStateSelectionError } from "../elements/store/engine-model.ts";
 import { createRunsRuntime } from "../runs/index.ts";
@@ -93,18 +94,15 @@ describe("boot — engine tables in an OKModel store", () => {
   });
 
   test("an app with no store that carries the engine tables boots as before", async () => {
-    const notes = store.schema.table("notes", {
-      id: field.text().primaryKey().defaultFn(id),
-      title: field.text().notNull(),
-    });
-    const legacy = store.sql("legacy", { schema: { notes } });
+    const notes = table("notes", { id: t.text().primaryKey(), title: t.text() });
+    const main = store.sql("main", { schema: schema({ tables: [notes] }) });
     on(
       http.get("/ping", { out: z.object({ ok: z.boolean() }) }).public(),
       flow("ping", { effects: {}, do: () => ({ ok: true }) }),
     );
     const app = oke({
       name: "engine-none",
-      stores: [legacy],
+      stores: [main],
       gate: { policies: [gate.public] },
       env: "test",
       startScheduler: false,

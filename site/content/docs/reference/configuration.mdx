@@ -117,7 +117,7 @@ See [Rate limits](/docs/elements/gate/rate-limits#where-the-counters-live).
 
 | Key                | Shape          | Driver ids                                                                       |
 | ------------------ | -------------- | -------------------------------------------------------------------------------- |
-| `store.sql`        | env driver map | `postgres` · `pglite` · `memory`                                                 |
+| `store.sql`        | env driver map | `postgres` · `pglite`                                                            |
 | `store.kv`         | env driver map | `memory` · `redis` · `postgres`                                                  |
 | `store.files`      | env driver map | `memory` · `fs` · `s3`                                                           |
 | `store.index`      | env driver map | `memory` (tests) · `meilisearch`                                                 |
@@ -149,17 +149,16 @@ A `prod` channel pin does not apply to `dev`.
 
 ```typescript
 sql: {
-  prod: { driver: "postgres", pool: { max: 20 }, replicas: ["postgres://ro-1/db"] },
+  prod: { driver: "postgres", pool: { max: 20 } },
 },
 ```
 
-| Field      | Type              | Meaning                                                                           |
-| ---------- | ----------------- | --------------------------------------------------------------------------------- |
-| `url`      | connection string | Overrides the env-var resolution                                                  |
-| `pool`     | `{ max?, min? }`  | `max` is the Bun.SQL pool size. Unset keeps 8. `min` is accepted and not applied  |
-| `replicas` | `string[]`        | Read-only flows use these URLs. Each replica opens its own pool at the same `max` |
+| Field  | Type              | Meaning                                                                          |
+| ------ | ----------------- | -------------------------------------------------------------------------------- |
+| `url`  | connection string | Overrides the env-var resolution                                                 |
+| `pool` | `{ max?, min? }`  | `max` is the Bun.SQL pool size. Unset keeps 8. `min` is accepted and not applied |
 
-A store `max` of 20 does not share a pool another part of the process already opened at 8. Writes stay on the primary.
+A store `max` of 20 does not share a pool another part of the process already opened at 8.
 
 ## images
 
@@ -328,7 +327,7 @@ A write through a Flow drops the auto-cache on its own instance at once. Other i
 
 <Accordion title='drivers.store.sql.test must be "pglite"'>
   Tests use PGLite so SQL semantics match Postgres. Set `test: "pglite"` (or omit the key and keep
-  the default). Do not use `memory` or `postgres` for `store.sql.test`.
+  the default). Do not use `postgres` for `store.sql.test`.
 </Accordion>
 
 <Accordion title='CLI error: "local" / "sqlite" is no longer valid'>

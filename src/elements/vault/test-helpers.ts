@@ -231,8 +231,7 @@ export function createMemoryVaultSql(): SqlConnection {
   }
 
   return {
-    driverId: "memory",
-    role: "primary",
+    driverId: "pglite",
     query,
     async exec(sql, params = []) {
       await query(sql, params);

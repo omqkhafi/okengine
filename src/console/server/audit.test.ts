@@ -25,7 +25,6 @@ const source = (
 ) => `import { auditSchema } from ${JSON.stringify(FIXTURE)};
 export const appSchema = auditSchema([process.env.OKE_CONTEXT_KEY], { tenancy: "${tenancy}" }).schema;
 `;
-const { sql: _sql, ...memoryOthers } = memoryDrivers;
 const OPERATOR = { operator: "operator:test", operatorScopes: ["console:*"] };
 
 interface Case {
@@ -36,7 +35,7 @@ interface Case {
 async function pgliteCase(): Promise<Case> {
   const lease = await leaseSharedModelDb([schema]);
   const runtime = createStoreRuntime({
-    drivers: { sql: pgliteDriver, ...memoryOthers },
+    drivers: { sql: pgliteDriver, ...memoryDrivers },
     sqlUrl: "memory://",
     sql: { db: { name: "db", primary: { url: "memory://console-audit" } } },
     modelConnect: async () => lease.connect,
@@ -62,7 +61,7 @@ async function postgresCase(tenancy: "rls" | "column"): Promise<Case> {
   process.env.CONSOLE_DATABASE_URL = database.urls.console;
   process.env.VIEWER_DATABASE_URL = database.urls.viewer;
   const runtime = createStoreRuntime({
-    drivers: { sql: postgresDriver, ...memoryOthers },
+    drivers: { sql: postgresDriver, ...memoryDrivers },
     sql: { db: { name: "db", primary: { url: database.urls.app } } },
     modelAdapter: "bun",
     modelConnect: async () => (url, options) =>
@@ -213,7 +212,7 @@ for (const variant of variants) {
 
 describe("Console audit log, no audit()", () => {
   test("says it is not enabled", async () => {
-    const runtime = createStoreRuntime({ drivers: { sql: pgliteDriver, ...memoryOthers } });
+    const runtime = createStoreRuntime({ drivers: { sql: pgliteDriver, ...memoryDrivers } });
     expect(await readAuditLog(runtime, {}, OPERATOR)).toEqual({
       enabled: false,
       tables: [],

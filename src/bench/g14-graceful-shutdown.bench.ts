@@ -7,12 +7,12 @@
  * (`src/kernel/graceful-shutdown.ts`) over its server handle.
  *
  * Scenario: 220 held SSE subscribers (`load-child flood-sse`) + sustained
- * HTTP load mixing `/ping` and sharedSqlConn RLS stamp writes. Then a FROZEN
- * in-flight batch of 50 RLS stamp writes is launched, SIGTERM lands while
+ * HTTP load mixing `/ping` and store transactions. Then a FROZEN
+ * in-flight batch of 50 store transactions is launched, SIGTERM lands while
  * they are mid-handler, and their outcomes classify the drain exactly:
  *   - completed vs dropped requests,
  *   - time-to-exit,
- *   - pending sharedSqlConn stamp ops completing AFTER the signal (drain).
+ *   - pending store transactions completing AFTER the signal (drain).
  *
  * No request is initiated after SIGTERM, so every error is a genuinely
  * dropped in-flight request — no new-connection-refusal noise.
@@ -29,7 +29,7 @@ const PORT = 6679;
 const BASE = `http://127.0.0.1:${PORT}`;
 const SSE_COUNT = CAL ? 60 : 220;
 const PING_WORKERS = 20;
-const RLS_WORKERS = 40;
+const WRITE_WORKERS = 40;
 const INFLIGHT_BATCH = CAL ? 20 : 50;
 const WARM_MS = CAL ? 2_000 : 4_000;
 const LOAD_MS = CAL ? 2_000 : 4_000;
@@ -81,7 +81,7 @@ async function readReadyPid(proc: Server): Promise<number> {
 
 describe.skipIf(!process.env.OKE_BENCH || !LIVE_PG)("G14 — graceful shutdown under load", () => {
   test(
-    `${SSE_COUNT} SSE + ${PING_WORKERS + RLS_WORKERS} workers → frozen in-flight batch → SIGTERM → drain`,
+    `${SSE_COUNT} SSE + ${PING_WORKERS + WRITE_WORKERS} workers → frozen in-flight batch → SIGTERM → drain`,
     async () => {
       const server = spawnServe();
       const pid = await readReadyPid(server);
@@ -94,7 +94,7 @@ describe.skipIf(!process.env.OKE_BENCH || !LIVE_PG)("G14 — graceful shutdown u
       await Bun.sleep(1_500); // let subscribers attach
 
       let stopLoad = false;
-      const c = { ping: 0, rls: 0, errorsBeforeSignal: 0 };
+      const c = { ping: 0, writes: 0, errorsBeforeSignal: 0 };
 
       const pingLoop = async (): Promise<void> => {
         while (!stopLoad) {
@@ -108,17 +108,17 @@ describe.skipIf(!process.env.OKE_BENCH || !LIVE_PG)("G14 — graceful shutdown u
           }
         }
       };
-      const rlsLoop = async (): Promise<void> => {
+      const writeLoop = async (): Promise<void> => {
         while (!stopLoad) {
           try {
-            const res = await fetch(`${BASE}/_/bench/rls`, {
+            const res = await fetch(`${BASE}/_/bench/write`, {
               method: "POST",
               headers: { "content-type": "application/json" },
               body: JSON.stringify({ tenantId: `g14-${Math.floor(Math.random() * 8)}`, n: 1 }),
             });
             await res.arrayBuffer();
             if (!res.ok) c.errorsBeforeSignal++;
-            else c.rls++;
+            else c.writes++;
           } catch {
             if (!stopLoad) c.errorsBeforeSignal++;
           }
@@ -127,7 +127,7 @@ describe.skipIf(!process.env.OKE_BENCH || !LIVE_PG)("G14 — graceful shutdown u
 
       const running = Promise.all([
         ...Array.from({ length: PING_WORKERS }, pingLoop),
-        ...Array.from({ length: RLS_WORKERS }, rlsLoop),
+        ...Array.from({ length: WRITE_WORKERS }, writeLoop),
       ]);
 
       await Bun.sleep(LOAD_MS);
@@ -137,7 +137,7 @@ describe.skipIf(!process.env.OKE_BENCH || !LIVE_PG)("G14 — graceful shutdown u
       await running;
       expect(c.errorsBeforeSignal).toBe(0);
 
-      // Frozen in-flight batch — multi-roundtrip sharedSqlConn stamp writes.
+      // Frozen in-flight batch — multi-roundtrip store transactions.
       // SIGTERM lands while all of these are mid-handler.
       let batchSettled = false;
       let batchDrained = 0;
@@ -146,7 +146,7 @@ describe.skipIf(!process.env.OKE_BENCH || !LIVE_PG)("G14 — graceful shutdown u
       const batch = Promise.all(
         Array.from({ length: INFLIGHT_BATCH }, async () => {
           try {
-            const res = await fetch(`${BASE}/_/bench/rls`, {
+            const res = await fetch(`${BASE}/_/bench/write`, {
               method: "POST",
               headers: { "content-type": "application/json" },
               body: JSON.stringify({ tenantId: "g14-inflight", n: 1 }),
@@ -163,7 +163,7 @@ describe.skipIf(!process.env.OKE_BENCH || !LIVE_PG)("G14 — graceful shutdown u
         }),
       );
 
-      await Bun.sleep(15); // batch is now mid-handler behind the RLS stamps
+      await Bun.sleep(15); // batch is now mid-handler inside its transaction
       const tSignal = performance.now();
       server.kill("SIGTERM");
       await batch;
@@ -191,9 +191,9 @@ describe.skipIf(!process.env.OKE_BENCH || !LIVE_PG)("G14 — graceful shutdown u
         sseSubscribers: SSE_COUNT,
         sseClosedOnShutdown: floodExit === "closed" ? 1 : 0,
         inflightBatchSize: INFLIGHT_BATCH,
-        requestsCompletedBeforeSignal: c.ping + c.rls,
+        requestsCompletedBeforeSignal: c.ping + c.writes,
         pingCompletedBeforeSignal: c.ping,
-        rlsStampWritesBeforeSignal: c.rls,
+        storeWritesBeforeSignal: c.writes,
         inflightDrainedAfterSignal: batchDrained,
         inflightDroppedAfterSignal: batchDropped,
         droppedRequests: batchDropped,
@@ -209,7 +209,7 @@ describe.skipIf(!process.env.OKE_BENCH || !LIVE_PG)("G14 — graceful shutdown u
       ];
       if (batchDropped > 0) {
         issues.push(
-          `${batchDropped}/${INFLIGHT_BATCH} in-flight sharedSqlConn stamp writes dropped across SIGTERM — graceful shutdown did not fully drain: ${batchErrors.join("; ")}`,
+          `${batchDropped}/${INFLIGHT_BATCH} in-flight store transactions dropped across SIGTERM — graceful shutdown did not fully drain: ${batchErrors.join("; ")}`,
         );
       }
       if (timeToExitMs < 0) {
@@ -235,8 +235,8 @@ describe.skipIf(!process.env.OKE_BENCH || !LIVE_PG)("G14 — graceful shutdown u
       });
       console.log(`[G14] artifact: ${path}`);
 
-      expect(c.ping + c.rls).toBeGreaterThan(100);
-      expect(c.rls).toBeGreaterThan(10);
+      expect(c.ping + c.writes).toBeGreaterThan(100);
+      expect(c.writes).toBeGreaterThan(10);
       expect(batchDrained).toBeGreaterThanOrEqual(INFLIGHT_BATCH - 2);
     },
     CAL ? 60_000 : 120_000,

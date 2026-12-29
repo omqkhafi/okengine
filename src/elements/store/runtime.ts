@@ -3,15 +3,9 @@
  * the handles `fx.store(...)` returns.
  */
 
-import {
-  resolveDbPrepared,
-  type DbDriverId,
-  type DbPrepared,
-  type DomainDdlMode,
-} from "../../config/index.ts";
+import { resolveDbPrepared, type DbDriverId, type DbPrepared } from "../../config/index.ts";
 import type { Effects, ResourceRef } from "../../manifest/types.ts";
 import type {
-  ClassificationMap,
   FilesBucket,
   FilesDriver,
   IndexDriver,
@@ -21,14 +15,10 @@ import type {
   SqlConnection,
   SqlConnectOptions,
   SqlDriver,
-  SqlRole,
-  SqlRow,
   TextIndexSearchOptions,
   TextIndexSearchResult,
   VectorIndexStore,
 } from "../../drivers/types.ts";
-import type { RlsIdentity } from "../../drivers/pg-rls.ts";
-import { buildClassificationMap, type MaskRowsOptions } from "./classify.ts";
 import {
   createStoreCache,
   computedCacheKey,
@@ -36,9 +26,6 @@ import {
   tier1KeysForReads,
   type StoreCache,
 } from "./cache.ts";
-import { resolveSqlTarget, type SqlBindingConfig } from "./replica.ts";
-import { createSqlStoreHandle, type SqlStoreHandle } from "./sql-session.ts";
-import { classificationsFromTable, type TableHandle } from "./table.ts";
 import type {
   FilesStoreDecl,
   IndexStoreDecl,
@@ -56,13 +43,7 @@ import type {
   ModelTarget,
   StoreModelClient,
 } from "./okmodel.ts";
-import {
-  hasOkeSession,
-  hiddenSearchSource,
-  isOkModelSchema,
-  prunesAudit,
-  type OkModelSchemaLike,
-} from "./okmodel-schema.ts";
+import { hasOkeSession, hiddenSearchSource, prunesAudit } from "./okmodel-schema.ts";
 import type { Principal } from "../../kernel/principal.ts";
 import type { LoginProbe } from "./app-role.ts";
 import { withStoreErrorMap } from "./store-errors.ts";
@@ -89,14 +70,19 @@ export interface StoreDriverBundle {
 }
 
 /** SQL binding for one named store. */
-export interface SqlRuntimeBinding extends SqlBindingConfig {
+export interface SqlRuntimeBinding {
   /** Store declaration name. */
   readonly name: string;
+  /** The database the store reads and writes. */
+  readonly primary: SqlConnectOptions;
 }
 
 /** Options for {@link createStoreRuntime}. */
 export interface CreateStoreRuntimeOptions {
-  /** Protocol drivers. */
+  /**
+   * Protocol drivers. Without `sql` there is no raw connection: {@link StoreRuntime.primarySql}
+   * is `undefined` and a durable KV namespace is a process-local map.
+   */
   readonly drivers: StoreDriverBundle;
   /** SQL bindings keyed by store name. */
   readonly sql?: Readonly<Record<string, SqlRuntimeBinding>>;
@@ -128,11 +114,6 @@ export interface CreateStoreRuntimeOptions {
   /** Auto-cache TTL when a flow sets none. Default 60_000. */
   readonly cacheDefaultTtlMs?: number;
   /**
-   * Domain DDL policy for SQL handles. Default `ensure` (test-friendly).
-   * Boot sets `off` for prod.
-   */
-  readonly domainDdl?: DomainDdlMode;
-  /**
    * OKModel adapter (`db.driver`) for stores whose `schema` is an OKModel
    * schema. Without it such a store cannot start.
    */
@@ -157,27 +138,15 @@ export interface CreateStoreRuntimeOptions {
   readonly appRole?: { readonly probe?: LoginProbe };
   /**
    * Shared SQL URL for durable KV (and apps with no `store.sql()` decl).
-   * Durable namespaces open via `sharedSqlConn`, never a second Redis.
    */
   readonly sqlUrl?: string;
 }
 
-/** Per-invocation context when opening a handle through the runtime. */
-export interface StoreInvokeContext {
-  /** Flow effects — drive replica routing and cache keys. */
-  readonly effects: Effects;
-  /** Reveal PII (gated elsewhere). */
-  readonly revealPii?: boolean;
-  /** Gate identity for RLS (`oke.gate` / `oke.user` / `oke.has_scope`). */
-  readonly rls?: RlsIdentity;
-}
+/** Handle of a store that is not SQL. A `store.sql` opens as its OKModel client. */
+export type StoreHandle = KvStoreFxHandle | FilesStoreFxHandle | IndexStoreFxHandle;
 
-/** Unified handle returned for any facet. */
-export type StoreHandle =
-  | SqlStoreHandle
-  | KvStoreFxHandle
-  | FilesStoreFxHandle
-  | IndexStoreFxHandle;
+/** A declaration {@link StoreRuntime.open} takes. */
+export type HandleStoreDecl = Exclude<StoreDecl, SqlStoreDecl>;
 
 /** KV handle on `fx.store`. */
 export interface KvStoreFxHandle {
@@ -277,19 +246,17 @@ export interface StoreRuntime {
   /** Configured index driver id — `fx.store(index).driverId` before first I/O. */
   readonly indexDriverId?: IndexStoreFxHandle["driverId"];
   /**
-   * Open a handle for a store declaration under the given invoke context.
+   * Open the handle of a KV, files or index store.
    *
-   * @param decl - Store declaration from `store.sql` / `kv` / …
-   * @param ctx - Effects + reveal policy
+   * @param decl - Store declaration from `store.kv` / `files` / `index`
    */
-  open(decl: StoreDecl, ctx: StoreInvokeContext): Promise<StoreHandle>;
+  open(decl: HandleStoreDecl): Promise<StoreHandle>;
   /**
    * Open by resource ref string.
    *
-   * @param ref - `facet:name`
-   * @param ctx - Invoke context
+   * @param ref - `facet:name`, not `sql:…` (see {@link model})
    */
-  openRef(ref: ResourceRef, ctx: StoreInvokeContext): Promise<StoreHandle>;
+  openRef(ref: ResourceRef): Promise<StoreHandle>;
   /**
    * Driver KV namespace for Console engine telemetry. Not the `fx.store`
    * handle — `send` stays off the public surface.
@@ -298,10 +265,11 @@ export interface StoreRuntime {
    */
   kvNamespace(ref: ResourceRef): Promise<KvNamespace>;
   /**
-   * Shared primary SQL connection (`sharedSqlConn`).
+   * The raw connection of the SQL driver, opened once.
    *
-   * Host auth persist (`oke_api_keys`) and durable KV borrow this same
+   * Host auth persist (`oke_api_keys`) and the Console's catalog reads borrow this same
    * connection — never a second open against `store.sql()` / `DATABASE_URL`.
+   * `undefined` when the runtime has no SQL driver; host auth then stays in memory.
    */
   primarySql(): Promise<SqlConnection | undefined>;
   /**
@@ -363,7 +331,6 @@ export interface StoreRuntime {
    * @param decl - `store.sql` declaration
    * @param principal - Who the flow runs as; `tenant` is where it works
    * @param guard - Asked before each call; refuses by throwing
-   * @returns `undefined` when `decl` is not an OKModel-schema store
    * @throws when the store's client has not started
    */
   modelClient(
@@ -371,7 +338,7 @@ export interface StoreRuntime {
     principal: Principal,
     guard: ModelCallGuard,
     unscoped?: string,
-  ): StoreModelClient | undefined;
+  ): StoreModelClient;
   /**
    * How a flow's `tx` asks OKModel to settle a lost COMMIT on this runtime's
    * adapter, or `undefined` when it passes nothing (PGlite). Available once
@@ -413,14 +380,9 @@ export interface StoreRuntime {
    * Lives on the runtime so the kernel edge profile does not pull Bun.Image.
    *
    * @param decl - Files store declaration
-   * @param ctx - Effects + reveal policy for {@link open}
    * @param bridge - fx gate + dry-run hooks
    */
-  openFilesFx(
-    decl: FilesStoreDecl,
-    ctx: StoreInvokeContext,
-    bridge: GatedFilesFxBridge,
-  ): FilesStoreFxHandle;
+  openFilesFx(decl: FilesStoreDecl, bridge: GatedFilesFxBridge): FilesStoreFxHandle;
 }
 
 /**
@@ -498,7 +460,8 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
       await appLoginGuard
     )(url);
   };
-  const sqlConns = new Map<string, SqlConnection>();
+  /** The one raw connection, opened on first use. */
+  let rawSql: SqlConnection | undefined;
   const kvNs = new Map<string, KvNamespace>();
   const fileBuckets = new Map<string, FilesBucket>();
   const indexes = new Map<string, IndexStore>();
@@ -508,45 +471,10 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
   let guardedFeature: ((guard: ModelCallGuard) => unknown) | undefined;
   let lostCommitPolicy: LostCommitPolicy | undefined;
   const engineClients = new WeakMap<object, StoreModelClient>();
-  const clientIds = new WeakMap<object, number>();
-  let nextClientId = 0;
 
-  /** Injected test clients with the same URL still get distinct cache entries. */
-  function clientTag(client: unknown): string {
-    if ((typeof client !== "object" && typeof client !== "function") || client === null) return "";
-    let id = clientIds.get(client as object);
-    if (id === undefined) {
-      id = ++nextClientId;
-      clientIds.set(client as object, id);
-    }
-    return `#c${id}`;
-  }
-
-  function classificationsFor(decl: SqlStoreDecl): ClassificationMap {
-    const nested: Record<
-      string,
-      Record<string, import("../../manifest/types.ts").ColumnClassification>
-    > = { ...(decl.classify ?? {}) };
-    if (decl.schema && !isOkModelSchema(decl.schema)) {
-      for (const value of Object.values(decl.schema)) {
-        if (value && typeof value === "object" && "columns" in value) {
-          const table = value as TableHandle;
-          nested[table.name] = {
-            ...(nested[table.name] ?? {}),
-            ...classificationsFromTable(table),
-          };
-        }
-      }
-    }
-    return buildClassificationMap(nested);
-  }
-
-  /** `store.sql` declarations whose schema is an OKModel schema. */
-  function modelDecls(): Array<SqlStoreDecl & { readonly schema: OkModelSchemaLike }> {
-    return [...declarations.values()].filter(
-      (decl): decl is SqlStoreDecl & { readonly schema: OkModelSchemaLike } =>
-        decl.facet === "sql" && isOkModelSchema(decl.schema),
-    );
+  /** The `store.sql` declarations. */
+  function modelDecls(): SqlStoreDecl[] {
+    return [...declarations.values()].filter((decl) => decl.facet === "sql");
   }
 
   /** The OKModel-schema stores and the URL each connects to. */
@@ -559,12 +487,9 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     for (const decl of decls) {
       const primary = options.sql?.[decl.name]?.primary;
       const url = primary?.url ?? options.sqlUrl;
-      // A lent client (`modelConnect`, the test harness) needs no URL and no
-      // postgres-shaped driver: the in-process `memory` driver keeps the
-      // non-OKModel stores, and the client comes from the lender.
-      if (url === undefined || (options.drivers.sql?.id === "memory" && !options.modelConnect)) {
+      if (url === undefined) {
         throw new Error(
-          `oke store: sql store "${decl.name}" declares an OKModel schema and needs a postgres or pglite database (drivers.store.sql)`,
+          `oke store: sql store "${decl.name}" needs a postgres or pglite database (drivers.store.sql)`,
         );
       }
       // Row-level security that any SQL on the app login can talk past is not a
@@ -615,54 +540,11 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     return models;
   }
 
-  async function openSql(decl: SqlStoreDecl, ctx: StoreInvokeContext): Promise<SqlStoreHandle> {
-    const binding = options.sql?.[decl.name] ?? {
-      name: decl.name,
-      // PGlite / postgres-shaped drivers persist under `.oke/`; the in-process
-      // `memory` SQL driver ignores `url`. Never use SQLite's `:memory:` here —
-      // PGlite treats that string as a filesystem path and creates `./:memory:`.
-      primary: { url: ".oke/pgdata" },
-    };
-    const target = resolveSqlTarget(binding, ctx.effects);
-    const driver = options.drivers.sql;
-    if (!driver) throw new Error("No sql driver configured");
-
-    const conn = await sharedSqlConn(driver, target.role, target.options);
-    return createSqlStoreHandle(`sql:${decl.name}`, {
-      connection: conn,
-      classifications: classificationsFor(decl),
-      revealPii: ctx.revealPii,
-      routedRole: target.role,
-      domainDdl: options.domainDdl ?? "ensure",
-      ...(ctx.rls ? { rls: ctx.rls } : {}),
-    });
-  }
-
-  /**
-   * One connection per driver+role+URL (+ injected client) — `store.sql` and a
-   * SQL-backed `store.index` share the same already-open connection, never a
-   * second one.
-   */
-  async function sharedSqlConn(
-    driver: SqlDriver,
-    role: SqlRole,
-    connectOptions: SqlConnectOptions,
-  ): Promise<SqlConnection> {
-    const cacheKey = `${driver.id}:${role}:${connectOptions.url ?? ""}${clientTag(connectOptions.client)}`;
-    let conn = sqlConns.get(cacheKey);
-    if (!conn) {
-      if (driver.id === "postgres") await verifyAppLogin(connectOptions.url);
-      conn = await driver.connect({ ...connectOptions, role });
-      sqlConns.set(cacheKey, conn);
-    }
-    return conn;
-  }
-
   /**
    * Durable KV — `oke_kv` through the engine's OKModel client.
    *
-   * The in-process `memory` SQL driver keeps nothing across restarts, so there a
-   * durable namespace is a process-local map (boot warns outside `test`).
+   * With no SQL driver bound (only `test` does that) a durable namespace is a
+   * process-local map.
    *
    * @param name - Namespace
    * @throws OkeError `STORE_ENGINE_TABLES_MISSING` (OKE1115) when no OKModel store
@@ -676,7 +558,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
         options.modelAdapter ?? (options.drivers.sql?.id === "pglite" ? "pglite" : "bun");
       return createEngineState(engine).kv(name, now, adapter === "pglite" ? "pglite" : "postgres");
     }
-    if (!options.kvOnSql && options.drivers.sql?.id === "memory") {
+    if (!options.kvOnSql && options.drivers.sql === undefined) {
       const { memoryKvDriver } = await import("../../drivers/memory.ts");
       return memoryKvDriver.open({ name, nowMs: now });
     }
@@ -837,10 +719,8 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     register(decl) {
       declarations.set(`${decl.facet}:${decl.name}`, decl);
     },
-    async open(decl, ctx) {
+    async open(decl) {
       switch (decl.facet) {
-        case "sql":
-          return openSql(decl, ctx);
         case "kv":
           return openKv(decl);
         case "files":
@@ -853,10 +733,11 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
         }
       }
     },
-    async openRef(ref, ctx) {
+    async openRef(ref) {
       const decl = declarations.get(ref);
       if (!decl) throw new Error(`Unknown store ref: ${ref}`);
-      return this.open(decl, ctx);
+      if (decl.facet === "sql") throw new Error(`${ref} has no handle — use model("${decl.name}")`);
+      return this.open(decl);
     },
     async kvNamespace(ref) {
       const decl = declarations.get(ref);
@@ -869,11 +750,14 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
       return ns;
     },
     async primarySql() {
-      const sqlDriver = options.drivers.sql;
-      if (!sqlDriver) return undefined;
-      const firstSql = Object.values(options.sql ?? [])[0];
-      const url = options.sqlUrl ?? firstSql?.primary.url;
-      return sharedSqlConn(sqlDriver, "primary", { url });
+      const driver = options.drivers.sql;
+      if (!driver) return undefined;
+      if (!rawSql) {
+        const url = options.sqlUrl ?? Object.values(options.sql ?? {})[0]?.primary.url;
+        if (driver.id === "postgres") await verifyAppLogin(url);
+        rawSql = await driver.connect({ url });
+      }
+      return rawSql;
     },
     onWriteEffects(effects) {
       return cache.invalidateFromEffects(effects);
@@ -930,7 +814,6 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
       return selectEngineStore(modelDecls());
     },
     modelClient(decl, principal, guard, unscoped) {
-      if (!isOkModelSchema(decl.schema)) return undefined;
       const root = models?.client(decl.name);
       if (root === undefined || okModel === undefined || guardedFeature === undefined) {
         throw new Error(
@@ -969,22 +852,22 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
       await models?.stop();
       await Promise.all([...otherLogins.values()].map((lifecycle) => lifecycle.stop()));
       otherLogins.clear();
-      for (const c of sqlConns.values()) await c.close();
+      await rawSql?.close();
+      rawSql = undefined;
       for (const n of kvNs.values()) await n.close();
       for (const b of fileBuckets.values()) await b.close();
       for (const i of indexes.values()) await i.close();
-      sqlConns.clear();
       kvNs.clear();
       fileBuckets.clear();
       indexes.clear();
     },
-    openFilesFx(decl, ctx, bridge) {
+    openFilesFx(decl, bridge) {
       const cache: { handle?: FilesStoreFxHandle } = {};
       return createGatedFilesStoreHandle(
         decl,
         async () => {
           if (!cache.handle) {
-            cache.handle = (await runtime.open(decl, ctx)) as FilesStoreFxHandle;
+            cache.handle = (await runtime.open(decl)) as FilesStoreFxHandle;
           }
           return cache.handle;
         },
@@ -1023,4 +906,3 @@ export function putTier2(
 }
 
 export { computedCacheKey };
-export type { SqlRow, MaskRowsOptions };

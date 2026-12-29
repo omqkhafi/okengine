@@ -69,7 +69,7 @@ const IDLE = "var(--color-fd-muted-foreground)";
 const BOX = "var(--color-fd-card)";
 const BOX_LINE = "var(--color-fd-border)";
 
-const SQL_OPS = ["select", "insert", "update", "findById"] as const;
+const SQL_OPS = ["find", "insert", "update", "one"] as const;
 const TICK_MS = 1200;
 
 /**
@@ -182,7 +182,7 @@ function SqlDemo() {
   const tick = useTick(TICK_MS);
   const reduced = useClientReducedMotion();
   const active = tick === null ? -1 : tick % SQL_OPS.length;
-  const op = active < 0 ? "select" : SQL_OPS[active];
+  const op = active < 0 ? "find" : SQL_OPS[active];
 
   return (
     <div className="flex flex-col gap-1.5" aria-label="sql session demo">

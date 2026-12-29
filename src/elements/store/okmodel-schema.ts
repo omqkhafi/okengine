@@ -1,8 +1,7 @@
 /**
  * Structural check for an OKModel `schema()` value.
  *
- * `store.sql` accepts either the old table record or an OKModel schema. The
- * check reads shape only, so the kernel and edge graphs never import `okmodel`.
+ * `store.sql` accepts nothing else. The check reads shape only, so the kernel and edge graphs never import `okmodel`.
  */
 
 /** What `store.sql` reads from an OKModel `schema()` result. */

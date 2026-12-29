@@ -24,7 +24,6 @@ import { testing } from "okmodel/testing";
 
 import { encodeExecuteResult } from "../compiler/response.ts";
 import { memoryDrivers } from "../drivers/memory.ts";
-import { postgresDriver } from "../drivers/postgres.ts";
 import { store } from "../elements/store/declare.ts";
 import { createStoreRuntime } from "../elements/store/runtime.ts";
 import { createFx } from "../kernel/fx.ts";
@@ -47,11 +46,10 @@ describe.skipIf(!PG)("G16 live reads", () => {
   test("write-to-frame time and 1 000 open reads", async () => {
     const url = PG!;
     const harness = await testing(openBun({ url }), { schema: appSchema });
-    const { sql: _sql, ...others } = memoryDrivers;
     const runtime = createStoreRuntime({
-      drivers: { sql: postgresDriver, ...others },
-      sql: { db: { name: "db", primary: { url } } },
+      drivers: memoryDrivers,
       modelAdapter: "bun",
+      sqlUrl: url,
     });
     runtime.register(db);
     await runtime.startModels();

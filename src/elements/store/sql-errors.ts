@@ -70,17 +70,6 @@ const SQLITE_CONFLICT_ERRNO = new Set([1555, 2067, 2579]);
 const SQLITE_UNAVAILABLE_ERRNO = new Set([8, 10, 13, 14, 15]);
 
 /**
- * True when `err` is a serialization / deadlock / lock-busy failure.
- *
- * Left thrown during retries; mapped to `ServiceUnavailable` after exhaust.
- *
- * @param err - Caught driver error
- */
-export function isRetryableSqlError(err: unknown): boolean {
-  return walk(err, (node) => retrySignal(node));
-}
-
-/**
  * Map a driver SQL error to a typed failure, or `undefined` when it is not a
  * SQL constraint / connection failure (or is retryable under `leave`).
  *
@@ -304,14 +293,4 @@ function sqliteConstraint(err: unknown): SqliteKind | undefined {
 function causeOf(err: unknown): unknown {
   if (!err || typeof err !== "object") return undefined;
   return (err as SqlErrShape).cause;
-}
-
-function walk(err: unknown, pred: (node: unknown) => boolean): boolean {
-  let current: unknown = err;
-  for (let i = 0; i < 4; i++) {
-    if (pred(current)) return true;
-    current = causeOf(current);
-    if (current === undefined) break;
-  }
-  return false;
 }

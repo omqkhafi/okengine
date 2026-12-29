@@ -26,8 +26,6 @@ import { EngineStateSelectionError } from "./engine-model.ts";
 import type { ModelConnect } from "./okmodel.ts";
 import { createStoreRuntime, type KvStoreFxHandle } from "./runtime.ts";
 
-const ctx = { effects: {} };
-
 const widgets = table(
   "widgets",
   { id: t.text().primaryKey(), label: t.text() },
@@ -193,7 +191,7 @@ for (const variant of okeModelVariants()) {
         const main = store.sql("main", { schema: okeTestSchema() });
         const ledger = store.kv("ledger", { durable: true });
         const runtime = runtimeFor(harness, [main, ledger]);
-        const handle = (await runtime.open(ledger, ctx)) as KvStoreFxHandle;
+        const handle = (await runtime.open(ledger)) as KvStoreFxHandle;
         expect(handle.driverId).toBe("pglite");
         await handle.set("idemp", { orderId: "o1" });
         expect(await handle.get("idemp")).toEqual({ orderId: "o1" });
@@ -212,7 +210,7 @@ for (const variant of okeModelVariants()) {
       try {
         const ledger = store.kv("ledger", { durable: true });
         const runtime = runtimeFor(harness, [ledger]);
-        const error = await runtime.open(ledger, ctx).catch((caught: unknown) => caught);
+        const error = await runtime.open(ledger).catch((caught: unknown) => caught);
         expect((error as { code?: unknown }).code).toBe(1115);
         await runtime.close();
       } finally {

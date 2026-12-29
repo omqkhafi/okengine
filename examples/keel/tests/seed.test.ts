@@ -20,7 +20,6 @@ function seedFx() {
   return createFx({
     flow: "oke.db.seed",
     storeRuntime: t.app.bootResult!.store!,
-    rlsBypass: true,
   });
 }
 

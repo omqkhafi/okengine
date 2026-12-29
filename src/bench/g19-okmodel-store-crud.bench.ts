@@ -1,11 +1,8 @@
 /**
  * G19 — store CRUD on a bare OKModel client (live Postgres).
  *
- * The counterpart of `g08-store-sql.bench.ts`: the same table shape
- * (`id TEXT PRIMARY KEY, n BIGINT, at BIGINT`, same DDL), the same 2,000 rows per
- * phase, one operation at a time on one server, but through an OKModel client
- * instead of `createSqlStoreHandle`. It is the floor a later step compares
- * `fx.store` against.
+ * One table (`id TEXT PRIMARY KEY, n BIGINT, at BIGINT`), 2,000 rows per phase, one
+ * operation at a time on one server. It is the floor `fx.store` is compared with.
  *
  *   insert · update (point) · one (by id) · find (20 rows) · page (20 rows, keyset) · mixed (one + update)
  *   tx-one (an update in `tx()`) · tx-two (the `mixed` pair in one `tx()`)
@@ -26,7 +23,7 @@ import { DISCLAIMER, HARDWARE, phaseMetrics, writeArtifact } from "./lib/report.
 
 const ENABLED = process.env.OKE_BENCH === "1" && LIVE_PG !== undefined;
 const CAL = process.env.OKE_BENCH_CAL === "1";
-/** Ops per phase — the size of `g08-store-sql`. */
+/** Ops per phase. */
 const OPS = CAL ? 200 : 2_000;
 const PAGE = 20;
 
@@ -45,7 +42,6 @@ describe.skipIf(!ENABLED)("G19 — store CRUD, bare OKModel client", () => {
   beforeAll(async () => {
     const admin = new Bun.SQL(iso!.url, { max: 1 });
     try {
-      // The DDL of `g08-store-sql`, so both paths read the same shape.
       await admin.unsafe(`
         CREATE TABLE oke_bench_g19_rows (
           id TEXT PRIMARY KEY,

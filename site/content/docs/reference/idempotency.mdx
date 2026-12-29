@@ -31,7 +31,7 @@ export const charge = on(
   flow("payments.charge", {
     idempotency: "required",
     do: async (input, fx) => {
-      return fx.store(db).insert(charges).values(input);
+      return fx.store(db).charges.insert(input);
     },
   }),
 );

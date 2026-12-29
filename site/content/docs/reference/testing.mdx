@@ -1,6 +1,6 @@
 ---
 title: "Testing"
-description: "Boot your app in a test with createTestApp: frozen clock, console inbox, mock AI, and a real PGlite when your store is an OKModel schema."
+description: "Boot your app in a test with createTestApp: frozen clock, console inbox, mock AI, and a real PGlite for your store."
 icon: "TestTube"
 source: "docs/spec/unified-theory.md"
 ---
@@ -71,13 +71,12 @@ await t.clock.advance("2m"); // resumes durable sleeps that are due
 | Channels          | Console inbox. `t.channels.sent()` lists what was sent.                                    |
 | AI                | Mock driver. `t.ai.mock(prompt, output)` sets the answer.                                  |
 | Vault             | In memory, with `dev` fallbacks. `vaultSecrets` seeds values.                              |
-| SQL (table-map)   | In-process memory driver.                                                                  |
-| SQL (OKModel)     | One PGlite per test process, with your schema and the engine tables applied. See below.    |
+| SQL               | One PGlite per test process, with your schema and the engine tables applied. See below.    |
 | Capability tokens | Stamped from the Manifest. Pass `capability: "open"` for inline flows that are not an app. |
 
-## An app with an OKModel store
+## An app with a SQL store
 
-When a `store.sql` holds an OKModel `schema()`, the harness runs that store, the engine state, and `fx.store(db)` on PGlite through OKModel. Spread `okeTables` from `okengine/tables` into the schema, as in [Engine tables](/docs/reference/engine-tables), and the durable journal, the signal queue, durable KV, and runs use the same database.
+When the app declares a `store.sql`, the harness runs that store, the engine state, and `fx.store(db)` on PGlite through OKModel. Spread `okeTables` from `okengine/tables` into the schema, as in [Engine tables](/docs/reference/engine-tables), and the durable journal, the signal queue, durable KV, and runs use the same database.
 
 ```typescript title="tests/orders.test.ts"
 import { createTestApp } from "okengine/test";
@@ -91,25 +90,20 @@ await t.signals.drain(); // fx.emit consumers run against the same database
 await t.close(); // the next test app starts empty
 ```
 
-- **One database per process.** PGlite starts on the first OKModel `createTestApp` (about 1.7 s) and every later app, in any test file, reuses it (about 20 ms).
+- **One database per process.** PGlite starts on the first `createTestApp` with a `store.sql` (about 1.7 s) and every later app, in any test file, reuses it (about 20 ms). It starts once more when a schema needs an extension it was started without.
 - **Clean state per app.** Tables are emptied and identity counters restart. A schema with views, functions, policies, or extensions is dropped and applied again instead.
 - **One app at a time.** A second `createTestApp` waits for the first to close, and fails after 4 seconds naming the cause. `t.close()` and `app.stop()` both give the database back.
 - **Seeds.** Run a `defineSeed` function against the booted store with a privileged `fx`, as `oke db seed` does.
 - **Your driver wins.** `boot.config.drivers.store.sql` boots the store on the driver you name, with no shared database.
 
-Without an OKModel store the app keeps the memory SQL driver and nothing here applies.
+An app with no `store.sql` opens no database: sessions, API keys and durable KV stay in memory, and nothing here applies.
 
 ## Troubleshooting
 
 <Accordions>
 <Accordion title="createTestApp: another app still holds the shared test database">
 
-Two OKModel test apps were open at once. Close the first with `await t.close()` (or `app.stop()`) before you create the next. A test file that creates an app in `beforeAll` closes it in `afterAll`.
-
-</Accordion>
-<Accordion title="An OKModel app asks for a postgres or pglite database">
-
-You named `memory` as `drivers.store.sql`. Remove it so the harness uses the shared PGlite, or name `pglite` to get a private database.
+Two test apps with a SQL store were open at once. Close the first with `await t.close()` (or `app.stop()`) before you create the next. A test file that creates an app in `beforeAll` closes it in `afterAll`.
 
 </Accordion>
 <Accordion title="t.api returns data: null and error: null">

@@ -7,8 +7,10 @@ import { extractFromSources } from "./extract.ts";
 
 const header = `
 import { on, flow, http, store } from "okengine";
-export const db = store.sql("app");
-export const notes = store.schema.table("notes", { id: field.text().primaryKey() });
+import { schema, t, table } from "okmodel/pg";
+export const notes = table("notes", { id: t.text().primaryKey() });
+export const db = store.sql("app", { schema: schema({ tables: [notes] }) });
+export const cache = store.kv("cache");
 `;
 
 describe("extractManifest — fx helpers and chain aliases", () => {
@@ -17,7 +19,7 @@ describe("extractManifest — fx helpers and chain aliases", () => {
       "src/flows/notes/get.ts": `
 ${header}
 async function load(fx: Fx) {
-  await fx.store(db).select().from(notes);
+  await fx.store(db).notes.find({ limit: 50 });
 }
 export const get = on(http.get("/notes"), flow("notes.get", {
   do: async (_input, fx) => {
@@ -35,7 +37,7 @@ export const get = on(http.get("/notes"), flow("notes.get", {
       "src/flows/notes/_shared.ts": `
 ${header}
 export async function load(fx: Fx) {
-  await fx.store(db).select().from(notes);
+  await fx.store(db).notes.find({ limit: 50 });
 }
 `,
       "src/flows/notes/get.ts": `
@@ -56,7 +58,7 @@ ${header}
 export const get = on(http.get("/notes"), flow("notes.get", {
   do: async (_input, fx) => {
     const q = fx.store(db);
-    const rows = await q.select().from(notes);
+    const rows = await q.notes.find({ limit: 50 });
     return rows;
   },
 }));
@@ -86,13 +88,13 @@ export const sync = on(http.post("/sync"), flow("search.sync", {
     expect(manifest.flows?.["search.sync"]?.effects?.writes).toEqual(["index:tasks"]);
   });
 
-  test("a chain alias that escapes fails extract", async () => {
+  test("a KV handle alias that escapes fails extract", async () => {
     const bodies = [
-      `const q = fx.store(db); return q;`,
-      `const q = fx.store(db); await other(q);`,
-      `let q = fx.store(db); q = fx.store(db);`,
-      `const q = fx.store(db); const bag = { q }; return bag;`,
-      `const q = fx.store(db); const bag = [q]; return bag;`,
+      `const q = fx.store(cache); return q;`,
+      `const q = fx.store(cache); await other(q);`,
+      `let q = fx.store(cache); q = fx.store(cache);`,
+      `const q = fx.store(cache); const bag = { q }; return bag;`,
+      `const q = fx.store(cache); const bag = [q]; return bag;`,
     ];
     for (const body of bodies) {
       await expect(
@@ -134,7 +136,7 @@ export const get = on(http.get("/notes"), flow("notes.get", { ${body} }));
         "src/flows/notes/get.ts": `
 ${header}
 async function load(fx: Fx) {
-  await fx.store(db).select().from(notes);
+  await fx.store(db).notes.find({ limit: 50 });
 }
 export const get = on(http.get("/notes"), flow("notes.get", {
   effects: { reads: ["sql:other"] },
@@ -148,7 +150,7 @@ export const get = on(http.get("/notes"), flow("notes.get", {
       "src/flows/notes/get.ts": `
 ${header}
 async function load(fx: Fx) {
-  await fx.store(db).select().from(notes);
+  await fx.store(db).notes.find({ limit: 50 });
 }
 export const get = on(http.get("/notes"), flow("notes.get", {
   effects: { reads: ["sql:notes"], writes: ["kv:extra"] },

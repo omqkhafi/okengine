@@ -256,7 +256,7 @@ export function createAiMethods(
               const events = await options.aiRuntime!.streamAgent(name, {
                 ...turn,
                 ...(opts.threadId !== undefined ? { threadId: opts.threadId } : {}),
-                gates: (options.rlsGateNames ?? []).filter((gate) => gate !== "public"),
+                gates: (options.gateNames ?? []).filter((gate) => gate !== "public"),
                 userId: auth.userId,
                 operatorId: operator.id,
                 ...(options.journal ? { journal: options.journal } : {}),
@@ -322,7 +322,7 @@ export function createAiMethods(
           if (options.aiRuntime) {
             return options.aiRuntime.runAgent(name, {
               ...turn,
-              gates: (options.rlsGateNames ?? []).filter((gate) => gate !== "public"),
+              gates: (options.gateNames ?? []).filter((gate) => gate !== "public"),
               userId: auth.userId,
               operatorId: operator.id,
               ...(options.journal ? { journal: options.journal } : {}),

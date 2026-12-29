@@ -1,18 +1,17 @@
 /**
  * All five trigger kinds — effects inferred through `fx` for each.
  */
-import { on, flow, http, internal, signal, store, clock, field } from "okengine";
+import { on, flow, http, internal, signal, store, clock } from "okengine";
+import { schema, t, table } from "okmodel/pg";
 
-export const db = store.sql("db");
-export const orders = store.schema.table("orders", {
-  id: field.text().primaryKey(),
-  status: field.text(),
+/** The const is not the table's name: a CDC trigger must take the name. */
+export const orderRows = table("orders", { id: t.text().primaryKey(), status: t.text() });
+export const links = table("links", {
+  code: t.text().primaryKey(),
+  clicks: t.integer(),
+  createdAt: t.integer(),
 });
-export const links = store.schema.table("links", {
-  code: field.text().primaryKey(),
-  clicks: field.integer(),
-  createdAt: field.integer(),
-});
+export const db = store.sql("db", { schema: schema({ tables: [orderRows, links] }) });
 
 export const linkClicked = signal.once("link-clicked", { retries: 3, deadLetter: true });
 
@@ -21,7 +20,7 @@ export const create = on(
   http.post("/orders"),
   flow("triggers.http", {
     do: async (input, fx) => {
-      await fx.store(db).insert(orders).values(input);
+      await fx.store(db).orders.insert(input);
       return { ok: true };
     },
   }),
@@ -32,7 +31,7 @@ export const cleanup = clock("cleanup", { every: "10m" });
 on(
   cleanup,
   flow("triggers.every", {
-    do: (_, fx) => fx.store(db).delete(links).where({ createdAt: 0 }),
+    do: (_, fx) => fx.store(db).links.delete({ where: { createdAt: 0 } }),
   }),
 );
 
@@ -41,7 +40,7 @@ on(
   linkClicked,
   flow("triggers.signal", {
     do: async ({ code }, fx) => {
-      const clicks = await fx.store(db).increment(links, code, "clicks");
+      const { clicks } = await fx.store(db).links.update({ where: { code }, set: { clicks: 1 } });
       await fx.emit(linkClicked, { code, clicks });
     },
   }),
@@ -49,9 +48,9 @@ on(
 
 // ④ CDC
 on(
-  db.table(orders).changed(),
+  db.table(orderRows).changed(),
   flow("triggers.cdc", {
-    do: ({ table, op, key }, fx) => fx.store(db).insert(orders).values({ table, op, key }),
+    do: ({ table, op, key }, fx) => fx.store(db).orders.insert({ table, op, key }),
   }),
 );
 
@@ -60,7 +59,7 @@ export const stats = on(
   internal,
   flow("triggers.internal", {
     do: async ({ code }, fx) => {
-      const [row] = await fx.store(db).select().from(links).where({ code });
+      const row = await fx.store(db).links.one({ where: { code } });
       return row?.clicks ?? 0;
     },
   }),

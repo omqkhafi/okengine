@@ -141,7 +141,6 @@ function ColumnRow({
       <SchemaColumnMarks
         primaryKey={column.primaryKey}
         foreignKey={column.references !== undefined}
-        unique={column.unique}
         inferred={column.inferredRef}
         hex={handleHex}
       />
@@ -194,7 +193,7 @@ function relationKind(
   junction: boolean,
 ): SchemaRelationKind {
   if (column.references?.table === tableName) return "self";
-  if (column.unique === true || column.primaryKey === true) return "one-to-one";
+  if (column.primaryKey === true) return "one-to-one";
   if (junction) return "many-to-many";
   return "many-to-one";
 }

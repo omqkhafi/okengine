@@ -1058,28 +1058,6 @@
       "modules": 2
     },
     {
-      "id": "export:./drivers/pg-rls",
-      "label": "pg-rls",
-      "value": 5241,
-      "limit": 5486,
-      "unit": "bytes",
-      "gate": "regression",
-      "group": "drivers",
-      "ok": true,
-      "modules": 5
-    },
-    {
-      "id": "export:./drivers/pg-rls-row-passes",
-      "label": "pg-rls-row-passes",
-      "value": 2486,
-      "limit": 2632,
-      "unit": "bytes",
-      "gate": "regression",
-      "group": "drivers",
-      "ok": true,
-      "modules": 2
-    },
-    {
       "id": "export:./drivers/pg-roles",
       "label": "pg-roles",
       "value": 1065,

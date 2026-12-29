@@ -51,7 +51,6 @@ const appSchema = schema({
 });
 const db = store.sql("db", { schema: appSchema });
 
-const { sql: _sql, ...memoryOthers } = memoryDrivers;
 const ALL: Effects = { reads: ["sql:tasks"], writes: ["sql:tasks"] };
 const PG = (await isolatedPostgres())?.url;
 
@@ -95,7 +94,7 @@ const titles = (frame: Frame) => frame.rows.map((row) => row.title);
 async function pgliteRuntime(): Promise<{ runtime: StoreRuntime; lease: SharedModelLease }> {
   const lease = await leaseSharedModelDb([appSchema]);
   const runtime = createStoreRuntime({
-    drivers: { sql: pgliteDriver, ...memoryOthers },
+    drivers: { sql: pgliteDriver, ...memoryDrivers },
     sqlUrl: "memory://",
     modelConnect: async () => lease.connect,
   });
@@ -121,7 +120,7 @@ for (const variant of variants) {
         const harness = await testing(openBun({ url: variant.url }), { schema: appSchema });
         cleanup = () => harness.close();
         runtime = createStoreRuntime({
-          drivers: { sql: postgresDriver, ...memoryOthers },
+          drivers: { sql: postgresDriver, ...memoryDrivers },
           sql: { db: { name: "db", primary: { url: variant.url } } },
           modelAdapter: "bun",
         });

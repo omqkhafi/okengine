@@ -77,7 +77,6 @@ describe("drivers.store.kv postgres — boot without the engine tables", () => {
   const cases = [
     ["a rate gate and no store", "pglite", () => ({ gate: { policies: [limit()] } })],
     ["a store.kv and no OKModel store", "pglite", () => ({ stores: [store.kv("sessions")] })],
-    ["sql memory, never a memory fallback", "memory", () => ({ stores: [store.kv("sessions")] })],
   ] as const;
 
   for (const [name, sql, declare] of cases) {

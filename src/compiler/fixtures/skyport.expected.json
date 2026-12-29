@@ -99,7 +99,7 @@
         "writes": ["sql:tickets"],
         "asks": ["ticket-triage@3"]
       },
-      "source": "src/flows/support/index.ts:9",
+      "source": "src/flows/support/index.ts:8",
       "nondeterministic": true,
       "cost": {
         "estimatePerCall": 0.011,

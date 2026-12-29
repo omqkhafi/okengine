@@ -406,14 +406,13 @@ export const shipped = signal.once("orders.shipped", { grants: ["mail:send"] });
 ```
 
 A worker with no tenant cannot reach tenant tables. With `gate.auth.tenant` on and no tenant on
-the message, the worker may use the **global** tables of a store (an OKModel `global()` table,
-or a table-map `unscoped()` table). It throws **OKE1840** when it touches a tenant table, and the
-error names the table. Emit from a request that has a tenant, or set
-`flow({ tenantScoped: false })` for global work. KV and Vault already throw OKE1810.
+the message, the worker may use the `global()` tables of a store. It throws **OKE1840** when it
+touches a tenant table, and the error names the table. Emit from a request that has a tenant, or
+set `flow({ tenantScoped: false })` for global work. KV and Vault already throw OKE1810.
 
 **Consequence:** the refusal is per table, read from the tenancy the schema declares. One store can
-hold both kinds. A statement that names no table (`raw`, a table-map `run`) cannot be placed, so it
-is refused while the store has any tenant table.
+hold both kinds. A `raw` statement names no table, so it is refused while the store has any
+tenant table.
 
 ## Resume after a crash
 

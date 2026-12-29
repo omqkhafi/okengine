@@ -6,8 +6,6 @@
  */
 
 import { expect } from "bun:test";
-import { createSqlStoreHandle } from "../elements/store/sql-session.ts";
-import { defineTable } from "../elements/store/table.ts";
 import type {
   FilesDriver,
   KvDriver,
@@ -22,7 +20,7 @@ export async function runSqlConformance(
   driver: SqlDriver,
   connect: SqlConnectOptions = {},
 ): Promise<void> {
-  const primary = await driver.connect({ ...connect, role: "primary" });
+  const primary = await driver.connect(connect);
   try {
     await primary.exec(
       `CREATE TABLE IF NOT EXISTS "notes" ("id" TEXT PRIMARY KEY, "title" TEXT, "email" TEXT)`,
@@ -46,7 +44,7 @@ export async function runSqlConformance(
     expect(await primary.query(`SELECT * FROM "notes"`)).toHaveLength(0);
     expect(primary.driverId).toBe(driver.id);
 
-    // Convenience helpers — every SQL driver must prove exists + atomic increment.
+    // Every SQL driver must prove an atomic increment.
     await primary.exec(
       `CREATE TABLE IF NOT EXISTS "counters" ("id" TEXT PRIMARY KEY, "clicks" INTEGER)`,
     );
@@ -55,25 +53,15 @@ export async function runSqlConformance(
       0,
     ]);
 
-    const handle = createSqlStoreHandle(`sql:conformance`, {
-      connection: primary,
-      classifications: new Map(),
-      routedRole: "primary",
-    });
-    const counters = defineTable("counters", { id: true, clicks: true });
-
-    expect(await handle.exists(counters, { id: "c1" })).toBe(true);
-    expect(await handle.exists(counters, { id: "missing" })).toBe(false);
-
-    const afterOne = await handle.increment(counters, "c1", "clicks");
-    expect(afterOne).toBe(1);
-
+    const increment = (): Promise<unknown> =>
+      primary.query(
+        `UPDATE "counters" SET "clicks" = "clicks" + ? WHERE "id" = ? RETURNING "clicks"`,
+        [1, "c1"],
+      );
     const concurrent = 100;
-    await Promise.all(
-      Array.from({ length: concurrent }, () => handle.increment(counters, "c1", "clicks")),
-    );
+    await Promise.all(Array.from({ length: concurrent }, increment));
     const finalRows = await primary.query(`SELECT * FROM "counters" WHERE "id" = ?`, ["c1"]);
-    expect(Number(finalRows[0]?.clicks)).toBe(1 + concurrent);
+    expect(Number(finalRows[0]?.clicks)).toBe(concurrent);
   } finally {
     await primary.close();
   }

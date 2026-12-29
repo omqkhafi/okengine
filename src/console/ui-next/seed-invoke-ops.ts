@@ -299,9 +299,7 @@ async function applyAction(
   if (verb === "snooze") {
     const until = stringField(input, "until") ?? now;
     const ident = typeof existing.identifier === "string" ? existing.identifier : id;
-    const kv = (await runtime.openRef("kv:cache", {
-      effects: { writes: ["kv:cache"] },
-    })) as KvStoreFxHandle;
+    const kv = (await runtime.openRef("kv:cache")) as KvStoreFxHandle;
     await kv.set(`reminders:${ident}`, { until, reason: input.reason ?? null });
     return { ok: true, id, until, ...existing };
   }

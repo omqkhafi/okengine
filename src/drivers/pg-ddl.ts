@@ -13,15 +13,14 @@ interface RegclassQuery {
   query(statement: string): PromiseLike<ReadonlyArray<Record<string, unknown>>>;
 }
 
-/** Fixed int4 advisory-lock keys: the horizontal test child's scratch table and the RLS helper install. */
+/** Fixed int4 advisory-lock keys. */
 export const PG_DDL_LOCK = {
   horizontalWrites: 724061,
-  rlsHelpers: 724080,
 } as const;
 
 /**
  * Take the relation lock. Must run on the same transaction as the `CREATE`.
- * Used only for the opt-in domain `ensure` policy on an app's own tables, never for engine tables.
+ * Only the horizontal test child uses it, for its scratch table.
  *
  * @param sql - Transaction SQL
  * @param key - Advisory lock key
@@ -31,24 +30,6 @@ export async function lockRelation(
   key: number,
 ): Promise<void> {
   await sql.exec(`SELECT pg_advisory_xact_lock(${key})`);
-}
-
-/**
- * Run one `CREATE` on an app domain table. `23505`, `42P07`, and a concurrent catalog
- * update mean another session won. Never used for engine tables.
- *
- * @param sql - SQL surface with no transaction helper
- * @param statement - `CREATE TABLE` or `CREATE INDEX`
- */
-export async function execIfNotExists(
-  sql: { exec(statement: string): Promise<unknown> },
-  statement: string,
-): Promise<void> {
-  try {
-    await sql.exec(statement);
-  } catch (err) {
-    if (!isDuplicateRelation(err)) throw err;
-  }
 }
 
 const DUPLICATE_RELATION = new Set(["23505", "42P07"]);

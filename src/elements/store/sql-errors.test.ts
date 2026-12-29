@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { encodeExecuteResult } from "../../compiler/response.ts";
 import { connectPostgres } from "../../drivers/postgres.ts";
 import { isFlowFailure } from "../../kernel/hooks.ts";
-import { isRetryableSqlError, sqlErrorToFailure } from "./sql-errors.ts";
+import { sqlErrorToFailure } from "./sql-errors.ts";
 import { OKE_TEST_POSTGRES_URL } from "../../tables/test-helpers.ts";
 
 if (!OKE_TEST_POSTGRES_URL) {
@@ -63,7 +63,7 @@ describe("sqlErrorToFailure", () => {
     });
   });
 
-  test("walks Drizzle .cause for unique SQLSTATE", () => {
+  test("walks a wrapped error's .cause for a unique SQLSTATE", () => {
     const wrapped = {
       message: "Failed query: insert into users constraint users_email_key",
       cause: {
@@ -106,7 +106,6 @@ describe("sqlErrorToFailure", () => {
 
   test("40001 / 40P01 left thrown until retryable: unavailable", () => {
     const ser = { code: "40001", message: "could not serialize access" };
-    expect(isRetryableSqlError(ser)).toBe(true);
     expect(sqlErrorToFailure(ser, { retryable: "leave" })).toBeUndefined();
     const exhausted = sqlErrorToFailure(ser, { retryable: "unavailable" });
     expect(exhausted?.error.code).toBe("ServiceUnavailable");
@@ -116,7 +115,6 @@ describe("sqlErrorToFailure", () => {
     expect(sqlErrorToFailure({ code: "40P01" }, { retryable: "unavailable" })?.error.code).toBe(
       "ServiceUnavailable",
     );
-    expect(isRetryableSqlError({ code: "55P03" })).toBe(true);
     expect(sqlErrorToFailure({ code: "55P03" }, { retryable: "leave" })).toBeUndefined();
     expect(sqlErrorToFailure({ code: "55P03" }, { retryable: "unavailable" })?.error.code).toBe(
       "ServiceUnavailable",
@@ -187,7 +185,6 @@ describe("sqlErrorToFailure", () => {
       errno: 5,
       message: "database is locked",
     };
-    expect(isRetryableSqlError(busy)).toBe(true);
     expect(sqlErrorToFailure(busy, { retryable: "leave" })).toBeUndefined();
     expect(sqlErrorToFailure(busy, { retryable: "unavailable" })?.error.code).toBe(
       "ServiceUnavailable",
@@ -228,7 +225,6 @@ describe("sqlErrorToFailure", () => {
   });
 
   test("string errno 40P01 is retryable; exhausted 40001 stays ServiceUnavailable", async () => {
-    expect(isRetryableSqlError({ errno: "40P01" })).toBe(true);
     expect(
       sqlErrorToFailure(
         { code: "ERR_POSTGRES_SERVER_ERROR", errno: "40P01" },

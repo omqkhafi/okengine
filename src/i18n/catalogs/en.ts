@@ -84,10 +84,6 @@ export const builtinEn = {
       cause: "{where} calls trusted() without a literal reason.",
       fix: 'Pass a literal reason: trusted(client, "backfill search column"). It goes to the run record and the Manifest.',
     },
-    "1110": {
-      cause: "domain table not found — migrations have not been applied.",
-      fix: "run `oke db migrate` against this environment.",
-    },
     "1111": {
       cause: 'Flow "{flow}" cannot {action} "{resource}" through fx.store: {reason}.',
       fix: "{fix}",

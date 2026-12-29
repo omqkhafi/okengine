@@ -12,7 +12,7 @@ import {
   runTextIndexConformance,
 } from "./conformance.ts";
 import { fsDriver } from "./fs.ts";
-import { memoryFilesDriver, memoryIndexDriver, memoryKvDriver, memorySqlDriver } from "./memory.ts";
+import { memoryFilesDriver, memoryIndexDriver, memoryKvDriver } from "./memory.ts";
 import { meilisearchDriver } from "./meilisearch.ts";
 import { createMeilisearchFakeFetch } from "./meilisearch.test.ts";
 import { PGLITE_DEFAULT_DATADIR, pgliteDriver, resolvePgliteDataDir } from "./pglite.ts";
@@ -22,7 +22,6 @@ import { startupRedisUrl } from "../test/reset-element-registries.ts";
 import { createS3FakeClient, s3Driver } from "./s3.ts";
 
 describe("sql conformance", () => {
-  test("memory", () => runSqlConformance(memorySqlDriver));
   // pglite cold-starts WASM + extension load — slow disks / CI need > default 5s
   test("pglite", () => runSqlConformance(pgliteDriver, { url: "memory://" }), 15_000);
   test("postgres (fake Bun.SQL client)", () =>
@@ -78,7 +77,6 @@ describe("text index conformance", () => {
 describe("protocol naming", () => {
   test("driver ids are protocols, never vendors", () => {
     const ids = [
-      memorySqlDriver.id,
       pgliteDriver.id,
       postgresDriver.id,
       memoryKvDriver.id,
@@ -90,7 +88,6 @@ describe("protocol naming", () => {
       meilisearchDriver.id,
     ];
     expect(ids).toEqual([
-      "memory",
       "pglite",
       "postgres",
       "memory",

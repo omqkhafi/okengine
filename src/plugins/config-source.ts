@@ -11,7 +11,6 @@
 
 import type { KvStoreDecl, SqlStoreDecl } from "../elements/store/declare.ts";
 import type { KvStoreFxHandle } from "../elements/store/runtime.ts";
-import { isOkModelSchema } from "../elements/store/okmodel-schema.ts";
 import { flow, type AnyFlowDef } from "../kernel/flow.ts";
 
 /** Resource refs a config sync flow may touch. */
@@ -105,11 +104,6 @@ function mergeConfig<T extends object>(code: T, partial: unknown): T {
 export function configSource<T extends object>(options: ConfigSourceOptions<T>): ConfigSource<T> {
   const table =
     options.db === undefined ? undefined : (options.db.table ?? defaultTable(options.plugin));
-  if (options.db !== undefined && !isOkModelSchema(options.db.store.schema)) {
-    throw new Error(
-      `configSource(${options.plugin}): store "${options.db.store.name}" needs an OKModel schema that declares "${table}"`,
-    );
-  }
   const kvKey = `oke:plugin-config:${options.plugin}`;
   const ttl = options.ttl ?? "30s";
   let box: T = options.code;

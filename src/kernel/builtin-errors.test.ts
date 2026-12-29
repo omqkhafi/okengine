@@ -38,7 +38,7 @@ describe("statusForBuiltinError", () => {
   test("domain codes are undefined so HTTP defaults to 400", () => {
     expect(statusForBuiltinError("OutOfStock")).toBeUndefined();
     expect(httpStatusForFailure("OutOfStock")).toBe(400);
-    expect(httpStatusForFailure("OKE1110")).toBe(500);
+    expect(httpStatusForFailure("OKE1115")).toBe(500);
   });
 });
 

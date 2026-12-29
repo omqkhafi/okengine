@@ -1,4 +1,4 @@
-# src/bench/ — System Load Harness (15 Groups)
+# src/bench/ — System Load Harness
 
 Reusable load-test harness modeled on `src/kernel/horizontal-child.ts` +
 `horizontal.integration.test.ts`. One full-featured app child
@@ -47,17 +47,29 @@ describe.skipIf(!process.env.OKE_BENCH || !LIVE)(...);
 
 ## Commands
 
-| Command                                     | What                                                         |
-| ------------------------------------------- | ------------------------------------------------------------ |
-| `bun run bench:load`                        | run every `src/bench/*.bench.ts` group (10 min timeout each) |
-| `bun test src/bench/g01-rls-stamp.bench.ts` | run one group                                                |
+| Command                                       | What                                                         |
+| --------------------------------------------- | ------------------------------------------------------------ |
+| `bun run bench:load`                          | run every `src/bench/*.bench.ts` group (10 min timeout each) |
+| `bun test src/bench/g03-signal-once.bench.ts` | run one group                                                |
 
 ### Group execution order
 
-Phase 0 (harness) → **G12** (doctor fd check) → G1 → G2, G4, G7, G8, G9,
-G13 → G3 (re-verifies G12 fd estimate) → G5 → G6 → G10 → G11 → G14 → G15
+Phase 0 (harness) → **G12** (doctor fd check) → G2, G4, G7, G8, G9,
+G13 → G3 (re-verifies G12 fd estimate) → G5 → G6 → G10 → G11 → G14
 
 - **G16** — Live query fan-out (subscribers × stamped EXISTS).
+
+### Removed groups
+
+These measured the 0.24 store handle and its stamp lock, and went with it. Their numbers stay in
+`REPORT.md` and `BASELINE-0.25.md` as the record of that path.
+
+| File                       | Measured                                   | Now                                       |
+| -------------------------- | ------------------------------------------ | ----------------------------------------- |
+| `g01-rls-stamp`            | the serialized RLS stamp queue             | removed                                   |
+| `g08-store-sql`            | store CRUD on the 0.24 path                | `g19-okmodel-store-crud`, same operations |
+| `g08-conn-oversubscribe`   | the stamp lock over a shared connection    | removed                                   |
+| `g15-postgres-degradation` | queueing on the stamp lock when SQL stalls | removed                                   |
 
 ### Baseline groups (0.24 SQL path against OKModel)
 
@@ -69,10 +81,9 @@ removed. Legacy and OKModel use the same tables on one server (see
 | File                     | Measures                                                                                                                                                                                                      |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `g18-engine-state-pair`  | durable KV, runs, journal (`put`, `put-entries`, `claim`, `append`, `update`, fenced `put`, `cas`), cron lease, idempotency, channel ledger — both paths                                                      |
-| `g08-store-sql`          | store CRUD on the 0.24 path: insert, update, select, 20-row select, mixed                                                                                                                                     |
 | `g19-okmodel-store-crud` | the same operations through a bare OKModel client: insert, update, `one`, `find`, `page`, `tx-one`, `tx-two`                                                                                                  |
 | `g18-kv-floor`           | KV `get` hit, `get` miss and `delete`, six arms: raw `Bun.SQL`, the same SQL as OKModel sends, that with `prepare: false`, the bare OKModel client, the 0.24 path, okengine's adapter — what each layer costs |
-| `g20-cold-start-store`   | boot, first request, RSS: no store, a 0.24 store, an OKModel store of 33 tables; the OKModel arm also times its first write on the engine client                                                              |
+| `g20-cold-start-store`   | boot, first request, RSS: no store, an OKModel store of 33 tables; the OKModel arm also times its first write on the engine client                                                                            |
 | `g21-package-weight`     | `npm pack` as the release does it: tarball and unpacked size, files, what ships that isn't library code                                                                                                       |
 
 `OKE_BENCH_CAL=1` shrinks any of them for a calibration pass.

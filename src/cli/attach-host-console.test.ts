@@ -12,6 +12,7 @@ import { resetBindings } from "../kernel/on.ts";
 import { attachHostToConsole } from "./attach-host-console.ts";
 
 const OKE = resolve(import.meta.dir, "../index.ts");
+const OKMODEL = import.meta.resolve("okmodel/pg");
 
 afterEach(() => {
   resetBindings();
@@ -27,7 +28,8 @@ describe("attachHostToConsole", () => {
       entry,
       `
 import { oke, on, flow, http, gate, store } from ${JSON.stringify(OKE)};
-const db = store.sql("db");
+import { schema, t, table } from ${JSON.stringify(OKMODEL)};
+const db = store.sql("db", { schema: schema({ tables: [table("notes", { id: t.text().primaryKey() })] }) });
 export const ping = on(
   http.get("/ping").public(),
   flow("main.ping", { do: () => ({ ok: true }) }),
@@ -135,7 +137,8 @@ export const app = oke({
       entry,
       `
 import { oke, on, flow, http, gate, store } from ${JSON.stringify(OKE)};
-const db = store.sql("db");
+import { schema, t, table } from ${JSON.stringify(OKMODEL)};
+const db = store.sql("db", { schema: schema({ tables: [table("notes", { id: t.text().primaryKey() })] }) });
 const member = gate.policy("member", ({ auth }) => !!auth.verified);
 export const ping = on(
   http.get("/ping").gate(member),

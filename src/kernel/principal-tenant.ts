@@ -5,7 +5,7 @@
  * has no tenant ever loads it.
  */
 
-import { isOkModelSchema } from "../elements/store/okmodel-schema.ts";
+import type { OkModelSchemaLike } from "../elements/store/okmodel-schema.ts";
 
 /** OKModel's own tenancy fact for a table: `global` tables carry no tenant. */
 function okModelTableIsTenant(table: unknown): boolean {
@@ -14,59 +14,32 @@ function okModelTableIsTenant(table: unknown): boolean {
   );
 }
 
+/** The one part of a `store.sql` declaration these checks read. */
+type SchemaOf = { readonly schema: OkModelSchemaLike };
+
 /**
- * Whether a `store.sql` declares a table that tenancy scopes.
- *
- * - OKModel schema: it sets tenancy and at least one table is not `global`.
- * - Table map: at least one table is not `unscoped()`.
+ * Whether a `store.sql` declares a table that tenancy scopes: its schema sets
+ * tenancy and at least one table is not `global`.
  *
  * @param decl - `store.sql` declaration
  */
-export function hasTenantTables(decl: { readonly schema?: unknown }): boolean {
-  const schema = decl.schema;
-  if (isOkModelSchema(schema)) {
-    if (schema.tenancy === undefined) return false;
-    return schema.tables.some(okModelTableIsTenant);
-  }
-  if (typeof schema !== "object" || schema === null) return false;
-  return Object.values(schema).some(
-    (t) =>
-      typeof t === "object" &&
-      t !== null &&
-      (t as { tenantScoped?: boolean }).tenantScoped !== false,
-  );
+export function hasTenantTables({ schema }: SchemaOf): boolean {
+  return schema.tenancy !== undefined && schema.tables.some(okModelTableIsTenant);
 }
 
 /**
- * Whether one table of a `store.sql` is a tenant table.
- *
- * - OKModel schema: it sets tenancy and the table is not `global`. A table the
- *   schema does not list counts as a tenant table (the safe answer).
- * - Table map: the table is not `unscoped()`. `table` is the object the call
- *   passed, or its name.
+ * Whether one table of a `store.sql` is a tenant table. A table the schema does
+ * not list counts as one (the safe answer).
  *
  * Reads the declared facts only; no SQL is parsed.
  *
  * @param decl - `store.sql` declaration
- * @param table - Table name (OKModel) or the table the call passed (table map)
+ * @param table - Table name
  */
-export function isTenantTable(decl: { readonly schema?: unknown }, table: unknown): boolean {
-  const schema = decl.schema;
-  if (isOkModelSchema(schema)) {
-    if (schema.tenancy === undefined) return false;
-    const found = schema.tables.find((t) => (t as { name?: unknown }).name === table);
-    return found === undefined || okModelTableIsTenant(found);
-  }
-  if (typeof table === "object" && table !== null) {
-    return (table as { tenantScoped?: boolean }).tenantScoped !== false;
-  }
-  if (typeof schema !== "object" || schema === null || typeof table !== "string") {
-    return hasTenantTables(decl);
-  }
-  const entry = Object.entries(schema).find(
-    ([key, t]) => key === table || (t as { tableName?: unknown } | null)?.tableName === table,
-  );
-  return entry === undefined || (entry[1] as { tenantScoped?: boolean }).tenantScoped !== false;
+export function isTenantTable({ schema }: SchemaOf, table: unknown): boolean {
+  if (schema.tenancy === undefined) return false;
+  const found = schema.tables.find((t) => (t as { name?: unknown }).name === table);
+  return found === undefined || okModelTableIsTenant(found);
 }
 
 /**
@@ -75,10 +48,9 @@ export function isTenantTable(decl: { readonly schema?: unknown }, table: unknow
  *
  * @param decl - `store.sql` declaration
  */
-export function tenantTableNames(decl: { readonly schema?: unknown }): ReadonlySet<string> {
+export function tenantTableNames({ schema }: SchemaOf): ReadonlySet<string> {
   const names = new Set<string>();
-  const schema = decl.schema;
-  if (!isOkModelSchema(schema) || schema.tenancy === undefined) return names;
+  if (schema.tenancy === undefined) return names;
   for (const t of schema.tables) {
     const name = (t as { name?: unknown }).name;
     if (typeof name !== "string" || !okModelTableIsTenant(t)) continue;

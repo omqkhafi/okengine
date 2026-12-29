@@ -6,9 +6,7 @@
 
 import type { ColumnClassification, ResourceRef, StoreFacet } from "../../manifest/types.ts";
 import { storeRegistry } from "../../kernel/element-registries.ts";
-import type { OkModelSchemaLike } from "./okmodel-schema.ts";
-import { schema } from "./schema-decl.ts";
-import { resolveTableName, type TableHandle } from "./table.ts";
+import { isOkModelSchema, type OkModelSchemaLike } from "./okmodel-schema.ts";
 
 /** CDC trigger shape (mirrors kernel `CdcTrigger` without importing it). */
 export interface StoreCdcTrigger {
@@ -47,58 +45,39 @@ export interface StoreDeclBase {
   readonly ref: ResourceRef;
 }
 
-/** What `store.sql({ schema })` takes: a table record, or an OKModel `schema()`. */
-export type SqlStoreSchema = Readonly<Record<string, TableHandle | unknown>> | OkModelSchemaLike;
-
-/**
- * What {@link store.sql} returns: the declaration, with `schema` required when it
- * is an OKModel `schema()`. `fx.store(db)` keys its client type on that.
- */
-export type TypedSqlStoreDecl<S extends SqlStoreSchema | undefined> = SqlStoreDecl<S> &
-  (S extends OkModelSchemaLike ? { readonly schema: S } : unknown);
-
 /**
  * Options for {@link store.sql}.
  *
- * @typeParam S - The `schema` value, kept so `fx.store(db)` is typed from an OKModel schema
+ * @typeParam S - The `schema` value, kept so `fx.store(db)` is typed from it
  */
-export interface SqlStoreOptions<
-  S extends SqlStoreSchema | undefined = SqlStoreSchema | undefined,
-> {
+export interface SqlStoreOptions<S extends OkModelSchemaLike = OkModelSchemaLike> {
   /** Optional human description for Console / docs (falls back to the store name). */
   readonly description?: string;
-  /**
-   * Schema tables — okengine {@link TableHandle}s and/or Drizzle tables, or an
-   * OKModel `schema()` (its client opens at start, closes at stop).
-   * Classification is read from TableHandle columns when present.
-   */
-  readonly schema?: S;
-  /**
-   * Explicit classifications: `table → column → tags`.
-   * Merged with schema-derived tags; wins on conflict for the same column.
-   */
+  /** The OKModel `schema()`. Its client opens at start and closes at stop. */
+  readonly schema: S;
+  /** Extra classifications the Console masks by: `table → column → tags`. */
   readonly classify?: Readonly<Record<string, Readonly<Record<string, ColumnClassification>>>>;
 }
 
 /**
  * SQL store declaration.
  *
- * @typeParam S - The `schema` value (an OKModel `schema()` types `fx.store(db)`)
+ * @typeParam S - The OKModel `schema()` that types `fx.store(db)`
  */
 export interface SqlStoreDecl<
-  S extends SqlStoreSchema | undefined = SqlStoreSchema | undefined,
+  S extends OkModelSchemaLike = OkModelSchemaLike,
 > extends StoreDeclBase {
   readonly facet: "sql";
   readonly ref: `sql:${string}`;
   readonly description?: string;
-  readonly schema?: S;
+  readonly schema: S;
   readonly classify?: SqlStoreOptions["classify"];
   /**
    * CDC handle — `db.table(orders).changed()`.
    *
-   * @param table - Table handle or Drizzle table
+   * @param table - OKModel table, or its name
    */
-  table(table: TableHandle | unknown): StoreTableCdc;
+  table(table: unknown): StoreTableCdc;
 }
 
 /** Options for {@link store.kv}. */
@@ -179,16 +158,30 @@ export function resetStores(): void {
   storeRegistry.length = 0;
 }
 
+/** Name of an OKModel table; its columns never shadow it. */
+function tableNameOf(table: unknown): string {
+  const name = typeof table === "string" ? table : (table as { name?: unknown } | null)?.name;
+  if (typeof name === "string") return name;
+  throw new TypeError("db.table(…): pass a table of the store's OKModel schema, or its name");
+}
+
 /**
  * Declare a SQL store.
  *
  * @param name - Store name
- * @param options - Schema / classification
+ * @param options - The OKModel `schema()`, and classifications
+ * @throws when `schema` is missing or is not an OKModel `schema()`
  */
-export function sql<const S extends SqlStoreSchema | undefined = undefined>(
+export function sql<const S extends OkModelSchemaLike>(
   name: string,
-  options: SqlStoreOptions<S> = {},
-): TypedSqlStoreDecl<S> {
+  options: SqlStoreOptions<S>,
+): SqlStoreDecl<S> {
+  const schema: unknown = (options as Partial<SqlStoreOptions<S>> | undefined)?.schema;
+  if (!isOkModelSchema(schema)) {
+    throw new TypeError(
+      `oke store: store.sql("${name}") needs an OKModel schema. Pass { schema: schema({ … }) }, with schema from "okmodel".`,
+    );
+  }
   const decl: SqlStoreDecl<S> = {
     facet: "sql",
     name,
@@ -197,7 +190,7 @@ export function sql<const S extends SqlStoreSchema | undefined = undefined>(
     schema: options.schema,
     classify: options.classify,
     table(table) {
-      const tableName = resolveTableName(table);
+      const tableName = tableNameOf(table);
       return {
         name: tableName,
         changed(options?: StoreCdcOptions): StoreCdcTrigger {
@@ -213,7 +206,7 @@ export function sql<const S extends SqlStoreSchema | undefined = undefined>(
     },
   };
   storeRegistry.push(decl);
-  return decl as TypedSqlStoreDecl<S>;
+  return decl;
 }
 
 /**
@@ -270,12 +263,10 @@ export function index(name: string, options: IndexStoreOptions = {}): IndexStore
   return decl;
 }
 
-/** Public `store` element — four facets + abstract schema declare. */
+/** Public `store` element — four facets. */
 export const store = {
   sql,
   kv,
   files,
   index,
-  /** ORM-agnostic table declarations (`store.schema.table`). */
-  schema,
 } as const;

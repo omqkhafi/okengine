@@ -9,7 +9,6 @@ import type {
   Channel,
   ChannelMedium,
   Clock,
-  DeclaredColumn,
   Flow,
   Gate,
   Journey,
@@ -17,7 +16,6 @@ import type {
   SecretContract,
   Signal,
   Store,
-  TablePolicy,
 } from "../../manifest/types.ts";
 import type { AstNode, InferBinding } from "../effects-infer.ts";
 import type { SchemaFactsInput } from "../../schema-facts/types.ts";
@@ -53,21 +51,11 @@ export interface ExtractManifestOptions {
 }
 
 /** Internal project scope accumulated across files. */
-export type DeclaredSchemaTable = {
-  readonly name: string;
-  readonly columns: Record<string, DeclaredColumn>;
-  readonly rls?: boolean;
-  readonly policies?: Record<string, TablePolicy>;
-  readonly tenantScoped?: boolean;
-};
-
 export interface ProjectScope {
   app: string;
   bindings: Map<string, InferBinding>;
   signals: Record<string, Signal>;
   stores: Record<string, Store>;
-  /** Binding or table name → declared columns from `store.schema.table`. */
-  schemaTables: Map<string, DeclaredSchemaTable>;
   /** `store.sql(name, { schema: <identifier> })` declarations — candidates for OKModel facts. */
   modelRefs: ModelSchemaRef[];
   /** OKModel facts, once read; flows are collected after it so `validators(app)` contracts resolve. */

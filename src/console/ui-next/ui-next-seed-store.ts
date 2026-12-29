@@ -991,9 +991,7 @@ async function seedRows(db: SeedClient): Promise<void> {
 }
 
 async function seedObjects(runtime: StoreRuntime): Promise<void> {
-  const kv = (await runtime.openRef("kv:cache", {
-    effects: { writes: ["kv:cache"] },
-  })) as KvStoreFxHandle;
+  const kv = (await runtime.openRef("kv:cache")) as KvStoreFxHandle;
   for (const entry of [...SEED_KV, ...KEEL_VOLUME.kv]) {
     await kv.set(
       entry.key,
@@ -1002,9 +1000,7 @@ async function seedObjects(runtime: StoreRuntime): Promise<void> {
     );
   }
 
-  const files = (await runtime.openRef("files:keel", {
-    effects: { writes: ["files:keel"] },
-  })) as FilesStoreFxHandle;
+  const files = (await runtime.openRef("files:keel")) as FilesStoreFxHandle;
   const allFiles = [...SEED_FILES, ...KEEL_VOLUME.files];
   for (const entry of allFiles) {
     await files.put(entry.key, entry.data);
@@ -1088,9 +1084,7 @@ async function seedIndexRef(
     meta: Record<string, unknown>;
   }>,
 ): Promise<void> {
-  const index = (await runtime.openRef(ref, {
-    effects: { writes: [ref] },
-  })) as VectorIndexStoreFxHandle;
+  const index = (await runtime.openRef(ref)) as VectorIndexStoreFxHandle;
   for (const entry of entries) {
     await index.upsert(entry.id, entry.vector, entry.meta);
   }

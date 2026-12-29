@@ -21,7 +21,6 @@ export type SchemaGraphColumn = {
   readonly type: string;
   readonly pii?: boolean;
   readonly primaryKey?: boolean;
-  readonly unique?: boolean;
   readonly nullable?: boolean;
   readonly references?: { readonly table: string; readonly column?: string };
   /** True when {@link references} was inferred from an `*_id` column name. */
@@ -37,7 +36,7 @@ export type SchemaGraphTable = {
   readonly storeName: string;
   readonly storeRef: string;
   readonly columns: readonly SchemaGraphColumn[];
-  /** Manifest `rls` or any declared policies. */
+  /** Row security, as the database reports it for the table. */
   readonly rls?: boolean;
 };
 
@@ -104,7 +103,7 @@ export function schemaRelationKind(
   target: SchemaGraphTable,
 ): SchemaRelationKind {
   if (from.id === target.id) return "self";
-  if (column.unique === true || column.primaryKey === true) return "one-to-one";
+  if (column.primaryKey === true) return "one-to-one";
   if (isJunctionTable(from)) return "many-to-many";
   return "many-to-one";
 }
@@ -143,14 +142,13 @@ export function schemaGraphTables(
     for (const child of store.children) {
       // The visualizer draws the app's model; the engine's tables are grouped in the tree.
       if (isSqlCatalogChild(child) || child.engine === true) continue;
-      const declared = manifest?.stores?.[store.name]?.tables?.[child.name];
       out.push({
         id: child.effectRef,
         name: child.name,
         ...(child.schema !== undefined ? { schema: child.schema } : {}),
         storeName: store.name,
         storeRef: store.ref,
-        rls: declared?.rls === true || Object.keys(declared?.policies ?? {}).length > 0,
+        rls: child.rls === true,
         columns: columnsForChild(
           store,
           child.name,
@@ -281,13 +279,6 @@ export function schemaGraphToSql(tables: readonly SchemaGraphTable[]): string {
       const bits = [`  ${quoteIdent(col.name)}`, col.type];
       if (col.primaryKey) bits.push("PRIMARY KEY");
       else if (col.nullable === false) bits.push("NOT NULL");
-      if (col.unique && !col.primaryKey) bits.push("UNIQUE");
-      if (col.references?.table && col.inferredRef !== true) {
-        const target = col.references.column
-          ? `${quoteIdent(col.references.table)} (${quoteIdent(col.references.column)})`
-          : quoteIdent(col.references.table);
-        bits.push(`REFERENCES ${target}`);
-      }
       return bits.join(" ");
     });
     const body = cols.length > 0 ? `\n${cols.join(",\n")}\n` : "\n";
@@ -324,38 +315,24 @@ function columnsFromManifest(
     const type =
       declared?.type === "integer" ? "integer" : declared?.type === "text" ? "text" : "unknown";
     const pii = col.pii === true || piiSet.has(name);
-    const ref = declared?.references;
     return {
       name,
       type,
       ...(pii ? { pii: true } : {}),
       ...(declared?.primaryKey === true ? { primaryKey: true } : {}),
-      ...(declared?.unique === true ? { unique: true } : {}),
       ...(declared?.nullable === false || declared?.primaryKey === true
         ? { nullable: false }
         : { nullable: true }),
-      ...(ref?.table
-        ? { references: { table: ref.table, ...(ref.column ? { column: ref.column } : {}) } }
-        : {}),
     };
   });
 }
 
 function isDeclaredColumn(col: DeclaredColumn | ColumnClassification): col is DeclaredColumn {
-  return (
-    "type" in col ||
-    "nullable" in col ||
-    "primaryKey" in col ||
-    "unique" in col ||
-    "sqlName" in col ||
-    "description" in col ||
-    "references" in col ||
-    "default" in col
-  );
+  return "type" in col || "nullable" in col || "primaryKey" in col;
 }
 
 /**
- * Fill missing FKs from `*_id` column names when Manifest omitted `.references()`.
+ * Fill missing FKs from `*_id` column names (the Manifest has none).
  *
  * @param tables - Visualizer tables
  */

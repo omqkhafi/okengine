@@ -102,7 +102,7 @@ describe("boot-level: stale barrel through a real oke() boot", () => {
           config: {
             drivers: {
               store: {
-                sql: { dev: "memory" },
+                sql: "pglite",
                 kv: { dev: "memory" },
               },
               channel: { email: { dev: "console" } },

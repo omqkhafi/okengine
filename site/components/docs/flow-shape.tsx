@@ -48,7 +48,7 @@ const STAGES: ReadonlyArray<StageSpec> = [
     title: "do + fx",
     tags: ["do", "fx", "single door"],
     icon: Workflow,
-    code: "await fx.store(db).insert(orders).values(input)",
+    code: "await fx.store(db).orders.insert(input)",
     body: "The body. Every read, write, emit, secret, and model call goes through fx — side-channel I/O is a defect.",
   },
   {

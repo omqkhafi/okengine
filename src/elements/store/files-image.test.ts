@@ -240,11 +240,7 @@ describe("files image via fx.store", () => {
       drivers: { files: memoryFilesDriver },
     });
     runtime.register(decl);
-    const handle = asFiles(
-      await runtime.open(decl, {
-        effects: { reads: ["files:direct"], writes: ["files:direct"] },
-      }),
-    );
+    const handle = asFiles(await runtime.open(decl));
     const fromBytes = await handle.image(PNG_32).placeholder();
     expect(fromBytes.startsWith("data:image/png;base64,")).toBe(true);
   });

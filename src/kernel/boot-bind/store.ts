@@ -3,8 +3,8 @@
  */
 
 import {
+  assertSqlDriverPins,
   driverRefId,
-  resolveDomainDdlMode,
   resolveDriverId,
   resolveDriverRef,
   type ConfigEnv,
@@ -13,7 +13,7 @@ import {
 import { STORE_FILES_DEFAULTS, STORE_SQL_DEFAULTS } from "../../config/driver-defaults.ts";
 import { fsDriver } from "../../drivers/fs.ts";
 import { meilisearchDriver } from "../../drivers/meilisearch.ts";
-import { memoryDrivers } from "../../drivers/memory.ts";
+import { memoryFilesDriver, memoryIndexDriver, memoryKvDriver } from "../../drivers/memory.ts";
 import { pgliteDriver } from "../../drivers/pglite.ts";
 import { postgresDriver } from "../../drivers/postgres.ts";
 import { redisDriver } from "../../drivers/redis.ts";
@@ -34,7 +34,8 @@ export { resolveKvDriverId };
  * Construct a Store runtime and register facet declarations.
  *
  * With compose infra (`OKE_DOCKER=1` / `oke dev`), SQL/KV URLs come from
- * `.env.local`. `env: "test"` uses PGLite (`memory://` by default).
+ * `.env.local`. `env: "test"` uses PGLite (`memory://` by default), and no raw SQL
+ * driver at all when the app declares no `store.sql` or the client is lent.
  *
  * @param options - Boot options
  * @param env - Active environment
@@ -43,17 +44,15 @@ export { resolveKvDriverId };
  */
 let filesFsWarned = false;
 let kvCacheShapedWarned = false;
-let kvMemoryDurableWarned = false;
 
 /** Test helper — reset the one-shot `fs` multi-instance warn. */
 export function resetFilesFsWarnForTests(): void {
   filesFsWarned = false;
 }
 
-/** Test helper — reset durable-KV boot warns. */
+/** Test helper — reset the cache-shaped KV boot warn. */
 export function resetKvDurableWarnsForTests(): void {
   kvCacheShapedWarned = false;
-  kvMemoryDurableWarned = false;
 }
 
 /**
@@ -89,20 +88,6 @@ function warnKvCacheShaped(names: readonly string[]): void {
   );
 }
 
-/**
- * Warn once: in-process memory SQL cannot honor `{ durable: true }`.
- */
-function warnKvMemoryDurable(names: readonly string[]): void {
-  if (kvMemoryDurableWarned) return;
-  kvMemoryDurableWarned = true;
-  const listed = names.map((n) => `"${n}"`).join(", ");
-  emitBootWarn(
-    `oke boot: store.kv ${listed} declared { durable: true } but drivers.store.sql is ` +
-      '"memory" — keys are process-local and vanish on restart. Use drivers.store.sql ' +
-      "postgres with DATABASE_URL.",
-  );
-}
-
 export function bindStore(
   options: BootOptions,
   env: ConfigEnv,
@@ -110,6 +95,12 @@ export function bindStore(
   docker = false,
   lend?: Pick<CreateStoreRuntimeOptions, "modelConnect" | "appRole">,
 ): StoreRuntime {
+  assertSqlDriverPins(options.config?.drivers?.store?.sql);
+  // A lent client brings its own database, and a test app with no `store.sql` has none:
+  // a raw SQL driver would open a second, empty one beside it.
+  const rawSql =
+    lend?.modelConnect === undefined &&
+    (env !== "test" || (options.stores ?? []).some((decl) => decl.facet === "sql"));
   const sqlId = resolveSqlDriverId(options, env, docker);
   const kvId = resolveKvDriverId(options, env, docker);
   const filesId = resolveFilesDriverId(options, env, docker);
@@ -118,7 +109,7 @@ export function bindStore(
   const kvDecls = (options.stores ?? []).filter(isKvDecl);
   const durableKvDecls = kvDecls.filter((d) => d.durable === true);
   const cacheKvDecls = kvDecls.filter((d) => d.durable !== true);
-  if (durableKvDecls.length > 0 && sqlId === "postgres") {
+  if (rawSql && durableKvDecls.length > 0 && sqlId === "postgres") {
     const url = process.env.DATABASE_URL ?? process.env.OKE_STORE_SQL_URL;
     if (!url) {
       throw new Error(
@@ -128,14 +119,11 @@ export function bindStore(
       );
     }
   }
-  const sqlUrl = sqlUrlFor(sqlId, docker, env);
+  const sqlUrl = rawSql ? sqlUrlFor(sqlId, docker, env) : "memory://";
   const kvUrl = kvUrlFor(kvId, docker);
   const filesRoot = filesRootFor(filesId);
   if (kvId === "redis" && env !== "test" && cacheKvDecls.length > 0) {
     warnKvCacheShaped(cacheKvDecls.map((d) => d.name));
-  }
-  if (sqlId === "memory" && env !== "test" && durableKvDecls.length > 0) {
-    warnKvMemoryDurable(durableKvDecls.map((d) => d.name));
   }
 
   const sqlRef = resolveSqlDriverRef(options, env, docker);
@@ -162,11 +150,9 @@ export function bindStore(
     }
   }
 
-  const domainDdl = resolveDomainDdlMode(env);
-
   const store: StoreRuntime = createStoreRuntime({
     drivers: {
-      sql: sqlDriverFor(sqlId),
+      ...(rawSql ? { sql: sqlDriverFor(sqlId) } : {}),
       ...(kvId === "postgres" ? {} : { kv: kvDriverFor(kvId) }),
       files: filesDriverFor(filesId),
       index: indexDriverFor(indexId),
@@ -183,14 +169,13 @@ export function bindStore(
     ...(options.cache?.defaultTtlMs !== undefined
       ? { cacheDefaultTtlMs: options.cache.defaultTtlMs }
       : {}),
-    domainDdl,
     sqlUrl,
     ...(lend?.modelConnect !== undefined ? { modelConnect: lend.modelConnect } : {}),
     // A real postgres in `dev` / `prod`: `DATABASE_URL` must be the app login (OKE1114).
     ...(sqlId === "postgres" && env !== "test" && lend?.modelConnect === undefined
       ? { appRole: lend?.appRole ?? {} }
       : {}),
-    ...(options.config?.db?.driver !== undefined ? { modelAdapter: options.config.db.driver } : {}),
+    modelAdapter: options.config?.db?.driver ?? (sqlId === "pglite" ? "pglite" : "bun"),
     ...(options.config?.db?.prepared !== undefined
       ? { modelPrepared: options.config.db.prepared }
       : {}),
@@ -240,8 +225,8 @@ export function resolveSqlDriverId(options: BootOptions, env: ConfigEnv, docker:
 
 /**
  * Rich SQL driver ref for the active env. A docker `OKE_SQL_DRIVER` override
- * that changes the protocol drops `pool` / `replicas` — those belong to the
- * configured driver, not the override.
+ * that changes the protocol drops `pool` — it belongs to the configured driver,
+ * not the override.
  *
  * @param options - Boot options
  * @param env - Active environment
@@ -259,13 +244,13 @@ function resolveSqlDriverRef(
 }
 
 /**
- * Primary URL plus documented `pool.max` and read-replica URLs.
+ * Database URL plus documented `pool.max`.
  *
  * `pool.min` is ignored — Bun.SQL has no minimum pool size. Unset `max`
  * leaves pool sizing to the postgres driver default of 8.
  *
  * @param name - Store declaration name
- * @param url - Primary connection URL
+ * @param url - Connection URL
  * @param ref - Active driver pin (string or rich object)
  */
 export function sqlBindingForDecl(
@@ -274,16 +259,7 @@ export function sqlBindingForDecl(
   ref: DriverRef | undefined,
 ): SqlRuntimeBinding {
   const max = driverPoolMax(ref);
-  const pool = max !== undefined ? { pool: { max } } : {};
-  const replicas = driverReplicaUrls(ref).map((replicaUrl) => ({
-    url: replicaUrl,
-    ...pool,
-  }));
-  return {
-    name,
-    primary: { url, ...pool },
-    ...(replicas.length > 0 ? { replicas } : {}),
-  };
+  return { name, primary: { url, ...(max !== undefined ? { pool: { max } } : {}) } };
 }
 
 /**
@@ -296,16 +272,6 @@ function driverPoolMax(ref: DriverRef | undefined): number | undefined {
   const max = ref.pool?.max;
   if (typeof max !== "number" || !Number.isFinite(max) || max < 1) return undefined;
   return Math.floor(max);
-}
-
-/**
- * Replica connection strings from a rich driver ref. Non-strings are dropped.
- *
- * @param ref - Driver pin
- */
-function driverReplicaUrls(ref: DriverRef | undefined): readonly string[] {
-  if (ref === undefined || typeof ref === "string" || ref.replicas === undefined) return [];
-  return ref.replicas.filter((item): item is string => typeof item === "string" && item.length > 0);
 }
 
 /**
@@ -349,15 +315,13 @@ function sqlDriverFor(id: string): SqlDriver {
       return postgresDriver;
     case "pglite":
       return pgliteDriver;
-    case "memory":
-      return memoryDrivers.sql;
     default:
       throw new Error(`oke boot: unknown sql driver "${id}"`);
   }
 }
 
 function kvDriverFor(id: "memory" | "redis"): KvDriver {
-  return id === "redis" ? redisDriver : memoryDrivers.kv;
+  return id === "redis" ? redisDriver : memoryKvDriver;
 }
 
 function filesDriverFor(id: string): FilesDriver {
@@ -367,7 +331,7 @@ function filesDriverFor(id: string): FilesDriver {
     case "fs":
       return fsDriver;
     case "memory":
-      return memoryDrivers.files;
+      return memoryFilesDriver;
     default:
       throw new Error(`oke boot: unknown files driver "${id}"`);
   }
@@ -380,7 +344,7 @@ function filesDriverFor(id: string): FilesDriver {
 export function indexDriverFor(id: string): IndexDriver {
   switch (id) {
     case "memory":
-      return memoryDrivers.index;
+      return memoryIndexDriver;
     case "meilisearch":
       return meilisearchDriver;
     default:
@@ -403,9 +367,7 @@ function sqlUrlFor(sqlId: string, docker: boolean, env: ConfigEnv): string {
   if (sqlId === "pglite") {
     return process.env.OKE_PGLITE_URL ?? (env === "test" ? "memory://" : ".oke/pgdata");
   }
-  // In-process `memory` SQL driver ignores URL; keep a non-path token so a
-  // mis-wired pglite connect never creates a literal `./:memory:` datadir.
-  return "memory://";
+  throw new Error(`oke boot: unknown sql driver "${sqlId}"`);
 }
 
 function kvUrlFor(kvId: KvDriverId, docker: boolean): string | undefined {

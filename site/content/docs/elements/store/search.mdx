@@ -310,10 +310,6 @@ return fx.json.ok(ids.flatMap((id) => rows.filter((row) => row.id === id)));
 - **An audited table** needs `oke db migrate -- --allow-protected` for this change, as for any change to it, until OKModel 0.12.5.
 - **`rlsTenancy` and `changed()`.** With OKModel 0.12.4, a `changed()` Flow on a tenant table under `rlsTenancy` never runs (OKM1701), so the recipe above needs `columnTenancy` until OKModel 0.12.5.
 
-## Coming from `.searchable()`
-
-The search of table-map stores (`field.searchable()`, `.embed()`, `fx.store(db).search`, `oke db search-backfill`, `oke({ store: { search } })`) is removed, and so is the `pgvector` index driver. Move the table to OKModel and add `searchText()`. The engine tables `oke_search_stats`, `oke_search_df` and `oke_search_planes` are gone: the next migration drops them.
-
 ## Related
 
 - [Store](/docs/elements/store) — the four facets

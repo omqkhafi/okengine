@@ -103,18 +103,31 @@ export function recordConstInit(
   }
 }
 
+/**
+ * The `const` a name in a file stands for: its value, and the file that declares it.
+ *
+ * @param scope - Project scope
+ * @param name - Local name
+ * @param fromFile - File the name is used in
+ */
+export function resolveConst(
+  scope: ProjectScope,
+  name: string,
+  fromFile: string,
+): { node: AstNode; file: string } | undefined {
+  // The binding the file's own imports lead to, through the tsconfig aliases.
+  const where = scope.fxIndex.definition(fromFile, name);
+  const defined = where && scope.constInitsByFile.get(where.file)?.get(where.name);
+  if (defined && where) return { node: defined, file: where.file };
+  const local = scope.constInitsByFile.get(fromFile)?.get(name);
+  if (local) return { node: local, file: fromFile };
+  return scope.uniqueConstInits.get(name);
+}
+
 function schemaExpandContext(scope: ProjectScope, filePath: string): SchemaExpandContext {
   return {
     filePath,
-    resolveConst: (name, fromFile) => {
-      // The binding the file's own imports lead to, through the tsconfig aliases.
-      const where = scope.fxIndex.definition(fromFile, name);
-      const defined = where && scope.constInitsByFile.get(where.file)?.get(where.name);
-      if (defined && where) return { node: defined, file: where.file };
-      const local = scope.constInitsByFile.get(fromFile)?.get(name);
-      if (local) return { node: local, file: fromFile };
-      return scope.uniqueConstInits.get(name);
-    },
+    resolveConst: (name, fromFile) => resolveConst(scope, name, fromFile),
     ...(scope.validators
       ? {
           validators: (node, file) => {

@@ -13,6 +13,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { schema, t, table } from "okmodel/pg";
 import { channel, resetChannelTemplates } from "../elements/channel/declare.ts";
 import { clock } from "../elements/clock/declare.ts";
 import { gate } from "../elements/gate/declare.ts";
@@ -24,13 +25,15 @@ import { flow } from "./flow.ts";
 import { on, resetBindings } from "./on.ts";
 import { http } from "./triggers.ts";
 
+const appSchema = schema({ tables: [table("notes", { id: t.text().primaryKey() })] });
+
 describe("oke() auto-registry — stores/secrets/signals/clocks/gates/channel.templates/ai", () => {
   test("before/after: zero explicit arrays boots identically to the explicit-array form", async () => {
     resetBindings();
 
     // "before" — today's explicit-array form (registry: "ignore" so this
     // app cannot see anything auto-drained; proves the old path is unchanged).
-    const dbBefore = store.sql("before-app", { schema: {} });
+    const dbBefore = store.sql("before-app", { schema: appSchema });
     const filesBefore = store.files("before-uploads");
     const secretBefore = vault.secret("BEFORE_WEBHOOK_SECRET", { dev: "dev-secret-before" });
     const signalBefore = signal.once("before-note-created", { optional: true });
@@ -68,7 +71,7 @@ describe("oke() auto-registry — stores/secrets/signals/clocks/gates/channel.te
     // "after" — same shape, zero explicit arrays; registry auto-populates.
     // Declared (and registered) for their side effect only — never passed
     // to `oke()` directly, proving the registry alone carries them.
-    store.sql("after-app", { schema: {} });
+    store.sql("after-app", { schema: appSchema });
     store.files("after-uploads");
     const secretAfter = vault.secret("AFTER_WEBHOOK_SECRET", { dev: "dev-secret-after" });
     const signalAfter = signal.once("after-note-created", { optional: true });
@@ -136,7 +139,7 @@ describe("oke() auto-registry — stores/secrets/signals/clocks/gates/channel.te
   });
 
   test("explicit passing is additive, never silently ignored — same object via both paths is deduped, not doubled", async () => {
-    const db = store.sql("dedup-app", { schema: {} });
+    const db = store.sql("dedup-app", { schema: appSchema });
 
     // `db` is already sitting in the registry from the call above *and*
     // passed explicitly — must not double-register / conflict.
@@ -202,7 +205,7 @@ describe("oke() auto-registry — stores/secrets/signals/clocks/gates/channel.te
   });
 
   test('registry: "consume" (default) drains stores/secrets/signals/channel.templates — a later app does not inherit them', async () => {
-    store.sql("leak-app", { schema: {} });
+    store.sql("leak-app", { schema: appSchema });
     vault.secret("LEAK_SECRET", { dev: "dev-leak" });
     signal.once("leak-signal");
     channel.email().template("leak-template");

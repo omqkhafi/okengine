@@ -19,17 +19,6 @@ export interface ModelSchemaRef {
   readonly file: string;
 }
 
-/**
- * True for a store filled from OKModel facts. The checks that read a table's
- * RLS policies, live flag or search columns skip these stores on purpose:
- * see {@link applySchemaFacts}.
- *
- * @param store - Manifest store
- */
-export function isModelStore(store: Store): boolean {
-  return store.okmodel !== undefined;
-}
-
 const DIRECT_TYPES: ReadonlySet<string> = new Set([
   "text",
   "boolean",
@@ -129,14 +118,6 @@ export type DefinitionOf = (
  * facts when its `schema` identifier is declared where the file says the
  * schema module is (re-exports followed). A store neither covers keeps no
  * tables, as before.
- *
- * Checks that read `Store.tables` and what they do with an OKModel store
- * (`isModelStore`):
- *
- * - **tenant-safe** (`assertTenantSafeSchema`): skipped. It demands an
- *   `oke.tenant()` RLS policy on each table; OKModel declares tenancy on the
- *   schema (`schema({ tenancy })`) and refuses a table without a decision when
- *   the schema is built, so the Manifest has no policies to read.
  *
  * @param stores - Manifest stores, by name
  * @param refs - OKModel-shaped declarations the compiler found

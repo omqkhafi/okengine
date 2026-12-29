@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { findDrizzle } from "./check-no-drizzle.ts";
 
-function run(files: Record<string, string>, tableMap: string[] = [], guards: string[] = []) {
-  return findDrizzle(Object.keys(files), (p) => files[p], tableMap, guards);
+function run(files: Record<string, string>, guards: string[] = []) {
+  return findDrizzle(Object.keys(files), (p) => files[p], guards);
 }
 
 describe("findDrizzle", () => {
@@ -17,15 +17,10 @@ describe("findDrizzle", () => {
     expect(run({ "changelog.md": "drizzle", "scripts/x.ts": "drizzle" })).toEqual([]);
   });
 
-  test("root manifest may name the ORM only while the table-map store exists", () => {
-    const files = { "package.json": '"drizzle-orm": "1"', "src/t.ts": "drizzle" };
-    expect(run(files, ["src/t.ts"])).toEqual([]);
-    expect(run({ "package.json": files["package.json"] })).toEqual([
-      "package.json: names drizzle-orm",
-    ]);
-    expect(run({ ...files, "package.json": '"drizzle-kit": "1"' }, ["src/t.ts"])).toEqual([
-      "package.json: names drizzle-kit",
-    ]);
+  test("no manifest may name the ORM or the kit, the root one included", () => {
+    expect(
+      run({ "package.json": '"drizzle-orm": "1"', "tools/x/package.json": '"drizzle-kit": "1"' }),
+    ).toEqual(["package.json: names drizzle-orm", "tools/x/package.json: names drizzle-kit"]);
   });
 
   test("an exception that is gone or clean fails, so the list only shrinks", () => {

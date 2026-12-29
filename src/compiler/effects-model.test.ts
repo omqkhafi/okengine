@@ -3,13 +3,11 @@
  *
  * Each row of `PATTERNS` is a call the audit found; before this pass 15 of the
  * 18 OKModel-shaped ones inferred `{}`, which becomes a deny-all token and turns
- * idempotency off. The old handle's chains (`select().from(t)`) are covered by
- * the existing suites and stay on their own path.
+ * idempotency off.
  */
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 
-import { extractFromSources } from "./extract.ts";
 import { infer, PATTERNS } from "./effects-model.fixtures.ts";
 
 let warn: ReturnType<typeof spyOn> | undefined;
@@ -68,6 +66,12 @@ describe("what inference cannot place", () => {
     expect(warnings[0]).toContain('"mystery"');
   });
 
+  test("a method the client does not have is broad", async () => {
+    const { effects, warnings } = await infer(`return fx.store(db).select().from(tasks);`);
+    expect(effects).toEqual({ reads: ["sql:db"], writes: ["sql:db"] });
+    expect(warnings).toHaveLength(1);
+  });
+
   test("a returned client is broad", async () => {
     const { effects, warnings } = await infer(`return fx.store(db);`);
     expect(effects).toEqual({ reads: ["sql:db"], writes: ["sql:db"] });
@@ -95,52 +99,5 @@ describe("what inference cannot place", () => {
     const { effects, warnings } = await infer(`return { ok: true };`);
     expect(effects).toEqual({});
     expect(warnings).toEqual([]);
-  });
-});
-
-describe("old-form stores", () => {
-  test("select().from(t) still names its table, and the model pass adds nothing", async () => {
-    const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const manifest = await extractFromSources({
-        "src/app.ts": `import { oke } from "okengine"; export const app = oke({ name: "old" });`,
-        "src/flows/o.ts": `
-          import { on, flow, http, store, field } from "okengine";
-          export const old = store.sql("old", {});
-          export const notes = store.schema.table("notes", { id: field.text().primaryKey() });
-          export const f = on(http.get("/o"), flow("o.run", {
-            do: async (_i, fx) => { await fx.store(old).select().from(notes); await fx.store(old).insert(notes).values({ id: "a" }); },
-          }));
-        `,
-      });
-      const found = manifest.flows?.["o.run"]?.effects;
-      expect(found?.reads).toEqual(["sql:notes"]);
-      expect(found?.writes).toEqual(["sql:notes"]);
-      expect(warnSpy.mock.calls.some((c) => String(c[0]).includes("OKE1902"))).toBe(false);
-    } finally {
-      warnSpy.mockRestore();
-    }
-  });
-
-  test("a namespace-schema store keeps the old chain reads", async () => {
-    const warnSpy = spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const manifest = await extractFromSources({
-        "src/app.ts": `import { oke } from "okengine"; export const app = oke({ name: "ns" });`,
-        "src/flows/n.ts": `
-          import { on, flow, http, store } from "okengine";
-          import * as tables from "./tables";
-          import { notes } from "./tables";
-          export const db = store.sql("db", { schema: tables });
-          export const f = on(http.get("/n"), flow("n.run", {
-            do: async (_i, fx) => { await fx.store(db).select().from(notes); },
-          }));
-        `,
-      });
-      expect(manifest.flows?.["n.run"]?.effects?.reads).toEqual(["sql:notes"]);
-      expect(warnSpy.mock.calls.some((c) => String(c[0]).includes("OKE1902"))).toBe(false);
-    } finally {
-      warnSpy.mockRestore();
-    }
   });
 });

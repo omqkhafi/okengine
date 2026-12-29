@@ -25,17 +25,13 @@ export interface DriverPoolOptions {
   readonly min?: number;
 }
 
-/**
- * Per-environment driver id (string) or rich `{ driver, url, … }` object.
- * Replica URLs are listed for read-only routing.
- */
+/** Per-environment driver id (string) or rich `{ driver, url, … }` object. */
 export type DriverRef =
   | string
   | {
       readonly driver: string;
       readonly url?: unknown;
       readonly pool?: DriverPoolOptions;
-      readonly replicas?: readonly unknown[];
       readonly key?: unknown;
     };
 
@@ -266,9 +262,8 @@ export function assertDbPrepared(prepared: unknown, adapter: DbDriverId): void {
  */
 export interface DbConfig {
   /**
-   * OKModel adapter for a `store.sql` whose `schema` is an OKModel schema.
+   * OKModel adapter for every `store.sql`.
    * Default `"bun"` (Bun.sql); `"pglite"` when the store runs on PGlite.
-   * Stores declared with the old form ignore it.
    */
   readonly driver?: DbDriverId;
   /**
@@ -334,24 +329,6 @@ export interface OkeConfig {
   readonly topology?: "monolith" | "services";
   readonly ports?: PortsConfig;
   readonly console?: ConsoleConfig;
-}
-
-/**
- * Whether domain auto-DDL (`ensureFromMeta`) should run for a table-map store.
- * OKModel stores never create tables at run time.
- *
- * - `ensure` — `CREATE TABLE IF NOT EXISTS` on first touch (test / dev)
- * - `off` — the database owner creates the tables (prod)
- */
-export type DomainDdlMode = "ensure" | "off";
-
-/**
- * Resolve domain DDL policy from env.
- *
- * @param env - Active config env
- */
-export function resolveDomainDdlMode(env: ConfigEnv): DomainDdlMode {
-  return env === "prod" ? "off" : "ensure";
 }
 
 /**
@@ -504,12 +481,35 @@ export function fillDriversDevFromProd(
 }
 
 /**
- * Walk every driver pin and throw if `sqlite` appears or test SQL is not `pglite`.
+ * Refuse what `drivers.store.sql` no longer takes, in any environment: the
+ * `memory` driver, and `replicas`.
+ *
+ * @param input - `drivers.store.sql`, as written
+ */
+export function assertSqlDriverPins(input: EnvDriverInput | undefined): void {
+  for (const ref of Object.values(normalizeEnvDriverMap(input) ?? {})) {
+    if (driverRefId(ref) === "memory") {
+      throw new Error(
+        'oke.config: drivers.store.sql "memory" was removed — use "postgres" (dev, prod) or "pglite"',
+      );
+    }
+    if (typeof ref === "object" && "replicas" in ref) {
+      throw new Error(
+        "oke.config: drivers.store.sql.replicas was removed — a store.sql reads and writes the one database in DATABASE_URL",
+      );
+    }
+  }
+}
+
+/**
+ * Walk every driver pin and throw if `sqlite` appears, the SQL pin is one
+ * {@link assertSqlDriverPins} refuses, or test SQL is not `pglite`.
  *
  * @param drivers - Normalized drivers block
  */
 export function assertDriverSafety(drivers: DriversConfig | undefined): void {
   if (!drivers) return;
+  assertSqlDriverPins(drivers.store?.sql);
   const maps: readonly (EnvDriverMap | undefined)[] = [
     drivers.store?.sql as EnvDriverMap | undefined,
     drivers.store?.kv as EnvDriverMap | undefined,
@@ -585,10 +585,9 @@ export function resolveDriverId(
 }
 
 /**
- * Resolve the rich driver ref for an env (`pool`, `replicas`, `url`).
+ * Resolve the rich driver ref for an env (`pool`, `url`).
  *
- * Same merge rules as {@link resolveDriverId}. A string pin has no pool or
- * replicas. With `defaults`, an unset env key keeps that driver's default
+ * Same merge rules as {@link resolveDriverId}. A string pin has no pool. With `defaults`, an unset env key keeps that driver's default
  * pin rather than a sibling environment.
  *
  * @param map - Env → driver map (or bare ref)

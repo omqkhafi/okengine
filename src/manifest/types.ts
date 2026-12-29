@@ -301,16 +301,8 @@ export interface ColumnClassification {
  * Declared SQL column (abstract schema) — additive over {@link ColumnClassification}.
  * Manifest `tables.*.columns` may be a bare classification or a full declaration.
  */
-/** Foreign-key target recorded on a {@link DeclaredColumn}. */
-export interface DeclaredColumnReference {
-  /** Referenced table export / SQL name when known. */
-  table?: string;
-  /** Referenced column key when known. */
-  column?: string;
-}
-
 export interface DeclaredColumn extends ColumnClassification {
-  /** SQL type primitive — full `field.*` surface (`text` · `integer` · `jsonb` · …). */
+  /** PostgreSQL type of the column. Absent when the vocabulary has no word for it. */
   type?:
     | "text"
     | "varchar"
@@ -319,9 +311,6 @@ export interface DeclaredColumn extends ColumnClassification {
     | "smallint"
     | "integer"
     | "bigint"
-    | "serial"
-    | "smallserial"
-    | "bigserial"
     | "numeric"
     | "real"
     | "doublePrecision"
@@ -342,48 +331,20 @@ export interface DeclaredColumn extends ColumnClassification {
   /** When false, column is NOT NULL. */
   nullable?: boolean;
   primaryKey?: boolean;
-  unique?: boolean;
-  /** Literal default when present. */
-  default?: string | number | boolean | null;
-  /** Allowed string values for enum columns (`text`/`varchar`/`char`). */
-  enumValues?: string[];
-  /** Per-type options (`length`, `precision`, `scale`, `withTimezone`, `mode`, `fields`). */
+  /** Per-type options (`length`, `precision`, `scale`, `withTimezone`). */
   length?: number;
   precision?: number;
   scale?: number;
   withTimezone?: boolean;
-  mode?: string;
-  fields?: string;
-  /** Database column name (snake_case by default). */
-  sqlName?: string;
-  /** Optional human description (falls back to the column map key). */
-  description?: string;
-  /** Foreign key when `.references()` was declared. */
-  references?: DeclaredColumnReference;
 }
 
 /** Field classification value forms. */
 export type ClassificationValue = string | string[] | ColumnClassification;
 
-/** Declared Postgres RLS policy on a {@link Table}. */
-export interface TablePolicy {
-  as?: "permissive" | "restrictive";
-  to?: string | string[];
-  for?: "all" | "select" | "insert" | "update" | "delete";
-  using?: string;
-  withCheck?: string;
-}
-
 /** SQL table metadata. */
 export interface Table {
   columns?: Record<string, DeclaredColumn | ColumnClassification>;
   classifications?: Record<string, ClassificationValue>;
-  /** RLS enabled (declared on the table, or implied by any policy). */
-  rls?: boolean;
-  /** Policy name → spec (`as` / `to` / `for` / `using` / `withCheck`). */
-  policies?: Record<string, TablePolicy>;
-  /** When `false`, skip fail-loud tenant-policy requirement. */
-  tenantScoped?: boolean;
   /**
    * OKModel only — the table declares `watch: watch()`, so the store cache
    * invalidates on the database's change wake. Absent: TTL-only across instances.

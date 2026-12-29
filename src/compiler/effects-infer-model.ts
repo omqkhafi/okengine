@@ -1,9 +1,8 @@
 /**
  * Effect inference for the OKModel client: `fx.store(db).<table>.<method>(…)`.
  *
- * The old handle names its table in an argument (`fx.store(db).select().from(t)`),
- * so inference reads a call chain. The client names it in a property
- * (`s.tasks.find(…)`), and the client travels: it is bound (`const s = …`),
+ * A KV, files or index handle is read as a call chain. The client names its table
+ * in a property (`s.tasks.find(…)`), and it travels: it is bound (`const s = …`),
  * destructured (`const { tasks } = …`), handed to a `tx` callback, and passed to
  * helpers. This pass follows that value instead of matching a shape.
  *
@@ -36,7 +35,7 @@ import {
 export interface ModelScanOptions {
   /** The flow's `do` handler. */
   readonly doNode: AstNode;
-  /** Local name → binding; a `store` binding with `model: true` is an OKModel store. */
+  /** Local name → binding; the pass follows the `store` bindings of facet `sql`. */
   readonly bindings: ReadonlyMap<string, InferBinding>;
   /** File that holds `doNode`. */
   readonly file?: string;
@@ -120,35 +119,6 @@ const STORE_LEVEL = new Set(["batch", "advisoryLock", "notify", "procedure"]);
 /** Client members that touch nothing. */
 const INERT = new Set(["close", "connected", "capabilities", "statements"]);
 
-/**
- * Methods of the old `SqlStoreHandle`. A store whose schema is not an OKModel
- * schema (a namespace of table-map tables) is also marked `model`, so these are
- * left to the chain walk instead of being read as unknown client calls.
- */
-const HANDLE_METHODS = new Set([
-  "select",
-  "insert",
-  "update",
-  "delete",
-  "upsert",
-  "increment",
-  "findById",
-  "findMany",
-  "findFirst",
-  "exists",
-  "count",
-  "page",
-  "search",
-  "from",
-  "raw",
-  "transaction",
-  "innerJoin",
-  "leftJoin",
-  "rightJoin",
-  "fullJoin",
-  "table",
-]);
-
 /** Wrappers OKModel documents as returning the handle they are given. */
 const TRANSPARENT_CALLS = new Set(["trusted"]);
 
@@ -211,9 +181,7 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
   const modelStore = (arg: AstNode | undefined): string | undefined => {
     const name = identifierName(unwrapValue(arg));
     const binding = name === undefined ? undefined : options.bindings.get(name);
-    if (binding?.kind !== "store" || binding.facet !== "sql" || binding.model !== true) {
-      return undefined;
-    }
+    if (binding?.kind !== "store" || binding.facet !== "sql") return undefined;
     return binding.ref;
   };
 
@@ -682,7 +650,6 @@ export function scanModelStores(options: ModelScanOptions): ModelScan {
     }
     if (method === "unscoped") noteUnscoped(call);
     if (DERIVE.has(method) || method === "table" || INERT.has(method)) return;
-    if (HANDLE_METHODS.has(method)) return; // the chain walk reads the old handle
     broad(base.store, `calls "${method}" on the store client`, call);
   };
 

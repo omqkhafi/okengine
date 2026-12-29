@@ -201,10 +201,7 @@ export function dockerDevDriverMismatches(
   const sqlDocker = driverRefId(sqlMap?.dev) ?? driverRefId(sqlMap?.prod);
   const kvDocker = driverRefId(kvMap?.dev) ?? driverRefId(kvMap?.prod);
 
-  if (
-    roles.has("store.sql") &&
-    (sqlDocker === "memory" || sqlDocker === "pglite" || sqlDocker === undefined)
-  ) {
+  if (roles.has("store.sql") && (sqlDocker === "pglite" || sqlDocker === undefined)) {
     out.push({
       label: "sql",
       using: sqlDocker ?? "unset",
