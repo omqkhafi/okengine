@@ -432,6 +432,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 🐛 Fixed
 
+#### Error messages
+
+- The fix texts of OKE1114, 1510, 1840, 1850 and 1852 are valid ICU messages again, in English and Arabic, so OKE1114 names the app login instead of printing `{url}` and `{app}`.
+
 #### OKModel 0.12.4
 
 - `oke dev` works for an `rlsTenancy` app on an empty database: the schema push writes the signing keys, so scoped statements are accepted.
