@@ -6,23 +6,7 @@ it, so a release is only announced once it is written here.
 
 Upcoming work lives under `## Unreleased`. `bun run bump` promotes that
 section into `## v<version> — <YYYY-MM-DD>`. Every bullet belongs to an
-`### ✨ Added` #### Search
-
-- **`okengine/search`:** `searchText()`, `searchFor()`, `arabicEnglish` and `fuse()`. One full-text index reads Arabic and English: nDCG@10 0.826 on the 60-query test set (the removed search scored 0.300). A `.hidden()` source column is refused at boot (OKE1127).
-
-/ `### 💥 Breaking Changes` #### Search
-
-- **The built-in search on table maps is removed; an OKModel store searches with `okengine/search`.** `fx.store(db).search`, `field.searchable()`, `.embed()`, `oke({ store: { search } })`, `oke db search-backfill`, the doctor warning and the Manifest's search fields are gone. Move the table to OKModel and add the column:
-  ```typescript
-  // was: title: field.text().searchable({ weight: 2 }) … fx.store(db).search(articles, { query })
-  search: (searchText({ title: "A", body: "B" }),
-    // in the Flow
-    articles.find({ search: searchFor(q), limit: 20 }));
-  ```
-- **The engine tables `oke_search_stats`, `oke_search_df` and `oke_search_planes` are removed** (`okeTables` has 17 tables, not 20). Run `oke db generate`; it asks for the reason of the three drops.
-- **The `pgvector` index driver, `ai.embed()` and `fx.search()` are removed.** `store.index` has `meilisearch`, and `memory` for tests. `fx.embed(model, text)` stays: keep vectors in a column of your own table ([search by meaning](https://github.com/omqkhafi/okengine/blob/main/site/content/docs/elements/store/search.mdx)).
-
-/ `### ♻️ Changed` / `### 🐛 Fixed`
+`### ✨ Added` / `### 💥 Breaking Changes` / `### ♻️ Changed` / `### 🐛 Fixed`
 group (also `### ⚠️ Deprecated` · `### 🔥 Removed` · `### 🔒 Security` when
 needed). Large groups add `####` area headings so the list stays scannable.
 
@@ -82,6 +66,33 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 - **A `console:` scope is signed into the database context only for an operator.** A user, service or job principal that held one (through view-as, for example) no longer carries it, so a hand-written policy that read it for them no longer matches.
 
+#### Search
+
+- **The built-in search on table maps is removed; an OKModel store searches with `okengine/search`.** `fx.store(db).search`, `field.searchable()`, `.embed()`, `oke({ store: { search } })`, `oke db search-backfill`, the doctor warning and the Manifest's search fields are gone. Move the table to OKModel and add the column:
+
+  ```typescript
+  // The column. Was: title: field.text().searchable({ weight: 2 })
+  export const articles = table(
+    "articles",
+    {
+      id: t.text().primaryKey(),
+      title: t.text(),
+      body: t.text().nullable(),
+      search: searchText({ title: "A", body: "B" }),
+    },
+    { indexes: (c) => [index(c.search).using("gin")] },
+  );
+  ```
+
+  ```typescript
+  // In the Flow. Was: fx.store(db).search(articles, { query })
+  const { articles } = fx.store(db);
+  const found = await articles.find({ search: searchFor(q), limit: 20 });
+  ```
+
+- **The engine tables `oke_search_stats`, `oke_search_df` and `oke_search_planes` are removed** (`okeTables` has 17 tables, not 20). Run `oke db generate`; it asks for the reason of the three drops.
+- **The `pgvector` index driver, `ai.embed()` and `fx.search()` are removed.** `store.index` has `meilisearch`, and `memory` for tests. `fx.embed(model, text)` stays: keep vectors in a column of your own table ([search by meaning](https://github.com/omqkhafi/okengine/blob/main/site/content/docs/elements/store/search.mdx)).
+
 #### Signed database context
 
 - **An app with `rlsTenancy` on PostgreSQL must declare `session: okeSession(...)` in its `schema()`**, or it stops at boot (OKE1122). Before, the tenant was a plain setting that any SQL on the `oke_app` login could change. The context is now HMAC-signed by OKModel 0.12.4 and verified in the database, so `SET app.tenant` and `SET app.unscoped` do nothing. Set `OKE_CONTEXT_KEY` (32 bytes or more) and run `oke migrate` before the app signs with it. `columnTenancy` needs no key and has no database boundary.
@@ -119,6 +130,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Boot fails on an `access()` resource the app does not have (OKE1401), and a table name with capitals is the scope resource in `snake_case` (`orderItems` is `order_items`). Invalid rules or an unsigned session are OKE1124.
 - `oke check` reports `access-no-tenant`: an `access()` table with no tenant policy and no `shared: true`, which shows no rows.
 
+#### Search
+
+- **`okengine/search`:** `searchText()`, `searchFor()`, `arabicEnglish` and `fuse()`. One full-text index reads Arabic and English: nDCG@10 0.826 on the 60-query test set (the removed search scored 0.300). A `.hidden()` source column is refused at boot (OKE1127).
+
 #### Rate limits and KV without Redis
 
 - **`drivers.store.kv: "postgres"`** keeps every `store.kv` namespace and every rate limit counter in `oke_kv`, the engine table your migrations already make. Several servers share one limit without Redis. `OKE_KV_DRIVER=postgres` selects it too. A take is one atomic statement, and a denial reads the row once for `retryAfterMs`. Without the engine tables boot stops with OKE1115. The defaults are unchanged. `oke dev` starts no Redis container for KV when it is `postgres` and signals are not on `redis`.
@@ -152,7 +167,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - No runtime DDL. Every engine table is in `okeTables`, `okeAuthTables`, `okeVaultTables`, or `okeConsoleTables`, each with the grant `oke_app` really needs (see below), and the migration role makes them. The postgres journal, signal, clock, instance, and channel-ledger drivers, durable KV, the CDC outbox, the vault, API keys, identity, agent runs, decision labels, the search tables, the runs driver, and the Console operator store only check that their tables exist, and never run `CREATE`, `ALTER`, or `DROP`. The runtime works as `oke_app`, which has no right to.
 - OKE1115 `STORE_ENGINE_TABLES_MISSING`: a store that needs an engine table the database does not have stops with this code. It names the store and the tables and says to run the migrations (`oke migrate`, as the migration role). Before, the driver's own error (`relation "…" does not exist`) came out, or the table was created when the login could. The CDC outbox is the exception: without its table, nothing is appended to it.
 - Two processes can no longer race to create a table at boot, which was the cause of the `journal-boot` flake: the migration creates the tables once, and the processes only read the catalog.
-- Engine table grants are declared on purpose. Each of the 35 engine tables lists the privileges `oke_app` uses at runtime, read off the code that touches it, instead of `"write"` everywhere: append-only tables (`oke_signal_writes`, `oke_decision_labels`) get select and insert, tables that are never deleted from drop `DELETE`, the vault audit chain and agent events drop `UPDATE`, and the search tables are select only. `oke_console` is a member of `oke_app`, so it takes those rights and no table grants it more. A table of your own that the runtime never touches takes `grants: { app: [] }`. The full table is in [Engine tables](/docs/reference/engine-tables#grants).
+- Engine table grants are declared on purpose. Each of the 31 engine tables lists the privileges `oke_app` uses at runtime, read off the code that touches it, instead of `"write"` everywhere: append-only tables (`oke_signal_writes`, `oke_decision_labels`) get select and insert, tables that are never deleted from drop `DELETE`, and the vault audit chain and agent events drop `UPDATE`. `oke_console` is a member of `oke_app`, so it takes those rights and no table grants it more. A table of your own that the runtime never touches takes `grants: { app: [] }`. The full table is in [Engine tables](/docs/reference/engine-tables#grants).
 - OKE1116 `STORE_FORBIDDEN`: OKModel's `forbidden` error (SQLSTATE 42501: a grant the login does not hold, or a row-level-security refusal; also an escape hatch the session refuses) is answered `403 Forbidden` with `data.oke` 1116 and no SQL detail, at one place (`requestFailureOf`). Before, it was a 500. `flow.retry` no longer runs it again, and a request under an `Idempotency-Key` releases its claim instead of caching the refusal.
 - The Console operator store runs as `oke_console` (`CONSOLE_DATABASE_URL`), not as the app login. The six `okeConsoleTables` declare `grants: { app: [], console: [...] }`: `oke_app` gets nothing on them, and `oke_console` gets what the Console does to each. Name `oke_console` for the schema too (`grants: { console: "read" }` in the `okm` config) so the app login cannot name a Console table at all. A schema that spreads `okeConsoleTables` needs the `console` role in `okmodel.config.ts` (every starter has it).
 - OKE1117 `STORE_CONSOLE_URL_MISSING`: with a Postgres `DATABASE_URL` and no `CONSOLE_DATABASE_URL` the Console stops at start and says how to set it (`oke dev` writes it; `oke doctor` warns and says so). A project with no Postgres URL keeps the local PGlite operator store.
@@ -556,7 +571,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### Schema facts
 
-- A damaged `.oke/schema-facts.json`, or one of another version, no longer stops `oke dev`, `oke build` or `oke db search-backfill` in Manifest extraction: it warns with OKE1906 and reads as missing. A file from a newer CLI is still never overwritten.
+- A damaged `.oke/schema-facts.json`, or one of another version, no longer stops `oke dev` or `oke build` in Manifest extraction: it warns with OKE1906 and reads as missing. A file from a newer CLI is still never overwritten.
 - A Manifest store with no `okmodel` field (recorded before schema facts) is reported as `catalog-hash-missing`, a warning at boot and in `oke check`. Before, the hash check passed it silently.
 - With `casing: "snake"`, a table whose declared name differs from its SQL name lost its `hidden`, `sensitive`, field, validator, and watch facts.
 - The tenant column a tenancy strategy adds was missing its field name in schema facts.

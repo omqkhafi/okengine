@@ -664,7 +664,6 @@ export interface Manifest {
   plugins?: Record<string, Plugin>;
   drivers?: Record<string, string[]>;
   tenancy?: Tenancy;
-  /** Store-wide defaults — `oke({ store: { search: { embed } } })`. */
   i18n?: I18n;
   journeys?: Record<string, Journey>;
   topology?: Topology;
