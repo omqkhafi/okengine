@@ -11,7 +11,6 @@ const WRITE_CTX = (name: string) => ({
   effects: { reads: [`index:${name}` as const], writes: [`index:${name}` as const] },
 });
 
-
 describe("store.index boot wiring — memory", () => {
   test("boot with no configured index driver resolves memory end to end", async () => {
     const kb = declareIndex("kb", { dims: 3 });

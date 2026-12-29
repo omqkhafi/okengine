@@ -48,13 +48,13 @@ export default schema({
 
 ## Groups
 
-| Export             | Schema        | Tables | Holds                                                                                         |
-| ------------------ | ------------- | ------ | --------------------------------------------------------------------------------------------- |
+| Export             | Schema        | Tables | Holds                                                                                 |
+| ------------------ | ------------- | ------ | ------------------------------------------------------------------------------------- |
 | `okeTables`        | `oke`         | 17     | Journal, idempotency, signals, clock, instances, kv, runs, channel, decisions, agents |
-| `okeAuthTables`    | `oke`         | 3      | API keys, identities, credentials                                                             |
-| `okeVaultTables`   | `oke`         | 5      | Secrets, keys, audit, master, status                                                          |
-| `okeConsoleTables` | `oke_console` | 6      | Console operators and their sessions                                                          |
-| `audit()`          | `oke`         | 1      | The [audit log](/docs/elements/store/audit) (optional, from `okengine/audit`)                 |
+| `okeAuthTables`    | `oke`         | 3      | API keys, identities, credentials                                                     |
+| `okeVaultTables`   | `oke`         | 5      | Secrets, keys, audit, master, status                                                  |
+| `okeConsoleTables` | `oke_console` | 6      | Console operators and their sessions                                                  |
+| `audit()`          | `oke`         | 1      | The [audit log](/docs/elements/store/audit) (optional, from `okengine/audit`)         |
 
 Every table is `global("engine state")`, and tenant ids are `text`.
 
@@ -272,7 +272,6 @@ The Console operator store connects as `oke_console` (`CONSOLE_DATABASE_URL`), n
 Without `CONSOLE_DATABASE_URL`, a project with a Postgres `DATABASE_URL` cannot start the Console: it stops with [OKE1117](/docs/reference/errors) and says to set the URL. A read-only Console would log nobody in (the claim wizard and every sign-in write these tables), and falling back to the app login would only fail on the first write. A project with no Postgres URL at all (a local PGlite store) has no roles, and keeps the local operator store under `.oke/console-pg`. `oke dev` creates `oke_console` and writes `CONSOLE_DATABASE_URL` to `.env.local`; `oke doctor` says how to set it. The viewer has its own URL, `VIEWER_DATABASE_URL` ([OKE1125](/docs/reference/errors)).
 
 A table of your own that the runtime never touches takes `grants: { app: [] }`, and `oke_app` gets `permission denied` on it.
-
 
 A refusal from the database (a grant the login does not hold, or a row-level-security `WITH CHECK` or `USING` refusal, SQLSTATE `42501`) is answered `403 Forbidden` with [OKE1116](/docs/reference/errors). The body carries the code and nothing from the SQL. A retry would be refused again, so `flow.retry` does not run it a second time, and a keyed request releases its claim instead of caching the refusal.
 

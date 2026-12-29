@@ -55,8 +55,7 @@ export function defaultImagesFromConfig(config: OkeConfig): Readonly<Record<stri
     (config.drivers?.prod ?? []).some((p) => p === "postgres" || p === "pgvector");
 
   if (needsSql) {
-    out["store.sql"] =
-      sql === "pgvector" ? DEFAULT_PGVECTOR_IMAGE : DEFAULT_SQL_IMAGE;
+    out["store.sql"] = sql === "pgvector" ? DEFAULT_PGVECTOR_IMAGE : DEFAULT_SQL_IMAGE;
     // PgDog in front of Postgres — caps real server connections under horizontal scale.
     out.pgdog = DEFAULT_PGDOG_IMAGE;
   }

@@ -23,13 +23,7 @@ export {
 } from "./db-seed.ts";
 
 /** Subcommands under `oke db`. */
-export type DbSubcommand =
-  | "push"
-  | "generate"
-  | "migrate"
-  | "status"
-  | "check"
-  | "seed";
+export type DbSubcommand = "push" | "generate" | "migrate" | "status" | "check" | "seed";
 
 /** What an app on OKModel adds to `oke db` (see `./okmodel/db.ts`). */
 export interface DbOkModelOptions {

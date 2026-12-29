@@ -21,11 +21,7 @@ describe("customizeFacetsFor", () => {
 
 describe("catalog labels", () => {
   test("store.index offers none before drivers", () => {
-    expect(INDEX_CHOICES.map((c) => c.value)).toEqual([
-      "none",
-      "memory",
-      "meilisearch",
-    ]);
+    expect(INDEX_CHOICES.map((c) => c.value)).toEqual(["none", "memory", "meilisearch"]);
   });
 
   test("channel.email labels taqnyat-mail as taqnyat", () => {

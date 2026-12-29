@@ -6,7 +6,23 @@ it, so a release is only announced once it is written here.
 
 Upcoming work lives under `## Unreleased`. `bun run bump` promotes that
 section into `## v<version> — <YYYY-MM-DD>`. Every bullet belongs to an
-`### ✨ Added` / `### 💥 Breaking Changes` / `### ♻️ Changed` / `### 🐛 Fixed`
+`### ✨ Added` #### Search
+
+- **`okengine/search`:** `searchText()`, `searchFor()`, `arabicEnglish` and `fuse()`. One full-text index reads Arabic and English: nDCG@10 0.826 on the 60-query test set (the removed search scored 0.300). A `.hidden()` source column is refused at boot (OKE1127).
+
+/ `### 💥 Breaking Changes` #### Search
+
+- **The built-in search on table maps is removed; an OKModel store searches with `okengine/search`.** `fx.store(db).search`, `field.searchable()`, `.embed()`, `oke({ store: { search } })`, `oke db search-backfill`, the doctor warning and the Manifest's search fields are gone. Move the table to OKModel and add the column:
+  ```typescript
+  // was: title: field.text().searchable({ weight: 2 }) … fx.store(db).search(articles, { query })
+  search: (searchText({ title: "A", body: "B" }),
+    // in the Flow
+    articles.find({ search: searchFor(q), limit: 20 }));
+  ```
+- **The engine tables `oke_search_stats`, `oke_search_df` and `oke_search_planes` are removed** (`okeTables` has 17 tables, not 20). Run `oke db generate`; it asks for the reason of the three drops.
+- **The `pgvector` index driver, `ai.embed()` and `fx.search()` are removed.** `store.index` has `meilisearch`, and `memory` for tests. `fx.embed(model, text)` stays: keep vectors in a column of your own table ([search by meaning](https://github.com/omqkhafi/okengine/blob/main/site/content/docs/elements/store/search.mdx)).
+
+/ `### ♻️ Changed` / `### 🐛 Fixed`
 group (also `### ⚠️ Deprecated` · `### 🔥 Removed` · `### 🔒 Security` when
 needed). Large groups add `####` area headings so the list stays scannable.
 
@@ -217,7 +233,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - `oke doctor` checks an OKModel app's database for one target (`--target`): reachable, server version against the schema's `minPostgres`, required extensions, drift by OKModel's own comparison (`okm check`, `db_drift` with `OKM1520`), the engine-state selection of `oke check`, and the other `okm check` findings. New finding codes: `okmodel_schema`, `okmodel_target`, `okmodel_check`, `engine_state`, `db_unreachable`, `pg_version`, `pg_extension`. `--json` adds an `okmodel` key. A legacy app keeps its stub and drizzle drift checks.
 - `oke check --database` also runs `okm check` against one database target (`--target`): its errors are findings, its warnings are listed under `warnings`, and a database that cannot be reached is exit `2`. Without `--database`, `oke check` stays offline.
 - The TUI Database panel shows OKModel state for an OKModel app (target, pending migrations, drift, `minPostgres`, extensions) with Push, Generate, Migrate, Status, Check, and Seed; the legacy panel is unchanged.
-- `okengine/drivers/pgvector` writes its distance SQL by hand and no longer imports `drizzle-orm`, so the test harness, `okengine/test` and the Console load without Drizzle installed. `scripts/check-pack.ts` has no known peer exceptions left, and create-oke's staged `okengine` no longer folds the `drizzle-orm` / `drizzle-kit` peers.
+- The test harness, `okengine/test` and the Console load without Drizzle installed. `scripts/check-pack.ts` has no known peer exceptions left, and create-oke's staged `okengine` no longer folds the `drizzle-orm` / `drizzle-kit` peers.
 - `bun run check:starters` scaffolds each starter into a temp directory, installs it, and runs its own `tsc --noEmit` and `bun run test`; `bun run gate` runs it.
 
 #### Testing

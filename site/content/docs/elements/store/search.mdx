@@ -111,9 +111,9 @@ Rows of another tenant are never returned. Without tenancy, leave `.global()` ou
 An app with text in one language passes the configuration to both sides, and needs no `searchLanguages`:
 
 ```typescript
-search: searchText({ title: "A" }, { language: "english" }),
-// in the Flow
-articles.find({ search: searchFor(q, { language: "english" }), limit: 20 });
+search: (searchText({ title: "A" }, { language: "english" }),
+  // in the Flow
+  articles.find({ search: searchFor(q, { language: "english" }), limit: 20 }));
 ```
 
 ### Private columns
@@ -150,7 +150,9 @@ export const articles = table(
   },
   {
     watch: watch({ feed: { keep: "7d" } }),
-    indexes: (c) => [index(c.search).using("gin").global("search finds words first, then the tenant")],
+    indexes: (c) => [
+      index(c.search).using("gin").global("search finds words first, then the tenant"),
+    ],
   },
 );
 

@@ -158,9 +158,7 @@ export function bindStore(
     } else if (isIndexDecl(decl)) {
       // Meilisearch is a standalone HTTP service: its own URL + key, never sqlUrl.
       indexBindings[decl.name] =
-        indexId === "meilisearch"
-          ? { url: indexUrlFor(docker), apiKey: indexApiKeyFor() }
-          : {};
+        indexId === "meilisearch" ? { url: indexUrlFor(docker), apiKey: indexApiKeyFor() } : {};
     }
   }
 

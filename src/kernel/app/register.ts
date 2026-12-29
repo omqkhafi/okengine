@@ -70,7 +70,7 @@ export function mergeAiOptions(
     ...(explicit ?? {}),
     ...(models.length > 0 ? { models } : {}),
     ...(prompts.length > 0 ? { prompts } : {}),
-        ...(agents.length > 0 ? { agents } : {}),
+    ...(agents.length > 0 ? { agents } : {}),
     ...(mcpServers.length > 0 ? { mcpServers } : {}),
   };
 }

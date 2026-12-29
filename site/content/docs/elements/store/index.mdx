@@ -243,12 +243,12 @@ export default defineConfig({
 });
 ```
 
-| Facet   | Protocol ids                               | Best for                                   |
-| ------- | ------------------------------------------ | ------------------------------------------ |
-| `sql`   | `postgres` · `pglite` · `memory`           | Domain tables, tenancy, full-text search   |
-| `kv`    | `redis` · `memory` · `postgres` (`oke_kv`) | Sessions, caches, short-lived locks        |
-| `files` | `s3` · `fs` · `memory`                     | Uploads, exports, image variants           |
-| `index` | `memory` (tests) · `meilisearch`           | Hosted search outside the primary table    |
+| Facet   | Protocol ids                               | Best for                                 |
+| ------- | ------------------------------------------ | ---------------------------------------- |
+| `sql`   | `postgres` · `pglite` · `memory`           | Domain tables, tenancy, full-text search |
+| `kv`    | `redis` · `memory` · `postgres` (`oke_kv`) | Sessions, caches, short-lived locks      |
+| `files` | `s3` · `fs` · `memory`                     | Uploads, exports, image variants         |
+| `index` | `memory` (tests) · `meilisearch`           | Hosted search outside the primary table  |
 
 ## The Capabilities of Store
 
