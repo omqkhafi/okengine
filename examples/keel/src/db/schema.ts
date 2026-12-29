@@ -10,6 +10,7 @@
  * It needs the signed session, so the app needs `OKE_CONTEXT_KEY`.
  */
 import { audit } from "okengine/audit";
+import { arabicEnglish } from "okengine/search";
 import { okeSession } from "okengine/session-context";
 import { okeConsoleTables, okeTables, okeVaultTables } from "okengine/tables";
 import { schema } from "okmodel/pg";
@@ -112,6 +113,7 @@ export const appSchema = schema({
     ...trail.tables,
     ...tables,
   ],
+  searchLanguages: [arabicEnglish],
   functions: trail.functions,
   triggers: trail.triggers,
   tenancy: columnTenancy({ key: "tenantId", type: "text" }),

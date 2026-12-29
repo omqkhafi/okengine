@@ -1,5 +1,6 @@
+import { searchText } from "okengine/search";
 import { okid } from "okmodel/ids";
-import { table, t } from "okmodel/pg";
+import { index, table, t } from "okmodel/pg";
 import { global } from "okmodel/tenancy";
 import { v } from "okmodel/validate";
 
@@ -31,9 +32,12 @@ export const tasks = table(
     roleNeeded: t.text().nullable(),
     createdAt: t.timestamptz().defaultNow(),
     updatedAt: t.timestamptz().defaultNow(),
+    // The words `search.query` matches; `okm generate` prints the column and its index.
+    search: searchText({ identifier: "A", title: "A", description: "B" }),
   },
   {
     tenancy: global("Keel workspace data"),
+    indexes: (c) => [index(c.search).using("gin")],
     foreignKeys: () => ({
       tasks_space_id_spaces_id_fkey: {
         columns: ["spaceId"],

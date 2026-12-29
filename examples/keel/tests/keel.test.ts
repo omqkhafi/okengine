@@ -197,3 +197,21 @@ test("overdue clock + digest clock with mocked AI", async () => {
 
   await t.cron.run("watch-overdue");
 });
+
+test("search.query finds tasks by Arabic and English words", async () => {
+  const spaces = await t.api.spaces!.list!({}, { as: pm });
+  const spaceId = (spaces.data as { id: string; key: string }[]).find((s) => s.key === "ENG")!.id;
+  const project = await t.api.projects!.create!({ spaceId, name: "Lighthouse" }, { as: pm });
+  const projectId = (project.data as { id: string }).id;
+  for (const title of ["تأخر استرداد المبلغ", "Standing desks for the office"]) {
+    const made = await t.api.tasks!.create!({ spaceKey: "ENG", projectId, title }, { as: pm });
+    expect(made.error).toBeNull();
+  }
+  const titles = async (q: string) => {
+    const found = await t.api.search!.query!({ q }, { as: pm });
+    expect(found.error).toBeNull();
+    return (found.data as { title: string }[]).map((row) => row.title);
+  };
+  expect(await titles("استرداد")).toEqual(["تأخر استرداد المبلغ"]);
+  expect(await titles("desk refunds")).toContain("Standing desks for the office");
+});
