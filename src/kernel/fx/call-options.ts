@@ -97,8 +97,3 @@ export interface FxAskOptions {
   /** Yield AG-UI events instead of resolving to the validated object. */
   readonly stream?: boolean;
 }
-
-/** Options for {@link Fx.search}. */
-export interface FxSearchOptions {
-  readonly topK?: number;
-}

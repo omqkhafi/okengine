@@ -13,15 +13,11 @@ describe("okengine/http static import graph", () => {
     expect(forbiddenHttpGraphHits(specifiers)).toEqual([]);
   });
 
-  test("the forbidden list matches zod and search-runtime, and nothing nearby", () => {
+  test("the forbidden list matches zod and fx, and nothing nearby", () => {
     expect(forbiddenHttpGraphHits(["node_modules/zod/index.js"])).toEqual(["zod"]);
     expect(forbiddenHttpGraphHits(["zod"])).toEqual(["zod"]);
-    expect(forbiddenHttpGraphHits(["src/elements/store/search-runtime.ts"])).toEqual([
-      "hybrid-search runtime",
-    ]);
     expect(forbiddenHttpGraphHits(["src/kernel/fx.ts"])).toEqual(["fx runtime"]);
     expect(forbiddenHttpGraphHits(["src/kernel/fx-decide.ts"])).toEqual([]);
-    expect(forbiddenHttpGraphHits(["src/elements/store/search-lsh.ts"])).toEqual([]);
     expect(forbiddenHttpGraphHits(["src/kernel/app.ts"])).toEqual([]);
   });
 });

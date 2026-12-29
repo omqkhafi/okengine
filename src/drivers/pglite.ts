@@ -70,8 +70,7 @@ export function resolvePgliteDataDir(url: string | undefined): string | "memory"
  * Open a PGlite connection implementing {@link SqlConnection}.
  *
  * The pgvector extension is loaded at `PGlite.create` so `CREATE EXTENSION
- * vector` in the pgvector index driver succeeds — same real-ANN code path as
- * `postgres`.
+ * vector` succeeds, as it does on a PostgreSQL with pgvector installed.
  *
  * @param options - URL (`memory://` or a datadir path; default `.oke/pgdata`) / role
  */

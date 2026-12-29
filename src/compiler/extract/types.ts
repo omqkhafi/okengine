@@ -97,8 +97,6 @@ export interface ProjectScope {
   i18n?: Manifest["i18n"];
   topology?: Manifest["topology"];
   images?: Record<string, string>;
-  /** Store-wide defaults — `oke({ store: { search: { embed } } })`. */
-  store?: Manifest["store"];
   flows: Record<string, Flow>;
   /** Project functions that can receive `fx`, built once per extract. */
   fxIndex: FxIndex;

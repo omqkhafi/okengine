@@ -24,7 +24,6 @@ describe("catalog labels", () => {
     expect(INDEX_CHOICES.map((c) => c.value)).toEqual([
       "none",
       "memory",
-      "pgvector",
       "meilisearch",
     ]);
   });

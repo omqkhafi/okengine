@@ -396,6 +396,11 @@ const OKE_ERROR_ROWS = {
    */
   STORE_AUDIT_INVALID: { code: 1126, domain: "store" },
   /**
+   * `searchText()` was given weights or a language that are not valid (thrown when the schema
+   * module loads), or its column reads a `.hidden()` one (refused at boot).
+   */
+  STORE_SEARCH_INVALID: { code: 1127, domain: "store" },
+  /**
    * A scope string is not in the scope grammar (`res:act`, `res:act:own`, `res.field:act`,
    * `console:name[:action]`). Refused at boot, and when a role or key is built from it.
    */

@@ -15,7 +15,6 @@ import { fsDriver } from "../../drivers/fs.ts";
 import { meilisearchDriver } from "../../drivers/meilisearch.ts";
 import { memoryDrivers } from "../../drivers/memory.ts";
 import { pgliteDriver } from "../../drivers/pglite.ts";
-import { pgvectorDriver } from "../../drivers/pgvector.ts";
 import { postgresDriver } from "../../drivers/postgres.ts";
 import { redisDriver } from "../../drivers/redis.ts";
 import { s3Driver } from "../../drivers/s3.ts";
@@ -157,16 +156,11 @@ export function bindStore(
     } else if (isFilesDecl(decl)) {
       filesBindings[decl.name] = filesRoot !== undefined ? { root: filesRoot } : {};
     } else if (isIndexDecl(decl)) {
-      // SQL-backed index drivers share the sql facet's URL — the runtime opens
-      // one connection and hands it to both (never a second, redundant one).
       // Meilisearch is a standalone HTTP service: its own URL + key, never sqlUrl.
-      if (indexId === "memory") {
-        indexBindings[decl.name] = {};
-      } else if (indexId === "meilisearch") {
-        indexBindings[decl.name] = { url: indexUrlFor(docker), apiKey: indexApiKeyFor() };
-      } else {
-        indexBindings[decl.name] = { url: sqlUrl };
-      }
+      indexBindings[decl.name] =
+        indexId === "meilisearch"
+          ? { url: indexUrlFor(docker), apiKey: indexApiKeyFor() }
+          : {};
     }
   }
 
@@ -333,9 +327,7 @@ export function resolveFilesDriverId(
 }
 
 /**
- * Index driver — same resolution chain as sql/kv/files. Defaults to `memory`;
- * a configured `pgvector` is honoured at real boot (and fails loud if its
- * SQL engine or peer is missing — never silently back to memory).
+ * Index driver — same resolution chain as sql/kv/files. Defaults to `memory`.
  *
  * @param options - Boot options
  * @param env - Active env
@@ -391,8 +383,6 @@ export function indexDriverFor(id: string): IndexDriver {
   switch (id) {
     case "memory":
       return memoryDrivers.index;
-    case "pgvector":
-      return pgvectorDriver;
     case "meilisearch":
       return meilisearchDriver;
     default:

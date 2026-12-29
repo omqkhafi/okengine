@@ -360,14 +360,6 @@ export interface DeclaredColumn extends ColumnClassification {
   description?: string;
   /** Foreign key when `.references()` was declared. */
   references?: DeclaredColumnReference;
-  /**
-   * Built-in hybrid search — BM25 when present; LSH when `embed` is set.
-   * Weight is BM25F field weight (default 1).
-   */
-  searchable?: { weight: number };
-  /** Async embedding + LSH — requires `searchable` and a configured AI element. */
-  /** Concrete after extract resolves project defaults — `dims` is always set. */
-  embed?: { model?: string; dims: number };
 }
 
 /** Field classification value forms. */
@@ -397,15 +389,6 @@ export interface Table {
    * invalidates on the database's change wake. Absent: TTL-only across instances.
    */
   watch?: true;
-  /**
-   * Derived hybrid-search posture for Console / doctor inspectability.
-   * Present when any column has `.searchable()` / `.embed()`.
-   */
-  search?: {
-    engines: Array<"bm25" | "lsh">;
-    /** True when push detected existing rows needing `oke db search-backfill`. */
-    backfillRequired?: boolean;
-  };
 }
 
 /**
@@ -639,20 +622,6 @@ export interface Plugin {
   needs?: string[];
 }
 
-/** Store-wide search defaulting configuration. */
-export interface StoreDefaults {
-  /**
-   * Project default for field `.embed()` — `oke({ store: { search: { embed } } })`.
-   * Per-field `.embed({ model?, dims? })` overrides these when set.
-   */
-  search?: {
-    embed?: {
-      model: string;
-      dims: number;
-    };
-  };
-}
-
 /** Tenancy configuration (resolver is code; isolation is data). */
 export interface Tenancy {
   /** `gate.auth.tenant` is on. */
@@ -696,7 +665,6 @@ export interface Manifest {
   drivers?: Record<string, string[]>;
   tenancy?: Tenancy;
   /** Store-wide defaults — `oke({ store: { search: { embed } } })`. */
-  store?: StoreDefaults;
   i18n?: I18n;
   journeys?: Record<string, Journey>;
   topology?: Topology;

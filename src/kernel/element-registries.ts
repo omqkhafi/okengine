@@ -2,7 +2,7 @@
  * Module-evaluation registries for `store.*`, `vault.secret`,
  * `vault.env.required`, `signal()`, `clock()`, `gate.policy` / `.scope` /
  * `.rate`, `channel.<medium>().template()`, and `ai.model` / `.prompt` /
- * `ai.embed` / `ai.agent` / `ai.mcpServer` — the plain arrays behind each
+ * `ai.agent` / `ai.mcpServer` — the plain arrays behind each
  * declare module's `listX()` / `resetX()` pair (mirrors `on.ts`'s
  * trigger-drain `bindings` array).
  *
@@ -18,7 +18,6 @@ import type {
   AiAgentDecl,
   AiDeciderDecl,
   AiDecisionDecl,
-  AiEmbedDecl,
   AiMcpServerDecl,
   AiModelDecl,
   AiPromptDecl,
@@ -48,8 +47,6 @@ export const channelTemplateRegistry: ChannelTemplateDecl[] = [];
 export const aiModelRegistry: AiModelDecl[] = [];
 /** `model.prompt` declarations since the last reset. */
 export const aiPromptRegistry: AiPromptDecl[] = [];
-/** `ai.embed` declarations since the last reset. */
-export const aiEmbedRegistry: AiEmbedDecl[] = [];
 /** `ai.agent` declarations since the last reset. */
 export const aiAgentRegistry: AiAgentDecl[] = [];
 /** `ai.mcpServer` declarations since the last reset. */

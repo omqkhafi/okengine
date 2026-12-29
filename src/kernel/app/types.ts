@@ -136,19 +136,6 @@ export interface OkeOptions {
   /** Store facet declarations to register. */
   readonly stores?: BootOptions["stores"];
   /**
-   * Store-wide options. `{ search: { embed: { model, dims } } }` sets the project default for
-   * field `.embed()` so columns can write bare `.embed()` and inherit;
-   * per-field `{ model?, dims? }` still overrides.
-   */
-  readonly store?: {
-    readonly search?: {
-      readonly embed?: {
-        readonly model: { readonly name: string } | string;
-        readonly dims: number;
-      };
-    };
-  };
-  /**
    * Tier-1 read cache. Omitted caches pure store-read flows. `{ auto: false }`
    * turns that off. A flow can still opt in with `cache: true` or a duration,
    * and `cache: false` always disables. The key includes tenant, locale,

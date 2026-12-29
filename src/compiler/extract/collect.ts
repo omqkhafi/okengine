@@ -14,7 +14,7 @@ import {
 import type { ProjectScope, DeclaredSchemaTable } from "./types.ts";
 import { visitDeclarationCall } from "./declarations.ts";
 import { objectArg, stringProp, unwrapTsExpr, arrayMemberNames, expandGateNames } from "./ast.ts";
-import { applyOkeTenantConfig, applyOkeStoreSearchConfig } from "./project-config.ts";
+import { applyOkeTenantConfig } from "./project-config.ts";
 import { recordConstInit } from "./flow-options.ts";
 import { tableFromDeclared } from "./schema-tables.ts";
 
@@ -37,7 +37,6 @@ export function collectDeclarations(filePath: string, program: AstNode, scope: P
     const name = stringProp(opts, "name");
     if (name) scope.app = name;
     applyOkeTenantConfig(opts, scope);
-    applyOkeStoreSearchConfig(opts, scope);
   });
 }
 

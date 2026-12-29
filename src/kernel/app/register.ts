@@ -42,28 +42,25 @@ export function mergeUnique<T>(
  * flip {@link resolveElementNeeds}'s `ai` flag for every app.
  *
  * @param explicit - Hand-passed AI boot options
- * @param fromRegistry - Models / prompts / embeds / agents from declare registries
+ * @param fromRegistry - Models / prompts / agents from declare registries
  */
 export function mergeAiOptions(
   explicit: BootOptions["ai"] | undefined,
   fromRegistry: {
     readonly models: NonNullable<BootOptions["ai"]>["models"];
     readonly prompts: NonNullable<BootOptions["ai"]>["prompts"];
-    readonly embeds: NonNullable<BootOptions["ai"]>["embeds"];
     readonly agents: NonNullable<BootOptions["ai"]>["agents"];
     readonly mcpServers: NonNullable<BootOptions["ai"]>["mcpServers"];
   },
 ): BootOptions["ai"] | undefined {
   const models = mergeUnique(explicit?.models, fromRegistry.models ?? []);
   const prompts = mergeUnique(explicit?.prompts, fromRegistry.prompts ?? []);
-  const embeds = mergeUnique(explicit?.embeds, fromRegistry.embeds ?? []);
   const agents = mergeUnique(explicit?.agents, fromRegistry.agents ?? []);
   const mcpServers = mergeUnique(explicit?.mcpServers, fromRegistry.mcpServers ?? []);
   if (
     explicit === undefined &&
     models.length === 0 &&
     prompts.length === 0 &&
-    embeds.length === 0 &&
     agents.length === 0 &&
     mcpServers.length === 0
   ) {
@@ -73,8 +70,7 @@ export function mergeAiOptions(
     ...(explicit ?? {}),
     ...(models.length > 0 ? { models } : {}),
     ...(prompts.length > 0 ? { prompts } : {}),
-    ...(embeds.length > 0 ? { embeds } : {}),
-    ...(agents.length > 0 ? { agents } : {}),
+        ...(agents.length > 0 ? { agents } : {}),
     ...(mcpServers.length > 0 ? { mcpServers } : {}),
   };
 }

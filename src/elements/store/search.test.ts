@@ -1,226 +1,274 @@
 /**
- * Built-in hybrid search — unit correctness (BM25F, LSH, RRF, searchable API).
+ * `okengine/search`: the column, the query, the fusion, and search through
+ * `fx.store(db)` in a flow. The PostgreSQL cases need `OKE_TEST_POSTGRES_URL` (an
+ * admin login, PostgreSQL 16 or later): the logins `okm roles apply` creates,
+ * and the schema applied with `okm generate` and `okm migrate apply`.
  */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { schema, table, t } from "okmodel/pg";
 
-import { describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
-import { field, store } from "../store.ts";
-import { bm25fScore, termFrequencies, tokenize } from "./search-bm25.ts";
-import { fuseLists, fuseRrf, fuseWeighted } from "./search-fusion.ts";
-import { LSH_DEFAULT_K, RRF_DEFAULT_K, SearchConfigError } from "./search-errors.ts";
-import {
-  cosineSimilarity,
-  deserializePlanes,
-  generateHyperplanes,
-  hammingDistance,
-  hyperplaneSeed,
-  lshBucket,
-  lshBucketFromSql,
-  lshBucketToSql,
-  lshHammingSql,
-  neighborBuckets,
-  serializePlanes,
-} from "./search-lsh.ts";
+import { postgresDriver } from "../../drivers/postgres.ts";
+import { oke } from "../../kernel/app.ts";
+import { signedPostgres, type SignedPostgres } from "../../kernel/signed-db.fixture.ts";
+import { OKE_TEST_POSTGRES_URL } from "../../tables/test-helpers.ts";
+import { createTestApp, type TestApp } from "../../test/create-test-app.ts";
+import { createStoreRuntime } from "./runtime.ts";
+import { searchApp, searchSchema, type SearchTenancy } from "./search.fixture.ts";
+import { arabicEnglish, fuse, searchFor, searchText } from "./search.ts";
 
-describe("field.searchable / .embed", () => {
-  test("searchable weight defaults to 1; embed requires prior searchable", () => {
-    const articles = store.schema.table("articles", {
-      id: field.text().primaryKey(),
-      title: field.text().searchable({ weight: 2 }).notNull(),
-      body: field.text().searchable().embed({ dims: 8, model: "embedder" }),
+const KEY = "search-test-context-key-0123456789abcdefgh";
+
+describe("searchFor()", () => {
+  test("any word, in the language of the column", () => {
+    expect(searchFor("standing desks")).toEqual({
+      for: "standing desks",
+      match: "any-word",
+      language: arabicEnglish,
     });
-    expect(articles.columns.title.search).toEqual({ searchable: true, weight: 2 });
-    expect(articles.columns.body.search?.embed).toEqual({ dims: 8, model: "embedder" });
-    expect(() => field.text().embed({ dims: 8 })).toThrow(/prior \.searchable/);
+    expect(searchFor("desk", { language: "english" }).language).toBe("english");
   });
 
-  test("bare .embed() and partial options are allowed at declare time", () => {
-    const bare = field.text().searchable().embed();
-    const modelOnly = field.text().searchable().embed({ model: "embedder" });
-    expect(bare).toBeDefined();
-    expect(modelOnly).toBeDefined();
-    const table = store.schema.table("articles", {
-      id: field.text().primaryKey(),
-      body: field.text().searchable().embed(),
-      caption: field.text().searchable().embed({ model: "other" }),
-    });
-    expect(table.columns.body.search?.embed).toEqual({});
-    expect(table.columns.caption.search?.embed).toEqual({ model: "other" });
+  test("long text is cut, never inside a character, and empty text is a blank", () => {
+    expect(searchFor("a".repeat(20_000)).for).toHaveLength(1000);
+    expect(searchFor(`${"a".repeat(999)}😀`).for).toBe("a".repeat(999));
+    expect(searchFor("").for).toBe(" ");
   });
 });
 
-describe("BM25F", () => {
-  test("field weight applied before saturation matches hand reference", () => {
-    const query = ["cat"];
-    const df = new Map([["cat", 1]]);
-    const N = 2;
-    const avgdl = 2;
-    // Doc A: title has cat once (weight 2); Doc B: body has cat once (weight 1)
-    const scoreA = bm25fScore(
-      query,
-      [{ weight: 2, tf: termFrequencies(["cat"]) }],
-      1,
-      avgdl,
-      N,
-      df,
+describe("searchText()", () => {
+  const generated = (search: ReturnType<typeof searchText>) => {
+    const app = schema({
+      tables: [table("notes", { title: t.text(), body: t.text().nullable(), search })],
+      searchLanguages: [arabicEnglish],
+    });
+    const catalog = app.catalog as unknown as {
+      objects: { identity: { name: string }; definition: { generated?: { expression: string } } }[];
+    };
+    return catalog.objects.find((o) => o.identity.name === "search")?.definition.generated
+      ?.expression;
+  };
+
+  test("one weighted vector per column, the configuration as text", () => {
+    expect(generated(searchText({ title: "A", body: "B" }))).toBe(
+      "setweight(to_tsvector('oke_ar_en'::regconfig, coalesce(title, '')), 'A')" +
+        " || setweight(to_tsvector('oke_ar_en'::regconfig, coalesce(body, '')), 'B')",
     );
-    const scoreB = bm25fScore(
-      query,
-      [{ weight: 1, tf: termFrequencies(["cat"]) }],
-      1,
-      avgdl,
-      N,
-      df,
+    expect(generated(searchText({ title: "D" }, { language: "english" }))).toBe(
+      "setweight(to_tsvector('english'::regconfig, coalesce(title, '')), 'D')",
     );
-    expect(scoreA).toBeGreaterThan(scoreB);
-    // Hand: weightedTf=2 vs 1 with same IDF → A ranks higher
-    expect(tokenize("Hello, CAT!")).toEqual(["hello", "cat"]);
+  });
+
+  test("a field the table does not have stops the schema from loading", () => {
+    expect(() => generated(searchText({ titel: "A" }))).toThrow(
+      "Table notes has no column handle named titel",
+    );
+  });
+
+  test("weights and the language are checked", () => {
+    const refused = (run: () => unknown) =>
+      expect(run).toThrow(expect.objectContaining({ code: 1127 }));
+    refused(() => searchText({}));
+    refused(() => searchText({ title: "E" as never }));
+    refused(() => searchText({ title: "A" }, { language: "public.english" }));
+    refused(() => searchText({ title: "A" }, { language: "english'); drop table x; --" }));
+  });
+
+  test("boot refuses a .hidden() source, by table and column", async () => {
+    const notes = table("notes", {
+      title: t.text(),
+      pin: t.text().hidden(),
+      search: searchText({ title: "A", pin: "B" }),
+    });
+    const runtime = createStoreRuntime({ drivers: { sql: postgresDriver }, sqlUrl: "memory://" });
+    runtime.register(
+      searchApp(schema({ tables: [notes], searchLanguages: [arabicEnglish] }) as never).db,
+    );
+    await expect(runtime.startModels()).rejects.toThrow(
+      'table "notes" searches its .hidden() column "pin"',
+    );
+    await runtime.close();
   });
 });
 
-describe("LSH", () => {
-  test("planes are stable for the same seed; near vectors collide", () => {
-    const seed = hyperplaneSeed("articles", "body", 8, 16);
-    const a = generateHyperplanes(seed, 8, 16);
-    const b = generateHyperplanes(seed, 8, 16);
-    expect(a[0]![0]).toBe(b[0]![0]);
-    const v = [1, 0, 0, 0, 0, 0, 0, 0];
-    const near = [0.99, 0.01, 0, 0, 0, 0, 0, 0];
-    const ba = lshBucket(v, a);
-    const bn = lshBucket(near, a);
-    // Exact or Hamming-1 neighbor should include near for this orientation
-    const neighbors = new Set(neighborBuckets(ba, 16).map(String));
-    expect(neighbors.has(String(bn)) || ba === bn).toBe(true);
-    expect(cosineSimilarity(v, near)).toBeGreaterThan(0.9);
+describe("fuse()", () => {
+  test("an id high in both lists wins, and ties keep the order first seen", () => {
+    expect(
+      fuse([
+        ["a", "b", "c"],
+        ["b", "d"],
+      ]),
+    ).toEqual(["b", "a", "d", "c"]);
+    expect(fuse([["a"], ["b"]])).toEqual(["a", "b"]);
   });
 
-  test("dimension mismatch fails loud", () => {
-    const planes = generateHyperplanes("s", 4, 8);
-    expect(() => lshBucket([1, 2], planes)).toThrow(/length/);
+  test("limit, repeats, numbers and no lists", () => {
+    expect(fuse([[1, 1, 2]], { limit: 1 })).toEqual([1]);
+    // A repeat does not add to the score.
+    expect(fuse([["a", "a"], ["b"]])).toEqual(["a", "b"]);
+    expect(fuse<string>([])).toEqual([]);
   });
 
-  test("lshBucketToSql round-trips high bit into signed bigint range", () => {
-    const high = 1n << 63n;
-    const sql = lshBucketToSql(high);
-    expect(BigInt(sql) < 0n).toBe(true);
-    expect(lshBucketFromSql(sql)).toBe(high);
-    expect(lshBucketToSql(42n)).toBe("42");
-  });
-
-  test("write-time and query-time buckets are identical for the same vector", () => {
-    const seed = hyperplaneSeed("g17_docs", "body", 32, LSH_DEFAULT_K);
-    const planes = generateHyperplanes(seed, 32, LSH_DEFAULT_K);
-    const reloaded = deserializePlanes(serializePlanes(planes), LSH_DEFAULT_K);
-    const vector = synthHashBag(
-      "refund policy shipping delay. Document 0 discusses refund policy shipping delay.",
-    );
-    const write = lshBucket(vector, planes);
-    const query = lshBucket(vector, reloaded);
-    expect(write).toBe(query);
-    expect(lshBucketToSql(write)).toBe(lshBucketToSql(query));
-    expect(neighborBuckets(write, LSH_DEFAULT_K)).toHaveLength(LSH_DEFAULT_K + 1);
-  });
-
-  test("K=64 Hamming-1 misses G17-like neighbors; Hamming-rank recovers them", () => {
-    // Same deterministic hash-bag generator G17 uses — 40 docs, 8 topics.
-    const topics = [
-      "refund policy shipping delay",
-      "password reset two factor auth",
-      "invoice payment stripe webhook",
-      "search ranking bm25 hybrid",
-      "postgres gin btree index plan",
-      "tenant isolation row level security",
-      "durable flow journal resume",
-      "live query fanout subscriber",
+  test("k sets how much a first place counts", () => {
+    const lists = [
+      ["a", "x", "y", "b"],
+      ["z", "w", "v", "b"],
     ];
-    const planes = generateHyperplanes(hyperplaneSeed("g17_docs", "body", 32, 64), 32, 64);
-    const docs = topics.flatMap((topic, t) =>
-      [0, 1, 2, 3, 4].map((n) => {
-        const i = t + n * 8;
-        const body = `${topic}. Document ${i} discusses ${topic} with enough tokens for BM25.`;
-        const vec = synthHashBag(body);
-        return { i, vec, bucket: lshBucket(vec, planes) };
-      }),
-    );
-    const qVec = synthHashBag(topics[0]!);
-    const qBucket = lshBucket(qVec, planes);
-    const scored = docs.map((d) => ({
-      i: d.i,
-      cos: cosineSimilarity(qVec, d.vec),
-      ham: hammingDistance(qBucket, d.bucket),
-    }));
-    const exact = [...scored].sort((a, b) => b.cos - a.cos).slice(0, 10);
-    const exactSet = new Set(exact.map((x) => x.i));
-    const ham1 = scored.filter((s) => s.ham <= 1);
-    const ham1Hits = ham1.filter((s) => exactSet.has(s.i)).length;
-    const ranked = [...scored].sort((a, b) => a.ham - b.ham || b.cos - a.cos).slice(0, 50);
-    const rankedTop = [...ranked].sort((a, b) => b.cos - a.cos).slice(0, 10);
-    const rankedHits = rankedTop.filter((s) => exactSet.has(s.i)).length;
-    // Hamming-1 is the broken probe (G17 P@10 ≈ 0). Hamming-rank of the K=64
-    // pack recovers the exact cosine top-10 on this 40-row hand case.
-    expect(ham1Hits).toBe(0);
-    expect(rankedHits).toBe(10);
-    expect(exact.every((e) => e.ham > 1)).toBe(true);
-    expect(lshHammingSql("__oke_lsh_body")).toContain("bit_count");
+    expect(fuse(lists, { k: 60 })[0]).toBe("b");
+    expect(fuse(lists, { k: 0 })[0]).toBe("a");
   });
 });
 
-/**
- * G17 synthetic embedding — deterministic SHA-256 hash bag, L2-normalized.
- *
- * @param text - Source text
- */
-function synthHashBag(text: string, dims = 32): number[] {
-  const v = Array.from({ length: dims }, () => 0);
-  const tokens = text.toLowerCase().split(/\W+/).filter(Boolean);
-  for (const t of tokens) {
-    const h = createHash("sha256").update(t).digest();
-    for (let i = 0; i < dims; i++) {
-      v[i]! += (h[i % h.length]! / 255) * 2 - 1;
+/** The documents each tenant holds. */
+const DOCS = [
+  { id: "en", title: "Standing desks", body: "Order one and ask for a refund." },
+  { id: "ar", title: "اجتماع الفريق", body: "نناقش الميزانية يوم الأحد." },
+  { id: "mix", title: "دليل VPN", body: "Reset the VPN password من الإعدادات." },
+  { id: "body", title: "Office", body: "The desk by the window is free." },
+];
+
+type Call = (flow: string, input: object, tenant?: string) => Promise<unknown>;
+
+/** What every driver and tenancy kind must do. */
+function searchCases(tenancy: SearchTenancy, call: () => Call) {
+  const tenant = tenancy === "none" ? undefined : "a";
+  const ids = async (flow: string, input: object, as = tenant) =>
+    ((await call()(flow, input, as)) as { id: string }[]).map((r) => r.id);
+
+  beforeAll(async () => {
+    await call()("add", { rows: DOCS }, tenant);
+    if (tenancy !== "none") {
+      await call()("add", { rows: [{ id: "other", title: "desk اجتماع VPN" }] }, "b");
     }
-  }
-  let norm = 0;
-  for (const x of v) norm += x * x;
-  norm = Math.sqrt(norm) || 1;
-  return v.map((x) => x / norm);
+  });
+
+  test("Arabic, English and mixed text, the title first", async () => {
+    expect(await ids("search", { q: "desk" })).toEqual(["en", "body"]);
+    expect(await ids("search", { q: "refunds" })).toEqual(["en"]);
+    expect(await ids("search", { q: "الاجتماع" })).toEqual(["ar"]);
+    expect((await ids("search", { q: "كلمة VPN password" }))[0]).toBe("mix");
+    expect((await ids("search", { q: "الميزانية window" })).sort()).toEqual(["ar", "body"]);
+  });
+
+  test("another tenant's row is never found", async () => {
+    if (tenancy === "none") return;
+    expect(await ids("search", { q: "desk اجتماع VPN" })).not.toContain("other");
+    expect(await ids("search", { q: "desk" }, "b")).toEqual(["other"]);
+    expect(await call()("count", { q: "desk" }, "b")).toBe(1);
+  });
+
+  test("empty, blank and long text find nothing or are cut", async () => {
+    expect(await ids("search", { q: "" })).toEqual([]);
+    expect(await ids("search", { q: "   " })).toEqual([]);
+    expect(await ids("search", { q: "x".repeat(20_000) })).toEqual([]);
+    expect((await ids("search", { q: "desk ".repeat(4_000) }))[0]).toBe("en");
+  });
+
+  test("tsquery operators are plain text", async () => {
+    for (const q of ["desk & !window:* (", "-desk", '"desk', "desk | <-> 'refund", "\\"]) {
+      const found = await ids("search", { q });
+      expect(found.includes("ar")).toBe(false);
+      if (q !== "\\") expect(found).toContain("en");
+    }
+  });
+
+  test("count and where take the same search", async () => {
+    expect(await call()("count", { q: "desk" }, tenant)).toBe(2);
+    expect(await ids("search", { q: "desk", id: "body" })).toEqual(["body"]);
+    expect(await ids("where", { q: "desk" })).toEqual(["body", "en"]);
+  });
+
+  test("the vector is not on a row", async () => {
+    const [row] = (await call()("search", { q: "refund" }, tenant)) as object[];
+    expect(row).not.toHaveProperty("search");
+  });
+
+  test("an update changes what is found", async () => {
+    await call()("rename", { id: "body", title: "Parking" }, tenant);
+    expect(await ids("search", { q: "parking" })).toEqual(["body"]);
+    expect(await ids("search", { q: "office" })).toEqual([]);
+  });
 }
 
-describe("fusion", () => {
-  test("RRF default k=60 matches Cormack hand ranks", () => {
-    expect(RRF_DEFAULT_K).toBe(60);
-    const lists = new Map([
-      [
-        "bm25",
-        [
-          { id: "a", score: 10, rank: 1 },
-          { id: "b", score: 5, rank: 2 },
-        ],
-      ],
-      [
-        "vector",
-        [
-          { id: "b", score: 0.9, rank: 1 },
-          { id: "a", score: 0.5, rank: 2 },
-        ],
-      ],
-    ]);
-    const hits = fuseRrf(lists, 60);
-    // a: 1/61 + 1/62; b: 1/62 + 1/61 — equal contributions swapped → tied-ish; b wins on equal?
-    // a = 1/61 + 1/62; b = 1/62 + 1/61 — identical
-    expect(hits[0]!.score).toBeCloseTo(hits[1]!.score, 10);
-    const weighted = fuseWeighted(lists, { bm25: 1, vector: 0 });
-    expect(weighted[0]!.id).toBe("a");
-    const fused = fuseLists(lists);
-    expect(fused.strategy).toBe("rrf");
-    expect(fused.k).toBe(60);
-  });
-});
+/** `t.api.articles.<flow>` as one function. */
+const caller =
+  (harness: () => TestApp): Call =>
+  async (flow, input, tenant) => {
+    const result = await harness().api["articles"]![flow]!(
+      input,
+      tenant === undefined ? {} : { tenant },
+    );
+    if (result.error !== null) throw new Error(JSON.stringify(result.error));
+    return result.data;
+  };
 
-describe("SearchConfigError", () => {
-  test("names table and column", () => {
-    const err = new SearchConfigError("notes", "body", "missing ai");
-    expect(err.name).toBe("SearchConfigError");
-    expect(err.table).toBe("notes");
-    expect(err.message).toContain("notes.body");
+/** The app around the flows; a tenant comes from the caller's Principal. */
+const searchHost = (
+  tenancy: SearchTenancy,
+  db: ReturnType<typeof searchApp>["db"],
+  bindings: ReturnType<typeof searchApp>["bindings"],
+) =>
+  oke({
+    name: "search",
+    stores: [db],
+    bindings,
+    autoBoot: false,
+    ...(tenancy === "none" ? {} : { gate: { auth: { tenant: true } } }),
   });
-});
+
+const TENANCIES = ["none", "column", "rls"] as const;
+
+for (const tenancy of TENANCIES) {
+  describe(`search on PGlite, tenancy ${tenancy}`, () => {
+    let harness: TestApp;
+    beforeAll(async () => {
+      const { db, bindings } = searchApp(searchSchema(tenancy, [KEY]).schema);
+      const app = searchHost(tenancy, db, bindings);
+      harness = await createTestApp(app, { capability: "open" });
+    }, 60_000);
+    afterAll(async () => {
+      await harness?.app.stop();
+    });
+    searchCases(tenancy, () => caller(() => harness));
+  });
+}
+
+const FIXTURE = new URL("./search.fixture.ts", import.meta.url).pathname;
+const schemaSource = (tenancy: SearchTenancy) =>
+  `import { searchSchema } from ${JSON.stringify(FIXTURE)};
+export const appSchema = searchSchema("${tenancy}", [process.env.OKE_CONTEXT_KEY!]).schema;
+`;
+
+for (const tenancy of TENANCIES) {
+  describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
+    `search on PostgreSQL, tenancy ${tenancy}`,
+    () => {
+      let database: SignedPostgres;
+      let harness: TestApp;
+
+      beforeAll(async () => {
+        database = await signedPostgres(OKE_TEST_POSTGRES_URL!, schemaSource(tenancy), {
+          OKE_CONTEXT_KEY: KEY,
+        });
+        const { db, bindings } = searchApp(searchSchema(tenancy, [KEY]).schema);
+        const app = searchHost(tenancy, db, bindings);
+        const store = createStoreRuntime({
+          drivers: { sql: postgresDriver },
+          sql: { app: { name: "app", primary: { url: database.urls.app } } },
+          modelAdapter: "bun",
+        });
+        harness = await createTestApp(app, {
+          capability: "open",
+          boot: {
+            elements: { store },
+            config: { drivers: { store: { sql: { test: "postgres" } } } },
+          },
+        });
+      }, 120_000);
+      afterAll(async () => {
+        await harness?.app.stop();
+        await database?.drop();
+      });
+      searchCases(tenancy, () => caller(() => harness));
+    },
+  );
+}

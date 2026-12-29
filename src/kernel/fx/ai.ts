@@ -1,5 +1,5 @@
 /**
- * AI calls on `fx`: ask, embed, search, decide, agent, run and stream.
+ * AI calls on `fx`: ask, embed, decide, agent, run and stream.
  *
  * @module
  */
@@ -18,7 +18,6 @@ import type { AgentApprovalResolveResult } from "../../elements/ai/approval.ts";
 import { resolveName } from "./refs.ts";
 import { isDryRun, recordWouldHaveFired } from "../dry-run.ts";
 import { linkAbort, currentAbortSignal, withAbortSignal } from "../abort-scope.ts";
-import type { FxSearchOptions } from "./call-options.ts";
 import { loadFxFetch, loadFxDecide } from "../fx-load.ts";
 import type { AgUiEvent } from "../../elements/ai/events.ts";
 
@@ -90,7 +89,7 @@ export function createAiMethods(
   gated: FxGated,
   gatedSecret: FxGatedSecret,
   getFx: () => Fx,
-): Pick<Fx, "ask" | "embed" | "search" | "fetch" | "decide" | "agent" | "run" | "stream"> {
+): Pick<Fx, "ask" | "embed" | "fetch" | "decide" | "agent" | "run" | "stream"> {
   const telemetry = options.runTelemetry;
 
   async function resolveAgentDecision(
@@ -201,30 +200,6 @@ export function createAiMethods(
         },
         () => options.aiRuntime?.lastExternal,
       );
-    },
-    search(embed, query, opts) {
-      const name = resolveName(embed);
-      return gated("read", name, async () => {
-        if (options.aiRuntime && "search" in options.aiRuntime) {
-          const searchFn = (
-            options.aiRuntime as {
-              search?: (
-                embed: string,
-                query: unknown,
-                opts?: FxSearchOptions,
-              ) => Promise<unknown[]>;
-            }
-          ).search;
-          if (typeof searchFn === "function") {
-            return searchFn(name, query, opts);
-          }
-        }
-        // Deterministic stub for tests without an index driver.
-        if (typeof query === "string" && query.length > 0) {
-          return [{ id: "stub", score: 1, text: query, topK: opts?.topK ?? 5 }];
-        }
-        return [];
-      });
     },
     fetch(url, init) {
       return loadFxFetch().runFxFetch(gated, url, init);

@@ -34,7 +34,6 @@ export function startupRedisUrl(): string | undefined {
 }
 import {
   aiAgentRegistry,
-  aiEmbedRegistry,
   aiMcpServerRegistry,
   aiModelRegistry,
   aiPromptRegistry,
@@ -57,7 +56,6 @@ afterEach(() => {
   channelTemplateRegistry.length = 0;
   aiModelRegistry.length = 0;
   aiPromptRegistry.length = 0;
-  aiEmbedRegistry.length = 0;
   aiAgentRegistry.length = 0;
   aiMcpServerRegistry.length = 0;
 });

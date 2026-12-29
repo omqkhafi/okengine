@@ -8,12 +8,10 @@ import type { AiDriver, AiMessage, AiModelClient } from "../../../drivers/ai-typ
 import type { JournalSession, JournalStore } from "../../../kernel/journal.ts";
 import type { AgentApprovalDecision, AgentApprovalResolveResult } from "../approval.ts";
 import type { McpTransport } from "../mcp-transport.ts";
-import type { IndexStore } from "../../../drivers/types.ts";
 import type { GatePolicyContext } from "../../gate/declare.ts";
 import type { GateRuntime } from "../../gate/runtime.ts";
 import type {
   AiAgentDecl,
-  AiEmbedDecl,
   AiMcpServerDecl,
   AiModelDecl,
   AiPromptDecl,
@@ -118,7 +116,6 @@ export interface CreateAiRuntimeOptions {
   readonly models?: readonly AiModelDecl[];
   readonly prompts?: readonly AiPromptDecl[];
   readonly agents?: readonly AiAgentDecl[];
-  readonly embeds?: readonly AiEmbedDecl[];
   /**
    * Model name → opened client (or driver used to open).
    * When a driver is provided, it is opened once at construction.
@@ -163,8 +160,6 @@ export interface CreateAiRuntimeOptions {
    * @param flowName - Flow name
    */
   readonly toolSchemaForFlow?: (flowName: string) => unknown;
-  /** Index stores for embeds (`into` name → store). */
-  readonly indexes?: Readonly<Record<string, IndexStore>>;
   /** Injectable clock. */
   readonly now?: () => number;
   /**
@@ -250,7 +245,6 @@ export interface AiStreamOptions {
 export interface AiRuntime {
   readonly prompts: ReadonlyMap<string, AiPromptDecl>;
   readonly agents: ReadonlyMap<string, AiAgentDecl>;
-  readonly embeds: ReadonlyMap<string, AiEmbedDecl>;
   /** Whether auto-cache is disabled (always true for AI). */
   readonly autoCacheDisabled: true;
   /** Whether journaling is forced for asks. */
@@ -325,16 +319,8 @@ export interface AiRuntime {
    */
   callMcp(ref: string, input: unknown, signal?: AbortSignal): Promise<unknown>;
   /**
-   * Embed text into the configured index store.
-   *
-   * @param embed - Embed name
-   * @param id - Document id
-   * @param text - Text to embed
-   */
-  embed(embed: string, id: string, text: string): Promise<void>;
-  /**
-   * Produce an embedding vector for text via a named model (no index write).
-   * Used by built-in hybrid search (`fx.embed`) and the system embed CDC flow.
+   * Produce an embedding vector for text via a named model.
+   * Used by `fx.embed`.
    *
    * @param model - Model name
    * @param text - Text to embed

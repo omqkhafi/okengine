@@ -189,7 +189,7 @@
     }
   },
   "drivers": {
-    "prod": ["postgres", "redis", "s3", "smtp", "vault", "anthropic", "pgvector"]
+    "prod": ["postgres", "redis", "s3", "smtp", "vault", "anthropic", "meilisearch"]
   },
   "tenancy": {
     "isolation": "row"

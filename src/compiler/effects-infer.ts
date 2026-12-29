@@ -202,7 +202,6 @@ const TABLE_ARG_METHODS = new Set([
   "delete",
   "count",
   "page",
-  "search",
   "innerJoin",
   "leftJoin",
   "rightJoin",
@@ -303,13 +302,13 @@ export function inferEffects(options: InferEffectsOptions): InferredEffects {
 
     if (chain.rootMethod === "embed" && call === chain.rootCall) {
       // fx.embed(model, text) — distinct from fx.ask; never classified as asks.
-      // Prefer model binding; also accept embed-pipeline and string literals.
+      // Prefer model binding; also accept string literals.
       const lit = stringArg(call.arguments[0]);
       if (lit) {
         embeds.add(lit);
       } else {
         const binding = resolveBinding(call.arguments[0], options.bindings);
-        if (binding && (binding.kind === "embed" || binding.kind === "unknown")) {
+        if (binding && binding.kind === "unknown") {
           embeds.add(binding.ref);
         } else {
           const name = identifierName(call.arguments[0]);
@@ -380,14 +379,6 @@ export function inferEffects(options: InferEffectsOptions): InferredEffects {
         method === "upsertTenantRole"
       ) {
         writes.add("auth:tenants");
-      }
-      continue;
-    }
-
-    if (chain.rootMethod === "search" && call === chain.rootCall) {
-      const ref = resolveNamed(call.arguments[0], options.bindings, "embed");
-      if (ref) {
-        reads.add((ref.includes(":") ? ref : `index:${ref}`) as ResourceRef);
       }
       continue;
     }

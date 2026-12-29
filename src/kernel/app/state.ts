@@ -52,7 +52,6 @@ export interface AppState extends ReturnType<typeof resolveDeclarations> {
   readyState: ReadyState;
   bootEnv: BootOptions["env"];
   /** Once-per-app system bindings already registered. */
-  searchEmbedFlowsBound: boolean;
   decisionFlowsBound: boolean;
   readonly processInstanceId: string;
   readonly sleepingRuns: Map<

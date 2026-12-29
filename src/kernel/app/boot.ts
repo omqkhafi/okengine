@@ -44,29 +44,6 @@ async function ensureDecisionFlows(
   bindDecisionFlows(state.adoptBinding, manifest);
   state.decisionFlowsBound = true;
 }
-/**
- * Auto-register hybrid-search embed CDC flows when any `.embed()` column
- * exists. Lazy-loads search-bind so edge graphs without search stay lean.
- * Requires an explicit Manifest on `oke({ manifest })` / boot overrides —
- * does not AoT-extract the project tree (that path is for capability stamping).
- *
- * @param manifest - Boot / options Manifest (optional)
- */
-async function ensureSearchEmbedFlows(
-  state: AppState,
-  manifest: BootOptions["manifest"] | undefined,
-): Promise<void> {
-  if (state.searchEmbedFlowsBound || !manifest) return;
-  const { tablesNeedingSearchEmbed } = await import("../../elements/store/search-embed-flow.ts");
-  if (tablesNeedingSearchEmbed(manifest).length === 0) {
-    state.searchEmbedFlowsBound = true;
-    return;
-  }
-  const { bindSearchEmbedFlows } = await import("../../elements/store/search-bind.ts");
-  bindSearchEmbedFlows(state.adoptBinding, manifest);
-  state.searchEmbedFlowsBound = true;
-}
-
 async function handleCronFire(state: AppState, name: string): Promise<void> {
   const { gateConfig, app } = state;
   const extras = gateConfig.auth?.tenant
@@ -252,10 +229,6 @@ async function bootSteps(
     ...pluginChannelCatalogs,
   );
 
-  // Built-in hybrid search — auto-register durable embed CDC flows when the
-  // Manifest declares any `.embed()` column (writer flows stay embed-free).
-  // Before the boot options, so the signals of their jobs are declared at boot.
-  await ensureSearchEmbedFlows(state, overrides?.manifest ?? options.manifest);
   const cdcDecls = adopted.some((b) => b.trigger.kind === "cdc")
     ? (await import("../cdc-feed.ts")).cdcSignalDecls(
         adopted,

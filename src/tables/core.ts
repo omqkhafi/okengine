@@ -322,45 +322,9 @@ const agentEvent = table(
   { ...engineTable(["select", "insert", "delete"]), primaryKey: ["runId", "seq"] },
 );
 
-/** Hybrid-search corpus statistics. */
-// app grant: read by search; rebuilt by `oke db search-backfill`, which runs as the migration role.
-const searchStats = table(
-  "oke_search_stats",
-  {
-    tableName: t.text().primaryKey().sqlName("table_name"),
-    n: ms().default(0),
-    avgdl: t.double().default(0),
-    updatedAt: t.timestamptz().defaultNow().sqlName("updated_at"),
-  },
-  engineTable(["select"]),
-);
-
-/** Hybrid-search document frequencies. */
-// app grant: read by search; rebuilt by `oke db search-backfill`, which runs as the migration role.
-const searchDf = table(
-  "oke_search_df",
-  { tableName: t.text().sqlName("table_name"), term: t.text(), df: ms().default(0) },
-  { ...engineTable(["select"]), primaryKey: ["tableName", "term"] },
-);
-
-/** Hybrid-search LSH planes. */
-// app grant: read by search; written by `oke db search-backfill`, which runs as the migration role.
-const searchPlanes = table(
-  "oke_search_planes",
-  {
-    tableName: t.text().sqlName("table_name"),
-    columnName: t.text().sqlName("column_name"),
-    dims: t.integer(),
-    k: t.integer(),
-    seed: t.text(),
-    planes: t.bytea(),
-  },
-  { ...engineTable(["select"]), primaryKey: ["tableName", "columnName"] },
-);
-
 /**
  * Core engine tables: journal, idempotency, signals, crons, instances, kv,
- * runs, the channel ledger, decisions, agents, and search statistics. Spread it into the app schema's `tables`.
+ * runs, the channel ledger, decisions, and agents. Spread it into the app schema's `tables`.
  */
 export const okeTables = [
   journalRuns,
@@ -380,7 +344,4 @@ export const okeTables = [
   decisionDrift,
   agentRun,
   agentEvent,
-  searchStats,
-  searchDf,
-  searchPlanes,
 ] as const;

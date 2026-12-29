@@ -151,7 +151,6 @@ export function createFxContext(options: CreateFxOptions): FxContext {
     rlsInvokeContext,
     gated,
     stores,
-    getFx,
   );
   const telemetry = options.runTelemetry;
   if (telemetry) loadDecisionLabels().bindDecisionLabelTelemetry(telemetry);

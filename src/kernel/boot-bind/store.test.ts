@@ -377,25 +377,17 @@ describe("bindStore index driver resolution", () => {
       config: {
         drivers: {
           store: {
-            index: { dev: "pgvector", test: "memory", prod: "pgvector" },
+            index: { dev: "meilisearch", test: "memory", prod: "meilisearch" },
           },
         },
       },
     };
     expect(resolveIndexDriverId(options, "test", false)).toBe("memory");
-    expect(resolveIndexDriverId(options, "dev", true)).toBe("pgvector");
-    expect(resolveIndexDriverId(options, "prod", false)).toBe("pgvector");
+    expect(resolveIndexDriverId(options, "dev", true)).toBe("meilisearch");
+    expect(resolveIndexDriverId(options, "prod", false)).toBe("meilisearch");
   });
 
-  test("pgvector resolves from config", () => {
-    const options = {
-      config: { drivers: { store: { index: { test: "pgvector" } } } },
-    };
-    expect(resolveIndexDriverId(options, "test", false)).toBe("pgvector");
-    expect(indexDriverFor("pgvector").id).toBe("pgvector");
-  });
-
-  test("meilisearch resolves from config as a fourth id", () => {
+  test("meilisearch resolves from config", () => {
     const options = {
       config: { drivers: { store: { index: { dev: "meilisearch", test: "meilisearch" } } } },
     };
@@ -405,13 +397,14 @@ describe("bindStore index driver resolution", () => {
   });
 
   test("docker mode honours OKE_INDEX_DRIVER override", () => {
-    process.env.OKE_INDEX_DRIVER = "pgvector";
-    expect(resolveIndexDriverId({}, "dev", true)).toBe("pgvector");
+    process.env.OKE_INDEX_DRIVER = "meilisearch";
+    expect(resolveIndexDriverId({}, "dev", true)).toBe("meilisearch");
     expect(resolveIndexDriverId({}, "test", false)).toBe("memory");
   });
 
   test("indexDriverFor returns the configured driver and throws on unknown ids", () => {
-    expect(indexDriverFor("pgvector").id).toBe("pgvector");
+    expect(indexDriverFor("meilisearch").id).toBe("meilisearch");
+    expect(() => indexDriverFor("pgvector")).toThrow(/unknown index driver "pgvector"/);
     expect(() => indexDriverFor("chroma")).toThrow(/unknown index driver "chroma"/);
   });
 });

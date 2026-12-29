@@ -69,6 +69,49 @@ export function prunesAudit(schema: OkModelSchemaLike): boolean {
   );
 }
 
+/** Set on the generated expression of `searchText()`: the fields it reads. */
+export const SEARCH_SOURCES: unique symbol = Symbol.for("oke.search.sources");
+
+/** A `searchText()` column that reads a `.hidden()` field. */
+export interface HiddenSearchSource {
+  readonly table: string;
+  readonly column: string;
+}
+
+/**
+ * The first `searchText()` source that is `.hidden()`, if any.
+ *
+ * A search finds a row by such a word, and selecting the generated column prints
+ * it, so boot refuses the schema.
+ *
+ * @param schema - An OKModel `schema()` result
+ */
+export function hiddenSearchSource(schema: OkModelSchemaLike): HiddenSearchSource | undefined {
+  for (const entry of schema.tables as readonly {
+    readonly name: string;
+    readonly columns?: Readonly<
+      Record<
+        string,
+        | {
+            readonly state: {
+              readonly hidden?: unknown;
+              readonly generated?: { readonly build?: { readonly [SEARCH_SOURCES]?: string[] } };
+            };
+          }
+        | undefined
+      >
+    >;
+  }[]) {
+    const columns = entry?.columns ?? {};
+    for (const column of Object.values(columns)) {
+      for (const source of column?.state.generated?.build?.[SEARCH_SOURCES] ?? []) {
+        if (columns[source]?.state.hidden) return { table: entry.name, column: source };
+      }
+    }
+  }
+  return undefined;
+}
+
 /** A table whose policies came from `access()`. */
 export interface AccessTable {
   readonly table: string;

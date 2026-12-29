@@ -17,7 +17,6 @@ import {
 } from "../../drivers/pg-rls.ts";
 import { throwOke } from "../../kernel/errors.ts";
 import { isFlowFailure } from "../../kernel/hooks.ts";
-import { lazyRequire } from "../../kernel/lazy-require.ts";
 import { currentSignalTransaction, runInSignalTransaction } from "../../kernel/signal-tx.ts";
 import { isRetryableSqlError, sqlErrorToFailure } from "./sql-errors.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -40,8 +39,6 @@ import {
   resolveTableName,
   type TableHandle,
 } from "./table.ts";
-import { SearchConfigError } from "./search-errors.ts";
-import type { SearchColumnMeta, SqlSearchOptions } from "./search-runtime.ts";
 
 export type { WhereMap } from "./sql-condition.ts";
 
@@ -304,11 +301,6 @@ export interface SqlSessionOptions {
   readonly domainDdl?: DomainDdlMode;
   /** Gate identity — stamps `oke.*` on postgres / pglite. */
   readonly rls?: RlsIdentity;
-  /**
-   * Optional query-time embedding for hybrid LSH (wired from `fx.embed` at boot).
-   * When omitted, search is BM25-only even if columns declare `.embed()`.
-   */
-  readonly embedQuery?: (text: string, model?: string) => Promise<readonly number[]>;
 }
 
 /**
@@ -589,17 +581,6 @@ export interface SqlStoreHandle {
    */
   page(table: TableHandle | unknown, options: SqlPageOptions): Promise<SqlRow[]>;
   /**
-   * Built-in hybrid search (BM25 ± LSH ± fusion) on `.searchable()` columns.
-   * `query` is the relevance string; `limit` sets the window.
-   *
-   * @param table - Table with searchable columns
-   * @param options - query + limit + optional fuse / rerank
-   */
-  search(
-    table: TableHandle | unknown,
-    options: import("./search-runtime.ts").SqlSearchOptions,
-  ): Promise<import("./search-runtime.ts").SqlSearchResult>;
-  /**
    * Ensure a simple table exists (test / bootstrap helper).
    *
    * @param table - Table handle
@@ -653,7 +634,7 @@ export function createSqlStoreHandle(
   ref: `sql:${string}`,
   options: SqlSessionOptions,
 ): SqlStoreHandle {
-  const { connection, classifications, revealPii, rls, embedQuery } = options;
+  const { connection, classifications, revealPii, rls } = options;
   const domainDdl: DomainDdlMode = options.domainDdl ?? "ensure";
 
   function mask(rows: SqlRow[], table?: string): SqlRow[] {
@@ -1368,20 +1349,6 @@ export function createSqlStoreHandle(
       });
     },
 
-    async search(table: TableHandle | unknown, searchOptions: SqlSearchOptions) {
-      await ensureFromMeta(table);
-      const columns = searchColumnsFromTable(table);
-      const pk = resolvePkColumn(table);
-      return loadSearchRuntime().runSqlSearch({
-        conn: connection,
-        table,
-        columns,
-        pkSqlName: pk,
-        options: searchOptions,
-        ...(embedQuery ? { embedQuery } : {}),
-      });
-    },
-
     async transaction<T>(fn: (tx: SqlStoreHandle) => Promise<T>): Promise<T> {
       const current = sqlTxStorage.getStore();
       if (current) return runNestedTransaction(current, fn);
@@ -1440,62 +1407,6 @@ export function resolvePkColumn(table: unknown): string {
     if ("code" in t) return "code";
   }
   return "id";
-}
-
-/**
- * Hybrid search (BM25 / LSH / fusion). First `search()` loads it.
- * A static import pins that graph on every HTTP cold start.
- */
-function loadSearchRuntime(): typeof import("./search-runtime.ts") {
-  return lazyRequire(import.meta.dir, ["search", "runtime"].join("-"));
-}
-
-/**
- * Schema-table predicate. Only `search()` needs it.
- * `schema-decl` is the declare-site module and stays off the HTTP import graph.
- */
-function loadSchemaDecl(): typeof import("./schema-decl.ts") {
-  return lazyRequire(import.meta.dir, ["schema", "decl"].join("-"));
-}
-
-/**
- * Collect `.searchable()` / `.embed()` column meta from a schema table.
- *
- * @param table - Table handle
- */
-function searchColumnsFromTable(table: unknown): SearchColumnMeta[] {
-  if (!loadSchemaDecl().isSchemaTableDecl(table)) {
-    throw new Error(
-      "search(): table must be a store.schema.table() declaration with .searchable() columns",
-    );
-  }
-  const out: SearchColumnMeta[] = [];
-  const tableName = resolveTableName(table);
-  for (const [key, col] of Object.entries(table.columns)) {
-    if (!col.search?.searchable) continue;
-    let embed: SearchColumnMeta["embed"];
-    if (col.search.embed) {
-      const dims = col.search.embed.dims;
-      if (dims === undefined) {
-        throw new SearchConfigError(
-          tableName,
-          key,
-          `.embed() needs dims — set oke({ store: { search: { embed: { model, dims } } } }) or pass dims on .embed({ dims })`,
-        );
-      }
-      embed = {
-        dims,
-        ...(col.search.embed.model ? { model: col.search.embed.model } : {}),
-      };
-    }
-    out.push({
-      key,
-      sqlName: col.sqlName,
-      weight: col.search.weight,
-      ...(embed ? { embed } : {}),
-    });
-  }
-  return out;
 }
 
 function asNumber(value: unknown, column: string): number {

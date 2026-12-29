@@ -34,7 +34,7 @@ export type {
   StoreDriver,
   ClassificationMap,
 } from "./types.ts";
-export { classificationKey, indexDriverNeedsSql } from "./types.ts";
+export { classificationKey } from "./types.ts";
 
 export type {
   SignalDriverId,
@@ -83,8 +83,6 @@ export { LuaKvStore, registerLuaScript, hasLuaScript } from "./kv-lua.ts";
 export { fsDriver, openFsBucket } from "./fs.ts";
 
 export { s3Driver, openS3Bucket, createS3FakeClient } from "./s3.ts";
-
-export { pgvectorDriver, openPgvectorIndex } from "./pgvector.ts";
 
 export {
   meilisearchDriver,

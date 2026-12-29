@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { createMockAiDriver, memoryIndexDriver, mockAiDriver } from "../drivers/index.ts";
+import { createMockAiDriver, mockAiDriver } from "../drivers/index.ts";
 import { withAbortSignal } from "../kernel/abort-scope.ts";
 import { createFx } from "../kernel/fx.ts";
 import { createJournal, createMemoryJournalStore } from "../kernel/journal.ts";
@@ -47,12 +47,6 @@ describe("ai declaration", () => {
       model: smart,
     });
     expect(agent.tools).toEqual(["bookings.getBooking", "bookings.refundBooking"]);
-
-    const embed = ai.embed("docs", {
-      model: smart,
-      into: { name: "kb", facet: "index" },
-    });
-    expect(embed.into).toBe("kb");
   });
 
   test("mcpServer requires allowlist and .tool() NamedRef", () => {
@@ -609,46 +603,6 @@ describe("prompt evals gate CI", () => {
     expect(suite.ok).toBe(false);
     expect(suite.failed).toBe(1);
     expect(suite.passed).toBe(1);
-  });
-});
-
-describe("embeddings into store.index", () => {
-  test("embed upserts into index driver", async () => {
-    const index = await memoryIndexDriver.open({ name: "kb", dims: 8 });
-    const smart = ai.model("smart", { provider: "mock" });
-    const embed = ai.embed("docs", { model: smart, into: "kb" });
-    const client = await mockAiDriver.open({ model: "mock" });
-    const runtime = createAiRuntime({
-      models: [smart],
-      embeds: [embed],
-      clients: { smart: client },
-      indexes: { kb: index },
-    });
-    await runtime.embed("docs", "doc-1", "hello world");
-    const hits = await index.search((await client.embed!({ input: "hello world" })).vectors[0]!, 1);
-    expect(hits[0]?.id).toBe("doc-1");
-  });
-
-  test("embed into a meilisearch (full-text) index fails loud", async () => {
-    const smart = ai.model("smart", { provider: "mock" });
-    const embed = ai.embed("docs", { model: smart, into: "kb" });
-    const client = await mockAiDriver.open({ model: "mock" });
-    const textIndex = {
-      driverId: "meilisearch" as const,
-      upsert: async () => {},
-      search: async () => ({ hits: [] }),
-      delete: async () => true,
-      close: async () => {},
-    };
-    const runtime = createAiRuntime({
-      models: [smart],
-      embeds: [embed],
-      clients: { smart: client },
-      indexes: { kb: textIndex as never },
-    });
-    await expect(runtime.embed("docs", "doc-1", "hello world")).rejects.toThrow(
-      /needs a vector index/,
-    );
   });
 });
 

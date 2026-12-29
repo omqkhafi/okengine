@@ -158,4 +158,4 @@ export const DATABASE_HELPERS: readonly string[] = ["src/tables/test-helpers.ts"
 
 /** Every query goes through these, so a change to one runs every database suite. */
 export const DATABASE_LAYER =
-  /^src\/(?:tables|engine-state)\/|^src\/drivers\/(?:postgres[\w-]*|pg-[\w-]+|[\w-]+-postgres|pglite|pgvector|signal-table-bus|signal-engine|journal-rows|clock-rows)\.ts$/;
+  /^src\/(?:tables|engine-state)\/|^src\/drivers\/(?:postgres[\w-]*|pg-[\w-]+|[\w-]+-postgres|pglite|signal-table-bus|signal-engine|journal-rows|clock-rows)\.ts$/;

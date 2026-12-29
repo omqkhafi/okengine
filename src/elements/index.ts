@@ -191,7 +191,6 @@ export type {
   AiAgentDecl,
   AiMcpServerDecl,
   AiMcpServerOptions,
-  AiEmbedDecl,
   AiRuntime,
   AgentDenial,
   AgentRunRecord,

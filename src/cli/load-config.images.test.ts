@@ -58,19 +58,6 @@ describe("defaultImagesFromConfig", () => {
     });
   });
 
-  test("prefers pgvector image when index uses pgvector", () => {
-    const images = defaultImagesFromConfig({
-      drivers: {
-        store: {
-          sql: { prod: "postgres" },
-          index: { prod: "pgvector" },
-        },
-      },
-    });
-    expect(images["store.sql"]).toBe("pgvector/pgvector:pg17");
-    expect(images.pgdog).toBe("ghcr.io/pgdogdev/pgdog:v0.1.59");
-  });
-
   test("clock postgres alone pulls store.sql image", () => {
     const images = defaultImagesFromConfig({
       drivers: {

@@ -2,7 +2,7 @@
  * Write AI driver config, env, and AI models into `src/core.ts` for `oke ai setup`.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { extractImages, findImagesBlock, replaceImagesBlock } from "../transform.ts";
 import { CLOUD_PROVIDERS } from "./catalog.ts";
@@ -103,158 +103,7 @@ export function applyAiSetup(
     ensureAiApiKeyVaultSecret(cwd, input.apiKeyEnv);
   }
 
-  if (input.embedModel) {
-    ensureHybridSearchEmbedWiring(cwd);
-  }
-
   return { configPath, envPath, aiTsPath };
-}
-
-/** Default dims for nomic-embed-text (starter / local RAG default). */
-export const DEFAULT_SEARCH_EMBED_DIMS = 768;
-
-/**
- * Declare sources to rewrite for hybrid-search embed.
- * `schema.ts` first, then `schema.decl.ts`, then per-table files under `src/db/schema/`.
- *
- * @param cwd - Project root
- */
-function schemaDeclareSourcePaths(cwd: string): string[] {
-  const out: string[] = [];
-  for (const name of ["schema.ts", "schema.decl.ts"] as const) {
-    const decl = join(cwd, "src", "db", name);
-    if (existsSync(decl)) {
-      out.push(decl);
-      break;
-    }
-  }
-  const schemaDir = join(cwd, "src", "db", "schema");
-  if (!existsSync(schemaDir)) return out;
-  for (const name of readdirSync(schemaDir)) {
-    if (!name.endsWith(".ts") || name === "index.ts") continue;
-    out.push(join(schemaDir, name));
-  }
-  const index = join(schemaDir, "index.ts");
-  if (existsSync(index)) out.push(index);
-  return out;
-}
-
-/**
- * When AI setup includes an embed model, wire Notes hybrid search:
- * - `body: …searchable().embed()` on the declare module (`schema.ts` or
- *   `src/db/schema/*.ts`)
- * - `oke({ store: { search: { embed: { model: embedModel, dims } } } })` in `app.ts`
- *
- * Idempotent — safe to re-run.
- *
- * @param cwd - Project root
- * @param dims - Vector dimensionality (default {@link DEFAULT_SEARCH_EMBED_DIMS})
- */
-export function ensureHybridSearchEmbedWiring(
-  cwd: string,
-  dims: number = DEFAULT_SEARCH_EMBED_DIMS,
-): void {
-  for (const declPath of schemaDeclareSourcePaths(cwd)) {
-    const prev = readFileSync(declPath, "utf8");
-    const next = ensureNotesBodyEmbed(prev);
-    if (next !== prev) {
-      writeFileSync(declPath, next, "utf8");
-      break;
-    }
-  }
-
-  const appPath = join(cwd, "src", "app.ts");
-  if (existsSync(appPath)) {
-    const prev = readFileSync(appPath, "utf8");
-    const next = ensureAppStoreSearchEmbed(prev, dims);
-    if (next !== prev) writeFileSync(appPath, next, "utf8");
-  }
-}
-
-/**
- * Ensure the Notes `body` column chains bare `.embed()` after `.searchable()`.
- *
- * @param source - declare module source
- */
-export function ensureNotesBodyEmbed(source: string): string {
-  if (/\bbody:\s*field\.[\s\S]*?\.embed\s*\(/.test(source)) return source;
-  // Prefer exact Notes starter shapes, then a generic searchable body line.
-  const patterns: RegExp[] = [
-    /(body:\s*field\.text\(\)\.searchable\(\))\s*(\.notNull\(\))?/,
-    /(body:\s*field\.text\(\)\.searchable\(\{[^}]*\}\))\s*(\.notNull\(\))?/,
-    /(body:\s*field\.text\(\))\s*(\.notNull\(\))?/,
-  ];
-  for (const re of patterns) {
-    if (!re.test(source)) continue;
-    return source.replace(re, (_m, head: string, notNull?: string) => {
-      const mid = /\.searchable\s*\(/.test(head)
-        ? `${head}.embed()`
-        : `${head}.searchable().embed()`;
-      return `${mid}${notNull ?? ""}`;
-    });
-  }
-  return source;
-}
-
-/**
- * Stamp project default `store.search.embed` on `oke({…})` and import `embedModel`.
- *
- * @param source - `src/app.ts` source
- * @param dims - Embedding dimensionality
- */
-export function ensureAppStoreSearchEmbed(source: string, dims: number): string {
-  if (/store\s*:\s*\{[\s\S]*?search\s*:\s*\{[\s\S]*?embed\s*:/.test(source)) {
-    return source;
-  }
-
-  let next = source;
-  if (!/\bembedModel\b/.test(next)) {
-    if (/import\s*\{([^}]*)\}\s*from\s*["']@\/core["']/.test(next)) {
-      next = ensureNamedImportFrom(next, "@/core", "embedModel");
-    } else {
-      next = `import { embedModel } from "@/core";\n${next}`;
-    }
-  }
-
-  const simple = /oke\(\s*\{\s*name:\s*(["'])([^"']+)\1\s*\}\s*\)/;
-  if (simple.test(next)) {
-    return next.replace(
-      simple,
-      (_m, q: string, name: string) =>
-        `oke({\n  name: ${q}${name}${q},\n  store: {\n    search: {\n      embed: { model: embedModel, dims: ${dims} },\n    },\n  },\n})`,
-    );
-  }
-
-  // oke({ name: "…", …other }) — inject store before the closing `}`.
-  const named = /oke\(\s*\{([\s\S]*?)\}\s*\)/;
-  const m = named.exec(next);
-  if (!m) return next;
-  const body = m[1] ?? "";
-  if (/^\s*store\s*:/m.test(body)) return next;
-  const injected = `${body.trimEnd().replace(/,?\s*$/, "")},\n  store: {\n    search: {\n      embed: { model: embedModel, dims: ${dims} },\n    },\n  },\n`;
-  return next.replace(named, `oke({${injected}})`);
-}
-
-/**
- * Add a named binding to an existing `import { … } from "<mod>"`.
- *
- * @param source - Module source
- * @param mod - Module specifier
- * @param name - Binding to add
- */
-function ensureNamedImportFrom(source: string, mod: string, name: string): string {
-  const re = new RegExp(
-    `import\\s*\\{([^}]*)\\}\\s*from\\s*["']${mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["']\\s*;`,
-  );
-  const m = re.exec(source);
-  if (!m) return `import { ${name} } from "${mod}";\n${source}`;
-  const names = m[1]!
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  if (names.includes(name)) return source;
-  const sorted = [...names, name].sort((a, b) => a.localeCompare(b));
-  return source.replace(re, `import { ${sorted.join(", ")} } from "${mod}";`);
 }
 
 /**
@@ -408,15 +257,12 @@ export function renderAiTs(input: AiSetupApplyInput): string {
   if (input.embedModel) {
     lines.push(
       ``,
-      `/** Embedding model — also the project default via \`oke({ store: { search: { embed } } })\`. */`,
+      `/** Embedding model — call it with \`fx.embed(embedModel, text)\`. */`,
       `export const embedModel = ai.model("embed", {`,
       `  provider: "${provider}",`,
       `  model: process.env.OKE_AI_EMBED_MODEL ?? "${input.embedModel}",`,
       ...apiKeySpreadLines(apiKeyEnv),
       `});`,
-      ``,
-      `/** Index-facet embed pipeline (Meilisearch / pgvector) — separate from SQL \`.embed()\`. */`,
-      `export const docsEmbed = ai.embed("docs", { model: embedModel });`,
     );
   }
 

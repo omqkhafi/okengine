@@ -25,10 +25,8 @@ import type {
   SqlRow,
   TextIndexSearchOptions,
   TextIndexSearchResult,
-  VectorIndexDriver,
   VectorIndexStore,
 } from "../../drivers/types.ts";
-import { indexDriverNeedsSql } from "../../drivers/types.ts";
 import type { RlsIdentity } from "../../drivers/pg-rls.ts";
 import { buildClassificationMap, type MaskRowsOptions } from "./classify.ts";
 import {
@@ -60,6 +58,7 @@ import type {
 } from "./okmodel.ts";
 import {
   hasOkeSession,
+  hiddenSearchSource,
   isOkModelSchema,
   prunesAudit,
   type OkModelSchemaLike,
@@ -229,7 +228,7 @@ export interface FilesStoreFxHandle {
 /** Vector index handle on `fx.store`. */
 export interface VectorIndexStoreFxHandle {
   readonly ref: `index:${string}`;
-  readonly driverId: "memory" | "pgvector";
+  readonly driverId: "memory";
   upsert(id: string, vector: readonly number[], meta?: Record<string, unknown>): Promise<void>;
   search(
     vector: readonly number[],
@@ -659,26 +658,6 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     return conn;
   }
 
-  /** SQL-backed index drivers borrow the sql facet's connection. */
-  async function sqlConnForIndex(
-    driver: VectorIndexDriver & { id: "pgvector" },
-    url: string | undefined,
-  ): Promise<SqlConnection> {
-    const sqlDriver = options.drivers.sql;
-    if (!sqlDriver) {
-      throw new Error(
-        `oke store: index driver "${driver.id}" needs a configured sql driver to share its connection`,
-      );
-    }
-    if (sqlDriver.id !== "postgres" && sqlDriver.id !== "pglite") {
-      throw new Error(
-        `oke store: index driver "pgvector" cannot share sql driver "${sqlDriver.id}" — ` +
-          `pgvector needs store.sql on "postgres" or "pglite"`,
-      );
-    }
-    return sharedSqlConn(sqlDriver, "primary", { url });
-  }
-
   /**
    * Durable KV — `oke_kv` through the engine's OKModel client.
    *
@@ -780,9 +759,6 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
         dims: binding.dims ?? decl.dims ?? 3,
         url: binding.url,
         apiKey: binding.apiKey,
-        sql: indexDriverNeedsSql(driver)
-          ? (binding.sql ?? (await sqlConnForIndex(driver, binding.url)))
-          : undefined,
       });
       indexes.set(decl.name, idx);
     }
@@ -921,6 +897,14 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     async startModels() {
       const decls = modelDecls();
       if (decls.length === 0) return;
+      for (const decl of decls) {
+        const leak = hiddenSearchSource(decl.schema);
+        if (leak !== undefined) {
+          throwOke("STORE_SEARCH_INVALID", {
+            reason: `table "${leak.table}" searches its .hidden() column "${leak.column}"`,
+          });
+        }
+      }
       selectEngineStore(decls);
       await (await modelLifecycle()).start();
       await startCacheWatches();

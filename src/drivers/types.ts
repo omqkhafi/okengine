@@ -15,7 +15,6 @@ export type StoreDriverId =
   | "redis"
   | "fs"
   | "s3"
-  | "pgvector"
   | "meilisearch";
 
 /** Facets a driver may serve. */
@@ -293,7 +292,7 @@ export interface IndexHit {
 
 /** Vector (ANN) index handle. */
 export interface VectorIndexStore {
-  readonly driverId: "memory" | "pgvector";
+  readonly driverId: "memory";
   /**
    * Upsert a vector.
    *
@@ -386,13 +385,8 @@ export interface IndexOpenOptions {
   readonly name: string;
   /** Vector dimensions (vector drivers only). */
   readonly dims: number;
-  /**
-   * Vector: SQL URL when the driver shares the sql facet's engine.
-   * Meilisearch: base HTTP URL.
-   */
+  /** Meilisearch: base HTTP URL. */
   readonly url?: string;
-  /** Injected SQL connection — shared with `store.sql` at boot (vector only). */
-  readonly sql?: SqlConnection;
   /** Meilisearch API / master key. */
   readonly apiKey?: string;
   /** Injected fetch (tests). */
@@ -401,12 +395,12 @@ export interface IndexOpenOptions {
 
 /** Vector index driver factory. */
 export interface VectorIndexDriver {
-  readonly id: "memory" | "pgvector";
+  readonly id: "memory";
   readonly facet: "index";
   /**
    * Open a vector index.
    *
-   * @param options - Name / dims / SQL
+   * @param options - Name / dims
    */
   open(options: IndexOpenOptions): Promise<VectorIndexStore>;
 }
@@ -425,13 +419,6 @@ export interface TextIndexDriver {
 
 /** Index driver factory — discriminated by `id`. */
 export type IndexDriver = VectorIndexDriver | TextIndexDriver;
-
-/** True when the index driver shares the sql facet's engine (never memory). */
-export function indexDriverNeedsSql(
-  driver: IndexDriver,
-): driver is VectorIndexDriver & { id: "pgvector" } {
-  return driver.id === "pgvector";
-}
 
 /** Union of all store drivers. */
 export type StoreDriver = SqlDriver | KvDriver | FilesDriver | IndexDriver;

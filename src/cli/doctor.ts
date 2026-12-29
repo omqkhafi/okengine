@@ -412,13 +412,6 @@ export async function runDoctor(options: DoctorOptions = {}): Promise<{
             message: `table "${tableName}" has no watch() — another instance keeps its cached reads until the TTL. Add \`watch: watch()\` (import { watch } from "okmodel/pg/watch") to the table options and run \`oke migrate\``,
           });
         }
-        if (table.search?.backfillRequired === true) {
-          findings.push({
-            code: "search_backfill_required",
-            severity: "warn",
-            message: `table "${tableName}" has searchable/embed columns on existing data — run \`oke db search-backfill ${tableName}\` (never auto on push)`,
-          });
-        }
       }
     }
     findings.push(...checkManifestPiiAsks(manifest));

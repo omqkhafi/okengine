@@ -1,16 +1,14 @@
 /**
  * `oke db push|generate|migrate|status|check` on OKModel (see `./okmodel/db.ts`),
- * plus explicit seed runs and the hybrid-search backfill.
+ * plus explicit seed runs.
  *
  * Distinct from `oke schema generate` (core/auth stub tables).
  */
 
-import { type ConfigEnv, type OkeConfig } from "../config/index.ts";
-import { applyEnvOverlay, resolveSqlEnv } from "./compose-env.ts";
+import { type ConfigEnv } from "../config/index.ts";
 import { runSeed, type SeedOptions } from "./db-seed.ts";
 import { resolveDevSqlEnv } from "./resolve-dev-sql-env.ts";
-import { EXIT_OK, EXIT_RUNTIME, EXIT_USAGE } from "./exit.ts";
-import { loadOkeConfig } from "./load-config.ts";
+import { EXIT_OK, EXIT_USAGE } from "./exit.ts";
 
 export {
   executeSeedDef,
@@ -31,8 +29,7 @@ export type DbSubcommand =
   | "migrate"
   | "status"
   | "check"
-  | "seed"
-  | "search-backfill";
+  | "seed";
 
 /** What an app on OKModel adds to `oke db` (see `./okmodel/db.ts`). */
 export interface DbOkModelOptions {
@@ -73,16 +70,6 @@ export interface DbOptions {
   readonly createFx?: SeedOptions["createFx"];
   readonly confirmEnv?: SeedOptions["confirmEnv"];
   readonly stdinIsTTY?: boolean;
-  /** `oke db search-backfill <table>` target. */
-  readonly table?: string;
-  /** Rows per backfill page (default 32). */
-  readonly batchSize?: number;
-  /** Injectable embedder (tests / programmatic). */
-  readonly embed?: (model: string, text: string, dims: number) => Promise<readonly number[]>;
-  /** Injectable SQL connection (tests). */
-  readonly sqlConn?: import("../drivers/types.ts").SqlConnection;
-  /** Injectable Manifest (tests). */
-  readonly manifest?: import("../manifest/types.ts").Manifest;
   /** Options for an app on OKModel. */
   readonly okmodel?: DbOkModelOptions;
 }
@@ -90,13 +77,12 @@ export interface DbOptions {
 /**
  * Run `oke db <subcommand>`.
  *
- * @param sub - push | generate | migrate | status | check | seed | search-backfill
+ * @param sub - push | generate | migrate | status | check | seed
  * @param options - Paths / injectables
  */
 export async function runDb(sub: DbSubcommand, options: DbOptions = {}): Promise<number> {
   const write = options.write ?? ((t) => process.stdout.write(t));
   const cwd = options.cwd ?? process.cwd();
-  const loaded = await loadOkeConfig(cwd).catch(() => null);
   const env = options.env ?? (await resolveDevSqlEnv(cwd));
 
   if (sub === "seed") {
@@ -112,10 +98,6 @@ export async function runDb(sub: DbSubcommand, options: DbOptions = {}): Promise
       confirmEnv: options.confirmEnv,
       stdinIsTTY: options.stdinIsTTY,
     });
-  }
-
-  if (sub === "search-backfill") {
-    return runSearchBackfillCli(cwd, options, write, env, loaded?.config ?? null);
   }
 
   const { detectOkModelApp } = await import("./okmodel/app.ts");
@@ -150,17 +132,17 @@ export async function runDb(sub: DbSubcommand, options: DbOptions = {}): Promise
 }
 
 /**
- * CLI entry: parse `oke db <push|generate|migrate|status|check|seed|search-backfill> […]`.
+ * CLI entry: parse `oke db <push|generate|migrate|status|check|seed> […]`.
  *
  * @param args - Args after `db`
  */
 export async function dbCli(args: readonly string[]): Promise<number> {
   const sub = args[0];
   if (!sub || sub === "--help" || sub === "-h") {
-    console.log(`oke db push|generate|migrate|status|check|seed|search-backfill [--env name] [--force]
+    console.log(`oke db push|generate|migrate|status|check|seed [--env name] [--force]
 
 Schema sync on OKModel (an okmodel.config.ts whose schema is an OKModel schema; no
-run-time DDL), plus explicit seed and hybrid-search backfill.
+run-time DDL), plus explicit seed.
 Not the same as \`oke schema generate\` (core/auth stub tables).
 
   push             Apply schema to the live local DB (dev; no migration files)
@@ -169,7 +151,6 @@ Not the same as \`oke schema generate\` (core/auth stub tables).
   status           Pending migrations, PostgreSQL floor, extensions
   check            Lint the schema and compare it with the database (okm check)
   seed             Run defineSeed (essential + env category) — standard CLI path
-  search-backfill  Rebuild BM25 corpus stats / LSH embeddings (never auto on push)
 
   --env      Override config env (dev|test|prod)
   --force    Skip docker/prod confirmation prompt (CI)
@@ -194,8 +175,7 @@ push, generate, migrate, status and check:
     sub !== "migrate" &&
     sub !== "status" &&
     sub !== "check" &&
-    sub !== "seed" &&
-    sub !== "search-backfill"
+    sub !== "seed"
   ) {
     console.error(`oke db: unknown subcommand "${sub}"`);
     return EXIT_USAGE;
@@ -204,8 +184,6 @@ push, generate, migrate, status and check:
   let env: ConfigEnv | undefined;
   let force = false;
   let entry: string | undefined;
-  let table: string | undefined;
-  let batchSize: number | undefined;
   let target: string | undefined;
   let json = false;
   let name: string | undefined;
@@ -233,15 +211,7 @@ push, generate, migrate, status and check:
       env = parsed;
     } else if (a === "--force") force = true;
     else if (a === "--entry" || a === "-e") entry = args[++i];
-    else if (a === "--batch") {
-      const raw = args[++i];
-      const n = Number(raw);
-      if (!Number.isFinite(n) || n < 1) {
-        console.error(`oke db search-backfill: invalid --batch ${JSON.stringify(raw)}`);
-        return EXIT_USAGE;
-      }
-      batchSize = Math.floor(n);
-    } else if (a === "--target" || a === "-t") {
+    else if (a === "--target" || a === "-t") {
       target = args[++i];
       if (target === undefined || target.startsWith("-")) {
         console.error(`oke db ${sub}: ${a} needs a target name`);
@@ -258,8 +228,6 @@ push, generate, migrate, status and check:
     } else if (a.startsWith("-")) {
       console.error(`oke db ${sub}: unknown flag ${a}`);
       return EXIT_USAGE;
-    } else if (sub === "search-backfill" && table === undefined) {
-      table = a;
     } else if (sub === "generate" && name === undefined) {
       name = a;
     } else {
@@ -272,8 +240,6 @@ push, generate, migrate, status and check:
     env,
     force,
     entry,
-    table,
-    batchSize,
     okmodel: {
       ...(target !== undefined ? { target } : {}),
       ...(json ? { json } : {}),
@@ -283,114 +249,6 @@ push, generate, migrate, status and check:
       ...(passthrough !== undefined ? { passthrough } : {}),
     },
   });
-}
-
-/**
- * `oke db search-backfill <table>` — live SQL + Manifest-driven corpus rebuild.
- * Never a side effect of push.
- *
- * @param cwd - Project root
- * @param options - Table / batch / injectables
- * @param write - Output
- * @param env - Active config env
- * @param config - Loaded oke config
- */
-async function runSearchBackfillCli(
-  cwd: string,
-  options: DbOptions,
-  write: (text: string) => void,
-  env: ConfigEnv,
-  config: OkeConfig | null,
-): Promise<number> {
-  const table = options.table?.trim();
-  if (!table) {
-    write(`oke db search-backfill: missing <table> (Manifest SQL table name)\n`);
-    return EXIT_USAGE;
-  }
-
-  const { applyComposeEnvToProcess } = await import("./compose-env.ts");
-  await applyComposeEnvToProcess(cwd);
-  const { overlay } = await resolveSqlEnv(cwd, config, env);
-  const restoreEnv = applyEnvOverlay(overlay);
-
-  let manifest = options.manifest;
-  if (!manifest) {
-    try {
-      const { extractManifest } = await import("../compiler/extract.ts");
-      manifest = await extractManifest({ rootDir: cwd });
-    } catch (err) {
-      restoreEnv();
-      write(
-        `oke db search-backfill: Manifest extract failed — ${err instanceof Error ? err.message : String(err)}\n`,
-      );
-      return EXIT_RUNTIME;
-    }
-  }
-
-  const ownsConn = !options.sqlConn;
-  let conn = options.sqlConn;
-  if (!conn) {
-    const url = process.env.DATABASE_URL ?? process.env.OKE_STORE_SQL_URL;
-    const pgliteUrl = process.env.OKE_PGLITE_URL;
-    try {
-      if (pgliteUrl && !url) {
-        const { connectPglite } = await import("../drivers/pglite.ts");
-        conn = await connectPglite({ url: pgliteUrl });
-      } else if (url) {
-        const { connectPostgres } = await import("../drivers/postgres.ts");
-        conn = await connectPostgres({ url });
-      } else {
-        restoreEnv();
-        write(
-          `oke db search-backfill: no DATABASE_URL / OKE_STORE_SQL_URL / OKE_PGLITE_URL — cannot open SQL\n`,
-        );
-        return EXIT_RUNTIME;
-      }
-    } catch (err) {
-      restoreEnv();
-      write(
-        `oke db search-backfill: SQL connect failed — ${err instanceof Error ? err.message : String(err)}\n`,
-      );
-      return EXIT_RUNTIME;
-    }
-  }
-
-  try {
-    const { runSearchBackfill } = await import("../elements/store/search-backfill.ts");
-    const { createHash } = await import("node:crypto");
-    const embed =
-      options.embed ??
-      (async (_model: string, text: string, dims: number) => {
-        // Dims-matched local stand-in when no injectable AI embedder is passed.
-        // Production semantic quality still needs a real AI embed via the
-        // programmatic API; this keeps CLI backfill runnable for LSH columns.
-        const v = new Array<number>(dims).fill(0);
-        for (let i = 0; i < text.length; i++) {
-          v[i % dims]! += text.charCodeAt(i) / 255;
-        }
-        const h = createHash("sha256").update(text).digest();
-        for (let i = 0; i < dims; i++) v[i]! += (h[i % h.length]! / 255) * 0.1;
-        return v;
-      });
-
-    write(`oke db search-backfill: rebuilding "${table}" (batch=${options.batchSize ?? 32})…\n`);
-    const result = await runSearchBackfill(conn, manifest, {
-      table,
-      batchSize: options.batchSize ?? 32,
-      embedPauseMs: 0,
-      embed,
-    });
-    write(
-      `oke db search-backfill: done — rows=${result.rows} embedded=${result.embedded}${result.warnedLowCorpus ? " (low corpus warn)" : ""}\n`,
-    );
-    return EXIT_OK;
-  } catch (err) {
-    write(`oke db search-backfill: ${err instanceof Error ? err.message : String(err)}\n`);
-    return EXIT_RUNTIME;
-  } finally {
-    if (ownsConn && conn) await conn.close().catch(() => {});
-    restoreEnv();
-  }
 }
 
 function parseConfigEnv(value: string | undefined): ConfigEnv | undefined {

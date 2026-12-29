@@ -47,7 +47,6 @@ const ENTRIES: readonly { readonly src: string; readonly out: string }[] = [
   { src: "src/kernel/clock-per-tenant-name.ts", out: "dist/clock-per-tenant-name.js" },
   { src: "src/elements/store/schema-tenant.ts", out: "dist/schema-tenant.js" },
   { src: "src/elements/store/cache.ts", out: "dist/store-cache.js" },
-  { src: "src/elements/store/search-runtime.ts", out: "dist/search-runtime.js" },
   { src: "src/elements/store/schema-decl.ts", out: "dist/schema-decl.js" },
   { src: "src/i18n/messages.ts", out: "dist/messages.js" },
   { src: "src/i18n/failure-message.ts", out: "dist/failure-message.js" },

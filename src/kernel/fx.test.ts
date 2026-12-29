@@ -485,9 +485,6 @@ describe("fx — wholesale swap", () => {
       async embed() {
         return [];
       },
-      async search() {
-        return [];
-      },
       async fetch() {
         return new Response(null, { status: 204 });
       },

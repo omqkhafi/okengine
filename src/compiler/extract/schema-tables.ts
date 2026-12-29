@@ -155,32 +155,13 @@ export function tableFromDeclared(t: DeclaredSchemaTable): {
   rls?: boolean;
   policies?: Record<string, TablePolicy>;
   tenantScoped?: boolean;
-  search?: { engines: Array<"bm25" | "lsh"> };
 } {
-  const engines = searchEnginesFromColumns(t.columns);
   return {
     columns: t.columns,
     ...(t.rls ? { rls: true } : {}),
     ...(t.policies ? { policies: t.policies } : {}),
     ...(t.tenantScoped === false ? { tenantScoped: false } : {}),
-    ...(engines ? { search: { engines } } : {}),
   };
-}
-
-function searchEnginesFromColumns(
-  columns: Record<string, DeclaredColumn>,
-): Array<"bm25" | "lsh"> | undefined {
-  let bm25 = false;
-  let lsh = false;
-  for (const col of Object.values(columns)) {
-    if (col.searchable) bm25 = true;
-    if (col.embed) lsh = true;
-  }
-  if (!bm25 && !lsh) return undefined;
-  const engines: Array<"bm25" | "lsh"> = [];
-  if (bm25) engines.push("bm25");
-  if (lsh) engines.push("lsh");
-  return engines;
 }
 
 function parseSchemaTableExtras(

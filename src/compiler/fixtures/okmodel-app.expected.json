@@ -72,9 +72,6 @@
         "oke_journal_runs",
         "oke_kv",
         "oke_runs",
-        "oke_search_df",
-        "oke_search_planes",
-        "oke_search_stats",
         "oke_signal_messages",
         "oke_signal_writes",
         "oke_vault_audit",
@@ -84,7 +81,7 @@
         "oke_vault_status"
       ],
       "okmodel": {
-        "catalogHash": "a30bd13007aac4c104fb1656e493ce67e165844248ffcba9bfd72f12172a4a12",
+        "catalogHash": "60599b75dc940bca3a6d4bf2e7aae151b2aa0b15c773822b185a225762d161dd",
         "minPostgres": 15,
         "extensions": []
       }

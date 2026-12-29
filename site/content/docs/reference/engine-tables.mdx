@@ -5,7 +5,7 @@ icon: "Table"
 source: "docs/spec/unified-theory.md"
 ---
 
-The engine runs no DDL. Its tables (journal, signals, search stats, vault, auth, Console) are declared in `okengine/tables` as OKModel tables, so your OKModel schema and migrations own them: the migration role (`oke_migrate`) creates them, and the runtime (`oke_app`) only reads and writes rows, and only the rows each table needs (the vault and Console tables have logins of their own) ([Grants](#grants)). A table that is missing stops the start with [OKE1115](/docs/reference/errors).
+The engine runs no DDL. Its tables (journal, signals, vault, auth, Console) are declared in `okengine/tables` as OKModel tables, so your OKModel schema and migrations own them: the migration role (`oke_migrate`) creates them, and the runtime (`oke_app`) only reads and writes rows, and only the rows each table needs (the vault and Console tables have logins of their own) ([Grants](#grants)). A table that is missing stops the start with [OKE1115](/docs/reference/errors).
 
 <Callout title="The one rule">
   The engine tables are global engine state, not tenant data. Spread the groups you run into your
@@ -50,7 +50,7 @@ export default schema({
 
 | Export             | Schema        | Tables | Holds                                                                                         |
 | ------------------ | ------------- | ------ | --------------------------------------------------------------------------------------------- |
-| `okeTables`        | `oke`         | 20     | Journal, idempotency, signals, clock, instances, kv, runs, channel, decisions, agents, search |
+| `okeTables`        | `oke`         | 17     | Journal, idempotency, signals, clock, instances, kv, runs, channel, decisions, agents |
 | `okeAuthTables`    | `oke`         | 3      | API keys, identities, credentials                                                             |
 | `okeVaultTables`   | `oke`         | 5      | Secrets, keys, audit, master, status                                                          |
 | `okeConsoleTables` | `oke_console` | 6      | Console operators and their sessions                                                          |
@@ -133,7 +133,7 @@ The engine stores read and write their tables through the OKModel client of your
 | Clock schedules and leader lease (`drivers.clock: "postgres"`) | `oke_crons`                                                            |
 | Signal queue (`drivers.signal: "postgres"`)                    | `oke_signal_messages`, `oke_signal_writes`                             |
 
-The engine picks the one `store.sql` whose OKModel schema declares every table of `okeTables` (all 22), and uses that store's client. Spreading `okeTables` into the schema is enough. That client opens with named prepared statements (`prepared: named()` from `okmodel/pg/named`) by default only with `db.driver: "bun"` (the default), so the engine's repeated typed statements are planned once per connection. [`db.prepared`](/docs/reference/configuration#dbprepared) switches it: `"unnamed"` turns them off, and `"named"` turns them on for every OKModel store, on `bun` only. Bun.sql names only proven key lookups and one-row writes, keeps calls inside `tx()` unnamed, caps at 512 shapes, and falls back with one warning behind a transaction-mode pooler; the named statements run on a second client of up to four connections. `postgresjs`, `pg` and `neon` name every parameterised statement with no cap and no pooler fallback, so they stay unnamed (`db.prepared: "named"` is refused at config load there), and so does PGlite. Other `store.sql` clients keep OKModel's default.
+The engine picks the one `store.sql` whose OKModel schema declares every table of `okeTables` (all 17), and uses that store's client. Spreading `okeTables` into the schema is enough. That client opens with named prepared statements (`prepared: named()` from `okmodel/pg/named`) by default only with `db.driver: "bun"` (the default), so the engine's repeated typed statements are planned once per connection. [`db.prepared`](/docs/reference/configuration#dbprepared) switches it: `"unnamed"` turns them off, and `"named"` turns them on for every OKModel store, on `bun` only. Bun.sql names only proven key lookups and one-row writes, keeps calls inside `tx()` unnamed, caps at 512 shapes, and falls back with one warning behind a transaction-mode pooler; the named statements run on a second client of up to four connections. `postgresjs`, `pg` and `neon` name every parameterised statement with no cap and no pooler fallback, so they stay unnamed (`db.prepared: "named"` is refused at config load there), and so does PGlite. Other `store.sql` clients keep OKModel's default.
 
 | Declared stores carrying the engine tables | Result                                                                                                                                                                                                                             |
 | ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -231,9 +231,6 @@ The five [vault tables](#vault-tables) and the six [Console tables](#console-tab
 | `oke_decision_drift`      | select, insert, update, delete | Drift state is upserted and cleared                          |
 | `oke_agent_run`           | select, insert, update, delete | Headers are inserted, claimed by the sweep, removed          |
 | `oke_agent_event`         | select, insert, delete         | Events are appended and removed with their run               |
-| `oke_search_stats`        | select                         | Read by search; `oke db search-backfill` writes it           |
-| `oke_search_df`           | select                         | Read by search; `oke db search-backfill` writes it           |
-| `oke_search_planes`       | select                         | Read by search; `oke db search-backfill` writes it           |
 | `oke_api_keys`            | select, insert, update         | Upserted (create, revoke, last use); never deleted           |
 | `oke_identities`          | select, insert, update         | Upserted; never deleted                                      |
 | `oke_credentials`         | select, insert, update         | Upserted; never deleted                                      |
@@ -276,7 +273,6 @@ Without `CONSOLE_DATABASE_URL`, a project with a Postgres `DATABASE_URL` cannot 
 
 A table of your own that the runtime never touches takes `grants: { app: [] }`, and `oke_app` gets `permission denied` on it.
 
-`oke db search-backfill` creates and rebuilds the search tables and alters your own tables, so it needs the migration role's login. It reads `DATABASE_URL`: point that at the migration URL for that one command. The runtime only reads the three tables.
 
 A refusal from the database (a grant the login does not hold, or a row-level-security `WITH CHECK` or `USING` refusal, SQLSTATE `42501`) is answered `403 Forbidden` with [OKE1116](/docs/reference/errors). The body carries the code and nothing from the SQL. A retry would be refused again, so `flow.retry` does not run it a second time, and a keyed request releases its claim instead of caching the refusal.
 

@@ -267,7 +267,6 @@ export function oke(options: OkeOptions): OkeApp {
     bootFailed: false,
     readyState: "booting",
     bootEnv: options.env,
-    searchEmbedFlowsBound: false,
     decisionFlowsBound: false,
     processInstanceId,
     sleepingRuns: new Map(),

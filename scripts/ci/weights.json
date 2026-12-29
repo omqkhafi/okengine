@@ -37,7 +37,6 @@
     "src/elements/store/index-boot.test.ts": 1.5,
     "src/elements/store/okmodel.test.ts": 5.9,
     "src/elements/store/rls-row-passes-policies.parity.test.ts": 4.7,
-    "src/elements/store/search-runtime.pglite.test.ts": 1.1,
     "src/elements/vault/builtin-adapter.test.ts": 1.5,
     "src/elements/vault/chaos.test.ts": 2.2,
     "src/engine-state/instances.test.ts": 3.7,
