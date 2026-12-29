@@ -45,6 +45,7 @@ import {
   type ModelTable,
 } from "./model-data.ts";
 import { isOkModelSchema } from "../../elements/store/okmodel-schema.ts";
+import { engineTableSchema, isEngineTable } from "../../elements/store/engine-model.ts";
 import type {
   ColumnClassification,
   Effects,
@@ -69,6 +70,7 @@ import {
   listSqlCatalog,
   listSqlTablePolicyCounts,
   listSqlTableRls,
+  tableKey,
   setSqlExtension,
   setSqlRowSecurity,
   sqlCatalogKind,
@@ -121,6 +123,10 @@ export interface ConsoleStoreChild {
   readonly effectRef: ResourceRef;
   /** SQL catalog folder when not a table. */
   readonly kind?: "table" | "index" | "function" | "trigger" | "extension" | "policy";
+  /** PostgreSQL schema of a SQL table. */
+  readonly schema?: string;
+  /** True for one of the engine's own tables, which the Console only reads. */
+  readonly engine?: boolean;
   readonly writers: readonly string[];
   readonly readers: readonly string[];
   readonly cache: ConsoleStoreCacheView;
@@ -216,7 +222,7 @@ export async function projectStoresList(options: ProjectStoresOptions): Promise<
       options.runtime,
       ref,
       facet,
-      childrenOf(manifest!, name, facet, store),
+      childrenOf(manifest!, name, facet, store, appTableSchemas(options.runtime, ref)),
       store.tables,
     );
     const replicaLagMs = facet === "sql" ? latestReplicaLag(options.runs ?? [], children) : null;
@@ -270,10 +276,11 @@ function childrenOf(
   storeName: string,
   facet: StoreFacet,
   store: NonNullable<Manifest["stores"]>[string],
+  schemas: ReadonlyMap<string, string>,
 ): ConsoleStoreChild[] {
   const names: string[] = [];
   if (facet === "sql") {
-    names.push(...Object.keys(store.tables ?? {}));
+    names.push(...Object.keys(store.tables ?? {}), ...(store.engineTables ?? []));
     // Also surface table suffixes from effects when Manifest tables are sparse.
     for (const flow of Object.values(manifest.flows ?? {})) {
       for (const ref of [...(flow.effects?.reads ?? []), ...(flow.effects?.writes ?? [])]) {
@@ -314,11 +321,44 @@ function childrenOf(
       willNotFire,
       piiColumns,
       columnDescriptions: columnDescriptionsFor(store, childName),
-      ...(facet === "sql" ? { kind: "table" as const, rls: false } : {}),
+      ...(facet === "sql"
+        ? {
+            kind: "table" as const,
+            rls: false,
+            schema: engineTableSchema(childName) ?? schemas.get(childName) ?? "public",
+            ...(isEngineTable(childName) ? { engine: true } : {}),
+          }
+        : {}),
     };
   });
   if (facet !== "sql") return tables;
+  // The app's tables first, then the engine's, each in name order.
+  tables.sort((a, b) => Number(a.engine === true) - Number(b.engine === true));
   return [...tables, ...sqlCatalogStoreChildren(`${facet}:${storeName}` as ResourceRef)];
+}
+
+/** Schema of each table whose OKModel declaration names one (`namespace`). */
+function appTableSchemas(
+  runtime: StoreRuntime | null,
+  ref: ResourceRef,
+): ReadonlyMap<string, string> {
+  const out = new Map<string, string>();
+  const decl = runtime?.declarations?.get(ref);
+  if (decl?.facet !== "sql" || !isOkModelSchema(decl.schema)) return out;
+  for (const entry of decl.schema.tables) {
+    const table = entry as { name?: unknown; options?: { namespace?: unknown } } | null;
+    if (typeof table?.name === "string" && typeof table.options?.namespace === "string") {
+      out.set(table.name, table.options.namespace);
+    }
+  }
+  return out;
+}
+
+/** The engine writes its own tables; an edit from the data browser would corrupt that state. */
+function refuseEngineTable(ref: ResourceRef, child: string | undefined): void {
+  if (ref.startsWith("sql:") && child !== undefined && isEngineTable(child)) {
+    throw new Error(`"${child}" is an engine table: the Console only reads it`);
+  }
 }
 
 async function withSqlTableRls(
@@ -348,7 +388,7 @@ function declaredTableRls(
   const out = new Map<string, boolean>();
   for (const [name, table] of Object.entries(tables ?? {})) {
     if (table.rls === true || Object.keys(table.policies ?? {}).length > 0) {
-      out.set(name, true);
+      out.set(tableKey("public", name), true);
     }
   }
   return out;
@@ -360,7 +400,7 @@ function declaredTablePolicyCounts(
   const out = new Map<string, number>();
   for (const [name, table] of Object.entries(tables ?? {})) {
     const n = Object.keys(table.policies ?? {}).length;
-    if (n > 0) out.set(name, n);
+    if (n > 0) out.set(tableKey("public", name), n);
   }
   return out;
 }
@@ -1027,6 +1067,7 @@ export async function editStore(
     readonly dryRun?: boolean;
   },
 ): Promise<StoreEditResult> {
+  refuseEngineTable(input.ref, input.child);
   const effectRef = (
     input.child && input.ref.startsWith("sql:") ? `sql:${input.child}` : input.ref
   ) as ResourceRef;
@@ -1574,6 +1615,7 @@ export async function deleteStore(
   manifest?: Manifest | null,
 ): Promise<{ readonly deleted: number }> {
   const [facet] = input.ref.split(":") as [StoreFacet, string];
+  refuseEngineTable(input.ref, input.child);
   const handle = await runtime.openRef(input.ref, {
     effects: { writes: [input.ref] },
   });

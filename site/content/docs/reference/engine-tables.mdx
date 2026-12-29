@@ -5,7 +5,7 @@ icon: "Table"
 source: "docs/spec/unified-theory.md"
 ---
 
-The engine runs no DDL. Its tables (journal, signals, search stats, vault, auth, Console) are declared in `okengine/tables` as OKModel tables, so your OKModel schema and migrations own them: the migration role (`oke_migrate`) creates them, and the runtime (`oke_app`) only reads and writes rows, and only the rows each table needs (the vault and Console tables have logins of their own) (the vault and Console tables have logins of their own) ([Grants](#grants)). A table that is missing stops the start with [OKE1115](/docs/reference/errors).
+The engine runs no DDL. Its tables (journal, signals, search stats, vault, auth, Console) are declared in `okengine/tables` as OKModel tables, so your OKModel schema and migrations own them: the migration role (`oke_migrate`) creates them, and the runtime (`oke_app`) only reads and writes rows, and only the rows each table needs (the vault and Console tables have logins of their own) ([Grants](#grants)). A table that is missing stops the start with [OKE1115](/docs/reference/errors).
 
 <Callout title="The one rule">
   The engine tables are global engine state, not tenant data. Spread the groups you run into your
@@ -48,14 +48,73 @@ export default schema({
 
 ## Groups
 
-| Export             | Tables | Holds                                                                                         |
-| ------------------ | ------ | --------------------------------------------------------------------------------------------- |
-| `okeTables`        | 20     | Journal, idempotency, signals, clock, instances, kv, runs, channel, decisions, agents, search |
-| `okeAuthTables`    | 3      | API keys, identities, credentials                                                             |
-| `okeVaultTables`   | 5      | Secrets, keys, audit, master, status                                                          |
-| `okeConsoleTables` | 6      | Console operators and their sessions                                                          |
+| Export             | Schema        | Tables | Holds                                                                                         |
+| ------------------ | ------------- | ------ | --------------------------------------------------------------------------------------------- |
+| `okeTables`        | `oke`         | 20     | Journal, idempotency, signals, clock, instances, kv, runs, channel, decisions, agents, search |
+| `okeAuthTables`    | `oke`         | 3      | API keys, identities, credentials                                                             |
+| `okeVaultTables`   | `oke`         | 5      | Secrets, keys, audit, master, status                                                          |
+| `okeConsoleTables` | `oke_console` | 6      | Console operators and their sessions                                                          |
 
 Every table is `global("engine state")`, and tenant ids are `text`.
+
+## Schemas
+
+Your tables stay in `public`. The engine's live in `oke`, and the Console's in `oke_console`, so a table of yours may have the same name as one of them. Each table declares its schema, so all four groups go into one `schema()`.
+
+Schema `oke` is not on `search_path`: SQL you write by hand names it.
+
+```sql
+select key, value from oke.oke_kv;
+```
+
+The migration role creates both schemas. Its migration runs `create schema if not exists`, which needs `CREATE` on the database. `okm roles apply` does not grant that, so run this once as an admin (`oke dev` does it on its local database):
+
+```sql
+grant create on database your_database to oke_migrate;
+```
+
+In the Console, the engine tables are listed apart under **Engine**, and their rows and row-level security are read-only. The schema visualizer draws your tables.
+
+### Move an existing database
+
+A database from an earlier release holds these tables in `public`.
+
+<Steps>
+
+<Step>
+### Stop the app
+
+Stop every instance. The migration takes `ACCESS EXCLUSIVE` locks, and the old version looks for the tables in `public`.
+
+</Step>
+
+<Step>
+### Give the migration role the schema
+
+As an admin. Schema `oke` already exists on most databases, owned by the login that installed the row-level-security functions. `oke dev` does this on its local database, and `oke doctor` reports a schema `oke` that another login owns.
+
+```sql
+alter schema oke owner to oke_migrate;
+grant create on database your_database to oke_migrate;
+```
+
+</Step>
+
+<Step>
+### Migrate
+
+Run `okm roles apply --admin-env <NAME> --transfer-schema-ownership`, then `oke db generate`. Review the migration: it moves each table with `alter table ... set schema`, so the rows stay. Apply it with `oke migrate`.
+
+If you applied `okeConsoleTables` from a second `schema()` before, spread them into your app schema and take the `oke_console` `create table` statements out of this migration.
+
+</Step>
+
+<Step>
+### Start the new version
+
+</Step>
+
+</Steps>
 
 ## Engine state runs on your OKModel store
 
@@ -140,7 +199,7 @@ The `test` environment still skips the fleet census and the channel ledger, as b
 
 ## Missing tables: OKE1115
 
-At start, each engine store that needs a table checks the catalog and does nothing else. If a table is not there, the start stops with `OKE1115` (`STORE_ENGINE_TABLES_MISSING`), which names the store and the missing tables and says to run the migrations (`oke migrate`, as the migration role). The runtime never runs `CREATE`, `ALTER`, or `DROP`, so it works as `oke_app`, which has no right to.
+At start, each engine store that needs a table checks the catalog and does nothing else. It looks in schema `oke` (`oke_console` for the Console), so a table still in `public` counts as missing. If a table is not there, the start stops with `OKE1115` (`STORE_ENGINE_TABLES_MISSING`), which names the store and the missing tables and says to run the migrations (`oke migrate`, as the migration role). The runtime never runs `CREATE`, `ALTER`, or `DROP`, so it works as `oke_app`, which has no right to.
 
 The check reads table names only. A table of an older shape (a column added later) is a migration too: `oke migrate` brings it up to date, and a column that is missing shows as the database's own error.
 
@@ -218,10 +277,6 @@ A table of your own that the runtime never touches takes `grants: { app: [] }`, 
 `oke db search-backfill` creates and rebuilds the search tables and alters your own tables, so it needs the migration role's login. It reads `DATABASE_URL`: point that at the migration URL for that one command. The runtime only reads the three tables.
 
 A refusal from the database (a grant the login does not hold, or a row-level-security `WITH CHECK` or `USING` refusal, SQLSTATE `42501`) is answered `403 Forbidden` with [OKE1116](/docs/reference/errors). The body carries the code and nothing from the SQL. A retry would be refused again, so `flow.retry` does not run it a second time, and a keyed request releases its claim instead of caching the refusal.
-
-## Console tables live in their own schema
-
-The Console tables live in the `oke_console` Postgres schema. OKModel sets a schema per catalog, not per table, so put `okeConsoleTables` in a second `schema()` and set `namespace: "oke_console"` and `grants: { console: "read" }` (schema `USAGE` for the Console login only, so the app login cannot even name a table there) for it in the `okm` config. Spread into your app schema, they would be created in `public`.
 
 ## What does not match 0.24.1
 

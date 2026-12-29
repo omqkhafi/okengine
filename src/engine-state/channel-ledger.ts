@@ -77,7 +77,7 @@ export function openModelChannelLedger(db: EngineDb): Promise<PostgresChannelLed
           clock,
           WrittenReceipt,
           "write",
-          fragment`INSERT INTO oke_channel_receipt (id, body, message_id, updated_at) VALUES (${receipt.id}, ${JSON.stringify(receipt)}, ${receipt.messageId ?? null}, (extract(epoch from clock_timestamp())*1000)::bigint) RETURNING id`,
+          fragment`INSERT INTO oke.oke_channel_receipt (id, body, message_id, updated_at) VALUES (${receipt.id}, ${JSON.stringify(receipt)}, ${receipt.messageId ?? null}, (extract(epoch from clock_timestamp())*1000)::bigint) RETURNING id`,
         ),
       );
     },
@@ -87,7 +87,7 @@ export function openModelChannelLedger(db: EngineDb): Promise<PostgresChannelLed
           clock,
           WrittenReceipt,
           "write",
-          fragment`UPDATE oke_channel_receipt SET body = ${JSON.stringify(next)}, message_id = ${next.messageId ?? null}, updated_at = (extract(epoch from clock_timestamp())*1000)::bigint WHERE id = ${next.id} RETURNING id`,
+          fragment`UPDATE oke.oke_channel_receipt SET body = ${JSON.stringify(next)}, message_id = ${next.messageId ?? null}, updated_at = (extract(epoch from clock_timestamp())*1000)::bigint WHERE id = ${next.id} RETURNING id`,
         ),
       );
     },

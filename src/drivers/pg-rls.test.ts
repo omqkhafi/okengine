@@ -179,10 +179,13 @@ describe("OKE_RLS_HELPER_STATEMENTS", () => {
     expect(ran.some((sql) => sql.includes("CREATE SCHEMA IF NOT EXISTS oke"))).toBe(true);
   });
 
-  test("pins search_path to public so schema oke is not the table home", () => {
-    expect(OKE_RLS_HELPER_STATEMENTS).toContain("SET search_path TO public, oke");
-    expect(
-      OKE_RLS_HELPER_STATEMENTS.some((s) => s.includes("ALTER TABLE oke.%I SET SCHEMA public")),
-    ).toBe(true);
+  test("pins search_path to public so schema oke is not where unqualified tables go", () => {
+    expect(OKE_RLS_HELPER_STATEMENTS).toContain("SET search_path TO public");
+    expect(OKE_RLS_HELPER_STATEMENTS.filter((s) => s.includes("public, oke"))).toEqual([]);
+  });
+
+  test("the vault revoke looks for the vault tables in schema oke", () => {
+    const revoke = OKE_RLS_HELPER_STATEMENTS.find((s) => s.includes("$oke_vault_revoke$"));
+    expect(revoke).toContain("n.nspname = 'oke'");
   });
 });

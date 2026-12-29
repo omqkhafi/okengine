@@ -399,7 +399,7 @@ describe("optional drivers", () => {
       dimensions: { flow: "y" },
       error: null,
     });
-    const rows = await runs.query("SELECT count() AS count FROM oke_runs");
+    const rows = await runs.query("SELECT count() AS count FROM oke.oke_runs");
     expect(Number(rows[0]!.count)).toBe(1);
     await runs.close();
   });

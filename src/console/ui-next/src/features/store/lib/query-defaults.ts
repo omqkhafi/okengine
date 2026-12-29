@@ -12,9 +12,10 @@ export const CONSOLE_AUTH_STORE_REF = "sql:oke_console";
  *
  * @param table - Table name
  */
-export function defaultSqlQuery(table?: string): string {
+export function defaultSqlQuery(table?: string, schema?: string): string {
   if (!table) return "SELECT 1;";
-  return `SELECT *\nFROM "${table}"\nLIMIT 50;`;
+  const from = schema && schema !== "public" ? `"${schema}"."${table}"` : `"${table}"`;
+  return `SELECT *\nFROM ${from}\nLIMIT 50;`;
 }
 
 const DEFAULT_SQL = /^SELECT \*\nFROM "([^"]+)"\nLIMIT 50;$/;
@@ -144,7 +145,7 @@ export function randomChildName(
   random: () => number = Math.random,
 ): string | undefined {
   return pickChildName(
-    store.children.map((child) => child.name),
+    store.children.filter((child) => child.engine !== true).map((child) => child.name),
     random,
   );
 }

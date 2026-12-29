@@ -15,6 +15,7 @@ import { isVaultError, VaultError } from "./errors.ts";
 import type { VaultErrorCode } from "./errors.ts";
 import type { VaultActorType } from "./types.ts";
 import { requireEngineTables } from "../../drivers/pg-ddl.ts";
+import { ENGINE_SCHEMA, engineRef } from "../../drivers/engine-schema.ts";
 
 /**
  * Minimal SQL surface the Vault needs.
@@ -122,7 +123,7 @@ export async function withSqlTransaction<T>(
  * with a concurrent audit append must briefly wait, not be misread as
  * "lease held by another instance".
  */
-export const CLAIM_ROTATE_LEASE_SQL: string = `SELECT id FROM oke_vault_status WHERE id = 1 AND ((rotate_locked_by IS NULL) OR (rotate_locked_by = $1) OR (rotate_lease_expires_at IS NULL) OR (rotate_lease_expires_at <= $2)) FOR UPDATE`;
+export const CLAIM_ROTATE_LEASE_SQL: string = `SELECT id FROM ${ENGINE_SCHEMA}.oke_vault_status WHERE id = 1 AND ((rotate_locked_by IS NULL) OR (rotate_locked_by = $1) OR (rotate_lease_expires_at IS NULL) OR (rotate_lease_expires_at <= $2)) FOR UPDATE`;
 
 /** Default rotate-master lease TTL (ms) — lazy reclaim, no sweeper. */
 export const DEFAULT_ROTATE_LEASE_MS: number = 30_000;
@@ -134,7 +135,7 @@ export const VAULT_TABLES: readonly string[] = [
   "oke_vault_audit",
   "oke_vault_master",
   "oke_vault_status",
-];
+].map(engineRef);
 
 /**
  * Check the Vault tables exist and seed the status singleton.
@@ -153,7 +154,9 @@ export async function requireVaultTables(db: SqlExec): Promise<void> {
     VAULT_TABLES,
   );
   try {
-    await db.execute(`INSERT INTO oke_vault_status (id) VALUES (1) ON CONFLICT (id) DO NOTHING`);
+    await db.execute(
+      `INSERT INTO ${ENGINE_SCHEMA}.oke_vault_status (id) VALUES (1) ON CONFLICT (id) DO NOTHING`,
+    );
   } catch (error) {
     if (isVaultError(error)) throw error;
     throw new VaultError("BACKEND_ERROR", "vault: failed to seed the vault status row");
@@ -174,7 +177,7 @@ export async function requireVaultTables(db: SqlExec): Promise<void> {
 export async function purgeAuditBefore(db: SqlExec, before: Date): Promise<number> {
   try {
     const rows = await db.query<{ id: string }>(
-      `DELETE FROM oke_vault_audit WHERE created_at < $1 RETURNING id`,
+      `DELETE FROM ${ENGINE_SCHEMA}.oke_vault_audit WHERE created_at < $1 RETURNING id`,
       [before],
     );
     return rows.length;
@@ -210,12 +213,12 @@ export async function purgeExpiredSecrets(
   try {
     const rows = dryRun
       ? await db.query<{ path: string }>(
-          `SELECT path FROM oke_vault_secrets
+          `SELECT path FROM ${ENGINE_SCHEMA}.oke_vault_secrets
            WHERE expires_at IS NOT NULL AND expires_at < $1`,
           [before],
         )
       : await db.query<{ path: string }>(
-          `DELETE FROM oke_vault_secrets
+          `DELETE FROM ${ENGINE_SCHEMA}.oke_vault_secrets
            WHERE expires_at IS NOT NULL AND expires_at < $1
            RETURNING path`,
           [before],
@@ -290,7 +293,7 @@ export async function readAuditPage(
     rows = await db.query(
       `SELECT id, seq, action, path, actor_type, actor_id, success, error_code, error_message,
               request_id, prev_hash, row_hash, created_at
-       FROM oke_vault_audit ${where}
+       FROM ${ENGINE_SCHEMA}.oke_vault_audit ${where}
        ORDER BY seq DESC LIMIT $${params.length}`,
       params,
     );
@@ -314,7 +317,7 @@ export async function readAuditRow(db: SqlExec, id: string): Promise<VaultAuditR
     rows = await db.query(
       `SELECT id, seq, action, path, actor_type, actor_id, success, error_code, error_message,
               request_id, prev_hash, row_hash, created_at
-       FROM oke_vault_audit WHERE id = $1`,
+       FROM ${ENGINE_SCHEMA}.oke_vault_audit WHERE id = $1`,
       [id],
     );
   } catch (error) {
@@ -388,7 +391,7 @@ export async function verifyAuditChain(db: SqlExec): Promise<AuditChainResult> {
   try {
     rows = await db.query<AuditDbRow>(
       `SELECT id, action, path, actor_type, actor_id, success, error_code, error_message, request_id, prev_hash, row_hash, created_at
-       FROM oke_vault_audit ORDER BY seq ASC`,
+       FROM ${ENGINE_SCHEMA}.oke_vault_audit ORDER BY seq ASC`,
     );
   } catch (error) {
     if (isVaultError(error)) throw error;
@@ -444,7 +447,7 @@ export async function acquireRotateLease(
     ]);
     if (!claimed[0]) return false;
     await tx.execute(
-      `UPDATE oke_vault_status
+      `UPDATE ${ENGINE_SCHEMA}.oke_vault_status
        SET rotate_locked_by = $1, rotate_lease_expires_at = $2, updated_at = now()
        WHERE id = 1`,
       [holderId, now + leaseMs],
@@ -461,7 +464,7 @@ export async function acquireRotateLease(
  */
 export async function releaseRotateLease(db: SqlExec, holderId: string): Promise<void> {
   await db.execute(
-    `UPDATE oke_vault_status
+    `UPDATE ${ENGINE_SCHEMA}.oke_vault_status
      SET rotate_locked_by = NULL, rotate_lease_expires_at = NULL, updated_at = now()
      WHERE id = 1 AND rotate_locked_by = $1`,
     [holderId],
@@ -502,14 +505,16 @@ export function createSqlAuditWriter(db: SqlExec): AuditWriter {
       try {
         await withSqlTransaction(db, async (tx) => {
           // Serialize writers on the singleton — FOR UPDATE waits, does not skip.
-          await tx.query(`SELECT id FROM oke_vault_status WHERE id = 1 FOR UPDATE`);
+          await tx.query(
+            `SELECT id FROM ${ENGINE_SCHEMA}.oke_vault_status WHERE id = 1 FOR UPDATE`,
+          );
           const head = await tx.query<{ row_hash: string }>(
-            `SELECT row_hash FROM oke_vault_audit ORDER BY seq DESC LIMIT 1`,
+            `SELECT row_hash FROM ${ENGINE_SCHEMA}.oke_vault_audit ORDER BY seq DESC LIMIT 1`,
           );
           const prevHash = head[0]?.row_hash ?? AUDIT_GENESIS_HASH;
           const rowHash = await computeAuditRowHash(prevHash, payload);
           await tx.execute(
-            `INSERT INTO oke_vault_audit
+            `INSERT INTO ${ENGINE_SCHEMA}.oke_vault_audit
                (action, path, actor_type, actor_id, success, error_code, error_message, request_id, prev_hash, row_hash, created_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
             [

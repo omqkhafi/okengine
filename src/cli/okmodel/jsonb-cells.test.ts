@@ -48,6 +48,18 @@ function as(url: string, role: string): string {
   return out.toString();
 }
 
+/** Run `statement` (its `%I` is the database's name) as the login `url` names. */
+async function onDatabase(url: string, statement: string): Promise<void> {
+  const admin = new Bun.SQL(url, { max: 1 });
+  try {
+    await admin.unsafe(
+      `DO $grant$ BEGIN EXECUTE format('${statement}', current_database()); END $grant$`,
+    );
+  } finally {
+    await admin.close();
+  }
+}
+
 /** A scaffolded app whose schema is the engine tables. */
 async function engineApp(url: string): Promise<OkModelFixture> {
   const app = await okModelApp({
@@ -118,8 +130,8 @@ describe("oke db generate --jsonb-cells", () => {
       await Bun.file(join(dir, "0001_init.catalog.json")).text(),
     );
     const sql = await Bun.file(join(dir, "0002_oke_jsonb_cells.sql")).text();
-    expect(sql).toContain(`update "public"."oke_kv" set "value"`);
-    expect(sql).toContain(`update "public"."oke_runs" set "payload"`);
+    expect(sql).toContain(`update "oke"."oke_kv" set "value"`);
+    expect(sql).toContain(`update "oke"."oke_runs" set "payload"`);
 
     expect(await run()).not.toBe(0);
     expect(out.join("")).toContain("already written: 0002_oke_jsonb_cells.sql");
@@ -131,6 +143,8 @@ describe("oke db generate --jsonb-cells", () => {
       const app = await engineApp(PG_URL!);
       await okm(app, "generate", "init");
       await okm(app, "roles", "apply", "--admin-env", "ADMIN_URL", "--transfer-schema-ownership");
+      // The generated `create schema if not exists` needs it; `okm roles apply` does not grant it.
+      await onDatabase(PG_URL!, `GRANT CREATE ON DATABASE %I TO "${ROLES.migration}"`);
       await okm(app, "migrate", "apply");
 
       const admin = new Bun.SQL(PG_URL!, { max: 1 });
@@ -139,7 +153,7 @@ describe("oke db generate --jsonb-cells", () => {
         // The 0.24 statements: `CAST($n AS JSONB)` of JSON text, which stores a string.
         const kv = async (key: string, value: unknown) =>
           admin.unsafe(
-            `INSERT INTO oke_kv (namespace, key, value, updated_at) VALUES ('ns', $1, CAST($2 AS JSONB), 0)`,
+            `INSERT INTO oke.oke_kv (namespace, key, value, updated_at) VALUES ('ns', $1, CAST($2 AS JSONB), 0)`,
             [key, JSON.stringify(value)],
           );
         await kv("obj", { a: 1, nested: [1, "x", null] });
@@ -147,13 +161,13 @@ describe("oke db generate --jsonb-cells", () => {
         await kv("num", "5");
         await kv("nil", null);
         const event = { id: "e1", flow: "f", durationMs: 12 };
-        await admin.unsafe(`INSERT INTO oke_runs (id, payload) VALUES ('e1', $1::jsonb)`, [
+        await admin.unsafe(`INSERT INTO oke.oke_runs (id, payload) VALUES ('e1', $1::jsonb)`, [
           JSON.stringify(event),
         ]);
         const types = async () =>
           (
             await admin.unsafe(
-              `SELECT jsonb_typeof(value) AS type FROM oke_kv UNION ALL SELECT jsonb_typeof(payload) FROM oke_runs`,
+              `SELECT jsonb_typeof(value) AS type FROM oke.oke_kv UNION ALL SELECT jsonb_typeof(payload) FROM oke.oke_runs`,
             )
           ).map((row: { type: string }) => row.type);
         expect(await types()).toEqual(["string", "string", "string", "string", "string"]);

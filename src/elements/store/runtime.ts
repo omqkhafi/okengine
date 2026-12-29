@@ -71,6 +71,7 @@ import {
   type PutImageOptions,
   type PutImageResult,
 } from "./files-image.ts";
+import { engineRef } from "../../drivers/engine-schema.ts";
 
 export type { GatedFilesFxBridge } from "./files-fx.ts";
 export { createGatedFilesStoreHandle } from "./files-fx.ts";
@@ -677,7 +678,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     }
     throwOke("STORE_ENGINE_TABLES_MISSING", {
       what: options.kvOnSql ? 'drivers.store.kv "postgres"' : `durable store.kv "${name}"`,
-      tables: "oke_kv",
+      tables: engineRef("oke_kv"),
     });
   }
 

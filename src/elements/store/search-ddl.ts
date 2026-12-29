@@ -9,12 +9,13 @@
 import type { DeclaredColumn } from "../../manifest/types.ts";
 import { LSH_DEFAULT_K } from "./search-errors.ts";
 import { generateHyperplanes, hyperplaneSeed, serializePlanes } from "./search-lsh.ts";
+import { engineRef } from "../../drivers/engine-schema.ts";
 
 /** Shadow / system column and index names. */
 export const OKE_TSV_COL = "__oke_tsv";
-export const OKE_SEARCH_STATS = "oke_search_stats";
-export const OKE_SEARCH_DF = "oke_search_df";
-export const OKE_SEARCH_PLANES = "oke_search_planes";
+export const OKE_SEARCH_STATS = engineRef("oke_search_stats");
+export const OKE_SEARCH_DF = engineRef("oke_search_df");
+export const OKE_SEARCH_PLANES = engineRef("oke_search_planes");
 
 /**
  * @param sqlName - Column SQL name

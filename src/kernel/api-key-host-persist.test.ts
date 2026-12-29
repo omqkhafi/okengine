@@ -12,6 +12,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AUTH_TABLES } from "../auth/tables.ts";
+import { engineRef } from "../drivers/engine-schema.ts";
 import { gate } from "../elements/gate.ts";
 import { resetStores, store } from "../elements/store/declare.ts";
 import { copyEngineTablesTo } from "../tables/test-helpers.ts";
@@ -119,7 +120,7 @@ describe("host API key persist via store.sql()", () => {
       expect(second.apiKeys?.keys.size).toBeGreaterThan(0);
 
       const conn = await second.bootResult?.store?.primarySql();
-      const rows = await conn?.query(`SELECT id, name FROM ${AUTH_TABLES.apiKeys}`);
+      const rows = await conn?.query(`SELECT id, name FROM ${engineRef(AUTH_TABLES.apiKeys)}`);
       expect(rows?.some((r) => r.name === "prod-ci")).toBe(true);
 
       const res = await second.fetch(

@@ -1,7 +1,7 @@
 /**
  * SQL persist / hydrate for {@link UserIdentityRow} + {@link UserAccountRow}.
  *
- * Host path: public schema on the app `store.sql()` connection
+ * Host path: schema `oke` on the app `store.sql()` connection
  * (`sharedSqlConn` / `DATABASE_URL`), mirroring `api-key-sql.ts`.
  * The identity store hydrates `oke_identities` / `oke_credentials` at host
  * boot and write-through-persists every user/account row thereafter.
@@ -9,6 +9,7 @@
 
 import { requireEngineTables } from "../drivers/pg-ddl.ts";
 import type { SqlConnection } from "../drivers/types.ts";
+import { engineRef } from "../drivers/engine-schema.ts";
 import { AUTH_TABLES } from "./tables.ts";
 import type { IdentityStore, UserAccountRow, UserIdentityRow } from "./identity.ts";
 
@@ -32,7 +33,7 @@ const ACCOUNT_COLUMNS =
 export async function persistIdentityUserRow(
   sql: IdentitySqlExec,
   row: UserIdentityRow,
-  table: string = AUTH_TABLES.identities,
+  table: string = engineRef(AUTH_TABLES.identities),
 ): Promise<void> {
   await sql.execute(
     `INSERT INTO ${table} (${USER_COLUMNS})
@@ -68,7 +69,7 @@ export async function persistIdentityUserRow(
 export async function persistIdentityAccountRow(
   sql: IdentitySqlExec,
   row: UserAccountRow,
-  table: string = AUTH_TABLES.credentials,
+  table: string = engineRef(AUTH_TABLES.credentials),
 ): Promise<void> {
   await sql.execute(
     `INSERT INTO ${table} (${ACCOUNT_COLUMNS})
@@ -103,8 +104,8 @@ export async function persistIdentityAccountRow(
 export function bindIdentitySqlPersist(
   store: IdentityStore,
   sql: IdentitySqlExec,
-  userTable: string = AUTH_TABLES.identities,
-  accountTable: string = AUTH_TABLES.credentials,
+  userTable: string = engineRef(AUTH_TABLES.identities),
+  accountTable: string = engineRef(AUTH_TABLES.credentials),
 ): void {
   store.persistUser = (row) => persistIdentityUserRow(sql, row, userTable);
   store.persistAccount = (row) => persistIdentityAccountRow(sql, row, accountTable);
@@ -121,8 +122,8 @@ export function bindIdentitySqlPersist(
 export async function hydrateIdentityStore(
   sql: IdentitySqlExec,
   store: IdentityStore,
-  userTable: string = AUTH_TABLES.identities,
-  accountTable: string = AUTH_TABLES.credentials,
+  userTable: string = engineRef(AUTH_TABLES.identities),
+  accountTable: string = engineRef(AUTH_TABLES.credentials),
 ): Promise<void> {
   const users = await sql.all(`SELECT * FROM ${userTable}`);
   for (const raw of users) {
@@ -151,8 +152,8 @@ export async function hydrateIdentityStore(
  */
 export async function requireIdentityTables(
   conn: SqlConnection,
-  userTable: string = AUTH_TABLES.identities,
-  accountTable: string = AUTH_TABLES.credentials,
+  userTable: string = engineRef(AUTH_TABLES.identities),
+  accountTable: string = engineRef(AUTH_TABLES.credentials),
 ): Promise<void> {
   await requireEngineTables(conn, "built-in auth", [userTable, accountTable]);
 }

@@ -374,7 +374,9 @@ describe("postgres journal fake", () => {
         expect(String(err)).not.toContain("unsupported");
       }
     }
-    await expect(sql.exec("UPDATE oke_journal_runs SET nope = 1")).rejects.toThrow(/unsupported/);
+    await expect(sql.exec("UPDATE oke.oke_journal_runs SET nope = 1")).rejects.toThrow(
+      /unsupported/,
+    );
     await sql.close();
   });
 
@@ -391,9 +393,9 @@ describe("postgres journal fake", () => {
       async close() {},
     };
     const store = await createPostgresJournalStore({ client });
-    expect((await store.sql.exec("UPDATE oke_journal_runs SET status = 'running'")).changes).toBe(
-      1,
-    );
+    expect(
+      (await store.sql.exec("UPDATE oke.oke_journal_runs SET status = 'running'")).changes,
+    ).toBe(1);
     await store.close();
   });
 });

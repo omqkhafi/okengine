@@ -8,7 +8,9 @@ import { defineConfig } from "okmodel/migrate";
  * the config holds names, never a password. `oke dev` creates the five on the local
  * database; for any other database run this once, as an admin login:
  * `okm roles apply --admin-env <NAME> --transfer-schema-ownership`
- * The flag makes `oke_migrate` the owner of schema `public`.
+ * The flag makes `oke_migrate` the owner of schema `public`. Then, once, as the admin:
+ * `grant create on database <db> to oke_migrate` (the engine tables live in schemas
+ * `oke` and `oke_console`, which the migration creates).
  *
  * | Role          | Variable               | Does                                                 |
  * | ------------- | ---------------------- | ---------------------------------------------------- |

@@ -15,6 +15,7 @@ import { open, open as openPglite } from "okmodel/pg/pglite";
 import { columnTenancy } from "okmodel/tenancy";
 import { testing } from "okmodel/testing";
 
+import { ENGINE_SCHEMA } from "../drivers/engine-schema.ts";
 import { okeAuthTables, okeConsoleTables, okeTables, okeVaultTables } from "./index.ts";
 
 /** Engine tables beyond core that a suite wants. */
@@ -104,7 +105,7 @@ export async function isolatedPostgres(
 
 /**
  * A login for the runtime on the database `baseUrl` names: not a superuser, not
- * `BYPASSRLS`, owns nothing, with DML on every table in `public` (now and later,
+ * `BYPASSRLS`, owns nothing, with DML on every table in `public` and `oke` (now and later,
  * for tables `baseUrl`'s login creates). The runtime refuses `baseUrl` itself as
  * `DATABASE_URL` (OKE1114), so a suite that boots an app on a real server runs it
  * as this login. Call it from a `beforeAll` (or at the top of the file) and run `drop`
@@ -128,11 +129,15 @@ export async function appLoginFor(
   await onServer(
     `CREATE ROLE "${name}" LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '${password}'`,
     `DO $grant$ BEGIN EXECUTE format('GRANT CONNECT ON DATABASE %I TO "${name}"', current_database()); END $grant$`,
-    `GRANT USAGE ON SCHEMA public TO "${name}"`,
-    `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "${name}"`,
-    `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "${name}"`,
-    `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "${name}"`,
-    `ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO "${name}"`,
+    // The engine's schema may not exist yet: the suite creates its tables after this.
+    `CREATE SCHEMA IF NOT EXISTS ${ENGINE_SCHEMA}`,
+    ...["public", ENGINE_SCHEMA].flatMap((schema) => [
+      `GRANT USAGE ON SCHEMA ${schema} TO "${name}"`,
+      `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA ${schema} TO "${name}"`,
+      `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA ${schema} TO "${name}"`,
+      `ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO "${name}"`,
+      `ALTER DEFAULT PRIVILEGES IN SCHEMA ${schema} GRANT USAGE, SELECT ON SEQUENCES TO "${name}"`,
+    ]),
   );
   const url = new URL(baseUrl);
   url.username = name;
@@ -219,14 +224,6 @@ function pgliteTemplate(options: OkeTestModelOptions): Promise<string> {
       const dir = await mkdtemp(join(tmpdir(), "oke-engine-template-"));
       const pool = await openPglite({ dataDir: dir });
       const applied = await testing(pool, { schema: okeTestSchema(options) });
-      if (options.console === true) {
-        // `okm` places these in their own namespace (`oke_console`); the harness applies one
-        // schema to `public`, so move them where a migration of that catalog puts them.
-        await pool.execute("CREATE SCHEMA IF NOT EXISTS oke_console");
-        for (const table of okeConsoleTables) {
-          await pool.execute(`ALTER TABLE ${table.name} SET SCHEMA oke_console`);
-        }
-      }
       // Closing the client closes the pool; the harness's own `close` would drop the tables.
       await applied.db.close();
       process.on("exit", () => rmSync(dir, { recursive: true, force: true }));

@@ -6,8 +6,10 @@
  * `MIGRATE_DATABASE_URL` is reported as it is. The Console needs `CONSOLE_DATABASE_URL`
  * (OKE1117) and `VIEWER_DATABASE_URL` (OKE1125); a console login with `BYPASSRLS` or that
  * inherits the app role, and a viewer that can write or belongs to a role, are errors. An app on the built-in vault also
- * needs `VAULT_DATABASE_URL`, or it does not boot (OKE1121).
+ * needs `VAULT_DATABASE_URL`, or it does not boot (OKE1121). Schema `oke` must belong to the
+ * migration role, or the engine tables cannot be migrated into it.
  */
+import { ENGINE_SCHEMA } from "../drivers/engine-schema.ts";
 import {
   appRoleRefusal,
   isPostgresUrl,
@@ -58,6 +60,8 @@ export interface RolesReportOptions {
   readonly probe?: (url: string) => Promise<LoginRole>;
   /** Reads what a Console login reaches (tests inject one). */
   readonly reachProbe?: (url: string) => Promise<LoginReach>;
+  /** Reads who owns schema `oke`, `undefined` when there is none (tests inject one). */
+  readonly schemaOwnerProbe?: (url: string) => Promise<string | undefined>;
   /** Reads the signed context behind the app URL (tests inject one). */
   readonly sessionProbe?: (url: string) => Promise<SessionContextFacts | undefined>;
 }
@@ -166,6 +170,20 @@ export async function rolesReport(options: RolesReportOptions): Promise<
     const session = await sessionProbe(appUrl).catch(() => undefined);
     if (session !== undefined) findings.push(...sessionFindings(session, options.env));
   }
+  const ownerProbe =
+    options.schemaOwnerProbe ?? (options.probe === undefined ? probeSchemaOwner : undefined);
+  if (app?.login !== undefined && ownerProbe !== undefined) {
+    const owner = await ownerProbe(appUrl).catch(() => undefined);
+    const migrate =
+      urls.find((entry) => entry.key === "migrate")?.login?.name ?? OKE_DB_ROLES.migrate;
+    if (owner !== undefined && owner !== migrate) {
+      findings.push({
+        code: "db_role",
+        severity: "error",
+        message: `schema ${ENGINE_SCHEMA} is owned by ${owner}, not ${migrate} — \`okm roles apply\` stops (OKM1914) and the migration is refused (permission denied for schema ${ENGINE_SCHEMA}). As an admin run \`alter schema ${ENGINE_SCHEMA} owner to ${migrate}\` (\`oke dev\` does it on the local database)`,
+      });
+    }
+  }
   const lines = urls.map((entry) => {
     const status = !entry.set
       ? "not set"
@@ -175,6 +193,20 @@ export async function rolesReport(options: RolesReportOptions): Promise<
     return `${entry.url.padEnd(21)} ${status}`;
   });
   return { urls, findings, lines };
+}
+
+/** The owner of schema `oke`, read by any login from `pg_namespace`. */
+async function probeSchemaOwner(url: string): Promise<string | undefined> {
+  const sql = new Bun.SQL(url, { max: 1, connectionTimeout: 10 });
+  try {
+    const rows = (await sql`
+      SELECT pg_get_userbyid(nspowner) AS owner FROM pg_namespace WHERE nspname = ${ENGINE_SCHEMA}
+    `) as { owner?: unknown }[];
+    const owner = rows[0]?.owner;
+    return typeof owner === "string" ? owner : undefined;
+  } finally {
+    await sql.close();
+  }
 }
 
 /** What makes a Console login more than it should be. */

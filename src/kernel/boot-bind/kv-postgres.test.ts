@@ -201,7 +201,7 @@ describe.skipIf(database === undefined)("drivers.store.kv — two apps on one Po
       expect(await passed("postgres", 5)).toBe(5);
       const sql = new Bun.SQL(database!.url, { max: 1 });
       try {
-        const rows = await sql`select namespace from oke_kv`;
+        const rows = await sql`select namespace from oke.oke_kv`;
         expect(rows.map((r: { namespace: string }) => r.namespace)).toEqual([GATE_KV_NAMESPACE]);
       } finally {
         await sql.close();

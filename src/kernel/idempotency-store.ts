@@ -9,6 +9,7 @@
 
 import { mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
+import { ENGINE_SCHEMA } from "../drivers/engine-schema.ts";
 
 /** Default record lifetime. */
 export const IDEMPOTENCY_DEFAULT_TTL_MS = 24 * 60 * 60 * 1000;
@@ -105,34 +106,34 @@ export interface IdempotencySql {
 }
 
 /** Insert that loses the race returns zero changes. */
-export const IDEM_INSERT_SQL = `INSERT INTO oke_idempotency (tenant, principal, flow, key, fingerprint, status, claim_token, lease_expires_at, run_id, response_status, response_headers, response_body, created_at, expires_at) VALUES (?, ?, ?, ?, ?, 'in_progress', ?, ?, NULL, NULL, NULL, NULL, ?, ?) ON CONFLICT (tenant, principal, flow, key) DO NOTHING RETURNING claim_token`;
+export const IDEM_INSERT_SQL = `INSERT INTO ${ENGINE_SCHEMA}.oke_idempotency (tenant, principal, flow, key, fingerprint, status, claim_token, lease_expires_at, run_id, response_status, response_headers, response_body, created_at, expires_at) VALUES (?, ?, ?, ?, ?, 'in_progress', ?, ?, NULL, NULL, NULL, NULL, ?, ?) ON CONFLICT (tenant, principal, flow, key) DO NOTHING RETURNING claim_token`;
 
 /** Load the row after a lost insert. */
-export const IDEM_SELECT_SQL = `SELECT * FROM oke_idempotency WHERE tenant=? AND principal=? AND flow=? AND key=?`;
+export const IDEM_SELECT_SQL = `SELECT * FROM ${ENGINE_SCHEMA}.oke_idempotency WHERE tenant=? AND principal=? AND flow=? AND key=?`;
 
 /** Drop one expired row before a fresh claim. */
-export const IDEM_DELETE_EXPIRED_ONE_SQL = `DELETE FROM oke_idempotency WHERE tenant=? AND principal=? AND flow=? AND key=? AND expires_at<=?`;
+export const IDEM_DELETE_EXPIRED_ONE_SQL = `DELETE FROM ${ENGINE_SCHEMA}.oke_idempotency WHERE tenant=? AND principal=? AND flow=? AND key=? AND expires_at<=?`;
 
 /** Sweep every expired row. */
-export const IDEM_PURGE_SQL = `DELETE FROM oke_idempotency WHERE expires_at<=?`;
+export const IDEM_PURGE_SQL = `DELETE FROM ${ENGINE_SCHEMA}.oke_idempotency WHERE expires_at<=?`;
 
 /** Compare-and-set a crashed holder's token. */
-export const IDEM_RECLAIM_SQL = `UPDATE oke_idempotency SET claim_token=?, lease_expires_at=? WHERE tenant=? AND principal=? AND flow=? AND key=? AND claim_token=? AND status='in_progress' RETURNING claim_token`;
+export const IDEM_RECLAIM_SQL = `UPDATE ${ENGINE_SCHEMA}.oke_idempotency SET claim_token=?, lease_expires_at=? WHERE tenant=? AND principal=? AND flow=? AND key=? AND claim_token=? AND status='in_progress' RETURNING claim_token`;
 
 /** Store the response when this token still holds the row. */
-export const IDEM_COMPLETE_SQL = `UPDATE oke_idempotency SET status='completed', response_status=?, response_headers=?, response_body=?, run_id=COALESCE(?, run_id) WHERE tenant=? AND principal=? AND flow=? AND key=? AND claim_token=? RETURNING claim_token`;
+export const IDEM_COMPLETE_SQL = `UPDATE ${ENGINE_SCHEMA}.oke_idempotency SET status='completed', response_status=?, response_headers=?, response_body=?, run_id=COALESCE(?, run_id) WHERE tenant=? AND principal=? AND flow=? AND key=? AND claim_token=? RETURNING claim_token`;
 
 /** Delete a row this token still holds. */
-export const IDEM_REMOVE_SQL = `DELETE FROM oke_idempotency WHERE tenant=? AND principal=? AND flow=? AND key=? AND claim_token=? RETURNING claim_token`;
+export const IDEM_REMOVE_SQL = `DELETE FROM ${ENGINE_SCHEMA}.oke_idempotency WHERE tenant=? AND principal=? AND flow=? AND key=? AND claim_token=? RETURNING claim_token`;
 
 /** Extend the lease when this token still holds the row. */
-export const IDEM_RENEW_SQL = `UPDATE oke_idempotency SET lease_expires_at=? WHERE tenant=? AND principal=? AND flow=? AND key=? AND claim_token=? AND status='in_progress' RETURNING claim_token`;
+export const IDEM_RENEW_SQL = `UPDATE ${ENGINE_SCHEMA}.oke_idempotency SET lease_expires_at=? WHERE tenant=? AND principal=? AND flow=? AND key=? AND claim_token=? AND status='in_progress' RETURNING claim_token`;
 
 /** Record the journal run id while this token holds the row. */
-export const IDEM_ATTACH_SQL = `UPDATE oke_idempotency SET run_id=? WHERE tenant=? AND principal=? AND flow=? AND key=? AND claim_token=? RETURNING claim_token`;
+export const IDEM_ATTACH_SQL = `UPDATE ${ENGINE_SCHEMA}.oke_idempotency SET run_id=? WHERE tenant=? AND principal=? AND flow=? AND key=? AND claim_token=? RETURNING claim_token`;
 
 /** Expire the lease. The in-process holder set is cleared by the caller. */
-export const IDEM_FORFEIT_SQL = `UPDATE oke_idempotency SET claim_token=?, lease_expires_at=0 WHERE tenant=? AND principal=? AND flow=? AND key=? AND claim_token=? AND status='in_progress' RETURNING claim_token`;
+export const IDEM_FORFEIT_SQL = `UPDATE ${ENGINE_SCHEMA}.oke_idempotency SET claim_token=?, lease_expires_at=0 WHERE tenant=? AND principal=? AND flow=? AND key=? AND claim_token=? AND status='in_progress' RETURNING claim_token`;
 
 /** Expired rows are swept at most this often from `claim`. */
 export const IDEMPOTENCY_PURGE_INTERVAL_MS = 60_000;

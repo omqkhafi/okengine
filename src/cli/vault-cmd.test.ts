@@ -436,7 +436,7 @@ describe("oke vault purge-expired", () => {
       expect(h.output()).toContain("would purge 1 expired");
 
       const stillThere = (await h.sql.query(
-        `SELECT COUNT(*)::text AS n FROM oke_vault_secrets WHERE path = $1`,
+        `SELECT COUNT(*)::text AS n FROM oke.oke_vault_secrets WHERE path = $1`,
         ["app/stale"],
       )) as unknown as readonly { readonly n: string }[];
       expect(stillThere[0]?.n).toBe("1");
@@ -446,7 +446,7 @@ describe("oke vault purge-expired", () => {
       expect(h.output()).toContain("purged 1 expired");
 
       const gone = (await h.sql.query(
-        `SELECT COUNT(*)::text AS n FROM oke_vault_secrets WHERE path = $1`,
+        `SELECT COUNT(*)::text AS n FROM oke.oke_vault_secrets WHERE path = $1`,
         ["app/stale"],
       )) as unknown as readonly { readonly n: string }[];
       expect(gone[0]?.n).toBe("0");

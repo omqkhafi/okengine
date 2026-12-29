@@ -3,6 +3,7 @@
  */
 
 import { okeAuthTables, okeTables, okeVaultTables } from "../tables/index.ts";
+import { engineRef } from "./engine-schema.ts";
 import { LuaKvStore } from "./kv-lua.ts";
 import {
   findPgExtension,
@@ -237,7 +238,7 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
   // The engine catalog, as a migration of `okeTables` (+ auth, vault) leaves it: the runtime
   // runs no DDL and stops with OKE1115 on a database without these tables.
   for (const def of [...okeTables, ...okeAuthTables, ...okeVaultTables]) {
-    tables.set(def.name, {
+    tables.set(engineRef(def.name), {
       columns: Object.keys(def.columns).map((c) =>
         c.replace(/[A-Z]/g, (m) => `_${m.toLowerCase()}`),
       ),
@@ -252,7 +253,12 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
   }
 
   function parseIdent(raw: string): string {
-    return raw.replaceAll('"', "").trim();
+    // `public` is where an unqualified name resolves; any other schema stays in the key, so
+    // `oke.x` and `public.x` are two tables.
+    return raw
+      .replaceAll('"', "")
+      .trim()
+      .replace(/^public\./i, "");
   }
 
   return {
@@ -265,7 +271,7 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
         stripTrailingSemicolons(sql),
       );
       if (regclass) {
-        const name = parseIdent(regclass[1]!.split(".").pop()!);
+        const name = parseIdent(regclass[1]!);
         return [{ found: tables.has(name) ? name : null }];
       }
 
@@ -274,7 +280,7 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
       params = [...prepared.params];
 
       const countStar =
-        /^SELECT\s+COUNT\(\*\)\s+AS\s+"?[a-zA-Z_][a-zA-Z0-9_]*"?\s+FROM\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*(?:WHERE\s+(.+?))?\s*$/i.exec(
+        /^SELECT\s+COUNT\(\*\)\s+AS\s+"?[a-zA-Z_][a-zA-Z0-9_]*"?\s+FROM\s+((?:"?[a-zA-Z_][a-zA-Z0-9_]*"?\.)?"?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*(?:WHERE\s+(.+?))?\s*$/i.exec(
           text,
         );
       if (countStar) {
@@ -289,7 +295,7 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
       }
 
       const selectGeneric =
-        /^SELECT\s+(.+?)\s+FROM\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*(?:WHERE\s+(.+?))?(?:\s+ORDER\s+BY\s+(.+?))?(?:\s+LIMIT\s+(\d+))?(?:\s+OFFSET\s+(\d+))?\s*$/i.exec(
+        /^SELECT\s+(.+?)\s+FROM\s+((?:"?[a-zA-Z_][a-zA-Z0-9_]*"?\.)?"?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*(?:WHERE\s+(.+?))?(?:\s+ORDER\s+BY\s+(.+?))?(?:\s+LIMIT\s+(\d+))?(?:\s+OFFSET\s+(\d+))?\s*$/i.exec(
           text,
         );
       if (selectGeneric && !/^\s*1\s+AS\s+/i.test(selectGeneric[1]!)) {
@@ -328,7 +334,7 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
       }
 
       const exists =
-        /^SELECT\s+1\s+AS\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+FROM\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+WHERE\s+(.+?)\s+LIMIT\s+1\s*$/i.exec(
+        /^SELECT\s+1\s+AS\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+FROM\s+((?:"?[a-zA-Z_][a-zA-Z0-9_]*"?\.)?"?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+WHERE\s+(.+?)\s+LIMIT\s+1\s*$/i.exec(
           text,
         );
       if (exists) {
@@ -339,7 +345,7 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
       }
 
       const updateReturning =
-        /^UPDATE\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+SET\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*=\s*("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*\+\s*\?\s+WHERE\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*=\s*\?\s+RETURNING\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*$/i.exec(
+        /^UPDATE\s+((?:"?[a-zA-Z_][a-zA-Z0-9_]*"?\.)?"?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+SET\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*=\s*("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*\+\s*\?\s+WHERE\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*=\s*\?\s+RETURNING\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*$/i.exec(
           text,
         );
       if (updateReturning) {
@@ -361,7 +367,7 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
       }
 
       const insertReturning =
-        /^INSERT\s+INTO\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)\s*RETURNING\s+\*\s*$/i.exec(
+        /^INSERT\s+INTO\s+((?:"?[a-zA-Z_][a-zA-Z0-9_]*"?\.)?"?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)\s*RETURNING\s+\*\s*$/i.exec(
           text,
         );
       if (insertReturning) {
@@ -379,7 +385,7 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
       // DELETE ... RETURNING * (CDC before-image capture on sql-session
       // delete paths). Same grammar as exec()'s DELETE branch.
       const deleteReturning =
-        /^DELETE\s+FROM\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+WHERE\s+(.+?)\s+RETURNING\s+\*\s*$/i.exec(
+        /^DELETE\s+FROM\s+((?:"?[a-zA-Z_][a-zA-Z0-9_]*"?\.)?"?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+WHERE\s+(.+?)\s+RETURNING\s+\*\s*$/i.exec(
           text,
         );
       if (deleteReturning) {
@@ -528,7 +534,7 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
       }
 
       const create =
-        /^CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*\((.+)\)\s*$/is.exec(
+        /^CREATE\s+TABLE\s+IF\s+NOT\s+EXISTS\s+((?:"?[a-zA-Z_][a-zA-Z0-9_]*"?\.)?"?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*\((.+)\)\s*$/is.exec(
           text,
         );
       if (create) {
@@ -545,7 +551,7 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
       }
 
       const addColumn =
-        /^ALTER\s+TABLE\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\b/is.exec(
+        /^ALTER\s+TABLE\s+((?:"?[a-zA-Z_][a-zA-Z0-9_]*"?\.)?"?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\b/is.exec(
           text,
         );
       if (addColumn) {
@@ -565,7 +571,7 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
       if (createIndex) return { changes: 0 };
 
       const insert =
-        /^INSERT\s+INTO\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)\s*$/i.exec(
+        /^INSERT\s+INTO\s+((?:"?[a-zA-Z_][a-zA-Z0-9_]*"?\.)?"?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*\(([^)]+)\)\s*VALUES\s*\(([^)]+)\)\s*$/i.exec(
           text,
         );
       if (insert) {
@@ -580,7 +586,10 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
         return { changes: 1 };
       }
 
-      const del = /^DELETE\s+FROM\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+WHERE\s+(.+)\s*$/i.exec(text);
+      const del =
+        /^DELETE\s+FROM\s+((?:"?[a-zA-Z_][a-zA-Z0-9_]*"?\.)?"?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+WHERE\s+(.+)\s*$/i.exec(
+          text,
+        );
       if (del) {
         const table = getTable(parseIdent(del[1]!));
         const ast = parseWhere(del[2]!);
@@ -590,7 +599,7 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
       }
 
       const updateIncAnd =
-        /^UPDATE\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+SET\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*=\s*("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*\+\s*1\s+WHERE\s+(.+)\s*$/i.exec(
+        /^UPDATE\s+((?:"?[a-zA-Z_][a-zA-Z0-9_]*"?\.)?"?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+SET\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*=\s*("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*\+\s*1\s+WHERE\s+(.+)\s*$/i.exec(
           text,
         );
       if (updateIncAnd) {
@@ -608,7 +617,9 @@ function createMemorySqlConnection(role: "primary" | "replica"): SqlConnection {
       }
 
       const updateSet =
-        /^UPDATE\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+SET\s+(.+?)\s+WHERE\s+(.+)\s*$/i.exec(text);
+        /^UPDATE\s+((?:"?[a-zA-Z_][a-zA-Z0-9_]*"?\.)?"?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+SET\s+(.+?)\s+WHERE\s+(.+)\s*$/i.exec(
+          text,
+        );
       if (updateSet) {
         const table = getTable(parseIdent(updateSet[1]!));
         const setParts = updateSet[2]!.split(",").map((p) => p.trim());

@@ -64,36 +64,17 @@ export type RlsIdentity = {
  */
 export const OKE_RLS_HELPER_STATEMENTS: readonly string[] = [
   "CREATE SCHEMA IF NOT EXISTS oke",
-  // DB user is often `oke` — default search_path `"$user", public` then
-  // creates unqualified tables in schema `oke`. Domain tables belong in public.
-  "SET search_path TO public, oke",
+  // Schema `oke` holds the engine's tables and these functions, and every statement names it.
+  // A login called `oke` must still create the app's unqualified tables in `public`, not in
+  // the schema its `"$user"` entry resolves to.
+  "SET search_path TO public",
   `DO $oke_search_path$
 BEGIN
-  EXECUTE 'ALTER ROLE CURRENT_USER SET search_path TO public, oke';
+  EXECUTE 'ALTER ROLE CURRENT_USER SET search_path TO public';
 EXCEPTION
   WHEN others THEN NULL;
 END
 $oke_search_path$`,
-  `DO $oke_rehome$
-DECLARE r record;
-BEGIN
-  FOR r IN
-    SELECT c.relname AS name
-    FROM pg_class c
-    JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = 'oke' AND c.relkind = 'r'
-  LOOP
-    IF NOT EXISTS (
-      SELECT 1
-      FROM pg_class c2
-      JOIN pg_namespace n2 ON n2.oid = c2.relnamespace
-      WHERE n2.nspname = 'public' AND c2.relname = r.name AND c2.relkind = 'r'
-    ) THEN
-      EXECUTE format('ALTER TABLE oke.%I SET SCHEMA public', r.name);
-    END IF;
-  END LOOP;
-END
-$oke_rehome$`,
   `CREATE OR REPLACE FUNCTION oke.gate() RETURNS text
 LANGUAGE sql STABLE AS $$ SELECT current_setting('oke.gate', true) $$`,
   `CREATE OR REPLACE FUNCTION oke.user() RETURNS text
@@ -124,7 +105,7 @@ $oke_rls_role$`,
 DECLARE t regclass;
 BEGIN
   FOR t IN SELECT c.oid FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = 'public' AND c.relkind = 'r' AND c.relname IN
+    WHERE n.nspname = 'oke' AND c.relkind = 'r' AND c.relname IN
       ('oke_vault_secrets', 'oke_vault_keys', 'oke_vault_audit', 'oke_vault_master', 'oke_vault_status')
   LOOP
     EXECUTE format('REVOKE ALL ON TABLE %s FROM ${OKE_RLS_ROLE}', t);
@@ -134,7 +115,7 @@ $oke_vault_revoke$`,
   `GRANT ${OKE_RLS_ROLE} TO CURRENT_USER`,
   `DO $oke_app_search_path$
 BEGIN
-  EXECUTE 'ALTER ROLE ${OKE_RLS_ROLE} SET search_path TO public, oke';
+  EXECUTE 'ALTER ROLE ${OKE_RLS_ROLE} SET search_path TO public';
 EXCEPTION
   WHEN others THEN NULL;
 END
@@ -236,6 +217,25 @@ async function execTolerant(
  */
 export function quotePgIdent(name: string): string {
   return `"${name.replaceAll('"', "")}"`;
+}
+
+/**
+ * Quote a table reference, `table` or `schema.table`.
+ *
+ * @param table - Table, optionally schema-qualified
+ */
+export function quotePgTable(table: string): string {
+  return table.split(".").map(quotePgIdent).join(".");
+}
+
+/**
+ * True when `table` is `name` or `schema.name`, each a simple identifier.
+ *
+ * @param table - Table reference
+ */
+export function isPgTableRef(table: string): boolean {
+  const parts = table.split(".");
+  return parts.length <= 2 && parts.every(isPgIdent);
 }
 
 /**
@@ -342,7 +342,7 @@ export function buildCreatePolicySql(spec: SqlPolicySpec): string {
     spec.roles.length === 0
       ? "public"
       : spec.roles.map((role) => formatPolicyRole(role)).join(", ");
-  let text = `CREATE POLICY ${quotePgIdent(spec.name)} ON ${quotePgIdent(spec.table)} AS ${spec.behavior} FOR ${spec.command} TO ${roles}`;
+  let text = `CREATE POLICY ${quotePgIdent(spec.name)} ON ${quotePgTable(spec.table)} AS ${spec.behavior} FOR ${spec.command} TO ${roles}`;
   if (spec.using !== undefined && spec.using.trim() !== "") {
     text += ` USING (${spec.using.trim()})`;
   }
@@ -359,7 +359,7 @@ export function buildCreatePolicySql(spec: SqlPolicySpec): string {
  * @param table - Table name
  */
 export function buildDropPolicySql(name: string, table: string): string {
-  return `DROP POLICY IF EXISTS ${quotePgIdent(name)} ON ${quotePgIdent(table)}`;
+  return `DROP POLICY IF EXISTS ${quotePgIdent(name)} ON ${quotePgTable(table)}`;
 }
 
 /**
@@ -370,9 +370,9 @@ export function buildDropPolicySql(name: string, table: string): string {
  */
 export function buildAlterPolicySql(spec: SqlPolicyAlterSpec): string {
   if (!isPgPolicyName(spec.name)) throw new Error(`invalid policy name "${spec.name}"`);
-  if (!isPgIdent(spec.table)) throw new Error(`invalid table name "${spec.table}"`);
+  if (!isPgTableRef(spec.table)) throw new Error(`invalid table name "${spec.table}"`);
   const parts: string[] = [
-    `ALTER POLICY ${quotePgIdent(spec.name)} ON ${quotePgIdent(spec.table)}`,
+    `ALTER POLICY ${quotePgIdent(spec.name)} ON ${quotePgTable(spec.table)}`,
   ];
   if (spec.roles !== undefined) {
     const roles =
@@ -401,7 +401,7 @@ export function buildAlterPolicySql(spec: SqlPolicyAlterSpec): string {
  */
 export function buildRowSecuritySql(table: string, enabled: boolean): string {
   const verb = enabled ? "ENABLE" : "DISABLE";
-  return `ALTER TABLE ${quotePgIdent(table)} ${verb} ROW LEVEL SECURITY`;
+  return `ALTER TABLE ${quotePgTable(table)} ${verb} ROW LEVEL SECURITY`;
 }
 
 /**
@@ -413,7 +413,7 @@ export function parseSqlPolicySpec(raw: Readonly<Record<string, unknown>>): SqlP
   const name = typeof raw.name === "string" ? raw.name.trim() : "";
   const table = typeof raw.table === "string" ? raw.table.trim() : "";
   if (!isPgPolicyName(name)) throw new Error(`invalid policy name "${name}"`);
-  if (!isPgIdent(table)) throw new Error(`invalid table name "${table}"`);
+  if (!isPgTableRef(table)) throw new Error(`invalid table name "${table}"`);
   const command = parseSqlPolicyCommand(raw.command) ?? parseSqlPolicyCommand(raw.for) ?? "SELECT";
   const behavior = parseSqlPolicyBehavior(raw.behavior ?? raw.permissive ?? raw.as) ?? "PERMISSIVE";
   const rolesRaw = rolesField(raw.roles ?? raw.to);
@@ -440,7 +440,10 @@ export function parseSqlPolicySpec(raw: Readonly<Record<string, unknown>>): SqlP
   };
 }
 
-/** Row id for a policy in the Console catalog (`table:name`). */
+/**
+ * Row id for a policy in the Console catalog: `table:name`, or `schema.table:name` for a
+ * table outside `public`.
+ */
 export function sqlPolicyRowId(table: string, name: string): string {
   return `${table}:${name}`;
 }

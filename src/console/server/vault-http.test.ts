@@ -142,10 +142,10 @@ describe("console vault HTTP — audit verify", () => {
   test("tampered row surfaces brokenAt + reason + row", async () => {
     const conn = await connectPglite({ url: datadir });
     try {
-      const rows = await conn.query(`SELECT id FROM oke_vault_audit ORDER BY seq ASC`);
+      const rows = await conn.query(`SELECT id FROM oke.oke_vault_audit ORDER BY seq ASC`);
       const victim = typeof rows[1]?.id === "string" ? rows[1].id : undefined;
       expect(victim).toBeDefined();
-      await conn.exec(`UPDATE oke_vault_audit SET action = 'delete' WHERE id = $1`, [victim]);
+      await conn.exec(`UPDATE oke.oke_vault_audit SET action = 'delete' WHERE id = $1`, [victim]);
     } finally {
       await conn.close();
     }
@@ -252,7 +252,7 @@ describe("console vault HTTP — rotate-master", () => {
     const conn = await connectPglite({ url: datadir });
     try {
       const v2 = await conn.query(
-        `SELECT COUNT(*)::text AS n FROM oke_vault_keys WHERE kek_version = 2`,
+        `SELECT COUNT(*)::text AS n FROM oke.oke_vault_keys WHERE kek_version = 2`,
       );
       expect(Number(v2[0]?.n ?? 0)).toBeLessThanOrEqual(2);
     } finally {

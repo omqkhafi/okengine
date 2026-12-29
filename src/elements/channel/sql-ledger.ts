@@ -17,6 +17,7 @@ import {
   type PostgresChannelLedger,
 } from "./ledger-core.ts";
 import type { DeliveryReceipt } from "./receipts.ts";
+import { engineRef } from "../../drivers/engine-schema.ts";
 
 export type { ChannelReceiptLookup, PostgresChannelLedger };
 
@@ -38,9 +39,9 @@ export interface ChannelLedgerSql {
   exec(sql: string, params?: readonly unknown[]): Promise<{ changes: number }>;
 }
 
-const CONSENT = "oke_channel_consent";
-const BOUNCE = "oke_channel_bounce";
-const RECEIPT = "oke_channel_receipt";
+const CONSENT = engineRef("oke_channel_consent");
+const BOUNCE = engineRef("oke_channel_bounce");
+const RECEIPT = engineRef("oke_channel_receipt");
 /** Postgres `clock_timestamp()` in milliseconds. Writes use the database clock. */
 const DB_NOW_MS = "(extract(epoch from clock_timestamp())*1000)::bigint";
 

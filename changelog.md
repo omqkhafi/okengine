@@ -14,6 +14,26 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 💥 Breaking Changes
 
+#### Engine tables live in schema `oke`
+
+- **The engine tables moved from `public` to the PostgreSQL schema `oke`, and the six Console tables to `oke_console`.** `okeTables`, `okeAuthTables`, `okeVaultTables` and `okeConsoleTables` declare the schema themselves, so one `schema()` holds all of them: delete any second `schema()` with `namespace: "oke_console"`. Your own SQL that reads an engine table has to name the schema, because `oke` is not on `search_path`.
+  ```sql
+  select key, value from oke.oke_kv; -- was: from oke_kv
+  ```
+- Upgrade an existing database in this order:
+  1. Stop every instance of the app. The migration takes `ACCESS EXCLUSIVE` locks, and the old version looks for the tables in `public`.
+  2. As an admin, give the migration role the schema, if one named `oke` already exists, and the right to create schemas. `oke dev` does both on its local database, and `oke doctor` reports a schema `oke` that another login owns.
+     ```sql
+     alter schema oke owner to oke_migrate;
+     grant create on database your_database to oke_migrate;
+     ```
+  3. `okm roles apply --admin-env <NAME> --transfer-schema-ownership`.
+  4. Spread `okeConsoleTables` into your schema if you run the Console. If you applied them from a second `schema()` before, take the `oke_console` `create table` statements out of the next migration.
+  5. `oke db generate`, review the migration, then `oke migrate`. It moves the tables with `alter table ... set schema`, so the rows stay. On 0.24 cells, run `oke db generate --jsonb-cells` after this `generate`.
+  6. Start the new version.
+- A new database also needs `grant create on database` for `oke_migrate`: the migration runs `create schema if not exists`.
+- The Console lists the engine tables apart, under **Engine**, shows each table's schema, and does not edit engine rows or their row-level security. The schema visualizer draws your tables only.
+
 #### Console database logins
 
 - **The Console reads through a new read-only login, and `oke_console` no longer has `BYPASSRLS`.** Add the viewer role to `okmodel.config.ts` and set `VIEWER_DATABASE_URL`; a Postgres app without it does not start the Console (OKE1125). The engine tables grant it, so `oke db generate` fails (OKM1910) without the role.
@@ -431,6 +451,11 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Linting runs on Bun's built-in `bun lint --type-aware` instead of the `oxlint` and `oxlint-tsgolint` packages (`lint:repo`, `lint:fix`). `.oxlintrc.json` stays: Bun reads it, and `bun lint --doctor` reports 204 rules native, none in JavaScript. The effective root config is the same 111 rules at the same levels. The gate (`--quiet`, errors only) gives the same result as before, including on an injected `react/jsx-key` error. Warning counts differ on two rules, because Bun's engine is newer than `oxlint` 1.98: `typescript/no-meaningless-void-operator` 40 → 1 and `jsx-a11y/prefer-tag-over-role` 2 → 10 (827 → 796 warnings in all). The type-aware rules run without the `tsgolint` binary. `oxlint` and `oxlint-tsgolint` leave the root `devDependencies`.
 
 ### 🐛 Fixed
+
+#### Engine tables in schema `oke`
+
+- Keel's migration `0004` applies to a database that has no `oke_cdc_outbox_seq_seq` sequence.
+- The Console keeps the indexes, policies, triggers and statistics of two same-named tables in two schemas apart.
 
 #### Error messages
 

@@ -59,7 +59,7 @@ export function createModelCronStore(db: EngineDb): CronStore & { close(): Promi
       // (`SKIP LOCKED`) and it is free, ours, or lapsed.
       const won = await rawWrite(
         db.oke_crons,
-        fragment`UPDATE oke_crons SET locked_by = ${instanceId}, lease_expires_at = ${now + leaseMs}::bigint WHERE name = (SELECT name FROM oke_crons WHERE name = ${name} AND (locked_by IS NULL OR locked_by = ${instanceId} OR lease_expires_at <= ${now}::bigint) FOR UPDATE SKIP LOCKED) RETURNING 1 AS n`,
+        fragment`UPDATE oke.oke_crons SET locked_by = ${instanceId}, lease_expires_at = ${now + leaseMs}::bigint WHERE name = (SELECT name FROM oke.oke_crons WHERE name = ${name} AND (locked_by IS NULL OR locked_by = ${instanceId} OR lease_expires_at <= ${now}::bigint) FOR UPDATE SKIP LOCKED) RETURNING 1 AS n`,
       );
       return won > 0;
     },

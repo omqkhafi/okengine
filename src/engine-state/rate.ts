@@ -241,7 +241,7 @@ export async function createModelRateLimiter(
           handle,
           RateRow,
           "write",
-          fragment`insert into oke_kv as kv (namespace, key, value, expires_at, updated_at) select ${namespace}::text, ${key}::text, ${first.state}, ${first.expires}, a.now from (select ${take.w}::bigint as w, ${take.now}::bigint as now, set_config('synchronous_commit', 'off', true)) a on conflict (namespace, key) do update set value = ${strategy.next(take)}, expires_at = greatest(kv.expires_at, excluded.expires_at), updated_at = excluded.updated_at where ${strategy.allowed(take)} returning value`,
+          fragment`insert into oke.oke_kv as kv (namespace, key, value, expires_at, updated_at) select ${namespace}::text, ${key}::text, ${first.state}, ${first.expires}, a.now from (select ${take.w}::bigint as w, ${take.now}::bigint as now, set_config('synchronous_commit', 'off', true)) a on conflict (namespace, key) do update set value = ${strategy.next(take)}, expires_at = greatest(kv.expires_at, excluded.expires_at), updated_at = excluded.updated_at where ${strategy.allowed(take)} returning value`,
         ),
       );
       const row = rows[0];

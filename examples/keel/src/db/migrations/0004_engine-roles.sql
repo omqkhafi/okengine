@@ -19,7 +19,7 @@ drop table "public"."oke_cache_invalidations";
 -- kind: drop-sequence
 -- action: ddl
 -- lock: ACCESS EXCLUSIVE
-drop sequence "public"."oke_cdc_outbox_seq_seq";
+drop sequence if exists "public"."oke_cdc_outbox_seq_seq";
 
 -- class: expand
 -- kind: add-column

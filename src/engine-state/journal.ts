@@ -123,21 +123,21 @@ const entryValues = (row: EntryRow) => ({
 const upsertHeader = (handle: EngineTables, row: RunRow) =>
   rawWrite(
     handle.oke_journal_runs,
-    fragment`INSERT INTO oke_journal_runs (id, flow, input, status, entries, wake_at, error, output, locked_by, lease_expires_at, created_at, updated_at, tenant, lease_token, code_version, origin) VALUES (${row.id}, ${row.flow}, ${row.input}, ${row.status}, ${row.entries}, ${row.wakeAt}, ${row.error}, ${row.output}, ${row.lockedBy}, ${row.leaseExpiresAt}, ${row.createdAt}, ${row.updatedAt}, ${row.tenant}, ${row.leaseToken}, ${row.codeVersion}, ${row.origin}) ON CONFLICT (id) DO UPDATE SET flow = EXCLUDED.flow, input = EXCLUDED.input, status = EXCLUDED.status, entries = EXCLUDED.entries, wake_at = EXCLUDED.wake_at, error = EXCLUDED.error, output = EXCLUDED.output, locked_by = EXCLUDED.locked_by, lease_expires_at = EXCLUDED.lease_expires_at, updated_at = EXCLUDED.updated_at, tenant = EXCLUDED.tenant, lease_token = GREATEST(COALESCE(oke_journal_runs.lease_token, 0), COALESCE(EXCLUDED.lease_token, 0)), code_version = EXCLUDED.code_version RETURNING 1 AS n`,
+    fragment`INSERT INTO oke.oke_journal_runs (id, flow, input, status, entries, wake_at, error, output, locked_by, lease_expires_at, created_at, updated_at, tenant, lease_token, code_version, origin) VALUES (${row.id}, ${row.flow}, ${row.input}, ${row.status}, ${row.entries}, ${row.wakeAt}, ${row.error}, ${row.output}, ${row.lockedBy}, ${row.leaseExpiresAt}, ${row.createdAt}, ${row.updatedAt}, ${row.tenant}, ${row.leaseToken}, ${row.codeVersion}, ${row.origin}) ON CONFLICT (id) DO UPDATE SET flow = EXCLUDED.flow, input = EXCLUDED.input, status = EXCLUDED.status, entries = EXCLUDED.entries, wake_at = EXCLUDED.wake_at, error = EXCLUDED.error, output = EXCLUDED.output, locked_by = EXCLUDED.locked_by, lease_expires_at = EXCLUDED.lease_expires_at, updated_at = EXCLUDED.updated_at, tenant = EXCLUDED.tenant, lease_token = GREATEST(COALESCE(oke_journal_runs.lease_token, 0), COALESCE(EXCLUDED.lease_token, 0)), code_version = EXCLUDED.code_version RETURNING 1 AS n`,
   );
 
 /** The entry insert, taken only while the caller's fence still holds (share lock on the header). */
 const insertEntryFenced = (handle: EngineTables, row: EntryRow, fence: JournalWriteFence) =>
   rawWrite(
     handle.oke_journal_entries,
-    fragment`INSERT INTO oke_journal_entries (run_id, seq, kind, name, resource, value, at) SELECT ${row.runId}::text, ${row.seq}::bigint, ${row.kind}::text, ${row.name}::text, ${row.resource}::text, ${row.value}::text, ${row.at}::bigint WHERE EXISTS (SELECT 1 FROM oke_journal_runs WHERE id = ${row.runId} AND locked_by = ${fence.lockedBy} AND lease_token = ${fence.leaseToken}::bigint AND lease_expires_at > ${fence.now}::bigint FOR SHARE) ON CONFLICT (run_id, seq) DO NOTHING RETURNING 1 AS n`,
+    fragment`INSERT INTO oke.oke_journal_entries (run_id, seq, kind, name, resource, value, at) SELECT ${row.runId}::text, ${row.seq}::bigint, ${row.kind}::text, ${row.name}::text, ${row.resource}::text, ${row.value}::text, ${row.at}::bigint WHERE EXISTS (SELECT 1 FROM oke.oke_journal_runs WHERE id = ${row.runId} AND locked_by = ${fence.lockedBy} AND lease_token = ${fence.leaseToken}::bigint AND lease_expires_at > ${fence.now}::bigint FOR SHARE) ON CONFLICT (run_id, seq) DO NOTHING RETURNING 1 AS n`,
   );
 
 /** The entry rewrite, taken only while the caller's fence still holds (share lock on the header). */
 const updateEntryFenced = (handle: EngineTables, row: EntryRow, fence: JournalWriteFence) =>
   rawWrite(
     handle.oke_journal_entries,
-    fragment`UPDATE oke_journal_entries SET kind = ${row.kind}::text, name = ${row.name}::text, resource = ${row.resource}::text, value = ${row.value}::text, at = ${row.at}::bigint WHERE run_id = ${row.runId} AND seq = ${row.seq}::bigint AND EXISTS (SELECT 1 FROM oke_journal_runs WHERE id = ${row.runId} AND locked_by = ${fence.lockedBy} AND lease_token = ${fence.leaseToken}::bigint AND lease_expires_at > ${fence.now}::bigint FOR SHARE) RETURNING 1 AS n`,
+    fragment`UPDATE oke.oke_journal_entries SET kind = ${row.kind}::text, name = ${row.name}::text, resource = ${row.resource}::text, value = ${row.value}::text, at = ${row.at}::bigint WHERE run_id = ${row.runId} AND seq = ${row.seq}::bigint AND EXISTS (SELECT 1 FROM oke.oke_journal_runs WHERE id = ${row.runId} AND locked_by = ${fence.lockedBy} AND lease_token = ${fence.leaseToken}::bigint AND lease_expires_at > ${fence.now}::bigint FOR SHARE) RETURNING 1 AS n`,
   );
 
 /**
@@ -262,7 +262,7 @@ export function createModelJournalStore(db: EngineDb): ModelJournalStore {
       // (`SKIP LOCKED`) and it is free, ours, or lapsed.
       const won = await rawWrite(
         db.oke_journal_runs,
-        fragment`UPDATE oke_journal_runs SET locked_by = ${instanceId}, lease_expires_at = ${now + leaseMs}::bigint, lease_token = COALESCE(lease_token, 0) + 1 WHERE id = (SELECT id FROM oke_journal_runs WHERE id = ${runId} AND (locked_by IS NULL OR locked_by = ${instanceId} OR (lease_expires_at IS NOT NULL AND lease_expires_at <= ${now}::bigint)) FOR UPDATE SKIP LOCKED) RETURNING 1 AS n`,
+        fragment`UPDATE oke.oke_journal_runs SET locked_by = ${instanceId}, lease_expires_at = ${now + leaseMs}::bigint, lease_token = COALESCE(lease_token, 0) + 1 WHERE id = (SELECT id FROM oke.oke_journal_runs WHERE id = ${runId} AND (locked_by IS NULL OR locked_by = ${instanceId} OR (lease_expires_at IS NOT NULL AND lease_expires_at <= ${now}::bigint)) FOR UPDATE SKIP LOCKED) RETURNING 1 AS n`,
       );
       return won > 0;
     },
@@ -352,7 +352,7 @@ export function createModelJournalStore(db: EngineDb): ModelJournalStore {
     async renewLeaseExpiry(runId, expiresAt, fence) {
       const renewed = await rawWrite(
         db.oke_journal_runs,
-        fragment`UPDATE oke_journal_runs SET lease_expires_at = GREATEST(COALESCE(lease_expires_at, 0), ${expiresAt}::bigint) WHERE id = ${runId} AND locked_by = ${fence.lockedBy} AND lease_token = ${fence.leaseToken}::bigint AND lease_expires_at > ${fence.now}::bigint RETURNING 1 AS n`,
+        fragment`UPDATE oke.oke_journal_runs SET lease_expires_at = GREATEST(COALESCE(lease_expires_at, 0), ${expiresAt}::bigint) WHERE id = ${runId} AND locked_by = ${fence.lockedBy} AND lease_token = ${fence.leaseToken}::bigint AND lease_expires_at > ${fence.now}::bigint RETURNING 1 AS n`,
       );
       return renewed > 0;
     },

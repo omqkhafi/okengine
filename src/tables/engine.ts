@@ -7,6 +7,8 @@
 import { t } from "okmodel/pg";
 import { global } from "okmodel/tenancy";
 
+import { CONSOLE_SCHEMA, ENGINE_SCHEMA } from "../drivers/engine-schema.ts";
+
 /** What the runtime login (`oke_app`) may do on a table: a preset, or the privileges by name. */
 export type AppGrant = "read" | "write" | readonly ("select" | "insert" | "update" | "delete")[];
 
@@ -26,11 +28,17 @@ export type ViewerGrant = "read" | { readonly select: readonly string[] };
  * The Console reads it as `oke_viewer` (`roles.reporting` in `okmodel.config.ts`; a config
  * without it fails OKM1910).
  *
+ * The table lives in schema `oke`, apart from the app's tables.
+ *
  * @param app - The app role's grant
  * @param reporting - The viewer's grant
  */
 export const engineTable = (app: AppGrant, reporting: ViewerGrant = "read") =>
-  ({ tenancy: global("engine state"), grants: { app, reporting } }) as const;
+  ({
+    namespace: ENGINE_SCHEMA,
+    tenancy: global("engine state"),
+    grants: { app, reporting },
+  }) as const;
 
 /**
  * Table options of a table only the Console's operator store touches: `oke_app` and
@@ -41,7 +49,11 @@ export const engineTable = (app: AppGrant, reporting: ViewerGrant = "read") =>
  * @param console - The Console login's grant
  */
 export const consoleOnlyTable = (console: AppGrant) =>
-  ({ tenancy: global("engine state"), grants: { app: [], console, reporting: [] } }) as const;
+  ({
+    namespace: CONSOLE_SCHEMA,
+    tenancy: global("engine state"),
+    grants: { app: [], console, reporting: [] },
+  }) as const;
 
 /**
  * Table options of a vault table: `oke_app`, `oke_console` and `oke_viewer` get nothing, and
@@ -52,7 +64,11 @@ export const consoleOnlyTable = (console: AppGrant) =>
  * @param vault - The vault login's grant
  */
 export const vaultOnlyTable = (vault: AppGrant) =>
-  ({ tenancy: global("engine state"), grants: { app: [], vault, reporting: [] } }) as const;
+  ({
+    namespace: ENGINE_SCHEMA,
+    tenancy: global("engine state"),
+    grants: { app: [], vault, reporting: [] },
+  }) as const;
 
 /** Epoch-millisecond column. The engine stores times as `BIGINT` numbers. */
 export const ms = () => t.bigint({ as: "number" });

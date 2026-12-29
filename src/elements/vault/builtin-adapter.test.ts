@@ -120,7 +120,7 @@ describe("builtin vault adapter — lifecycle", () => {
     try {
       await h.adapter.set(PATH, VALUE);
       const rows = await h.db.query<{ encrypted_value: Uint8Array }>(
-        `SELECT encrypted_value FROM oke_vault_secrets`,
+        `SELECT encrypted_value FROM oke.oke_vault_secrets`,
       );
       const stored = Buffer.from(rows[0]!.encrypted_value).toString("utf8");
       expect(stored).not.toContain("sk_live");
@@ -334,7 +334,7 @@ describe("builtin vault adapter — master rotation", () => {
       const keyA = generateMasterKey();
       const keyB = generateMasterKey();
       const before = await h.db.query<{ n: string }>(
-        `SELECT COUNT(*)::text AS n FROM oke_vault_keys WHERE kek_version = 2`,
+        `SELECT COUNT(*)::text AS n FROM oke.oke_vault_keys WHERE kek_version = 2`,
       );
       expect(before[0]?.n).toBe("0");
 
@@ -352,7 +352,7 @@ describe("builtin vault adapter — master rotation", () => {
 
       // Loser must not have wrapped any DEK under its key: at most the winner's batch.
       const mid = await h.db.query<{ kek_version: string; n: string }>(
-        `SELECT kek_version::text, COUNT(*)::text AS n FROM oke_vault_keys GROUP BY kek_version ORDER BY 1`,
+        `SELECT kek_version::text, COUNT(*)::text AS n FROM oke.oke_vault_keys GROUP BY kek_version ORDER BY 1`,
       );
       const v2 = mid.find((r) => r.kek_version === "2");
       expect(Number(v2?.n ?? "0")).toBeLessThanOrEqual(2);
@@ -379,7 +379,7 @@ describe("builtin vault adapter — master rotation", () => {
 
     // Simulate process death: drop in-memory pending, expire the rotate lease
     // (lazy reclaim — same physics as SIGKILL + lease TTL).
-    await db.execute(`UPDATE oke_vault_status SET rotate_lease_expires_at = $1 WHERE id = 1`, [
+    await db.execute(`UPDATE oke.oke_vault_status SET rotate_lease_expires_at = $1 WHERE id = 1`, [
       Date.now() - 1,
     ]);
     const second = createBuiltinVaultAdapter({ db, kekRewrapBatchSize: 2 });
@@ -424,7 +424,7 @@ describe("builtin vault adapter — audit and backup", () => {
       expect(await h.adapter.verifyAudit()).toEqual({ ok: true });
 
       const rows = await h.db.query<{ action: string; path: string | null }>(
-        `SELECT action, path FROM oke_vault_audit ORDER BY seq ASC`,
+        `SELECT action, path FROM oke.oke_vault_audit ORDER BY seq ASC`,
       );
       expect(rows.map((r) => r.action)).toContain("initialize");
       expect(rows.map((r) => r.action)).toContain("rotate");
@@ -440,10 +440,12 @@ describe("builtin vault adapter — audit and backup", () => {
       await h.adapter.set(PATH, VALUE);
       await h.adapter.get(PATH);
       const rows = await h.db.query<{ id: string }>(
-        `SELECT id FROM oke_vault_audit ORDER BY seq ASC`,
+        `SELECT id FROM oke.oke_vault_audit ORDER BY seq ASC`,
       );
       const victim = rows[1]!.id;
-      await h.db.execute(`UPDATE oke_vault_audit SET action = 'delete' WHERE id = $1`, [victim]);
+      await h.db.execute(`UPDATE oke.oke_vault_audit SET action = 'delete' WHERE id = $1`, [
+        victim,
+      ]);
 
       const result = await h.adapter.verifyAudit();
       expect(result.ok).toBe(false);
@@ -481,7 +483,7 @@ describe("builtin vault adapter — audit and backup", () => {
       expect(
         (
           await h.db.query<{ n: string }>(
-            `SELECT COUNT(*)::text AS n FROM oke_vault_secrets WHERE path = $1`,
+            `SELECT COUNT(*)::text AS n FROM oke.oke_vault_secrets WHERE path = $1`,
             ["app/stale"],
           )
         )[0]?.n,
@@ -492,7 +494,7 @@ describe("builtin vault adapter — audit and backup", () => {
       expect(
         (
           await h.db.query<{ n: string }>(
-            `SELECT COUNT(*)::text AS n FROM oke_vault_secrets WHERE path = $1`,
+            `SELECT COUNT(*)::text AS n FROM oke.oke_vault_secrets WHERE path = $1`,
             ["app/stale"],
           )
         )[0]?.n,

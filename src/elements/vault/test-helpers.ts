@@ -10,11 +10,11 @@ import type { SqlConnection, SqlRow } from "../../drivers/types.ts";
 
 /** Vault tables truncated between shared-PGlite dialect tests. */
 const VAULT_TABLES = [
-  "oke_vault_keys",
-  "oke_vault_secrets",
-  "oke_vault_audit",
-  "oke_vault_master",
-  "oke_vault_status",
+  "oke.oke_vault_keys",
+  "oke.oke_vault_secrets",
+  "oke.oke_vault_audit",
+  "oke.oke_vault_master",
+  "oke.oke_vault_status",
 ] as const;
 
 /**
@@ -66,17 +66,17 @@ export function createMemoryVaultSql(): SqlConnection {
       return [];
     }
 
-    if (text.startsWith("insert into oke_vault_status") && text.includes("on conflict")) {
+    if (text.startsWith("insert into oke.oke_vault_status") && text.includes("on conflict")) {
       // Singleton already seeded in {@link defaultStatus}.
       return [];
     }
 
-    if (text.startsWith("select id from oke_vault_status where id = 1 for update")) {
+    if (text.startsWith("select id from oke.oke_vault_status where id = 1 for update")) {
       return [{ id: 1 }];
     }
 
     if (
-      text.startsWith("select id from oke_vault_status where id = 1 and") &&
+      text.startsWith("select id from oke.oke_vault_status where id = 1 and") &&
       text.includes("rotate_locked_by") &&
       text.includes("for update skip locked")
     ) {
@@ -94,7 +94,7 @@ export function createMemoryVaultSql(): SqlConnection {
     }
 
     if (
-      text.startsWith("select key_hash, kek_version from oke_vault_master") &&
+      text.startsWith("select key_hash, kek_version from oke.oke_vault_master") &&
       text.includes("order by created_at asc")
     ) {
       const sorted = [...master].sort((a, b) => toTime(a.created_at) - toTime(b.created_at));
@@ -102,25 +102,25 @@ export function createMemoryVaultSql(): SqlConnection {
       return first ? [{ key_hash: first.key_hash, kek_version: first.kek_version }] : [];
     }
 
-    if (text.startsWith("select count(distinct path) as count from oke_vault_secrets")) {
+    if (text.startsWith("select count(distinct path) as count from oke.oke_vault_secrets")) {
       const live = secrets.filter((r) => r.deleted_at == null);
       return [{ count: new Set(live.map((r) => r.path)).size }];
     }
 
-    if (text.startsWith("select row_hash from oke_vault_audit order by seq desc limit 1")) {
+    if (text.startsWith("select row_hash from oke.oke_vault_audit order by seq desc limit 1")) {
       const last = [...audit].sort((a, b) => Number(b.seq) - Number(a.seq))[0];
       return last ? [{ row_hash: last.row_hash }] : [];
     }
 
     if (
       text.startsWith("select id, action, path, actor_type") &&
-      text.includes("from oke_vault_audit") &&
+      text.includes("from oke.oke_vault_audit") &&
       text.includes("order by seq asc")
     ) {
       return [...audit].sort((a, b) => Number(a.seq) - Number(b.seq)).map((r) => ({ ...r }));
     }
 
-    if (text.startsWith("select max(version) + 1 as next from oke_vault_secrets where path")) {
+    if (text.startsWith("select max(version) + 1 as next from oke.oke_vault_secrets where path")) {
       const path = p[0];
       const versions = secrets.filter((r) => r.path === path).map((r) => Number(r.version));
       const max = versions.length === 0 ? null : Math.max(...versions);
@@ -128,7 +128,7 @@ export function createMemoryVaultSql(): SqlConnection {
     }
 
     if (
-      text.startsWith("insert into oke_vault_secrets") &&
+      text.startsWith("insert into oke.oke_vault_secrets") &&
       text.includes("returning id, created_at, updated_at")
     ) {
       const now = new Date();
@@ -151,7 +151,7 @@ export function createMemoryVaultSql(): SqlConnection {
       return [{ id: row.id as string, created_at: now, updated_at: now }];
     }
 
-    if (text.startsWith("insert into oke_vault_keys")) {
+    if (text.startsWith("insert into oke.oke_vault_keys")) {
       keys.push({
         id: crypto.randomUUID(),
         secret_id: p[0],
@@ -165,7 +165,7 @@ export function createMemoryVaultSql(): SqlConnection {
       return [];
     }
 
-    if (text.startsWith("insert into oke_vault_master")) {
+    if (text.startsWith("insert into oke.oke_vault_master")) {
       const now = new Date();
       master.push({
         id: crypto.randomUUID(),
@@ -177,7 +177,7 @@ export function createMemoryVaultSql(): SqlConnection {
       return [];
     }
 
-    if (text.startsWith("insert into oke_vault_audit")) {
+    if (text.startsWith("insert into oke.oke_vault_audit")) {
       auditSeq += 1;
       audit.push({
         id: crypto.randomUUID(),
@@ -197,14 +197,14 @@ export function createMemoryVaultSql(): SqlConnection {
       return [];
     }
 
-    if (text.startsWith("update oke_vault_status")) {
+    if (text.startsWith("update oke.oke_vault_status")) {
       applyStatusUpdate(status, text, p);
       return [];
     }
 
     if (
-      text.startsWith("update oke_vault_audit set row_hash") &&
-      text.includes("where seq = (select max(seq) from oke_vault_audit)")
+      text.startsWith("update oke.oke_vault_audit set row_hash") &&
+      text.includes("where seq = (select max(seq) from oke.oke_vault_audit)")
     ) {
       const last = [...audit].sort((a, b) => Number(b.seq) - Number(a.seq))[0];
       if (last) last.row_hash = p[0];

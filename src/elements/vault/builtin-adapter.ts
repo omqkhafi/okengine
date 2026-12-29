@@ -77,6 +77,7 @@ import type {
   VaultSetOptions,
   VaultStatus,
 } from "./types.ts";
+import { ENGINE_SCHEMA } from "../../drivers/engine-schema.ts";
 
 /** Default number of DEKs re-wrapped per {@link BuiltinVaultAdapter.rotateMaster} batch. */
 export const DEFAULT_KEK_REWRAP_BATCH_SIZE = 100;
@@ -396,7 +397,7 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
     const rows = await db.query<StatusRow>(
       `SELECT sealed, initialized, master_key_present, last_sealed_at, last_unsealed_at,
               seal_count, rewrap_checkpoint, rewrap_target_kek_version, rewrap_key_hash
-       FROM oke_vault_status WHERE id = 1`,
+       FROM ${ENGINE_SCHEMA}.oke_vault_status WHERE id = 1`,
     );
     const row = rows[0];
     if (!row) {
@@ -409,7 +410,7 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
   async function readMaster(): Promise<MasterRow> {
     await ensureReady();
     const rows = await db.query<MasterRow>(
-      `SELECT key_hash, kek_version FROM oke_vault_master ORDER BY created_at ASC LIMIT 1`,
+      `SELECT key_hash, kek_version FROM ${ENGINE_SCHEMA}.oke_vault_master ORDER BY created_at ASC LIMIT 1`,
     );
     const row = rows[0];
     if (!row) {
@@ -449,7 +450,7 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
         ? await db.query<SecretRow>(
             `SELECT id, path, encrypted_value, iv, auth_tag, version, metadata, algorithm,
                     kek_version, created_at, updated_at, expires_at
-             FROM oke_vault_secrets
+             FROM ${ENGINE_SCHEMA}.oke_vault_secrets
              WHERE path = $1 AND deleted_at IS NULL
              ORDER BY version DESC LIMIT 1`,
             [path],
@@ -457,7 +458,7 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
         : await db.query<SecretRow>(
             `SELECT id, path, encrypted_value, iv, auth_tag, version, metadata, algorithm,
                     kek_version, created_at, updated_at, expires_at
-             FROM oke_vault_secrets
+             FROM ${ENGINE_SCHEMA}.oke_vault_secrets
              WHERE path = $1 AND version = $2 AND deleted_at IS NULL
              LIMIT 1`,
             [path, version],
@@ -473,7 +474,7 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
   async function readKeyRow(secretId: string): Promise<KeyRow> {
     const rows = await db.query<KeyRow>(
       `SELECT id, encrypted_dek, dek_iv, dek_auth_tag, kek_version
-       FROM oke_vault_keys WHERE secret_id = $1 ORDER BY created_at DESC LIMIT 1`,
+       FROM ${ENGINE_SCHEMA}.oke_vault_keys WHERE secret_id = $1 ORDER BY created_at DESC LIMIT 1`,
       [secretId],
     );
     const row = rows[0];
@@ -560,7 +561,7 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
     // The version and its wrapped key are one write: a secret row without a key cannot be read.
     const { row, version } = await withSqlTransaction(db, async (tx) => {
       const versions = await tx.query<{ next: SqlNumber | null }>(
-        `SELECT MAX(version) + 1 AS next FROM oke_vault_secrets WHERE path = $1`,
+        `SELECT MAX(version) + 1 AS next FROM ${ENGINE_SCHEMA}.oke_vault_secrets WHERE path = $1`,
         [path],
       );
       const version = versions[0]?.next == null ? 1 : toInt(versions[0].next);
@@ -580,7 +581,7 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
         created_at: Date | string;
         updated_at: Date | string;
       }>(
-        `INSERT INTO oke_vault_secrets
+        `INSERT INTO ${ENGINE_SCHEMA}.oke_vault_secrets
            (path, encrypted_value, iv, auth_tag, version, metadata, algorithm, kek_version, expires_at, tenant_id)
          VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10)
          RETURNING id, created_at, updated_at`,
@@ -603,7 +604,7 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
       }
 
       await tx.execute(
-        `INSERT INTO oke_vault_keys
+        `INSERT INTO ${ENGINE_SCHEMA}.oke_vault_keys
            (secret_id, encrypted_dek, dek_iv, dek_auth_tag, algorithm, kek_version)
          VALUES ($1, $2, $3, $4, $5, $6)`,
         [row.id, wrappedDek.ciphertext, wrappedDek.iv, wrappedDek.tag, ALGORITHM, kekVersion],
@@ -638,8 +639,8 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
     const rows = await db.query<KeyRow & { path: string; version: SqlNumber; algorithm: string }>(
       `SELECT k.id, k.encrypted_dek, k.dek_iv, k.dek_auth_tag, k.kek_version,
               s.path, s.version, k.algorithm
-       FROM oke_vault_keys k
-       JOIN oke_vault_secrets s ON s.id = k.secret_id
+       FROM ${ENGINE_SCHEMA}.oke_vault_keys k
+       JOIN ${ENGINE_SCHEMA}.oke_vault_secrets s ON s.id = k.secret_id
        WHERE k.kek_version <> $1
        ORDER BY k.id ASC
        LIMIT $2`,
@@ -666,7 +667,7 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
           buildAad(path, version, algorithm, target),
         );
         await db.execute(
-          `UPDATE oke_vault_keys
+          `UPDATE ${ENGINE_SCHEMA}.oke_vault_keys
            SET encrypted_dek = $1, dek_iv = $2, dek_auth_tag = $3, kek_version = $4, rotated_at = now()
            WHERE id = $5`,
           [rewrapped.ciphertext, rewrapped.iv, rewrapped.tag, target, row.id],
@@ -678,7 +679,7 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
     }
 
     const left = await db.query<{ count: SqlNumber }>(
-      `SELECT COUNT(*) AS count FROM oke_vault_keys WHERE kek_version <> $1`,
+      `SELECT COUNT(*) AS count FROM ${ENGINE_SCHEMA}.oke_vault_keys WHERE kek_version <> $1`,
       [target],
     );
     const remaining = toInt(left[0]?.count ?? 0);
@@ -687,11 +688,11 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
       // Commit the new generation: the pending key becomes the only master.
       // Old master is sealed (zeroed) so it leaves process memory.
       await db.execute(
-        `UPDATE oke_vault_master SET key_hash = $1, kek_version = $2, updated_at = now()`,
+        `UPDATE ${ENGINE_SCHEMA}.oke_vault_master SET key_hash = $1, kek_version = $2, updated_at = now()`,
         [rotation.verifyHash, target],
       );
       await db.execute(
-        `UPDATE oke_vault_status
+        `UPDATE ${ENGINE_SCHEMA}.oke_vault_status
          SET rewrap_checkpoint = NULL, rewrap_target_kek_version = NULL,
              rewrap_key_hash = NULL, updated_at = now()
          WHERE id = 1`,
@@ -702,7 +703,7 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
       await releaseRotateLease(rawDb, rotation.holderId);
     } else {
       await db.execute(
-        `UPDATE oke_vault_status
+        `UPDATE ${ENGINE_SCHEMA}.oke_vault_status
          SET rewrap_checkpoint = $1, rewrap_target_kek_version = $2,
              rewrap_key_hash = $3, updated_at = now()
          WHERE id = 1`,
@@ -727,11 +728,12 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
       const masterKey = generateMasterKey();
       try {
         const verifyHash = await deriveVerifyHash(masterKey);
-        await db.execute(`INSERT INTO oke_vault_master (key_hash, kek_version) VALUES ($1, 1)`, [
-          verifyHash,
-        ]);
         await db.execute(
-          `UPDATE oke_vault_status
+          `INSERT INTO ${ENGINE_SCHEMA}.oke_vault_master (key_hash, kek_version) VALUES ($1, 1)`,
+          [verifyHash],
+        );
+        await db.execute(
+          `UPDATE ${ENGINE_SCHEMA}.oke_vault_status
            SET initialized = true, sealed = true, master_key_present = true, updated_at = now()
            WHERE id = 1`,
         );
@@ -762,7 +764,7 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
         zeroBytes(raw);
       }
       await db.execute(
-        `UPDATE oke_vault_status
+        `UPDATE ${ENGINE_SCHEMA}.oke_vault_status
          SET sealed = false, last_unsealed_at = now(), updated_at = now()
          WHERE id = 1`,
       );
@@ -775,7 +777,7 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
       pending?.unsealer.seal();
       pending = null;
       await db.execute(
-        `UPDATE oke_vault_status
+        `UPDATE ${ENGINE_SCHEMA}.oke_vault_status
          SET sealed = true, last_sealed_at = now(), seal_count = seal_count + 1, updated_at = now()
          WHERE id = 1`,
       );
@@ -845,7 +847,7 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
       await ensureReady();
       requireUnsealer();
       const rows = await db.query<{ id: string }>(
-        `UPDATE oke_vault_secrets SET deleted_at = now(), updated_at = now()
+        `UPDATE ${ENGINE_SCHEMA}.oke_vault_secrets SET deleted_at = now(), updated_at = now()
          WHERE path = $1 AND deleted_at IS NULL
          RETURNING id`,
         [canonical],
@@ -878,7 +880,7 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
         expires_at: Date | string | null;
       }>(
         `SELECT DISTINCT ON (path) path, version, updated_at, expires_at
-         FROM oke_vault_secrets ${where}
+         FROM ${ENGINE_SCHEMA}.oke_vault_secrets ${where}
          ORDER BY path ASC, version DESC ${limit}`,
         params,
       );
@@ -895,10 +897,10 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
     async status(): Promise<VaultStatus> {
       const status = await readStatus();
       const master = await db.query<MasterRow>(
-        `SELECT key_hash, kek_version FROM oke_vault_master ORDER BY created_at ASC LIMIT 1`,
+        `SELECT key_hash, kek_version FROM ${ENGINE_SCHEMA}.oke_vault_master ORDER BY created_at ASC LIMIT 1`,
       );
       const counted = await db.query<{ count: SqlNumber }>(
-        `SELECT COUNT(DISTINCT path) AS count FROM oke_vault_secrets WHERE deleted_at IS NULL`,
+        `SELECT COUNT(DISTINCT path) AS count FROM ${ENGINE_SCHEMA}.oke_vault_secrets WHERE deleted_at IS NULL`,
       );
       const target = status.rewrap_target_kek_version;
       return {
@@ -963,7 +965,7 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
         pending = rotation;
 
         await db.execute(
-          `UPDATE oke_vault_status
+          `UPDATE ${ENGINE_SCHEMA}.oke_vault_status
            SET rewrap_target_kek_version = $1, rewrap_checkpoint = NULL,
                rewrap_key_hash = $2, updated_at = now()
            WHERE id = 1`,
@@ -1103,7 +1105,7 @@ export function createBuiltinVaultAdapter(opts: CreateBuiltinVaultOptions): Buil
       const rows = await db.query<SecretRow>(
         `SELECT DISTINCT ON (path) id, path, encrypted_value, iv, auth_tag, version, metadata,
                 algorithm, kek_version, created_at, updated_at, expires_at
-         FROM oke_vault_secrets WHERE deleted_at IS NULL
+         FROM ${ENGINE_SCHEMA}.oke_vault_secrets WHERE deleted_at IS NULL
          ORDER BY path ASC, version DESC`,
       );
       const entries: BackupEntry[] = [];

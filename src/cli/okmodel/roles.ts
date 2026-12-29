@@ -5,12 +5,14 @@
  * `okmodel.config.ts`), as the compose database's admin login, with fixed dev
  * passwords in the five role URLs. `okm roles apply` creates a missing role, leaves
  * an existing one and its password alone, and moves the schema to `oke_migrate`, so a
- * second run does nothing. It does not take `BYPASSRLS` away (OKM1914), so a database
- * made by an earlier release gets that one statement here.
+ * second run does nothing. It does not take `BYPASSRLS` away (OKM1914) and moves no schema
+ * another login owns, so a database made by an earlier release gets those two statements
+ * here, on the admin connection.
  */
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 
+import { ENGINE_SCHEMA } from "../../drivers/engine-schema.ts";
 import {
   devRoleUrls,
   isPostgresUrl,
@@ -72,6 +74,7 @@ export async function provisionDevRoles(
   }
   const env = devRoleUrls(options.adminUrl, options.roles);
   await dropConsoleBypass(options.adminUrl, (options.roles ?? OKE_DB_ROLES).console);
+  await releaseEngineSchema(options.adminUrl, (options.roles ?? OKE_DB_ROLES).migrate);
   const run = await runOkm(
     options.cwd,
     ["roles", "apply", "--admin-env", ADMIN_URL_ENV, "--transfer-schema-ownership"],
@@ -91,8 +94,8 @@ export async function provisionDevRoles(
       issue === undefined ? "okm roles apply failed" : `${issue.code}: ${issue.summary}`;
     return { ok: false, reason: scrub(`${detail}${issue?.fix ? ` — ${issue.fix}` : ""}`, secrets) };
   }
-  // The Console's operator schema (`oke_console`) is made by the migration role, which
-  // then needs CREATE on the database. Idempotent; run as the admin, once per start.
+  // The migrations run `create schema if not exists` for `oke` and `oke_console`, which
+  // needs CREATE on the database. Idempotent; run as the admin, once per start.
   const migrate = (options.roles ?? OKE_DB_ROLES).migrate;
   const admin = new Bun.SQL(options.adminUrl, { max: 1, connectionTimeout: 10 });
   try {
@@ -130,6 +133,35 @@ async function dropConsoleBypass(adminUrl: string, role: string): Promise<void> 
     }
   } catch {
     // The admin login cannot connect or may not alter roles.
+  } finally {
+    await admin.close();
+  }
+}
+
+/**
+ * Hand schema `oke` to the migration role. An earlier release's RLS helpers could create it
+ * as the app's login; `okm roles apply` then stops (OKM1914) and the migration is refused.
+ * Before the migration role exists it goes to `pg_database_owner`, which `roles apply` moves
+ * on. A failure is left to `okm roles apply`, which reports the schema's owner.
+ */
+async function releaseEngineSchema(adminUrl: string, migrate: string): Promise<void> {
+  const role = migrate.replaceAll("'", "''");
+  const admin = new Bun.SQL(adminUrl, { max: 1, connectionTimeout: 10 });
+  try {
+    await admin.unsafe(`DO $oke_schema_owner$
+DECLARE owner name;
+BEGIN
+  SELECT pg_get_userbyid(nspowner) INTO owner FROM pg_namespace WHERE nspname = '${ENGINE_SCHEMA}';
+  IF owner IS NULL OR owner IN ('${role}', 'pg_database_owner') THEN RETURN; END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${role}') THEN
+    EXECUTE format('ALTER SCHEMA ${ENGINE_SCHEMA} OWNER TO %I', '${role}');
+  ELSE
+    ALTER SCHEMA ${ENGINE_SCHEMA} OWNER TO pg_database_owner;
+  END IF;
+END
+$oke_schema_owner$`);
+  } catch {
+    // The admin login cannot connect or may not move the schema.
   } finally {
     await admin.close();
   }

@@ -34,6 +34,7 @@ import {
 } from "./builtin-adapter.ts";
 import { generateMasterKey, masterKeyToBase64 } from "./crypto.ts";
 import type { SqlExec } from "./storage.ts";
+import { ENGINE_SCHEMA } from "../../drivers/engine-schema.ts";
 
 const mode = process.argv[2];
 
@@ -84,7 +85,7 @@ function hangAfterRewrapUpdates(
     query: <T>(sql: string, params?: unknown[]) => db.query<T>(sql, params),
     execute: async (sql: string, params?: unknown[]) => {
       await db.execute(sql, params);
-      if (!/UPDATE\s+oke_vault_keys/i.test(sql) || !/kek_version/i.test(sql)) return;
+      if (!/UPDATE\s+oke\.oke_vault_keys/i.test(sql) || !/kek_version/i.test(sql)) return;
       updates += 1;
       if (updates === killAfter && !armed) {
         armed = true;
@@ -280,14 +281,16 @@ if (mode === "audit-tamper") {
   try {
     // Attacker path: raw driver SQL, no BuiltinVaultAdapter involved.
     const rows = await conn.query(
-      `SELECT id FROM oke_vault_audit ORDER BY seq ASC LIMIT 5 OFFSET 1`,
+      `SELECT id FROM ${ENGINE_SCHEMA}.oke_vault_audit ORDER BY seq ASC LIMIT 5 OFFSET 1`,
     );
     const victim = (rows[0] as { id?: string } | undefined)?.id;
     if (!victim) {
       await Bun.write(resultPath, JSON.stringify({ ok: false, error: "no-victim-row" }));
       process.exit(3);
     }
-    await conn.exec(`UPDATE oke_vault_audit SET action = 'delete' WHERE id = $1`, [victim]);
+    await conn.exec(`UPDATE ${ENGINE_SCHEMA}.oke_vault_audit SET action = 'delete' WHERE id = $1`, [
+      victim,
+    ]);
     await Bun.write(resultPath, JSON.stringify({ ok: true, victim }));
     process.exit(0);
   } finally {

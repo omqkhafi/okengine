@@ -105,13 +105,26 @@ export function storeChildLabel(child: StoreListChild): string {
  */
 export function groupSqlChildren(children: readonly StoreListChild[]): {
   readonly tables: readonly StoreListChild[];
+  readonly engine: readonly StoreListChild[];
   readonly catalog: readonly StoreListChild[];
 } {
   const tables: StoreListChild[] = [];
+  const engine: StoreListChild[] = [];
   const catalog: StoreListChild[] = [];
   for (const child of children) {
     if (isSqlCatalogChild(child)) catalog.push(child);
+    else if (child.engine === true) engine.push(child);
     else tables.push(child);
   }
-  return { tables, catalog };
+  return { tables, engine, catalog };
+}
+
+/**
+ * How a table is named where its schema matters: `schema.table`, or the bare name when the
+ * list carries no schema.
+ *
+ * @param child - Store child
+ */
+export function qualifiedChildName(child: StoreListChild): string {
+  return child.schema === undefined ? child.name : `${child.schema}.${child.name}`;
 }

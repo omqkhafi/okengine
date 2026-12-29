@@ -117,8 +117,8 @@ async function measureCurrent(docs: readonly Doc[]) {
   await db.unsafe("vacuum analyze");
   const [sizes] = await db.unsafe(`select
     pg_relation_size('docs___oke_tsv_gin')::float8 as index_bytes,
-    (pg_total_relation_size('oke_search_df') + pg_total_relation_size('oke_search_stats'))::float8 as stats_bytes,
-    (select count(*) from oke_search_df)::float8 as terms`);
+    (pg_total_relation_size('oke.oke_search_df') + pg_total_relation_size('oke.oke_search_stats'))::float8 as stats_bytes,
+    (select count(*) from oke.oke_search_df)::float8 as terms`);
   const columnBytes = (await tableBytes(db, "docs")) - before;
 
   // How often the 50-row candidate cap (no ORDER BY) drops matching rows.

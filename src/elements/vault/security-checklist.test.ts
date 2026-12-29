@@ -56,7 +56,7 @@ describe("vault security checklist", () => {
     try {
       const secret = `sk_live_${crypto.randomUUID()}`;
       await h.adapter.set("prod/api/stripe", secret);
-      const rows = await h.conn.query("select encrypted_value from oke_vault_secrets");
+      const rows = await h.conn.query("select encrypted_value from oke.oke_vault_secrets");
       for (const row of rows) {
         const raw = (row as { encrypted_value?: unknown }).encrypted_value;
         const bytes = raw instanceof Uint8Array ? raw : new Uint8Array();
@@ -120,7 +120,7 @@ describe("vault security checklist", () => {
     try {
       await h.adapter.set("x/y", "one");
       await h.conn.exec(
-        "update oke_vault_audit set row_hash = $1 where seq = (select max(seq) from oke_vault_audit)",
+        "update oke.oke_vault_audit set row_hash = $1 where seq = (select max(seq) from oke.oke_vault_audit)",
         ["0".repeat(64)],
       );
       const result = await h.adapter.verifyAudit();

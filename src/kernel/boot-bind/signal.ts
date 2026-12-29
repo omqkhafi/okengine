@@ -13,6 +13,7 @@ import { resolveInstanceId } from "../instance-id.ts";
 import type { BootOptions } from "../boot.ts";
 import type { BootHooks } from "../boot.ts";
 import { engineStateOf, type EngineModelSource } from "./engine-state.ts";
+import { engineRef } from "../../drivers/engine-schema.ts";
 
 /**
  * Resolve `drivers.signal` for the active env (default `memory`).
@@ -96,7 +97,7 @@ export async function bindSignal(
       if (!engine) {
         throwOke("STORE_ENGINE_TABLES_MISSING", {
           what: 'drivers.signal "postgres"',
-          tables: "oke_signal_messages, oke_signal_writes",
+          tables: `${engineRef("oke_signal_messages")}, ${engineRef("oke_signal_writes")}`,
         });
       }
       // The queue is in that store, and the wake-ups ride its client.

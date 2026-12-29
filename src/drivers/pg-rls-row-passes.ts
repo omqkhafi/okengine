@@ -28,9 +28,8 @@
  *    re-match; single-quoted literals are protected because `'` is excluded
  *    from boundaries too — `'owner'` never trips a column named `owner`.
  * 4. `oke.*` helpers survive: their segments follow a `.` (excluded left
- *    boundary). pg_policies stores them qualification-stripped
- *    (`"user"()`); `"user"` is not a column token so it passes through and
- *    resolves via search_path to oke.user() exactly as it does natively.
+ *    boundary). `pg_policies` prints them qualified (`oke."user"()`), because
+ *    schema `oke` is not on `search_path`, so they resolve as they do natively.
  * 5. Keyword-shaped tokens are skipped; placeholder substitution uses plain
  *    replace() so `id` never corrupts an already-substituted accessor.
  *
@@ -107,7 +106,7 @@ BEGIN
     -- a member of custom policy roles, so such policies must be skipped —
     -- otherwise an internal TO-restricted PERMISSIVE policy would wrongly widen
     -- per-user visibility through the replay path.
-    IF NOT pol_applicable_to_role(pol.roles) THEN
+    IF NOT oke.pol_applicable_to_role(pol.roles) THEN
       CONTINUE;
     END IF;
 

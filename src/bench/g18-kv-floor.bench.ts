@@ -104,15 +104,15 @@ describe.skipIf(!ENABLED)("G18c — durable KV against a raw Bun.SQL floor", () 
       await kv.okmodel.set(key(i), { v: i });
       for (const namespace of ["floor-raw", "floor-same", "floor-unprepared", "floor-bare"]) {
         await raw.unsafe(
-          `INSERT INTO oke_kv (namespace, key, value, expires_at, updated_at) VALUES ($1, $2, CAST($3 AS JSONB), NULL, $4)`,
+          `INSERT INTO oke.oke_kv (namespace, key, value, expires_at, updated_at) VALUES ($1, $2, CAST($3 AS JSONB), NULL, $4)`,
           [namespace, key(i), JSON.stringify({ v: i }), Date.now()],
         );
       }
     }
-    const select = `SELECT value FROM oke_kv WHERE namespace = $1 AND key = $2 AND (expires_at IS NULL OR expires_at > $3)`;
+    const select = `SELECT value FROM oke.oke_kv WHERE namespace = $1 AND key = $2 AND (expires_at IS NULL OR expires_at > $3)`;
     // What the OKModel client sends for `one({ where: { namespace, key } })` and `delete(...)`.
-    const clientSelect = `select t."namespace", t."key", t."value", t."expires_at", t."updated_at" from "oke_kv" t where t."namespace" = $1 and t."key" = $2 limit 2`;
-    const clientDelete = `delete from "oke_kv" as t where t."namespace" = $1 and t."key" = $2`;
+    const clientSelect = `select t."namespace", t."key", t."value", t."expires_at", t."updated_at" from "oke"."oke_kv" t where t."namespace" = $1 and t."key" = $2 limit 2`;
+    const clientDelete = `delete from "oke"."oke_kv" as t where t."namespace" = $1 and t."key" = $2`;
 
     const hit = (i: number, got: unknown) => {
       if (got === undefined) throw new Error(`miss at ${i}`);
@@ -153,7 +153,7 @@ describe.skipIf(!ENABLED)("G18c — durable KV against a raw Bun.SQL floor", () 
         ARMS,
         {
           raw: (i) =>
-            raw.unsafe(`DELETE FROM oke_kv WHERE namespace = $1 AND key = $2`, [
+            raw.unsafe(`DELETE FROM oke.oke_kv WHERE namespace = $1 AND key = $2`, [
               "floor-raw",
               key(i),
             ]),

@@ -1,8 +1,6 @@
 /**
- * Console operator-plane tables. In 0.24.1 they live in the `oke_console`
- * Postgres schema. OKModel sets a schema per catalog, not per table, so these
- * go in their own `schema()` with `namespace: "oke_console"` in the `okm`
- * config. Spreading them into the app schema would create them in `public`.
+ * Console operator-plane tables, in the PostgreSQL schema `oke_console`. Each table names its
+ * schema, so they spread into the app's one `schema()` beside every other group.
  *
  * Only the Console touches them, as `oke_console` (`CONSOLE_DATABASE_URL`): `oke_app` is granted
  * nothing here, and `oke_console` the privileges listed per table.

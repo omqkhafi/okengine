@@ -11,6 +11,7 @@ import { appendFile, mkdir, readdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import { requireEngineTables } from "../drivers/pg-ddl.ts";
+import { ENGINE_SCHEMA, engineRef } from "../drivers/engine-schema.ts";
 
 /** Header stored beside the rows. */
 export interface AgentEventHeaderRecord {
@@ -321,7 +322,11 @@ export interface AgentEventSql {
  * @param sql - Journal SQL client
  */
 export async function createPostgresAgentEventStore(sql: AgentEventSql): Promise<AgentEventStore> {
-  await requireEngineTables(sql, "the agent event store", ["oke_agent_run", "oke_agent_event"]);
+  await requireEngineTables(
+    sql,
+    "the agent event store",
+    ["oke_agent_run", "oke_agent_event"].map(engineRef),
+  );
 
   const isDuplicate = (err: unknown): boolean => {
     const message = err instanceof Error ? err.message : String(err);
@@ -329,7 +334,10 @@ export async function createPostgresAgentEventStore(sql: AgentEventSql): Promise
   };
 
   const readHeader = async (runId: string): Promise<AgentEventHeaderRecord | undefined> => {
-    const headers = await sql.query(`SELECT header FROM oke_agent_run WHERE run_id = ?`, [runId]);
+    const headers = await sql.query(
+      `SELECT header FROM ${ENGINE_SCHEMA}.oke_agent_run WHERE run_id = ?`,
+      [runId],
+    );
     const headerRow = headers[0];
     if (!headerRow) return undefined;
     return JSON.parse(String(headerRow.header)) as AgentEventHeaderRecord;
@@ -337,7 +345,10 @@ export async function createPostgresAgentEventStore(sql: AgentEventSql): Promise
 
   return {
     async read(runId) {
-      const headers = await sql.query(`SELECT header FROM oke_agent_run WHERE run_id = ?`, [runId]);
+      const headers = await sql.query(
+        `SELECT header FROM ${ENGINE_SCHEMA}.oke_agent_run WHERE run_id = ?`,
+        [runId],
+      );
       const headerRow = headers[0];
       if (!headerRow) return undefined;
       const header = JSON.parse(String(headerRow.header)) as AgentEventHeaderRecord;
@@ -349,7 +360,7 @@ export async function createPostgresAgentEventStore(sql: AgentEventSql): Promise
     },
     async maxSeq(runId) {
       const rows = await sql.query(
-        `SELECT COALESCE(MAX(seq), 0) AS max_seq FROM oke_agent_event WHERE run_id = ?`,
+        `SELECT COALESCE(MAX(seq), 0) AS max_seq FROM ${ENGINE_SCHEMA}.oke_agent_event WHERE run_id = ?`,
         [runId],
       );
       return Number(rows[0]?.max_seq ?? 0);
@@ -357,7 +368,7 @@ export async function createPostgresAgentEventStore(sql: AgentEventSql): Promise
     readHeader,
     async truncated(runId) {
       const rows = await sql.query(
-        `SELECT 1 AS hit FROM oke_agent_event WHERE run_id = ? AND event_type = ? AND event_name = ? LIMIT 1`,
+        `SELECT 1 AS hit FROM ${ENGINE_SCHEMA}.oke_agent_event WHERE run_id = ? AND event_type = ? AND event_name = ? LIMIT 1`,
         [runId, "CUSTOM", "oke.events.truncated"],
       );
       return rows.length > 0;
@@ -367,18 +378,18 @@ export async function createPostgresAgentEventStore(sql: AgentEventSql): Promise
       if (!current) return false;
       const until = now + AGENT_EVENT_SWEEP_CLAIM_MS;
       const updated = await sql.exec(
-        `UPDATE oke_agent_run SET sweep_claim_at = ? WHERE run_id = ? AND (sweep_claim_at IS NULL OR sweep_claim_at <= ?)`,
+        `UPDATE ${ENGINE_SCHEMA}.oke_agent_run SET sweep_claim_at = ? WHERE run_id = ? AND (sweep_claim_at IS NULL OR sweep_claim_at <= ?)`,
         [until, runId, now],
       );
       return updated.changes === 1;
     },
     async listHeaders() {
-      const rows = await sql.query(`SELECT header FROM oke_agent_run`);
+      const rows = await sql.query(`SELECT header FROM ${ENGINE_SCHEMA}.oke_agent_run`);
       return rows.map((row) => JSON.parse(String(row.header)) as AgentEventHeaderRecord);
     },
     async writeHeader(header) {
       await sql.exec(
-        `INSERT INTO oke_agent_run (run_id, header) VALUES (?, ?)
+        `INSERT INTO ${ENGINE_SCHEMA}.oke_agent_run (run_id, header) VALUES (?, ?)
          ON CONFLICT (run_id) DO UPDATE SET header = EXCLUDED.header`,
         [header.runId, JSON.stringify(header)],
       );
@@ -387,7 +398,7 @@ export async function createPostgresAgentEventStore(sql: AgentEventSql): Promise
       try {
         const columns = eventColumns(row.event);
         await sql.exec(
-          `INSERT INTO oke_agent_event (run_id, seq, event, event_type, event_name) VALUES (?, ?, ?, ?, ?)`,
+          `INSERT INTO ${ENGINE_SCHEMA}.oke_agent_event (run_id, seq, event, event_type, event_name) VALUES (?, ?, ?, ?, ?)`,
           [runId, row.seq, JSON.stringify(row.event), columns.type, columns.name],
         );
       } catch (err) {
@@ -396,8 +407,8 @@ export async function createPostgresAgentEventStore(sql: AgentEventSql): Promise
       }
     },
     async remove(runId) {
-      await sql.exec(`DELETE FROM oke_agent_event WHERE run_id = ?`, [runId]);
-      await sql.exec(`DELETE FROM oke_agent_run WHERE run_id = ?`, [runId]);
+      await sql.exec(`DELETE FROM ${ENGINE_SCHEMA}.oke_agent_event WHERE run_id = ?`, [runId]);
+      await sql.exec(`DELETE FROM ${ENGINE_SCHEMA}.oke_agent_run WHERE run_id = ?`, [runId]);
     },
   };
 }
@@ -426,7 +437,7 @@ async function readAfter(
   afterSeq: number,
 ): Promise<AgentEventRowRecord[]> {
   const rows = await sql.query(
-    `SELECT seq, event FROM oke_agent_event WHERE run_id = ? AND seq > ? ORDER BY seq`,
+    `SELECT seq, event FROM ${ENGINE_SCHEMA}.oke_agent_event WHERE run_id = ? AND seq > ? ORDER BY seq`,
     [runId, afterSeq],
   );
   return rows.map((row) => ({
