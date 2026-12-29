@@ -1,5 +1,6 @@
 /**
- * Store SQL engine telemetry — pg_stat_statements + pg_locks (read-only).
+ * Store SQL engine telemetry — pg_stat_statements + pg_locks. Reads only: the app login
+ * cannot create an extension, so a missing one is reported with the statement that adds it.
  *
  * Distinct from the SQL console and from Runs SQL. Query TEXT is a named
  * limitation ({@link STORE_SQL_STATS_PII_GAP}); live lock activity is
@@ -7,7 +8,9 @@
  */
 
 import type { ResourceRef } from "../../manifest/types.ts";
-import type { SqlStoreHandle, StoreRuntime } from "../../elements/store.ts";
+import type { SqlConnection } from "../../drivers/types.ts";
+import type { StoreRuntime } from "../../elements/store/runtime.ts";
+import { catalogConnection, readCatalog } from "./catalog-read.ts";
 
 /** Named limitation for engine-native query text (statements + live locks). */
 export const STORE_SQL_STATS_PII_GAP = "StoreSqlStatsQueryTextGap" as const;
@@ -18,7 +21,7 @@ export const PG_STAT_STATEMENTS_NOT_PRELOADED = "PgStatStatementsNotPreloaded" a
 /** Driver or vendor does not expose pg_stat_statements. */
 export const PG_STAT_STATEMENTS_UNSUPPORTED = "PgStatStatementsUnsupported" as const;
 
-/** Extension files missing or CREATE failed for a reason other than preload. */
+/** The extension was never created in this database. */
 export const PG_STAT_STATEMENTS_NOT_CREATED = "PgStatStatementsNotCreated" as const;
 
 /** Statements row cap. */
@@ -33,77 +36,11 @@ export const STORE_SQL_SLOW_MS = 100;
 /** Placeholder when live `pg_stat_activity.query` is collapsed. */
 export const STORE_SQL_LOCK_QUERY_REDACTED = "[redacted]";
 
-const STATS_SQL = `SELECT
-  queryid::text AS queryid,
-  query,
-  calls,
-  total_exec_time,
-  mean_exec_time,
-  min_exec_time,
-  max_exec_time,
-  rows,
-  shared_blks_hit,
-  shared_blks_read
-FROM pg_stat_statements
-ORDER BY total_exec_time DESC
-LIMIT ${STORE_SQL_STATS_ROW_LIMIT}`;
-
-const STATS_SQL_LEGACY = `SELECT
-  queryid::text AS queryid,
-  query,
-  calls,
-  total_time AS total_exec_time,
-  mean_time AS mean_exec_time,
-  min_time AS min_exec_time,
-  max_time AS max_exec_time,
-  rows,
-  shared_blks_hit,
-  shared_blks_read
-FROM pg_stat_statements
-ORDER BY total_time DESC
-LIMIT ${STORE_SQL_STATS_ROW_LIMIT}`;
-
-const LOCKS_SQL = `SELECT
-  blocked.pid AS blocked_pid,
-  blocked.usename AS blocked_user,
-  blocked.query AS blocked_query,
-  blocked.query_start AS blocked_at,
-  blocking.pid AS blocking_pid,
-  blocking.usename AS blocking_user,
-  blocking.query AS blocking_query,
-  blocking.state AS blocking_state,
-  blocking.wait_event_type,
-  blocking.wait_event
-FROM pg_stat_activity AS blocked
-JOIN pg_locks AS bl ON bl.pid = blocked.pid AND NOT bl.granted
-JOIN pg_locks AS gl
-  ON gl.locktype = bl.locktype
- AND gl.database IS NOT DISTINCT FROM bl.database
- AND gl.relation IS NOT DISTINCT FROM bl.relation
- AND gl.page IS NOT DISTINCT FROM bl.page
- AND gl.tuple IS NOT DISTINCT FROM bl.tuple
- AND gl.virtualxid IS NOT DISTINCT FROM bl.virtualxid
- AND gl.transactionid IS NOT DISTINCT FROM bl.transactionid
- AND gl.classid IS NOT DISTINCT FROM bl.classid
- AND gl.objid IS NOT DISTINCT FROM bl.objid
- AND gl.objsubid IS NOT DISTINCT FROM bl.objsubid
- AND gl.pid IS DISTINCT FROM bl.pid
- AND gl.granted
-JOIN pg_stat_activity AS blocking ON blocking.pid = gl.pid
-WHERE blocked.pid <> pg_backend_pid()`;
-
-const ADVISE_SQL = `SELECT
-  startup_cost_before,
-  startup_cost_after,
-  total_cost_before,
-  total_cost_after,
-  index_statements,
-  errors
-FROM index_advisor(?)`;
-
-const ADVISOR_AVAILABLE_SQL = `SELECT name, installed_version
-FROM pg_available_extensions
-WHERE name IN ('index_advisor', 'hypopg')`;
+/** What a database administrator runs, by the relation or function that was missing. */
+const CREATE_EXTENSION = {
+  pg_stat_statements: "CREATE EXTENSION IF NOT EXISTS pg_stat_statements;",
+  index_advisor: "CREATE EXTENSION IF NOT EXISTS index_advisor CASCADE;",
+} as const;
 
 /** Structured telemetry failure (HTTP error code = {@link StoreSqlStatsError.code}). */
 export class StoreSqlStatsError extends Error {
@@ -291,21 +228,13 @@ export function classifyPgStatStatementsError(err: unknown): StoreSqlStatsError 
   ) {
     return new StoreSqlStatsError(PG_STAT_STATEMENTS_UNSUPPORTED, message);
   }
+  // 42P01 undefined_table, 42883 undefined_function: the extension was never created.
   const state = sqlStateOf(err);
-  // 42P01 undefined_table — the view is missing until CREATE EXTENSION.
-  // Domain DDL off rewrites that into OKE1110 before this classifier runs.
-  if (
-    state === "42P01" ||
-    (err instanceof Error && err.name === "OkeError" && "code" in err && err.code === 1110) ||
-    lower.includes("does not exist") ||
-    lower.includes("undefined_table") ||
-    lower.includes("domain table not found") ||
-    lower.includes("unknown function") ||
-    lower.includes("index_advisor")
-  ) {
+  if (state === "42P01" || state === "42883" || lower.includes("does not exist")) {
+    const name = lower.includes("index_advisor") ? "index_advisor" : "pg_stat_statements";
     return new StoreSqlStatsError(
       PG_STAT_STATEMENTS_NOT_CREATED,
-      message.length > 0 ? message : "relation pg_stat_statements does not exist",
+      `${name} is not installed in this database. A database administrator creates it: ${CREATE_EXTENSION[name]}`,
     );
   }
   return new StoreSqlStatsError(PG_STAT_STATEMENTS_UNSUPPORTED, message);
@@ -351,7 +280,7 @@ export function computeStatsKpis(rows: readonly StoreSqlStatementRow[]): StoreSq
 }
 
 /**
- * Read pg_stat_statements (+ optional CREATE EXTENSION) and KPIs.
+ * Read pg_stat_statements and its KPIs.
  *
  * @param runtime - Store runtime
  * @param ref - SQL store ref (`sql:db`)
@@ -360,11 +289,16 @@ export async function queryStoreSqlStats(
   runtime: StoreRuntime,
   ref: ResourceRef,
 ): Promise<StoreSqlStatsResult> {
-  const handle = await openSql(runtime, ref);
-  assertPostgresDriver(handle);
-  const rawRows = await readStatStatements(handle);
-  const statements = rawRows.map(normalizeStatementRow);
-  const advisor = await readAdvisorStatus(handle);
+  const connection = await openStats(runtime, ref);
+  let statements: StoreSqlStatementRow[];
+  let advisor: StoreSqlAdvisorStatus;
+  try {
+    const rows = await readCatalog(connection, "statements", [STORE_SQL_STATS_ROW_LIMIT]);
+    statements = rows.map(normalizeStatementRow);
+    advisor = advisorStatusOf(await readCatalog(connection, "advisorStatus"));
+  } catch (err) {
+    throw classifyPgStatStatementsError(err);
+  }
   return {
     statements,
     kpis: computeStatsKpis(statements),
@@ -387,11 +321,10 @@ export async function queryStoreSqlLocks(
   ref: ResourceRef,
   options: { readonly revealPii?: boolean } = {},
 ): Promise<StoreSqlLocksResult> {
-  const handle = await openSql(runtime, ref);
-  assertPostgresDriver(handle);
+  const connection = await openStats(runtime, ref);
   const reveal = options.revealPii === true;
   try {
-    const raw = await handle.raw(LOCKS_SQL);
+    const raw = await readCatalog(connection, "locks");
     return {
       rows: raw.map((row) => normalizeLockRow(row, reveal)),
       masked: !reveal,
@@ -403,13 +336,6 @@ export async function queryStoreSqlLocks(
   }
 }
 
-/**
- * Run `index_advisor(query)` on a dedicated handle.
- *
- * @param runtime - Store runtime
- * @param ref - SQL store ref
- * @param query - Captured statement text (typically `$n` fingerprints)
- */
 /**
  * Normalise captured statement text for `index_advisor(query)`.
  * Trailing semicolons are stripped; additional statements are rejected.
@@ -430,16 +356,22 @@ export function assertAdviseQuery(query: string): string {
   return trimmed;
 }
 
+/**
+ * Run `index_advisor(query)`. The statement is a bound parameter, never part of the text.
+ *
+ * @param runtime - Store runtime
+ * @param ref - SQL store ref
+ * @param query - Captured statement text (typically `$n` fingerprints)
+ */
 export async function adviseStoreSqlIndex(
   runtime: StoreRuntime,
   ref: ResourceRef,
   query: string,
 ): Promise<StoreSqlAdviseResult> {
-  const handle = await openSql(runtime, ref);
-  assertPostgresDriver(handle);
+  const connection = await openStats(runtime, ref);
   const trimmed = assertAdviseQuery(query);
   try {
-    const rows = await handle.raw(ADVISE_SQL, [trimmed]);
+    const rows = await readCatalog(connection, "advise", [trimmed]);
     const row = rows[0] ?? {};
     return {
       startupCostBefore: row.startup_cost_before ?? null,
@@ -454,79 +386,28 @@ export async function adviseStoreSqlIndex(
   }
 }
 
-async function openSql(runtime: StoreRuntime, ref: ResourceRef): Promise<SqlStoreHandle> {
-  return (await runtime.openRef(ref, { effects: { reads: [ref] } })) as SqlStoreHandle;
-}
-
-function assertPostgresDriver(handle: SqlStoreHandle): void {
-  if (handle.driverId !== "postgres") {
+async function openStats(runtime: StoreRuntime, ref: ResourceRef): Promise<SqlConnection> {
+  const store = runtime.declarations.get(ref);
+  if (store?.facet !== "sql") {
+    throw new StoreSqlStatsError(PG_STAT_STATEMENTS_UNSUPPORTED, `Unknown SQL store: ${ref}`);
+  }
+  const connection = await catalogConnection(runtime, store.name);
+  if (connection === undefined) {
     throw new StoreSqlStatsError(
       PG_STAT_STATEMENTS_UNSUPPORTED,
-      `SQL stats require the postgres driver (got ${handle.driverId})`,
+      "SQL statistics need PostgreSQL: this store has no PostgreSQL connection",
     );
   }
+  return connection;
 }
 
-async function readStatStatements(
-  handle: SqlStoreHandle,
-): Promise<readonly Record<string, unknown>[]> {
-  try {
-    return await handle.raw(STATS_SQL);
-  } catch (first) {
-    const classified = classifyPgStatStatementsError(first);
-    if (classified.code === PG_STAT_STATEMENTS_NOT_PRELOADED) throw classified;
-    if (classified.code === PG_STAT_STATEMENTS_UNSUPPORTED) {
-      try {
-        return await handle.raw(STATS_SQL_LEGACY);
-      } catch {
-        // Missing view often arrives as a wrapped flow failure with no
-        // "does not exist" text. Create the extension, then read again.
-      }
-    }
-    await tryCreateStatStatements(handle);
-    try {
-      return await handle.raw(STATS_SQL);
-    } catch (retry) {
-      const again = classifyPgStatStatementsError(retry);
-      if (again.code === PG_STAT_STATEMENTS_NOT_PRELOADED) throw again;
-      try {
-        return await handle.raw(STATS_SQL_LEGACY);
-      } catch (legacyErr) {
-        const legacy = classifyPgStatStatementsError(legacyErr);
-        if (legacy.code === PG_STAT_STATEMENTS_NOT_PRELOADED) throw legacy;
-        throw legacy.message.length > 0 ? legacy : classified;
-      }
-    }
-  }
-}
-
-async function tryCreateStatStatements(handle: SqlStoreHandle): Promise<void> {
-  try {
-    await handle.raw("CREATE EXTENSION IF NOT EXISTS pg_stat_statements");
-  } catch (err) {
-    throw classifyPgStatStatementsError(err);
-  }
-}
-
-async function readAdvisorStatus(handle: SqlStoreHandle): Promise<StoreSqlAdvisorStatus> {
-  try {
-    const rows = await handle.raw(ADVISOR_AVAILABLE_SQL);
-    let available = false;
-    let installed = false;
-    let hypopgAvailable = false;
-    for (const row of rows) {
-      const name = typeof row.name === "string" ? row.name : "";
-      const installedVersion = row.installed_version;
-      if (name === "hypopg") hypopgAvailable = true;
-      if (name === "index_advisor") {
-        available = true;
-        installed = installedVersion != null && String(installedVersion).length > 0;
-      }
-    }
-    return { available, installed, hypopgAvailable };
-  } catch {
-    return { available: false, installed: false, hypopgAvailable: false };
-  }
+function advisorStatusOf(rows: readonly Record<string, unknown>[]): StoreSqlAdvisorStatus {
+  const advisor = rows.find((row) => row.name === "index_advisor");
+  return {
+    available: advisor !== undefined,
+    installed: advisor?.installed_version != null,
+    hypopgAvailable: rows.some((row) => row.name === "hypopg"),
+  };
 }
 
 function normalizeStatementRow(row: Record<string, unknown>): StoreSqlStatementRow {

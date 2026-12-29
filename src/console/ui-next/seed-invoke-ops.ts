@@ -6,9 +6,10 @@
  * real keel rows.
  */
 
-import type { Flow, Manifest, ResourceRef } from "../../manifest/types.ts";
+import { and, ilike, like, or } from "okmodel/pg";
+import type { DeclaredColumn, Flow, Manifest, ResourceRef } from "../../manifest/types.ts";
 import { fail } from "../../kernel/errors.ts";
-import type { KvStoreFxHandle, SqlStoreHandle, StoreRuntime } from "../../elements/store.ts";
+import type { KvStoreFxHandle, StoreRuntime } from "../../elements/store.ts";
 import { deleteStore, editStore } from "../server/store.ts";
 
 /** Page size for list / search invoke. */
@@ -130,7 +131,7 @@ export async function executeSeedInvoke(
     if (id === undefined) {
       return fail("NotFound", { id: rawId ?? "", flow: flowId });
     }
-    return deleteRow(runtime, manifest, table, filesRef, id, flowId);
+    return deleteRow(runtime, table, filesRef, id, flowId);
   }
 
   if (decl.effects?.calls?.includes("tasks.create") && stringField(input, "title")) {
@@ -156,45 +157,34 @@ async function listRows(
   const offset = resolveListOffset(input);
   const parent = parentFilter(path, input);
   const q = stringField(input, "q");
-  const where: string[] = [];
-  const params: unknown[] = [];
+  const where: Record<string, unknown> = {};
 
   if (parent) {
     if (table === "file_objects" && parent.column === "task_id") {
       const task = await getRow(runtime, "tasks", parent.value);
       const ident = typeof task?.identifier === "string" ? task.identifier : parent.value;
-      where.push(`"object_key" LIKE ?`);
-      params.push(`attachments/${ident}/%`);
+      where.object_key = like(`attachments/${ident}/%`);
     } else {
-      where.push(`"${parent.column}" = ?`);
-      params.push(parent.value);
+      where[parent.column] = parent.value;
     }
   }
   const spaceKey = stringField(input, "spaceKey", "space_key");
   if (spaceKey && SPACE_FILTER_TABLES.has(table)) {
     const space = await getRowBy(runtime, "spaces", "key", spaceKey);
-    if (space && typeof space.id === "string") {
-      where.push(`"space_id" = ?`);
-      params.push(space.id);
-    }
+    if (space && typeof space.id === "string") where.space_id = space.id;
   }
-  if (q) {
-    const columns = searchColumns(table);
-    where.push(`(${columns.map((col) => `"${col}" LIKE ?`).join(" OR ")})`);
-    const like = `%${q}%`;
-    for (let i = 0; i < columns.length; i++) params.push(like);
-  }
+  const filter = q
+    ? and([where, or(searchColumns(table).map((column) => ({ [column]: ilike(`%${q}%`) })))])
+    : where;
 
-  const clause = where.length > 0 ? ` WHERE ${where.join(" AND ")}` : "";
-  const orderBy = sanitizeOrderBy(input.orderBy);
-  const order = sanitizeOrder(input.order);
-  const sql = await openSql(runtime, { reads: true });
-  const totalRows = await sql.raw(`SELECT COUNT(*) AS "count" FROM "${table}"${clause}`, params);
-  const items = await sql.raw(
-    `SELECT * FROM "${table}"${clause} ORDER BY "${orderBy}" ${order} LIMIT ${limit} OFFSET ${offset}`,
-    params,
-  );
-  const total = Number(totalRows[0]?.count ?? totalRows[0]?.COUNT ?? items.length);
+  const rows = await seedTable(runtime, table);
+  const total = await rows.count({ where: filter });
+  const items = await rows.find({
+    where: filter,
+    orderBy: { [sanitizeOrderBy(input.orderBy)]: sanitizeOrder(input.order) },
+    limit,
+    offset,
+  });
   const nextOffset = offset + items.length;
   return {
     items,
@@ -213,7 +203,7 @@ async function createRow(
   input: Readonly<Record<string, unknown>>,
   userId: string,
 ): Promise<Record<string, unknown>> {
-  const columns = await columnsForInsert(runtime, table, input, userId);
+  const columns = await columnsForInsert(runtime, manifest, table, input, userId);
   await editStore(
     runtime,
     manifest,
@@ -231,7 +221,7 @@ async function updateRow(
   id: string,
   input: Readonly<Record<string, unknown>>,
 ): Promise<Record<string, unknown>> {
-  const patch = omitId(await mapColumns(runtime, table, input));
+  const patch = omitId(await mapColumns(runtime, manifest, table, input));
   if (Object.keys(patch).length > 0) {
     await editStore(
       runtime,
@@ -245,7 +235,6 @@ async function updateRow(
 
 async function deleteRow(
   runtime: StoreRuntime,
-  manifest: Manifest,
   table: string | null,
   filesRef: ResourceRef | null,
   id: string,
@@ -266,11 +255,11 @@ async function deleteRow(
     (typeof row?.object_key === "string" && row.object_key) || (filesRef ? id : undefined);
 
   if (filesRef && objectKey) {
-    await deleteStore(runtime, { ref: filesRef, keys: [objectKey] }, manifest);
+    await deleteStore(runtime, { ref: filesRef, keys: [objectKey] });
   }
   if (table && row) {
     const rowId = typeof row.id === "string" ? row.id : id;
-    await deleteStore(runtime, { ref: "sql:db", child: table, ids: [rowId] }, manifest);
+    await deleteStore(runtime, { ref: "sql:db", child: table, ids: [rowId] });
   }
 
   return {
@@ -317,7 +306,7 @@ async function applyAction(
     return { ok: true, id, until, ...existing };
   }
 
-  const patch = actionPatch(verb, input, now);
+  const patch = knownColumns(manifest, table, actionPatch(verb, input, now));
   if (Object.keys(patch).length > 0) {
     await editStore(
       runtime,
@@ -364,11 +353,12 @@ function actionPatch(
 
 async function columnsForInsert(
   runtime: StoreRuntime,
+  manifest: Manifest,
   table: string,
   input: Readonly<Record<string, unknown>>,
   userId: string,
 ): Promise<Record<string, unknown>> {
-  const mapped = await mapColumns(runtime, table, input);
+  const mapped = await mapColumns(runtime, manifest, table, input);
   const id =
     (typeof mapped.id === "string" && mapped.id.length > 0 ? mapped.id : undefined) ??
     `${table.replace(/s$/, "")}_${tinyId()}`;
@@ -386,11 +376,32 @@ async function columnsForInsert(
     if (mapped.status === undefined) mapped.status = "todo";
     if (mapped.priority === undefined) mapped.priority = 3;
   }
+  // The caller may name only some of the columns; the rest of the required ones start empty.
+  for (const [name, column] of Object.entries(columnsOf(manifest, table))) {
+    if (column.nullable === true || mapped[name] !== undefined) continue;
+    mapped[name] = column.type === "integer" ? 0 : "";
+  }
   return mapped;
 }
 
+function knownColumns(
+  manifest: Manifest,
+  table: string,
+  row: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const columns = columnsOf(manifest, table);
+  return Object.fromEntries(Object.entries(row).filter(([name]) => name in columns));
+}
+
+/** The table's columns, from the Manifest. */
+function columnsOf(manifest: Manifest, table: string): Record<string, DeclaredColumn> {
+  return (manifest.stores?.db?.tables?.[table]?.columns ?? {}) as Record<string, DeclaredColumn>;
+}
+
+/** Input as the table's columns. A field that names no column is not stored. */
 async function mapColumns(
   runtime: StoreRuntime,
+  manifest: Manifest,
   table: string,
   input: Readonly<Record<string, unknown>>,
 ): Promise<Record<string, unknown>> {
@@ -400,10 +411,9 @@ async function mapColumns(
     const space = await getRowBy(runtime, "spaces", "key", spaceKey);
     if (space && typeof space.id === "string") {
       mapped.space_id = space.id;
-      delete mapped.space_key;
     }
   }
-  return mapped;
+  return knownColumns(manifest, table, mapped);
 }
 
 async function getRow(
@@ -411,9 +421,7 @@ async function getRow(
   table: string,
   id: string,
 ): Promise<Record<string, unknown> | null> {
-  const sql = await openSql(runtime, { reads: true });
-  const rows = await sql.raw(`SELECT * FROM "${table}" WHERE "id" = ? LIMIT 1`, [id]);
-  return rows[0] ?? null;
+  return getRowBy(runtime, table, "id", id);
 }
 
 async function getRowBy(
@@ -422,23 +430,23 @@ async function getRowBy(
   column: string,
   value: string,
 ): Promise<Record<string, unknown> | null> {
-  const sql = await openSql(runtime, { reads: true });
-  const rows = await sql.raw(`SELECT * FROM "${table}" WHERE "${column}" = ? LIMIT 1`, [value]);
-  return rows[0] ?? null;
+  const rows = await seedTable(runtime, table);
+  return (await rows.find({ where: { [column]: value }, limit: 1 }))[0] ?? null;
 }
 
-async function openSql(
-  runtime: StoreRuntime,
-  mode: { readonly reads?: boolean; readonly writes?: boolean },
-): Promise<SqlStoreHandle> {
-  const effects = {
-    ...(mode.reads ? { reads: ["sql:db" as const] } : {}),
-    ...(mode.writes ? { writes: ["sql:db" as const] } : {}),
-  };
-  return (await runtime.openRef("sql:db", {
-    effects,
-    revealPii: true,
-  })) as SqlStoreHandle;
+/** What a seeded flow reads of a table on the OKModel client. */
+interface SeedTable {
+  find(options: object): Promise<Record<string, unknown>[]>;
+  count(options: object): Promise<number>;
+}
+
+/** The table on the store's own client, as a flow of the seeded app reads it. */
+async function seedTable(runtime: StoreRuntime, table: string): Promise<SeedTable> {
+  await runtime.startModels();
+  const db = runtime.model("db") as unknown as Readonly<Record<string, SeedTable | undefined>>;
+  const found = db[table];
+  if (found === undefined) throw new Error(`the seed has no table "${table}"`);
+  return found;
 }
 
 /**
@@ -555,8 +563,8 @@ function sanitizeOrderBy(value: unknown): string {
   return "id";
 }
 
-function sanitizeOrder(value: unknown): "ASC" | "DESC" {
-  return value === "desc" || value === "DESC" ? "DESC" : "ASC";
+function sanitizeOrder(value: unknown): "asc" | "desc" {
+  return value === "desc" || value === "DESC" ? "desc" : "asc";
 }
 
 function clampLimit(value: unknown): number {

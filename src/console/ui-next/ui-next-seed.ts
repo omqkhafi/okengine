@@ -35,7 +35,7 @@ export {
   UI_NEXT_SEED_RUN_ID,
   UI_NEXT_SEED_TOTAL_COUNT,
 } from "./ui-next-seed-runs.ts";
-export { seedUiNextStoreData, UI_NEXT_SEED_STORE_COUNTS } from "./ui-next-seed-store.ts";
+export { createUiNextSeedRuntime, UI_NEXT_SEED_STORE_COUNTS } from "./ui-next-seed-store.ts";
 
 /**
  * Append the full ui-next seed WideEvent chain to a Console runs store.

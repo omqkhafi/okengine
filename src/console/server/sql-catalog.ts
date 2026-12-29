@@ -1,42 +1,21 @@
 /**
- * SQL catalog projection for Console Store — indexes, functions, triggers,
- * extensions, RLS policies.
+ * SQL catalog projection for Console Store: indexes, functions, triggers, extensions and
+ * RLS policies. On PostgreSQL the rows are the database's. On PGlite they are what the
+ * store's schema declares.
  */
 
-import type { Manifest } from "../../manifest/types.ts";
-import { CONSOLE_SCHEMA, ENGINE_SCHEMA } from "../../drivers/engine-schema.ts";
-import { isEngineTable } from "../../elements/store/engine-model.ts";
-import type { ResourceRef } from "../../manifest/types.ts";
-import type { SqlStoreHandle } from "../../elements/store/sql-session.ts";
+import { engineTableSchema, isEngineTable } from "../../elements/store/engine-model.ts";
+import { ACCESS_SCOPES, type OkModelSchemaLike } from "../../elements/store/okmodel-schema.ts";
+import type { StoreRuntime } from "../../elements/store/runtime.ts";
 import {
-  isPgExtensionName,
-  isPgExtensionVersion,
-  PG_AVAILABLE_EXTENSIONS,
-  PG_DEFAULT_ENABLED_EXTENSIONS,
-  PG_MEMORY_STALE_VERSIONS,
   pgExtensionSource,
   pgExtensionTitle,
   pgExtensionUrl,
   pgExtensionVersionNewer,
-  quotePgExtensionName,
 } from "../../drivers/pg-extensions.ts";
-import {
-  buildAlterPolicySql,
-  buildCreatePolicySql,
-  buildDropPolicySql,
-  buildRowSecuritySql,
-  isPgIdent,
-  isPgTableRef,
-  parseSqlPolicyBehavior,
-  parseSqlPolicyCommand,
-  parseSqlPolicyRoles,
-  parseSqlPolicyRowId,
-  parseSqlPolicySpec,
-  quotePgIdent,
-  sqlPolicyRowId,
-  emitStoreSchemaPolicySource,
-  installOkeRlsHelpers,
-} from "../../drivers/pg-rls.ts";
+import type { ResourceRef } from "../../manifest/types.ts";
+import { catalogConnection, readCatalog } from "./catalog-read.ts";
+import { policyCode, type NoPolicyCode, type PolicyFacts } from "./policy-code.ts";
 import type { ConsoleStoreChild, ConsoleWillNotFire } from "./store.ts";
 
 /** Catalog folder under a SQL store. */
@@ -94,345 +73,369 @@ export function sqlCatalogStoreChildren(storeRef: ResourceRef): ConsoleStoreChil
   });
 }
 
-/**
- * Live RLS flags (`pg_class.relrowsecurity`) keyed by `schema.table`.
- *
- * @param sql - Open SQL handle
- */
-export async function listSqlTableRls(sql: SqlStoreHandle): Promise<ReadonlyMap<string, boolean>> {
-  const texts = [
-    `SELECT n.nspname AS schema, c.relname AS name, c.relrowsecurity AS rls FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.relkind IN ('r', 'p') AND n.nspname NOT IN ('pg_catalog', 'information_schema')`,
-    `SELECT relname AS name, relrowsecurity AS rls FROM pg_class`,
-  ];
-  for (const text of texts) {
-    try {
-      const rows = await sql.raw(text);
-      const out = new Map<string, boolean>();
-      for (const row of rows) {
-        const name = stringOrNull(row.name);
-        const rls = asCatalogBool(row.rls);
-        if (name !== null && rls !== null) out.set(tableKey(row.schema, name), rls);
-      }
-      return out;
-    } catch {
-      /* memory SQL has no JOIN / pg_namespace — try the flat catalog */
-    }
-  }
-  return new Map();
+/** One table's row-level security. */
+export interface TableRowSecurity {
+  readonly rls: boolean;
+  readonly policies: number;
 }
 
 /**
- * Live RLS policy counts (`pg_policies`) keyed by `schema.table`.
+ * Row-level security of each table, keyed by {@link tableKey}: the database's on PostgreSQL,
+ * the schema's on PGlite.
  *
- * Counts in process — memory SQL has no `GROUP BY` / `COUNT(*)::int`.
- *
- * @param sql - Open SQL handle
+ * @param runtime - Store runtime
+ * @param store - Store name
+ * @param schema - The store's OKModel schema, when it has one
  */
-export async function listSqlTablePolicyCounts(
-  sql: SqlStoreHandle,
-): Promise<ReadonlyMap<string, number>> {
-  try {
-    const rows = await sql.raw(`SELECT * FROM pg_policies`);
-    const out = new Map<string, number>();
-    for (const row of rows) {
-      if (!isAppCatalogSchema(row)) continue;
-      const name = stringOrNull(row.tablename ?? row.table);
-      if (name === null) continue;
-      const key = tableKey(row.schema ?? row.schemaname, name);
-      out.set(key, (out.get(key) ?? 0) + 1);
-    }
-    return out;
-  } catch {
-    return new Map();
+export async function listTableRowSecurity(
+  runtime: StoreRuntime,
+  store: string,
+  schema: OkModelSchemaLike | undefined,
+): Promise<ReadonlyMap<string, TableRowSecurity>> {
+  const connection = await catalogConnection(runtime, store);
+  if (connection !== undefined) {
+    const rows = await readCatalog(connection, "tableRls");
+    return new Map(
+      rows.map((row) => [
+        tableKey(row.schema, String(row.name)),
+        { rls: row.rls === true, policies: Number(row.policies) },
+      ]),
+    );
   }
+  if (schema === undefined) return new Map();
+  const { objects, schemaOf } = await declaredCatalog(schema);
+  const out = new Map<string, TableRowSecurity>();
+  for (const object of objects) {
+    if (object.kind !== "table") continue;
+    const { name } = object.identity;
+    const own = objects.filter((o) => o.kind === "policy" && o.identity.parent?.name === name);
+    const enabled = (object.definition.rowSecurity as { enable?: boolean } | undefined)?.enable;
+    out.set(tableKey(schemaOf(name), name), {
+      rls: enabled ?? own.some((o) => o.definition.disabled !== true),
+      policies: own.length,
+    });
+  }
+  return out;
 }
 
 /**
- * Copy RLS flags and policy counts onto SQL table children. Catalog folders
- * are unchanged.
+ * Copy row-level security onto SQL table children. Catalog folders are unchanged, and a table
+ * the database does not have keeps no flag.
  *
  * @param children - Store list children
- * @param rlsByTable - `schema.table` → RLS enabled
- * @param declared - Manifest RLS by `schema.table`, when the live catalog is empty
- * @param policyCounts - `schema.table` → live + declared policy count
+ * @param security - From {@link listTableRowSecurity}
  */
-export function applySqlTableRls(
+export function applyTableRowSecurity(
   children: readonly ConsoleStoreChild[],
-  rlsByTable: ReadonlyMap<string, boolean>,
-  declared?: ReadonlyMap<string, boolean>,
-  policyCounts?: ReadonlyMap<string, number>,
+  security: ReadonlyMap<string, TableRowSecurity>,
 ): ConsoleStoreChild[] {
   return children.map((child) => {
-    if (child.kind !== "table") return child;
-    const key = tableKey(child.schema, child.name);
-    return {
-      ...child,
-      rls: rlsByTable.get(key) ?? declared?.get(key) ?? child.rls === true,
-      rlsPolicyCount: policyCounts?.get(key) ?? child.rlsPolicyCount ?? 0,
-    };
+    const found =
+      child.kind === "table" ? security.get(tableKey(child.schema, child.name)) : undefined;
+    return found === undefined
+      ? child
+      : { ...child, rls: found.rls, rlsPolicyCount: found.policies };
   });
 }
 
 /**
- * Key of one table in the RLS and policy maps: two schemas may hold the same table name.
+ * Key of one table: two schemas may hold the same table name.
  *
  * @param schema - Schema from the catalog row or child (`public` when it has none)
  * @param table - Table name
  */
 export function tableKey(schema: unknown, table: string): string {
-  return `${stringOrNull(schema) ?? "public"}.${table}`;
-}
-
-function asCatalogBool(value: unknown): boolean | null {
-  if (value === true || value === "t" || value === "true") return true;
-  if (value === false || value === "f" || value === "false") return false;
-  return null;
+  return `${typeof schema === "string" && schema !== "" ? schema : "public"}.${table}`;
 }
 
 /**
- * Live catalog when the engine has `pg_*` views; otherwise Manifest-derived
- * indexes (PK / unique), empty functions, and the common extension catalog.
+ * The rows of one catalog folder. Each carries `origin`: `declared` when the store's schema
+ * declares the object, `live` when only the database has it, and `available` for an extension
+ * the server offers and this database has not installed.
  *
- * @param sql - Open SQL handle
+ * @param runtime - Store runtime
+ * @param store - Store name
+ * @param schema - The store's OKModel schema, when it has one
  * @param kind - Catalog folder
- * @param manifest - Manifest (fallback indexes)
- * @param storeName - Manifest store key
  * @param limit - Max rows
+ * @throws When the catalog cannot be read: a failed read is not an empty catalog
  */
 export async function listSqlCatalog(
-  sql: SqlStoreHandle,
+  runtime: StoreRuntime,
+  store: string,
+  schema: OkModelSchemaLike | undefined,
   kind: SqlCatalogKind,
-  manifest: Manifest | null,
-  storeName: string,
   limit: number,
 ): Promise<readonly Record<string, unknown>[]> {
-  const live = await tryLiveCatalog(sql, kind, limit);
-  if (kind === "policy") {
-    return overlayDeclaredPolicies(live ?? [], manifest, storeName).slice(0, limit);
-  }
-  if (live) return live;
-  if (kind === "index") return manifestIndexes(manifest, storeName).slice(0, limit);
-  if (kind === "extension") return fallbackExtensions().slice(0, limit);
-  return [];
+  const connection = await catalogConnection(runtime, store);
+  const declared = schema === undefined ? undefined : await declaredCatalog(schema);
+  if (connection === undefined) return declared?.rows(kind).slice(0, limit) ?? [];
+
+  const rows = await readCatalog(connection, kind, [limit]);
+  const known = new Set((declared?.rows(kind) ?? []).map((row) => originKey(kind, row)));
+  return rows.map((row) => {
+    const origin = known.has(originKey(kind, row)) ? "declared" : "live";
+    if (kind === "extension") {
+      const installed = textOrNull(row.installed_version) !== null;
+      return {
+        ...extensionRow(row),
+        origin: origin === "live" && !installed ? "available" : origin,
+      };
+    }
+    if (kind !== "policy") return { ...row, origin };
+    return policyRow(
+      {
+        name: String(row.name),
+        command: String(row.command),
+        permissive: row.permissive === "PERMISSIVE",
+        roles: JSON.parse(String(row.roles)) as string[],
+        using: textOrNull(row.using),
+        check: textOrNull(row.with_check),
+      },
+      { table: String(row.table), schema: String(row.schema), origin },
+      declared,
+    );
+  });
 }
 
-/**
- * Create a row-level security policy (`CREATE POLICY`).
- *
- * @param sql - Open SQL handle
- * @param patch - Policy fields
- */
-export async function createSqlPolicy(
-  sql: SqlStoreHandle,
-  patch: Readonly<Record<string, unknown>>,
-): Promise<void> {
-  try {
-    await installOkeRlsHelpers((stmt) => sql.raw(stmt));
-  } catch {
-    // Memory / engines without CREATE FUNCTION — CREATE POLICY may still run.
-  }
-  const spec = parseSqlPolicySpec(patch);
-  refuseEngineSchema(spec.table);
-  if (patch.enableRls === true) {
-    await sql.raw(buildRowSecuritySql(spec.table, true));
-  }
-  await sql.raw(buildCreatePolicySql(spec));
+/** What names an object in both the database and the declared catalog. */
+function originKey(kind: SqlCatalogKind, row: Readonly<Record<string, unknown>>): string {
+  if (kind === "extension") return String(row.name);
+  return [row.schema, row.table ?? "", row.name].map(String).join(".");
 }
 
-/**
- * Drop a row-level security policy.
- *
- * @param sql - Open SQL handle
- * @param id - Catalog row id (`table:name`)
- */
-export async function dropSqlPolicy(sql: SqlStoreHandle, id: string): Promise<void> {
-  const { table, name } = parseSqlPolicyRowId(id);
-  if (!isPgTableRef(table) || !name.trim()) {
-    throw new Error(`invalid policy id "${id}"`);
-  }
-  refuseEngineSchema(table);
-  await sql.raw(buildDropPolicySql(name, table));
+interface DeclaredObject {
+  readonly kind: string;
+  readonly identity: {
+    readonly name: string;
+    readonly parent?: { readonly name: string };
+    readonly namespace?: { readonly name?: unknown };
+  };
+  readonly definition: Readonly<Record<string, unknown>>;
+  readonly provenance?: { readonly name?: unknown; readonly origin?: unknown };
 }
 
-/**
- * Patch an existing policy. `roles` / `using` / `with_check` run
- * `ALTER POLICY`. `command` / `permissive` drop and recreate.
- *
- * @param sql - Open SQL handle
- * @param id - Catalog row id (`table:name`)
- * @param patch - Grid cell updates
- */
-export async function alterSqlPolicy(
-  sql: SqlStoreHandle,
-  id: string,
-  patch: Readonly<Record<string, unknown>>,
-): Promise<void> {
-  const { table, name } = parseSqlPolicyRowId(id);
-  if (!isPgTableRef(table) || !name.trim()) {
-    throw new Error(`invalid policy id "${id}"`);
+/** The catalog a schema declares, and the facts about its tables the policy source needs. */
+interface DeclaredCatalog {
+  readonly objects: readonly DeclaredObject[];
+  /** Schema a table lives in. The catalog names `public` for the tables OKE places itself. */
+  schemaOf(table: string): string;
+  rows(kind: SqlCatalogKind): readonly Record<string, unknown>[];
+  /** Why the policy cannot be written as source in this schema, if it cannot. */
+  refusal(table: string, policy: PolicyFacts): NoPolicyCode | undefined;
+}
+
+const catalogs = new WeakMap<object, Promise<DeclaredCatalog>>();
+
+function declaredCatalog(schema: OkModelSchemaLike): Promise<DeclaredCatalog> {
+  let found = catalogs.get(schema);
+  if (found === undefined) {
+    found = describeCatalog(schema);
+    catalogs.set(schema, found);
+    found.catch(() => catalogs.delete(schema));
   }
-  refuseEngineSchema(table);
-  const rows = await listSqlCatalog(sql, "policy", null, "", 500);
-  const current = rows.find((row) => String(row.id) === id);
-  if (!current) throw new Error(`policy "${id}" not found`);
+  return found;
+}
 
-  const nextCommand =
-    parseSqlPolicyCommand(patch.command) ?? parseSqlPolicyCommand(current.command);
-  const nextBehavior =
-    parseSqlPolicyBehavior(patch.permissive ?? patch.behavior) ??
-    parseSqlPolicyBehavior(current.permissive);
-  const commandChanged =
-    nextCommand !== null && nextCommand !== parseSqlPolicyCommand(current.command);
-  const behaviorChanged =
-    nextBehavior !== null && nextBehavior !== parseSqlPolicyBehavior(current.permissive);
+async function describeCatalog(schema: OkModelSchemaLike): Promise<DeclaredCatalog> {
+  const { describe } = await import("okmodel/migrate");
+  const described = describe(schema as unknown as Parameters<typeof describe>[0]);
+  const objects = described.catalog.objects as unknown as readonly DeclaredObject[];
+  const options = new Map<string, TableOptions>();
+  for (const entry of schema.tables as readonly ({
+    name: string;
+    options?: TableOptions;
+  } | null)[]) {
+    if (entry !== null && entry.options !== undefined) options.set(entry.name, entry.options);
+  }
+  // A `casing` schema stores another name than the one `table()` was given.
+  const optionsOf = (table: string): TableOptions | undefined => {
+    const declared = objects.find((o) => o.kind === "table" && o.identity.name === table);
+    return options.get(String(declared?.provenance?.name ?? table)) ?? options.get(table);
+  };
+  const tables = new Set(objects.filter((o) => o.kind === "table").map((o) => o.identity.name));
+  const schemaOf = (table: string): string =>
+    engineTableSchema(table) ?? optionsOf(table)?.namespace ?? "public";
 
-  if (commandChanged || behaviorChanged) {
-    const spec = parseSqlPolicySpec({
-      name,
-      table,
-      command: nextCommand ?? current.command,
-      behavior: nextBehavior ?? current.permissive,
-      roles: typeof patch.roles === "string" ? patch.roles : catalogText(current.roles, "public"),
-      using: typeof patch.using === "string" ? patch.using : catalogText(current.using, ""),
-      withCheck:
-        typeof patch.with_check === "string"
-          ? patch.with_check
-          : typeof patch.withCheck === "string"
-            ? patch.withCheck
-            : catalogText(current.with_check, ""),
+  const catalog: DeclaredCatalog = {
+    objects,
+    schemaOf,
+    rows(kind) {
+      const rows = declaredRows(kind);
+      return rows.sort((a, b) => rowOrder(a).localeCompare(rowOrder(b)));
+    },
+    refusal(table, policy) {
+      if (isEngineTable(table)) return "engine";
+      if (!tables.has(table)) return "undeclared";
+      // The policies row-level security tenancy adds to a tenant table.
+      const generated = objects.filter(
+        (o) =>
+          o.kind === "policy" &&
+          o.identity.parent?.name === table &&
+          o.provenance?.origin === "trait",
+      );
+      if (generated.some((o) => o.identity.name === policy.name)) return "tenancy";
+      if (
+        optionsOf(table)?.policies?.[ACCESS_SCOPES] !== undefined &&
+        /^access_(read|create|update|delete)$/.test(policy.name)
+      )
+        return "access";
+      return generated.length > 0 && policy.permissive ? "permissive" : undefined;
+    },
+  };
+
+  function declaredRows(kind: SqlCatalogKind): Record<string, unknown>[] {
+    if (kind === "extension") {
+      return described.extensions.map((extension) => ({
+        ...extensionRow({
+          name: extension.name,
+          default_version: null,
+          installed_version: null,
+          comment: extension.reason,
+        }),
+        enabled: true,
+        origin: "declared",
+      }));
+    }
+    return objects.flatMap((object) => {
+      const { name, parent, namespace } = object.identity;
+      const table = parent?.name ?? "";
+      const { definition } = object;
+      if (kind === "index") {
+        const constraint = object.kind === "constraint" ? definition.constraintKind : undefined;
+        const keyed = constraint === "primaryKey" || constraint === "unique";
+        if (object.kind !== "index" && !keyed) return [];
+        const columns = ((definition.columns ?? []) as readonly string[]).join(", ");
+        return [
+          {
+            name,
+            schema: schemaOf(table),
+            table,
+            columns,
+            unique: keyed || definition.unique === true,
+            def: indexText(name, table, columns, constraint, definition),
+            origin: "declared",
+          },
+        ];
+      }
+      if (object.kind !== kind) return [];
+      if (kind === "function") {
+        const args = (definition.arguments ?? []) as readonly { name: string; type: string }[];
+        return [
+          {
+            name,
+            schema: typeof namespace?.name === "string" ? namespace.name : "public",
+            args: args.map((arg) => `${arg.name} ${arg.type}`).join(", "),
+            language: definition.language,
+            origin: "declared",
+          },
+        ];
+      }
+      if (kind === "trigger") {
+        return [
+          {
+            name,
+            schema: schemaOf(table),
+            table,
+            function: (definition.calls as { readonly name: string }).name,
+            enabled: true,
+            origin: "declared",
+          },
+        ];
+      }
+      const expression = textOrNull(definition.expression);
+      const insert = definition.checkOnly === true;
+      return [
+        policyRow(
+          {
+            name,
+            command: String(definition.command).toUpperCase(),
+            permissive: definition.restrictive !== true,
+            roles: (definition.roles as readonly string[] | undefined) ?? ["public"],
+            using: insert ? null : expression,
+            check: insert ? expression : textOrNull(definition.check),
+          },
+          { table, schema: schemaOf(table), origin: "declared" },
+          catalog,
+        ),
+      ];
     });
-    await sql.raw(buildDropPolicySql(name, table));
-    await sql.raw(buildCreatePolicySql(spec));
-    return;
   }
 
-  const roles = typeof patch.roles === "string" ? parseSqlPolicyRoles(patch.roles) : undefined;
-  if (typeof patch.roles === "string" && !roles) throw new Error("invalid policy roles");
-  await sql.raw(
-    buildAlterPolicySql({
-      name,
-      table,
-      ...(roles ? { roles } : {}),
-      ...(typeof patch.using === "string" ? { using: patch.using } : {}),
-      ...(typeof patch.with_check === "string"
-        ? { withCheck: patch.with_check }
-        : typeof patch.withCheck === "string"
-          ? { withCheck: patch.withCheck }
-          : {}),
-    }),
-  );
+  return catalog;
 }
 
-/**
- * Enable or disable RLS on a table.
- *
- * @param sql - Open SQL handle
- * @param table - Table name
- * @param enabled - Desired state
- */
-export async function setSqlRowSecurity(
-  sql: SqlStoreHandle,
+/** What `table()` keeps of its options, as far as the catalog reads them. */
+interface TableOptions {
+  readonly namespace?: string;
+  readonly policies?: { readonly [ACCESS_SCOPES]?: readonly string[] };
+}
+
+/** The app's rows first, then the engine's, each by schema, table and name. */
+function rowOrder(row: Readonly<Record<string, unknown>>): string {
+  const engine = isEngineTable(String(row.table ?? row.name)) ? "1" : "0";
+  return [engine, row.schema ?? "", row.table ?? "", row.name].map(String).join("\u0001");
+}
+
+function indexText(
+  name: string,
   table: string,
-  enabled: boolean,
-): Promise<void> {
-  if (!isPgTableRef(table)) throw new Error(`invalid table name "${table}"`);
-  refuseEngineSchema(table);
-  await sql.raw(buildRowSecuritySql(table, enabled));
+  columns: string,
+  constraint: unknown,
+  definition: Readonly<Record<string, unknown>>,
+): string {
+  if (constraint === "primaryKey") return `PRIMARY KEY (${columns})`;
+  if (constraint === "unique") return `UNIQUE (${columns})`;
+  const method = textOrNull(definition.method) ?? "btree";
+  const keys = columns === "" ? (textOrNull(definition.expression) ?? "") : columns;
+  const where = textOrNull(definition.predicate);
+  return `CREATE ${definition.unique === true ? "UNIQUE " : ""}INDEX ${name} ON ${table} USING ${method} (${keys})${where === null ? "" : ` WHERE ${where}`}`;
 }
 
-/** Row security on an engine table would hide the engine's own rows from it. */
-function refuseEngineSchema(table: string): void {
-  const dot = table.indexOf(".");
-  const schema = dot > 0 ? table.slice(0, dot) : "";
-  if (ENGINE_SCHEMAS.has(schema) || isEngineTable(table.slice(dot + 1))) {
-    throw new Error(`"${table}" is an engine table: the Console only reads it`);
-  }
+function policyRow(
+  policy: PolicyFacts,
+  at: { readonly table: string; readonly schema: string; readonly origin: "declared" | "live" },
+  declared: DeclaredCatalog | undefined,
+): Record<string, unknown> {
+  const refusal = declared === undefined ? "undeclared" : declared.refusal(at.table, policy);
+  const code = refusal === undefined ? policyCode(policy) : null;
+  return {
+    id: `${at.schema === "public" ? "" : `${at.schema}.`}${at.table}:${policy.name}`,
+    name: policy.name,
+    schema: at.schema,
+    table: at.table,
+    origin: at.origin,
+    command: policy.command,
+    roles: policy.roles.join(", "),
+    permissive: policy.permissive ? "PERMISSIVE" : "RESTRICTIVE",
+    using: policy.using,
+    with_check: policy.check,
+    code: code ?? "",
+    no_code: code === null ? (refusal ?? "text") : null,
+  };
 }
 
-/** Optional `CREATE EXTENSION` clauses. */
-export type SqlExtensionCreateOptions = {
-  readonly schema?: string;
-  readonly version?: string;
-  readonly cascade?: boolean;
-};
-
-/**
- * Enable or disable a SQL extension (`CREATE` / `DROP EXTENSION`).
- *
- * @param sql - Open SQL handle
- * @param name - Extension name
- * @param enabled - Desired state
- * @param options - Optional SCHEMA / VERSION / CASCADE on create
- */
-export async function setSqlExtension(
-  sql: SqlStoreHandle,
-  name: string,
-  enabled: boolean,
-  options?: SqlExtensionCreateOptions,
-): Promise<void> {
-  if (!isPgExtensionName(name)) {
-    throw new Error(`invalid extension name "${name}"`);
-  }
-  const ident = quotePgExtensionName(name);
-  if (!enabled) {
-    await sql.raw(`DROP EXTENSION IF EXISTS ${ident}`);
-    return;
-  }
-  await sql.raw(buildCreateExtensionSql(name, options));
+function extensionRow(row: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const name = String(row.name);
+  const available = textOrNull(row.default_version);
+  const installed = textOrNull(row.installed_version);
+  return {
+    title: pgExtensionTitle(name),
+    name,
+    version: installed ?? available,
+    available,
+    upgrade: Boolean(
+      available !== null && installed !== null && pgExtensionVersionNewer(available, installed),
+    ),
+    comment: row.comment ?? "",
+    source: pgExtensionSource(name),
+    enabled: installed !== null,
+    url: pgExtensionUrl(name),
+  };
 }
 
-/**
- * `CREATE EXTENSION IF NOT EXISTS` with optional WITH clauses.
- *
- * @param name - Validated extension name
- * @param options - Optional SCHEMA / VERSION / CASCADE
- */
-export function buildCreateExtensionSql(name: string, options?: SqlExtensionCreateOptions): string {
-  const parts = [`CREATE EXTENSION IF NOT EXISTS ${quotePgExtensionName(name)}`];
-  const withParts: string[] = [];
-  const schema = options?.schema?.trim() ?? "";
-  if (schema !== "") {
-    if (!isPgIdent(schema) || schema.toLowerCase() === "pg_catalog") {
-      throw new Error(`invalid extension schema "${schema}"`);
-    }
-    withParts.push(`SCHEMA ${quotePgIdent(schema)}`);
-  }
-  const version = options?.version?.trim() ?? "";
-  if (version !== "") {
-    if (!isPgExtensionVersion(version)) {
-      throw new Error(`invalid extension version "${version}"`);
-    }
-    withParts.push(`VERSION '${version}'`);
-  }
-  if (options?.cascade === true) withParts.push("CASCADE");
-  if (withParts.length > 0) parts.push(`WITH ${withParts.join(" ")}`);
-  return parts.join(" ");
-}
-
-/**
- * Upgrade an installed extension to the engine default, or a specific version.
- *
- * @param sql - Open SQL handle
- * @param name - Extension name
- * @param to - Optional dotted version (`ALTER EXTENSION … UPDATE TO`)
- */
-export async function upgradeSqlExtension(
-  sql: SqlStoreHandle,
-  name: string,
-  to?: string,
-): Promise<void> {
-  if (!isPgExtensionName(name)) {
-    throw new Error(`invalid extension name "${name}"`);
-  }
-  if (to !== undefined && !isPgExtensionVersion(to)) {
-    throw new Error(`invalid extension version "${to}"`);
-  }
-  const ident = quotePgExtensionName(name);
-  const text =
-    to !== undefined
-      ? `ALTER EXTENSION ${ident} UPDATE TO '${to}'`
-      : `ALTER EXTENSION ${ident} UPDATE`;
-  await sql.raw(text);
+function textOrNull(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
 }
 
 function catalogColumnDescriptions(kind: SqlCatalogKind): Readonly<Record<string, string>> {
@@ -444,6 +447,7 @@ function catalogColumnDescriptions(kind: SqlCatalogKind): Readonly<Record<string
       columns: "Key columns",
       unique: "Unique / primary",
       def: "Definition",
+      origin: "Declared in the schema, or only in the database",
     };
   }
   if (kind === "function") {
@@ -452,6 +456,7 @@ function catalogColumnDescriptions(kind: SqlCatalogKind): Readonly<Record<string
       schema: "Schema",
       args: "Arguments",
       language: "Language",
+      origin: "Declared in the schema, or only in the database",
     };
   }
   if (kind === "trigger") {
@@ -461,6 +466,7 @@ function catalogColumnDescriptions(kind: SqlCatalogKind): Readonly<Record<string
       table: "Table",
       function: "Function",
       enabled: "Enabled",
+      origin: "Declared in the schema, or only in the database",
     };
   }
   if (kind === "policy") {
@@ -468,13 +474,13 @@ function catalogColumnDescriptions(kind: SqlCatalogKind): Readonly<Record<string
       name: "Policy",
       schema: "Schema",
       table: "Table",
-      origin: "Declared or live-only",
+      origin: "Declared in the schema, or only in the database",
       command: "Command",
       roles: "Roles",
       permissive: "Permissive or restrictive",
       using: "USING expression",
       with_check: "WITH CHECK expression",
-      code: "Copy as code",
+      code: "OKModel source",
     };
   }
   return {
@@ -487,265 +493,6 @@ function catalogColumnDescriptions(kind: SqlCatalogKind): Readonly<Record<string
     available: "Newest version on the engine",
     upgrade: "Newer version available",
     url: "Project or docs page",
+    origin: "Declared in the schema, only in the database, or available to install",
   };
-}
-
-async function tryLiveCatalog(
-  sql: SqlStoreHandle,
-  kind: SqlCatalogKind,
-  limit: number,
-): Promise<readonly Record<string, unknown>[] | null> {
-  const text = liveCatalogSql(kind, limit);
-  try {
-    const rows = await sql.raw(text);
-    if (kind === "extension") return rows.map((row) => projectExtensionRow(row));
-    if (kind === "policy") {
-      return rows.filter(isAppCatalogSchema).map((row) => projectPolicyRow(row));
-    }
-    if (kind === "trigger") return rows.map((row) => projectTriggerRow(row));
-    return rows;
-  } catch {
-    return null;
-  }
-}
-
-function liveCatalogSql(kind: SqlCatalogKind, limit: number): string {
-  if (kind === "index") {
-    return `SELECT indexname AS name, schemaname AS schema, tablename AS "table", indexdef AS def FROM pg_indexes WHERE schemaname NOT IN ('pg_catalog', 'information_schema') ORDER BY (schemaname IN (${ENGINE_SCHEMA_LIST})), schemaname, tablename, indexname LIMIT ${limit}`;
-  }
-  if (kind === "function") {
-    return `SELECT p.proname AS name, n.nspname AS schema, pg_get_function_identity_arguments(p.oid) AS args, l.lanname AS language FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace JOIN pg_language l ON l.oid = p.prolang WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') ORDER BY 1 LIMIT ${limit}`;
-  }
-  if (kind === "trigger") {
-    return `SELECT t.tgname AS name, n.nspname AS schema, c.relname AS "table", p.proname AS function, t.tgenabled AS enabled FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid WHERE NOT t.tgisinternal AND n.nspname NOT IN ('pg_catalog', 'information_schema') ORDER BY (n.nspname IN (${ENGINE_SCHEMA_LIST})), n.nspname, c.relname, t.tgname LIMIT ${limit}`;
-  }
-  if (kind === "policy") {
-    // Memory SQL has no `NOT IN`. Filter system schemas after the read.
-    return `SELECT * FROM pg_policies ORDER BY tablename, policyname LIMIT ${limit}`;
-  }
-  return `SELECT name, default_version AS version, comment, installed_version FROM pg_available_extensions ORDER BY name LIMIT ${limit}`;
-}
-
-const SYSTEM_SCHEMAS = new Set(["pg_catalog", "information_schema"]);
-
-/** The engine's schemas: listed after the app's, and never edited. */
-const ENGINE_SCHEMAS: ReadonlySet<string> = new Set([ENGINE_SCHEMA, CONSOLE_SCHEMA]);
-const ENGINE_SCHEMA_LIST = [...ENGINE_SCHEMAS].map((name) => `'${name}'`).join(", ");
-
-function isAppCatalogSchema(row: Record<string, unknown>): boolean {
-  const schema = stringOrNull(row.schema ?? row.schemaname) ?? "public";
-  return !SYSTEM_SCHEMAS.has(schema);
-}
-
-function projectPolicyRow(row: Record<string, unknown>): Record<string, unknown> {
-  const name = stringOrNull(row.name ?? row.policyname) ?? "";
-  const table = stringOrNull(row.table ?? row.tablename) ?? "";
-  const command = stringOrNull(row.command ?? row.cmd) ?? "ALL";
-  const roles = rolesText(row.roles);
-  const using = stringOrNull(row.using ?? row.qual);
-  const withCheck = stringOrNull(row.with_check);
-  const permissive = stringOrNull(row.permissive) ?? "PERMISSIVE";
-  const schema = stringOrNull(row.schema ?? row.schemaname) ?? "public";
-  const ref = schema === "public" ? table : `${schema}.${table}`;
-  return {
-    id: sqlPolicyRowId(ref, name),
-    name,
-    table,
-    schema,
-    command,
-    roles,
-    permissive,
-    using,
-    with_check: withCheck,
-    origin: stringOrNull(row.origin) ?? "live",
-    code: policyCopyAsCode({
-      name,
-      table,
-      command,
-      roles,
-      permissive,
-      using,
-      withCheck,
-    }),
-  };
-}
-
-function overlayDeclaredPolicies(
-  live: readonly Record<string, unknown>[],
-  manifest: Manifest | null,
-  storeName: string,
-): Record<string, unknown>[] {
-  const byId = new Map<string, Record<string, unknown>>();
-  for (const row of live) {
-    byId.set(String(row.id), { ...row, origin: "live" });
-  }
-  for (const row of declaredPoliciesFromManifest(manifest, storeName)) {
-    const existing = byId.get(row.id);
-    byId.set(row.id, existing ? { ...existing, ...row, origin: "declared" } : row);
-  }
-  return [...byId.values()];
-}
-
-function declaredPoliciesFromManifest(
-  manifest: Manifest | null,
-  storeName: string,
-): Array<Record<string, unknown> & { readonly id: string }> {
-  const tables = manifest?.stores?.[storeName]?.tables ?? {};
-  const out: Array<Record<string, unknown> & { readonly id: string }> = [];
-  for (const [table, spec] of Object.entries(tables)) {
-    for (const [name, policy] of Object.entries(spec.policies ?? {})) {
-      const command = (policy.for ?? "all").toUpperCase();
-      const roles = Array.isArray(policy.to) ? policy.to.join(", ") : (policy.to ?? "public");
-      const permissive = (policy.as ?? "permissive").toUpperCase();
-      out.push({
-        id: sqlPolicyRowId(table, name),
-        name,
-        table,
-        schema: "public",
-        command,
-        roles,
-        permissive,
-        using: policy.using ?? null,
-        with_check: policy.withCheck ?? null,
-        origin: "declared",
-        code: policyCopyAsCode({
-          name,
-          table,
-          command,
-          roles,
-          permissive,
-          using: policy.using,
-          withCheck: policy.withCheck,
-        }),
-      });
-    }
-  }
-  return out;
-}
-
-function policyCopyAsCode(input: {
-  readonly name: string;
-  readonly table: string;
-  readonly command: string;
-  readonly roles: string;
-  readonly permissive: string;
-  readonly using?: string | null;
-  readonly withCheck?: string | null;
-}): string {
-  try {
-    return emitStoreSchemaPolicySource(
-      parseSqlPolicySpec({
-        name: input.name,
-        table: input.table,
-        command: input.command,
-        behavior: input.permissive,
-        roles: input.roles,
-        using: input.using ?? "",
-        withCheck: input.withCheck ?? "",
-      }),
-    );
-  } catch {
-    return "";
-  }
-}
-
-function projectTriggerRow(row: Record<string, unknown>): Record<string, unknown> {
-  const enabled = row.enabled;
-  return {
-    name: stringOrNull(row.name) ?? "",
-    schema: stringOrNull(row.schema) ?? "public",
-    table: stringOrNull(row.table) ?? "",
-    function: stringOrNull(row.function) ?? "",
-    enabled: enabled !== "D" && enabled !== false && enabled !== 0,
-  };
-}
-
-function rolesText(value: unknown): string {
-  if (Array.isArray(value)) return value.map((part) => String(part)).join(", ");
-  if (typeof value === "string") {
-    return value.replace(/^{|}$/g, "").replaceAll('"', "");
-  }
-  return "public";
-}
-
-function projectExtensionRow(row: Record<string, unknown>): Record<string, unknown> {
-  const rawName = row.name;
-  const name = typeof rawName === "string" || typeof rawName === "number" ? String(rawName) : "";
-  const available = stringOrNull(row.available ?? row.default_version ?? row.version);
-  const enabled = extensionInstalled(row.installed_version ?? row.enabled);
-  const installed = enabled ? stringOrNull(row.installed_version) : null;
-  const stale = PG_MEMORY_STALE_VERSIONS[name];
-  const current =
-    installed ??
-    (stale && available && pgExtensionVersionNewer(available, stale) ? stale : available);
-  return {
-    title: pgExtensionTitle(name),
-    name,
-    version: current,
-    available,
-    upgrade: Boolean(available && current && pgExtensionVersionNewer(available, current)),
-    comment: row.comment ?? "",
-    source: pgExtensionSource(name),
-    enabled,
-    url: pgExtensionUrl(name),
-  };
-}
-
-function stringOrNull(value: unknown): string | null {
-  if (typeof value === "string" && value.trim() !== "") return value.trim();
-  if (typeof value === "number" && Number.isFinite(value)) return String(value);
-  return null;
-}
-
-function catalogText(value: unknown, fallback: string): string {
-  return stringOrNull(value) ?? fallback;
-}
-
-function extensionInstalled(value: unknown): boolean {
-  if (value === true || value === 1) return true;
-  if (typeof value === "string") {
-    const t = value.trim().toLowerCase();
-    return t !== "" && t !== "false" && t !== "0" && t !== "f";
-  }
-  return value != null && value !== false;
-}
-
-/**
- * Common extension catalog when the engine has no `pg_available_extensions`.
- */
-export function fallbackExtensions(): Record<string, unknown>[] {
-  const on = new Set(PG_DEFAULT_ENABLED_EXTENSIONS);
-  return PG_AVAILABLE_EXTENSIONS.map((ext) =>
-    projectExtensionRow({
-      name: ext.name,
-      version: ext.version,
-      comment: ext.comment,
-      installed_version: on.has(ext.name)
-        ? (PG_MEMORY_STALE_VERSIONS[ext.name] ?? ext.version)
-        : null,
-    }),
-  );
-}
-
-function manifestIndexes(manifest: Manifest | null, storeName: string): Record<string, unknown>[] {
-  const tables = manifest?.stores?.[storeName]?.tables ?? {};
-  const out: Record<string, unknown>[] = [];
-  for (const [table, spec] of Object.entries(tables)) {
-    const columns = spec?.columns ?? {};
-    for (const [col, raw] of Object.entries(columns)) {
-      if (!raw || typeof raw !== "object") continue;
-      const pk = "primaryKey" in raw && raw.primaryKey === true;
-      const unique = "unique" in raw && raw.unique === true;
-      if (!pk && !unique) continue;
-      out.push({
-        name: pk ? `${table}_pkey` : `${table}_${col}_key`,
-        schema: "public",
-        table,
-        columns: col,
-        unique: true,
-        def: pk ? `PRIMARY KEY (${col})` : `UNIQUE (${col})`,
-      });
-    }
-  }
-  return out.sort((a, b) => String(a.name).localeCompare(String(b.name)));
 }

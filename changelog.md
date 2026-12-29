@@ -57,10 +57,22 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - A Console edit or delete that changes no row fails with "no row was changed", and a failed browse shows the error instead of an empty table.
 - `oke doctor` reports an error for a console login with `BYPASSRLS` or that inherits `oke_app`, and for a viewer that can write or is a member of another role.
 
+#### Console — Store
+
+- **The Console no longer writes from the SQL box.** `UPDATE`, DDL and `EXPLAIN ANALYZE` are refused before they reach the database, with the write scope too. Before, the text ran on the app login with no signed identity: with `rlsTenancy` an `UPDATE` changed no row and reported success, and with `columnTenancy` it wrote any tenant and the audit log had no operator. Edit the row in its table. Writing returns with OKModel 0.12.5.
+- **Policies, row-level security and extensions are view only.** The buttons to create, change, drop, upgrade or switch them are gone, with the flow inputs behind them: PostgreSQL always refused the app login. Declare the change in the OKModel schema and run `okm generate`.
+- **The SQL box needs PostgreSQL.** On PGlite it says so.
+- **A Manifest with no live app has no SQL rows.** Its SQL store lists the declared tables, and opening one says that no database is connected.
+
 #### OKModel 0.12.4
 
 - **`okmodel` `^0.12.4` is required.** After upgrading, run `oke db generate` and apply the migration before the new app version starts: it replaces the context functions of a signed session, and with `roles.reporting` a policy without `to` also covers the reporting role. A database kept with `oke db push` needs one push, which rebuilds expression indexes that 0.12.3 built without part of their declaration. The [OKModel v0.12.4 upgrade notes](https://github.com/omqkhafi/okmodel/blob/v0.12.4/changelog.md) list the rest (partitioned tables, `auditDdl()`, `compositeTenancy()`).
 - To drop an old signing key, deploy the app without `OKE_CONTEXT_KEY_PREVIOUS` first, then run `oke migrate`. The documented order was the reverse.
+
+#### Console — Store
+
+- A policy's detail view offers it as OKModel code to paste in the schema, and says why when there is none (OKModel writes it, or its text has no exact source).
+- Every index, function, trigger, extension and policy says whether the schema declares it or it exists only in the database. On PGlite the lists show what the schema declares.
 
 #### Row access rules
 
@@ -164,7 +176,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - OKE1114 `STORE_ROLE_REFUSED`: at start, in `dev` and `prod`, the runtime refuses a postgres `DATABASE_URL` that logs in as a superuser, a role with `BYPASSRLS`, or the owner of the tables. The message names the URL to set. Tests and PGlite are not checked.
 - `oke dev` creates the three roles on its local database through the app's own `okm roles apply` (fixed dev passwords, safe to run again), writes the three URLs to `.env.local`, and keeps the admin login in `OKE_STORE_SQL_URL`. A project with no `okmodel.config.ts` keeps its admin `DATABASE_URL` and says so.
 - `oke doctor` prints `DATABASE_URL`, `MIGRATE_DATABASE_URL`, and `CONSOLE_DATABASE_URL` with the login each connects as (`databaseRoles` in `--json`), as the new finding `db_role`: an error for a superuser, `BYPASSRLS`, or owner `DATABASE_URL`; a warning for a missing migrate URL; and, without `CONSOLE_DATABASE_URL`, the note that cross-tenant editing in the Console is off and how to turn it on.
-- No runtime DDL. Every engine table is in `okeTables`, `okeAuthTables`, `okeVaultTables`, or `okeConsoleTables`, each with the grant `oke_app` really needs (see below), and the migration role makes them. The postgres journal, signal, clock, instance, and channel-ledger drivers, durable KV, the CDC outbox, the vault, API keys, identity, agent runs, decision labels, the search tables, the runs driver, and the Console operator store only check that their tables exist, and never run `CREATE`, `ALTER`, or `DROP`. The runtime works as `oke_app`, which has no right to.
+- No runtime DDL. Every engine table is in `okeTables`, `okeAuthTables`, `okeVaultTables`, or `okeConsoleTables`, each with the grant `oke_app` really needs (see below), and the migration role makes them. The postgres journal, signal, clock, instance, and channel-ledger drivers, durable KV, the CDC outbox, the vault, API keys, identity, agent runs, decision labels, the runs driver, and the Console operator store only check that their tables exist, and never run `CREATE`, `ALTER`, or `DROP`. The runtime works as `oke_app`, which has no right to.
 - OKE1115 `STORE_ENGINE_TABLES_MISSING`: a store that needs an engine table the database does not have stops with this code. It names the store and the tables and says to run the migrations (`oke migrate`, as the migration role). Before, the driver's own error (`relation "…" does not exist`) came out, or the table was created when the login could. The CDC outbox is the exception: without its table, nothing is appended to it.
 - Two processes can no longer race to create a table at boot, which was the cause of the `journal-boot` flake: the migration creates the tables once, and the processes only read the catalog.
 - Engine table grants are declared on purpose. Each of the 31 engine tables lists the privileges `oke_app` uses at runtime, read off the code that touches it, instead of `"write"` everywhere: append-only tables (`oke_signal_writes`, `oke_decision_labels`) get select and insert, tables that are never deleted from drop `DELETE`, and the vault audit chain and agent events drop `UPDATE`. `oke_console` is a member of `oke_app`, so it takes those rights and no table grants it more. A table of your own that the runtime never touches takes `grants: { app: [] }`. The full table is in [Engine tables](/docs/reference/engine-tables#grants).
@@ -223,7 +235,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Boot warns, and does not stop, when the Manifest records another catalog hash than the loaded schema has, when the built-in vault is on and no OKModel store declares `okeVaultTables`, and when no store, or more than one, declares all 22 tables of `okeTables`. The code loads only for a boot that has an OKModel store.
 - `oke check` is a new offline command. It checks the catalog hash against the Manifest file, the table lists an enabled element needs, and the one engine-state store, and prints the PostgreSQL floor and extensions. `--json` prints one object (`ok`, `findings[]` with `code`, `message`, `file`, `minPostgres`, `extensions`). Exit `0` is clean, `1` findings, `2` could not run (no `okmodel.config.ts`, the schema module throws, a facts file of another version).
 - `oke diff` classes: a changed `catalogHash` is `no-impact`; a raised `minPostgres`, an added extension, or a removed engine table is `contract-breaking`; a lowered floor or a removed extension is `no-impact`.
-- The tenant-safe, live-query, and search checks skip an OKModel store on purpose: its tenancy is declared on the schema, live queries run on the table-map store, and the facts carry no search declarations. A table-map store in the same app is checked as before.
+- The tenant-safe and live-query checks skip an OKModel store on purpose: its tenancy is declared on the schema, and live queries run on the table-map store. A table-map store in the same app is checked as before.
 - `fx.store(db)` on a `store.sql` with an OKModel schema returns the OKModel client, typed from the schema: `const { tasks, projects } = fx.store(db)`, then `tasks.find()`, `insert`, `page`, `aggregate`, `tx`. okengine enters the caller's tenant before it hands the client over, so the Flow has no `.for()`; the client has no `for`, `unscoped` or `with` to leave the scope, and destructured tables stay scoped and guarded. The engine's `okeTables` are not in the type. The client is derived once per Flow run (the same one for every `fx.store(db)` call, a `tx` callback included) and again only after `fx.auth.switchTenant`. A table-map store keeps `SqlStoreHandle`, unchanged.
 - The client runs under a call guard (`db.use(guarded(fn))` from `okmodel/calls`). Each call is checked against the Flow's capability token: a read needs `read` on `sql:<table>` (or `sql:<store>`), a write needs `write`, `batch`, `notify`, `advisoryLock` and `procedure` need the store-level ref, and an engine table is refused even when declared. A refusal is the usual OKE1001 / OKE1002 naming the Flow and the table, or the new OKE1111 for what no declaration can lift (an engine table, a client taken before `switchTenant`, a call outside `fx.step` in a durable Flow). Allowed calls are ledgered. `raw(...)` needs `sql:<store>:raw` in `effects.writes`. `tx` keeps today's behaviour: `fx.emit` in the callback stages on the signal outbox and publishes after the SQL commit.
 - Effect inference follows the OKModel client by value: `fx.store(db).tasks.find()`, `const s = fx.store(db)`, `const { tasks } = …`, `tx` callbacks and nested `tx`, `table("name")`, and local helpers that take the client, a table or `fx`. A method OKModel lists as a read is a read of `sql:<table>`, `find({ lock })` and every other method a write, `raw` an effect on `sql:<store>:raw`. A call it cannot place on a table (a computed key, a client passed to a callee it cannot resolve, a destructured `tx`, a returned client) is a read and write of `sql:<store>` and an OKE1902 warning from `oke check` and `oke build` naming the call site, never `{}`. Before, 15 of 18 OKModel-shaped call patterns inferred `{}`, which became a deny-all token and turned idempotency off. Old-form stores keep the chain walk.
@@ -305,7 +317,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 #### Drizzle schema shapes removed from the Manifest
 
 - The compiler no longer reads `createSelectSchema`, `createInsertSchema`, `createUpdateSchema` (`drizzle-orm/zod`) or `tableZod(table).select|insert|update` as a flow's `in` / `out`. Such a flow now has no schema in the Manifest, so clients, MCP tools and the Console see it as untyped. Migration: declare `in` / `out` with OKModel's `validators(app)` or `app.input`, or write the `z.object({…})`.
-- The Console's policy dialog shows `store.schema.policy(…)` source only, not a `pgPolicy(…)` copy, and `emitPgPolicySource` is gone.
+- `emitPgPolicySource` and the Console's `pgPolicy(…)` copy are gone.
 - CI fails on a new Drizzle reference in `src`, `packages`, `examples`, `site`, `README.md` or a `package.json` (`bun run drizzle:check`). The table-map store is the listed exception until it is removed.
 
 #### Drizzle CLI and schema emit removed
@@ -321,7 +333,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 #### Console and configSource on OKModel
 
 - `configSource({ db: { store } })` needs an OKModel store whose schema declares the config table (`global("…")` under tenancy), and throws when built otherwise.
-- The Console SQL console refuses "view as" on an OKModel store. Browse the table instead: the client scopes it to that principal's tenant.
+- The Console SQL console refuses "view as" on a store without `rlsTenancy`. Browse the table instead: the client scopes it to that principal's tenant.
 - Under "view as", a table of an OKModel store runs as that principal's tenant through `oke_app`. The `oke.user` and scope session values are not set.
 
 #### Old SQL path leftovers
@@ -368,7 +380,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - `changed()` flows run from the OKModel change feed, for every write: a Flow, a plain OKModel client, raw SQL, the Console, another service, a migration. Before, only a write through `fx.store` ran them. The table must declare `watch: watch({ feed: { keep: "7d" } })` (`okmodel/pg/watch`), then `oke migrate`. Each change is one `signal.once` job per flow, ordered by `table:key`: one key runs in order, other keys do not wait on it, and a failing flow retries and then dead-letters (`_oke_cdc.<flow>`).
 - The CDC payload is `{ table, op, key }` (`op` is `insert` · `update` · `delete` · `truncate`). `before`, `after`, `action`, and `id` are gone; the Flow reads the row itself. `CdcAction` and `CdcPayloadInput` are removed from the exports (`CdcOp` is new).
 - `changed("column")` is removed: `changed()` takes only `{ grants }`. `trigger.cdc.column` is gone from the Manifest and its schema.
-- A `changed()` flow that cannot run stops the boot, naming the table and the fix: a table with no `watch({ feed })`, a table that is not in an OKModel `store.sql`, a composite-tenancy table (a flow runs in one tenant id), or a feed that cannot start. PGlite and transaction poolers run it. Search `.embed()` flows follow the same rule, so a legacy table with `.embed()` no longer embeds and stops the boot.
+- A `changed()` flow that cannot run stops the boot, naming the table and the fix: a table with no `watch({ feed })`, a table that is not in an OKModel `store.sql`, a composite-tenancy table (a flow runs in one tenant id), or a feed that cannot start. PGlite and transaction poolers run it.
 - The CDC outbox and the SQL CDC sink are removed: the engine table `oke_cdc_outbox` (20 tables in `okeTables` now, so the catalog hash of the engine tables changes), `okengine/drivers/cdc-outbox`, `kernel/realtime-bind.ts`, `setSqlCdcSink`, `withCdcMutationId`, `isCdcCandidateSql`, and the `oke doctor` findings `cdc_outbox_backlog` and `cdc_outbox_retention`. Migration: run `okm generate` and acknowledge the drop (`--ack OKM1511="CDC outbox removed"`), then `oke migrate`. Drop the import of any removed symbol; `changed()` flows and live reads replace it.
 
 #### Store cache
@@ -417,6 +429,12 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - `bun run ci:quick` uses the same planner as CI, and lists the Postgres and Redis suites it skips when no server URL is set.
 
 - Internal: the seven largest source files (`console/server/flows.ts`, `compiler/extract.ts`, `runtime/json-code-block.ts`, `kernel/app.ts`, `kernel/fx.ts`, `elements/ai/runtime.ts`, `cli/dev.ts`) are split into modules by responsibility. Public exports and behaviour are unchanged.
+
+#### Console — Store
+
+- The Console reads and edits SQL rows only through the OKModel client. The catalogs and statistics are fixed queries on the app login in a read-only transaction.
+- Statistics never run `CREATE EXTENSION`. When `pg_stat_statements` is missing, Performance shows the statement for a database administrator to run, and it lists only the statements of the store's own database.
+- The seeded Console runs on an in-process PGlite with an OKModel schema, so browsing, editing and invoking use the paths of a real app. It starts in about 2.7 s, from 0.3 s.
 
 #### Console data browser
 
@@ -493,6 +511,13 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Linting runs on Bun's built-in `bun lint --type-aware` instead of the `oxlint` and `oxlint-tsgolint` packages (`lint:repo`, `lint:fix`). `.oxlintrc.json` stays: Bun reads it, and `bun lint --doctor` reports 204 rules native, none in JavaScript. The effective root config is the same 111 rules at the same levels. The gate (`--quiet`, errors only) gives the same result as before, including on an injected `react/jsx-key` error. Warning counts differ on two rules, because Bun's engine is newer than `oxlint` 1.98: `typescript/no-meaningless-void-operator` 40 → 1 and `jsx-a11y/prefer-tag-over-role` 2 → 10 (827 → 796 warnings in all). The type-aware rules run without the `tsgolint` binary. `oxlint` and `oxlint-tsgolint` leave the root `devDependencies`.
 
 ### 🐛 Fixed
+
+#### Console — Store
+
+- A table that is not in the store's schema is an error that names it, and a catalog that cannot be read shows the error. Both were empty lists.
+- The tenant list holds the tenants seen in runs. It read a table `oke_tenants` that nothing creates, and hid the error.
+- Saving or deleting a file in the Console no longer writes to an app table named `file_objects`.
+- Tables with a `bigint`, `numeric` or date column that the schema reads as a `number`, `bigint` or `Date` can be browsed, edited and deleted. OKModel refused the form's text, and a `bigint` value stopped the whole list.
 
 #### Schema facts
 

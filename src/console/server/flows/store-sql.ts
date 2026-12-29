@@ -22,7 +22,7 @@ import {
   StoreSqlAdviseIn,
   StoreKvStatsIn,
 } from "./store-sql-schemas.ts";
-import { statementError } from "../statement-error.ts";
+import { refusalData } from "../statement-error.ts";
 import { requireTenantIfDeclared, consoleStoreRls } from "./store.ts";
 
 export function createStoreSql(state: ConsoleState) {
@@ -70,7 +70,7 @@ export function createStoreSql(state: ConsoleState) {
         });
         return result;
       } catch (err) {
-        return fail("StoreRefused", { reason: statementError(err) });
+        return fail("StoreRefused", refusalData(err));
       }
     },
   });

@@ -18,11 +18,10 @@ import { isJsonResult } from "../../kernel/fx.ts";
 import { isFlowFailure } from "../../kernel/hooks.ts";
 import { storeErrorToFailure } from "../../elements/store/store-errors.ts";
 import type { Trigger } from "../../kernel/triggers.ts";
-import type { RlsIdentity } from "../../drivers/pg-rls.ts";
-import { resolveRlsIdentity } from "../../elements/store.ts";
 import { newId } from "../../kernel/new-id.ts";
 import type { Manifest } from "../../manifest/types.ts";
 import type { ConsoleIdentity } from "./state.ts";
+import { resolveViewAs, type ConsoleViewAs } from "./view-as.ts";
 
 /** Input to {@link ConsoleInvokeUserFlow}. */
 export interface InvokeUserFlowInput {
@@ -40,7 +39,7 @@ export interface InvokeUserFlowInput {
    */
   readonly revealPii?: boolean;
   /** Same bag as SQL console / browse — stamped onto host `fx.store`. */
-  readonly rls?: RlsIdentity;
+  readonly rls?: ConsoleViewAs;
   /**
    * The assumed identity's own tenant (`null`: none). Set for every invoke-as, never the
    * operator's: the host runs the flow in this tenant or in none. Absent for an Operator invoke.
@@ -101,7 +100,7 @@ export type ResolvedInvokeAs =
       readonly asUserId: string;
       readonly asGate: string | null;
       readonly bypassGates: boolean;
-      readonly rls: RlsIdentity | null;
+      readonly rls: ConsoleViewAs | null;
       /** The identity's own tenant; `null` for none, and for a Gate or the public. Absent for the Operator. */
       readonly tenantId?: string | null;
       /** Absent for the Operator (not an invoke-as). */
@@ -195,7 +194,7 @@ export function resolveInvokeAs(
       asUserId: identity.id,
       asGate: asGate ?? null,
       bypassGates: false,
-      rls: resolveRlsIdentity({
+      rls: resolveViewAs({
         asUserId: identity.id,
         asGate: asGate ?? null,
         identities,
@@ -232,7 +231,7 @@ export function resolveInvokeAs(
       asUserId: "public",
       asGate: "public",
       bypassGates: false,
-      rls: resolveRlsIdentity({ asGate: "public", manifest }),
+      rls: resolveViewAs({ asGate: "public", manifest }),
       tenantId: null,
       viewAs: viewAs(),
     };
@@ -253,7 +252,7 @@ export function resolveInvokeAs(
     asUserId: "",
     asGate,
     bypassGates: false,
-    rls: resolveRlsIdentity({ asGate, manifest }),
+    rls: resolveViewAs({ asGate, manifest }),
     tenantId: null,
     viewAs: viewAs(),
   };

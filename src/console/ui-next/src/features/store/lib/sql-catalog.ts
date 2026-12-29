@@ -28,30 +28,12 @@ export function childCatalogKind(child: StoreListChild): SqlCatalogKind | null {
 }
 
 /**
- * True when the child is Indexes / Functions / Extensions (not a table).
+ * True when the child is a catalog folder (not a table).
  *
  * @param child - Store-list child
  */
 export function isSqlCatalogChild(child: StoreListChild): boolean {
   return childCatalogKind(child) !== null;
-}
-
-/**
- * True when the child is the Extensions catalog (enable / disable).
- *
- * @param child - Store-list child
- */
-export function isSqlExtensionChild(child: StoreListChild): boolean {
-  return childCatalogKind(child) === "extension";
-}
-
-/**
- * True when the child is the RLS Policies catalog.
- *
- * @param child - Store-list child
- */
-export function isSqlPolicyChild(child: StoreListChild): boolean {
-  return childCatalogKind(child) === "policy";
 }
 
 /**
@@ -68,7 +50,7 @@ export function storeChildShowsRls(child: StoreListChild): boolean {
 /**
  * Policy count for the resource-header RLS chip.
  *
- * Prefers the store-list stamp; falls back to Manifest `table.policies`.
+ * Prefers the store list's count; falls back to Manifest `table.policies`.
  *
  * @param child - Store-list child
  * @param manifest - Current Manifest, or null

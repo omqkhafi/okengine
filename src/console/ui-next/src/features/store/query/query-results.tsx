@@ -182,7 +182,10 @@ export function QueryResults({
           active={view === "raw"}
           onClick={() => setView("raw")}
         />
-        <span className="flex min-w-0 flex-1 items-center truncate px-2 text-[11px] text-muted-foreground">
+        <span
+          className="flex min-w-0 flex-1 items-center truncate px-2 text-[11px] text-muted-foreground"
+          dir={error ? "auto" : undefined}
+        >
           {error
             ? error
             : pending
@@ -239,6 +242,7 @@ export function QueryResults({
                 <p
                   className="px-3 py-4 font-mono text-xs leading-relaxed text-destructive"
                   role="alert"
+                  dir="auto"
                 >
                   {error}
                 </p>

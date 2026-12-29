@@ -290,7 +290,7 @@ export interface ConsoleState {
       readonly tenant?: string;
       readonly asGate?: string;
       readonly asUserId?: string;
-      readonly rls?: import("../../drivers/pg-rls.ts").RlsIdentity;
+      readonly rls?: import("./view-as.ts").ConsoleViewAs;
       readonly operator?: string;
     },
   ) => Promise<{
@@ -961,7 +961,7 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
       rejectConsoleAuthMutation(input.ref);
       const store = await markPanel<typeof import("./store.ts")>("store");
       if (!state.storeRuntime) return { deleted: 0 };
-      return store.deleteStore(state.storeRuntime, input, state.manifest);
+      return store.deleteStore(state.storeRuntime, input);
     },
     purgeStoreCache: async (resource) => {
       const store = await markPanel<typeof import("./store.ts")>("store");

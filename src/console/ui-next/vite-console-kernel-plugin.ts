@@ -191,11 +191,10 @@ export function okeConsoleKernelPlugin(): Plugin {
           throw new Error("console seeded: Console bootResult.runs missing");
         }
         await appendUiNextSeedRun(runs);
-        if (handle.console.state.storeRuntime) {
-          const { seedUiNextStoreData } =
-            await importSource<typeof import("./ui-next-seed.ts")>("./ui-next-seed.ts");
-          await seedUiNextStoreData(handle.console.state.storeRuntime);
-        }
+        const { createUiNextSeedRuntime } =
+          await importSource<typeof import("./ui-next-seed.ts")>("./ui-next-seed.ts");
+        const storeRuntime = await createUiNextSeedRuntime();
+        handle.console.state.storeRuntime = storeRuntime;
         // Same thin host substitute as the Playwright fixture — Replay hits
         // real console.traces.replay → runReplay without a project entry.
         handle.console.state.replayTrace = async ({ event, dryRun }) => ({
@@ -204,9 +203,7 @@ export function okeConsoleKernelPlugin(): Plugin {
         const { bootUiNextSeedInvoke } =
           await importSource<typeof import("./seed-invoke-host.ts")>("./seed-invoke-host.ts");
         const seedInvoke = await bootUiNextSeedInvoke({
-          ...(handle.console.state.storeRuntime
-            ? { storeRuntime: handle.console.state.storeRuntime }
-            : {}),
+          storeRuntime,
           manifest: UI_NEXT_SEEDED_MANIFEST,
         });
         handle.console.state.invokeUserFlow = seedInvoke.invokeUserFlow;

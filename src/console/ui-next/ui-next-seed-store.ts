@@ -1,5 +1,7 @@
 /**
- * Lived-in keel Store rows for Console ui-next seed.
+ * Lived-in keel Store for the Console ui-next seed: an OKModel schema on an in-process PGlite
+ * of its own, filled through the client, so browse, edit, delete and the invoke flows run what
+ * an app's Console runs.
  *
  * Workspace ENG / DES / GTM — spaces, goals, projects, sections, tasks,
  * comments, plus KV drafts/reminders, keel workspace files
@@ -7,20 +9,25 @@
  * and task / document / comment / project indexes.
  */
 
-import { defineTable } from "../../elements/store.ts";
-import { classify } from "../../elements/store/classify.ts";
-import {
-  UI_NEXT_SEED_APP_SYSTEM_ROWS,
-  UI_NEXT_SEED_APP_SYSTEM_TABLES,
-} from "./ui-next-seed-app-schema.ts";
+import { schema, t, table } from "okmodel/pg";
+import { memoryFilesDriver, memoryIndexDriver, memoryKvDriver } from "../../drivers/memory.ts";
 import type { SqlRow } from "../../drivers/types.ts";
-import type { SqlStoreHandle } from "../../elements/store/sql-session.ts";
-import type {
-  FilesStoreFxHandle,
-  KvStoreFxHandle,
-  StoreRuntime,
-  VectorIndexStoreFxHandle,
-} from "../../elements/store/runtime.ts";
+import {
+  createStoreRuntime,
+  files as declareFiles,
+  index as declareIndex,
+  kv as declareKv,
+  sql as declareSql,
+  type FilesStoreFxHandle,
+  type KvStoreFxHandle,
+  type StoreRuntime,
+  type VectorIndexStoreFxHandle,
+} from "../../elements/store.ts";
+import type { ModelConnect } from "../../elements/store/okmodel.ts";
+import { engineTableSchema } from "../../elements/store/engine-model.ts";
+import type { ColumnClassification, DeclaredColumn, Table } from "../../manifest/types.ts";
+import { UI_NEXT_SEED_APP_SYSTEM_ROWS } from "./ui-next-seed-app-schema.ts";
+import { UI_NEXT_SEEDED_MANIFEST } from "./ui-next-seed-manifest.ts";
 
 /** Extra generated volume on top of the featured Harbor story rows. */
 const GENERATED = {
@@ -851,160 +858,115 @@ export const UI_NEXT_SEED_STORE_COUNTS = {
   sqlCrons: UI_NEXT_SEED_APP_SYSTEM_ROWS.oke_crons?.length ?? 0,
 } as const;
 
+/** One seed column as the Manifest declares it. The system tables keep times in integers. */
+function seedColumn(name: string, spec: DeclaredColumn) {
+  const base =
+    spec.type === "integer"
+      ? t.bigint({ as: "number" })
+      : spec.type === "text"
+        ? t.text()
+        : undefined;
+  if (base === undefined) throw new Error(`seed column "${name}" has type ${spec.type}`);
+  const column = spec.nullable === true ? base.nullable() : base;
+  return spec.pii === true || spec.sensitive === true ? column.sensitive() : column;
+}
+
+/** The seed's tables as the OKModel schema an app would write for them. */
+function seedSchema(tables: Readonly<Record<string, Table>>) {
+  return schema({
+    tables: Object.entries(tables).map(([name, spec]) => {
+      const columns = Object.entries((spec.columns ?? {}) as Record<string, DeclaredColumn>);
+      const namespace = engineTableSchema(name);
+      return table(
+        name,
+        Object.fromEntries(columns.map(([key, column]) => [key, seedColumn(key, column)])),
+        {
+          primaryKey: columns
+            .filter(([, column]) => column.primaryKey === true)
+            .map(([key]) => key),
+          ...(namespace !== undefined ? { namespace } : {}),
+        },
+      );
+    }),
+  });
+}
+
+/** PII and sensitive columns of the seed's tables, for the browse mask. */
+function seedClassify(
+  tables: Readonly<Record<string, Table>>,
+): Record<string, Record<string, ColumnClassification>> {
+  return Object.fromEntries(
+    Object.entries(tables).map(([name, spec]) => [
+      name,
+      Object.fromEntries(
+        Object.entries((spec.columns ?? {}) as Record<string, DeclaredColumn>).flatMap(
+          ([key, { pii, sensitive }]) =>
+            pii === true || sensitive === true
+              ? [[key, { ...(pii ? { pii } : {}), ...(sensitive ? { sensitive } : {}) }]]
+              : [],
+        ),
+      ),
+    ]),
+  );
+}
+
 /**
- * Seed real Store rows/keys/objects/vectors into the Console Manifest memory
- * runtime so every facet browse is non-empty (SQL/KV/Files/Index).
- *
- * @param runtime - Booted Console Store runtime
+ * A Store runtime with the seed in it: SQL on a PGlite of its own, KV, files and index in
+ * memory. Hand it to the Console as its `storeRuntime`.
  */
-export async function seedUiNextStoreData(runtime: StoreRuntime): Promise<void> {
-  const sql = (await runtime.openRef("sql:db", {
-    effects: { writes: ["sql:db"] },
-    revealPii: true,
-  })) as SqlStoreHandle;
+export async function createUiNextSeedRuntime(): Promise<StoreRuntime> {
+  const stores = UI_NEXT_SEEDED_MANIFEST.stores ?? {};
+  const tables = stores.db?.tables ?? {};
+  const appSchema = seedSchema(tables);
+  const { connect, open } = await import("okmodel/pg/pglite");
+  const { testing } = await import("okmodel/testing");
+  const pool = await open();
+  await testing(pool, { schema: appSchema });
+  const runtime = createStoreRuntime({
+    drivers: { kv: memoryKvDriver, files: memoryFilesDriver, index: memoryIndexDriver },
+    modelAdapter: "pglite",
+    modelConnect: async () =>
+      ((_target, options) => connect(pool, options as never)) satisfies ModelConnect,
+    // Names no server: the client above is already open.
+    sqlUrl: "pglite:ui-next-seed",
+  });
+  for (const [name, store] of Object.entries(stores)) {
+    if (store.facet === "sql") {
+      runtime.register(declareSql(name, { schema: appSchema, classify: seedClassify(tables) }));
+    } else if (store.facet === "kv") runtime.register(declareKv(name));
+    else if (store.facet === "files") runtime.register(declareFiles(name));
+    else runtime.register(declareIndex(name, { dims: 3 }));
+  }
+  await runtime.startModels();
+  await seedRows(runtime.model("db")! as unknown as SeedClient);
+  await seedObjects(runtime);
+  return runtime;
+}
 
-  const spaces = defineTable("spaces", {
-    id: true,
-    key: true,
-    name: true,
-    color: true,
-  });
-  const members = defineTable("members", {
-    id: true,
-    space_id: true,
-    name: true,
-    email: classify({ pii: true }),
-    role: true,
-  });
-  const goals = defineTable("goals", {
-    id: true,
-    name: true,
-    status: true,
-    owner_email: classify({ pii: true }),
-    target_date: true,
-  });
-  const projects = defineTable("projects", {
-    id: true,
-    space_id: true,
-    goal_id: true,
-    name: true,
-    status: true,
-    lead_email: classify({ pii: true }),
-    start_date: true,
-    target_date: true,
-    color: true,
-  });
-  const sections = defineTable("sections", {
-    id: true,
-    project_id: true,
-    name: true,
-    sort_order: true,
-  });
-  const tasks = defineTable("tasks", {
-    id: true,
-    identifier: true,
-    title: true,
-    description: true,
-    kind: true,
-    priority: true,
-    estimate: true,
-    status: true,
-    space_id: true,
-    project_id: true,
-    section_id: true,
-    parent_id: true,
-    due_date: true,
-    completed_at: true,
-    archived_at: true,
-    creator_email: classify({ pii: true }),
-    role_needed: true,
-  });
-  const assignees = defineTable("task_assignees", {
-    id: true,
-    task_id: true,
-    assignee_email: classify({ pii: true }),
-  });
-  const comments = defineTable("comments", {
-    id: true,
-    task_id: true,
-    author_email: classify({ pii: true }),
-    body: true,
-  });
-  const documents = defineTable("documents", {
-    id: true,
-    title: true,
-    body: true,
-    parent_kind: true,
-    parent_id: true,
-  });
-  const fileObjects = defineTable("file_objects", {
-    id: true,
-    object_key: true,
-    original_name: true,
-    content_type: true,
-    size_bytes: true,
-    store_ref: true,
-  });
-  const updates = defineTable("project_updates", {
-    id: true,
-    project_id: true,
-    health: true,
-    body: true,
-    author_email: classify({ pii: true }),
-  });
-  const views = defineTable("views", {
-    id: true,
-    project_id: true,
-    name: true,
-    kind: true,
-    filters_json: true,
-    owner_email: classify({ pii: true }),
-  });
-  const forms = defineTable("forms", {
-    id: true,
-    project_id: true,
-    name: true,
-    schema_json: true,
-  });
-  const submissions = defineTable("form_submissions", {
-    id: true,
-    form_id: true,
-    task_id: true,
-    payload_json: true,
-    customer_name: true,
-  });
-  const inbox = defineTable("inbox", {
-    id: true,
-    member_email: classify({ pii: true }),
-    kind: true,
-    title: true,
-    ref_id: true,
-    read_at: true,
-  });
-  const tags = defineTable("tags", {
-    id: true,
-    name: true,
-    group_name: true,
-  });
+/** The one call the seed makes on each table. */
+type SeedClient = Readonly<
+  Record<string, { insert(rows: readonly SqlRow[], options: object): Promise<unknown> }>
+>;
 
-  const tables: ReadonlyArray<readonly [ReturnType<typeof defineTable>, readonly SqlRow[]]> = [
-    [spaces, SEED_SPACES],
-    [members, [...SEED_MEMBERS, ...KEEL_VOLUME.members]],
-    [goals, SEED_GOALS],
-    [projects, [...SEED_PROJECTS, ...KEEL_VOLUME.projects]],
-    [sections, SEED_SECTIONS],
-    [tags, SEED_TAGS],
-    [tasks, [...SEED_TASKS, ...KEEL_VOLUME.tasks]],
-    [assignees, SEED_ASSIGNEES],
-    [comments, [...SEED_COMMENTS, ...KEEL_VOLUME.comments]],
-    [documents, [...SEED_DOCUMENTS, ...KEEL_VOLUME.documents]],
-    [updates, SEED_UPDATES],
-    [views, SEED_VIEWS],
-    [forms, SEED_FORMS],
-    [submissions, SEED_SUBMISSIONS],
-    [inbox, SEED_INBOX],
+async function seedRows(db: SeedClient): Promise<void> {
+  const tables: ReadonlyArray<readonly [string, readonly SqlRow[]]> = [
+    ["spaces", SEED_SPACES],
+    ["members", [...SEED_MEMBERS, ...KEEL_VOLUME.members]],
+    ["goals", SEED_GOALS],
+    ["projects", [...SEED_PROJECTS, ...KEEL_VOLUME.projects]],
+    ["sections", SEED_SECTIONS],
+    ["tags", SEED_TAGS],
+    ["tasks", [...SEED_TASKS, ...KEEL_VOLUME.tasks]],
+    ["task_assignees", SEED_ASSIGNEES],
+    ["comments", [...SEED_COMMENTS, ...KEEL_VOLUME.comments]],
+    ["documents", [...SEED_DOCUMENTS, ...KEEL_VOLUME.documents]],
+    ["project_updates", SEED_UPDATES],
+    ["views", SEED_VIEWS],
+    ["forms", SEED_FORMS],
+    ["form_submissions", SEED_SUBMISSIONS],
+    ["inbox", SEED_INBOX],
     [
-      fileObjects,
+      "file_objects",
       [...SEED_FILES, ...KEEL_VOLUME.files].map((entry) => ({
         id: entry.key,
         object_key: entry.key,
@@ -1022,31 +984,13 @@ export async function seedUiNextStoreData(runtime: StoreRuntime): Promise<void> 
     ],
   ];
 
-  for (const [table, rows] of tables) {
-    await sql.ensureTable(table);
-    for (const row of rows) {
-      await sql.insert(table).values(row);
-    }
+  const system = Object.entries(UI_NEXT_SEED_APP_SYSTEM_ROWS) as [string, SqlRow[]][];
+  for (const [name, rows] of [...tables, ...system]) {
+    await db[name]!.insert(rows, { returning: false });
   }
+}
 
-  for (const [name, rows] of Object.entries(UI_NEXT_SEED_APP_SYSTEM_ROWS)) {
-    const declared = UI_NEXT_SEED_APP_SYSTEM_TABLES[name]?.columns ?? {};
-    const columns: Record<string, true | ReturnType<typeof classify>> = {};
-    for (const [key, spec] of Object.entries(declared)) {
-      const pii = spec.pii === true;
-      const sensitive = spec.sensitive === true;
-      columns[key] =
-        pii || sensitive
-          ? classify({ ...(pii ? { pii } : {}), ...(sensitive ? { sensitive } : {}) })
-          : true;
-    }
-    const table = defineTable(name, columns);
-    await sql.ensureTable(table);
-    for (const row of rows) {
-      await sql.insert(table).values(row as SqlRow);
-    }
-  }
-
+async function seedObjects(runtime: StoreRuntime): Promise<void> {
   const kv = (await runtime.openRef("kv:cache", {
     effects: { writes: ["kv:cache"] },
   })) as KvStoreFxHandle;

@@ -295,6 +295,7 @@ No Console login skips row-level security. Reads go to the read-only viewer logi
 | Operator, editing        | `oke_console`, `role: oke_app` | The row, inside its tenant.                   |
 | Editing as a user / Gate | `oke_app`                      | What that principal may change.               |
 | SQL box read             | `oke_viewer`                   | What the statement returns, up to 500 rows.   |
+| Catalogs and statistics  | `oke_app`, read-only           | Fixed queries. Never text you typed.          |
 
 An edit is signed with `console:store.sql:write` only when the operator holds it. A write the policies refuse changes no row, and the Console says so.
 
@@ -311,7 +312,28 @@ using: or([
 
 Columns marked `.hidden()` are never shown, and the viewer has no grant on them, so `select *` on such a table is refused in the SQL box: name the columns. Columns classified `pii` are masked until you reveal them, by column name in the SQL box.
 
-The SQL box runs a plain `EXPLAIN` in a read-only transaction. `EXPLAIN ANALYZE` runs the statement, so it needs the write scope like any write. With `rlsTenancy` the box can also view as a principal; with `columnTenancy` browse the table instead.
+### SQL box
+
+The SQL box needs PostgreSQL and only reads. A plain `EXPLAIN` runs in a read-only transaction. With `rlsTenancy` the box can also view as a principal: the principal is signed into the read. With `columnTenancy` browse the table instead.
+
+A write is refused before it reaches the database, and `EXPLAIN ANALYZE` counts as one because it runs the statement. Without `console:store.sql:write` the message names the scope; with it, the message is:
+
+```text
+Writing from the SQL box needs OKModel 0.12.5. Edit the row in its table instead: that keeps the tenant and the audit log right.
+```
+
+### Policies, extensions and indexes
+
+These lists are view only, because the Console never logs in as the owner of your tables. Each entry says whether your schema declares it or it exists only in the database; an extension can also be available and not installed.
+
+| You want to                | Do this                                                                                                                         |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Add or change a policy     | Edit `policies` in the schema, then `okm generate` and migrate.                                                                 |
+| Keep a policy made by hand | Open it in the Console and copy its OKModel code into the schema. A policy OKModel writes itself shows the reason, and no code. |
+| Turn on row-level security | Declare `rlsTenancy` or a policy on the table.                                                                                  |
+| Add an extension           | Add it to `extensions` on the schema, then migrate. `pg_stat_statements` is created by a database administrator.                |
+
+On PGlite the lists show what the schema declares.
 
 ## Table-map stores
 

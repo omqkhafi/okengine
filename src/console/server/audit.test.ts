@@ -14,16 +14,19 @@ import { createStoreRuntime, type StoreRuntime } from "../../elements/store/runt
 import { signedPostgres, type SignedPostgres } from "../../kernel/signed-db.fixture.ts";
 import { OKE_TEST_POSTGRES_URL } from "../../tables/test-helpers.ts";
 import { leaseSharedModelDb } from "../../test/shared-model-db.ts";
+import { deleteStore, editStore, queryStore, runStoreSql } from "./store.ts";
 import { readAuditLog, readRowHistory } from "./audit.ts";
 
 const KEY = "console-audit-context-key-0123456789abcdef";
 const { schema } = auditSchema([KEY]);
 const FIXTURE = new URL("../../elements/store/audit.fixture.ts", import.meta.url).pathname;
-const SOURCE = `import { auditSchema } from ${JSON.stringify(FIXTURE)};
-export const appSchema = auditSchema([process.env.OKE_CONTEXT_KEY]).schema;
+const source = (
+  tenancy: "rls" | "column",
+) => `import { auditSchema } from ${JSON.stringify(FIXTURE)};
+export const appSchema = auditSchema([process.env.OKE_CONTEXT_KEY], { tenancy: "${tenancy}" }).schema;
 `;
 const { sql: _sql, ...memoryOthers } = memoryDrivers;
-const OPERATOR = { operator: "operator:test" };
+const OPERATOR = { operator: "operator:test", operatorScopes: ["console:*"] };
 
 interface Case {
   runtime: StoreRuntime;
@@ -48,11 +51,15 @@ async function pgliteCase(): Promise<Case> {
   };
 }
 
-async function postgresCase(): Promise<Case> {
-  const database: SignedPostgres = await signedPostgres(OKE_TEST_POSTGRES_URL!, SOURCE, {
+async function postgresCase(tenancy: "rls" | "column"): Promise<Case> {
+  const database: SignedPostgres = await signedPostgres(OKE_TEST_POSTGRES_URL!, source(tenancy), {
     OKE_CONTEXT_KEY: KEY,
   });
-  const before = process.env.VIEWER_DATABASE_URL;
+  const before = {
+    CONSOLE_DATABASE_URL: process.env.CONSOLE_DATABASE_URL,
+    VIEWER_DATABASE_URL: process.env.VIEWER_DATABASE_URL,
+  };
+  process.env.CONSOLE_DATABASE_URL = database.urls.console;
   process.env.VIEWER_DATABASE_URL = database.urls.viewer;
   const runtime = createStoreRuntime({
     drivers: { sql: postgresDriver, ...memoryOthers },
@@ -61,12 +68,14 @@ async function postgresCase(): Promise<Case> {
     modelConnect: async () => (url, options) =>
       connect(url!, { ...(options as object), catalogDir: database.catalogDir } as never),
   });
-  runtime.register(store.sql("db", { schema }));
+  runtime.register(store.sql("db", { schema: auditSchema([KEY], { tenancy }).schema }));
   return {
     runtime,
     async close() {
-      if (before === undefined) delete process.env.VIEWER_DATABASE_URL;
-      else process.env.VIEWER_DATABASE_URL = before;
+      for (const [name, value] of Object.entries(before)) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
       await runtime.close();
       await database.drop();
     },
@@ -75,7 +84,12 @@ async function postgresCase(): Promise<Case> {
 
 const variants = [
   { name: "pglite", open: pgliteCase },
-  ...(OKE_TEST_POSTGRES_URL ? [{ name: "postgres", open: postgresCase }] : []),
+  ...(OKE_TEST_POSTGRES_URL
+    ? (["rls", "column"] as const).map((tenancy) => ({
+        name: `postgres, ${tenancy} tenancy`,
+        open: () => postgresCase(tenancy),
+      }))
+    : []),
 ];
 
 type Table = {
@@ -124,6 +138,20 @@ for (const variant of variants) {
       expect(page.next).toBeUndefined();
     });
 
+    test("a refused write from the SQL box leaves the rows and the log as they were", async () => {
+      const rows = async () =>
+        (await queryStore(box.runtime, null, { ref: "sql:db", child: "invoices", ...OPERATOR }))
+          .rows;
+      const before = [await rows(), await read()];
+      await expect(
+        runStoreSql(box.runtime, "sql:db", "UPDATE invoices SET title = 'x'", {
+          allowWrite: true,
+          ...OPERATOR,
+        }),
+      ).rejects.toThrow("Writing from the SQL box needs OKModel 0.12.5.");
+      expect([await rows(), await read()]).toEqual(before);
+    });
+
     test("filters by table, person, tenant, operation and period", async () => {
       expect(await summary({ person: "u2" })).toEqual(["u2 insert b"]);
       expect(await summary({ tenant: "a", op: "insert" })).toEqual(["u1 insert a"]);
@@ -156,6 +184,29 @@ for (const variant of variants) {
         OPERATOR,
       );
       expect(unknown.enabled).toBe(false);
+    });
+
+    test("an edit and a delete from the data browser record the operator", async () => {
+      const id = Number((await read({ tenant: "b" })).entries[0]!.rowKey);
+      const at = { ref: "sql:db", child: "invoices", tenant: "b", ...OPERATOR } as const;
+      await editStore(
+        box.runtime,
+        null,
+        { ...at, id: String(id), patch: { title: "dos" } },
+        { production: false, dryRun: false },
+      );
+      await deleteStore(box.runtime, { ...at, ids: [String(id)] });
+      const [removed, edited] = (await read({ tenant: "b" })).entries;
+      expect(removed).toMatchObject({
+        op: "delete",
+        rowKey: String(id),
+        principal: "operator:test",
+      });
+      expect(edited).toMatchObject({
+        op: "update",
+        principal: "operator:test",
+        changes: { title: ["two", "dos"] },
+      });
     });
   });
 }

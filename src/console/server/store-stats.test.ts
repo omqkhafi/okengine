@@ -3,8 +3,6 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { defineTable } from "../../elements/store.ts";
-import type { Manifest } from "../../manifest/types.ts";
 import {
   assertAdviseQuery,
   classifyPgStatStatementsError,
@@ -20,19 +18,7 @@ import {
   STORE_SQL_STATS_PII_GAP,
   StoreSqlStatsError,
 } from "./store-stats.ts";
-import { createManifestStoreRuntime } from "./store.ts";
-
-const MANIFEST: Manifest = {
-  oke: "1.0",
-  app: "store-stats-test",
-  flows: {},
-  stores: {
-    db: {
-      facet: "sql",
-      tables: { bookings: {} },
-    },
-  },
-};
+import { bookingsRuntime } from "./bookings-store.fixture.ts";
 
 describe("classifyPgStatStatementsError", () => {
   test("PgStatStatementsNotPreloaded is structured — not a generic 500", () => {
@@ -59,20 +45,21 @@ describe("classifyPgStatStatementsError", () => {
     ).toBe(PG_STAT_STATEMENTS_UNSUPPORTED);
   });
 
-  test("missing relation is not-created (CREATE EXTENSION still possible)", () => {
+  test("missing relation is not-created", () => {
     expect(
       classifyPgStatStatementsError(new Error('relation "pg_stat_statements" does not exist')).code,
     ).toBe(PG_STAT_STATEMENTS_NOT_CREATED);
   });
 
-  test("Bun.SQL plain object keeps the relation message (not [object Object])", () => {
+  test("a missing extension says who creates it, with the statement", () => {
     const err = classifyPgStatStatementsError({
       message: 'relation "pg_stat_statements" does not exist',
       code: "42P01",
     });
     expect(err.code).toBe(PG_STAT_STATEMENTS_NOT_CREATED);
-    expect(err.message).toBe('relation "pg_stat_statements" does not exist');
-    expect(err.message).not.toBe("[object Object]");
+    expect(err.message).toBe(
+      "pg_stat_statements is not installed in this database. A database administrator creates it: CREATE EXTENSION IF NOT EXISTS pg_stat_statements;",
+    );
   });
 
   test("SQLSTATE 42P01 on errno is not-created", () => {
@@ -166,28 +153,17 @@ describe("computeStatsKpis", () => {
   });
 });
 
-describe("queryStoreSqlStats / locks on memory SQL", () => {
-  test("memory driver is structured unsupported", async () => {
-    const runtime = await createManifestStoreRuntime(MANIFEST);
-    const bookings = defineTable("bookings", { id: true });
-    const { sql: declareSql } = await import("../../elements/store.ts");
-    runtime.register(declareSql("db", { schema: { bookings } }));
-    try {
-      await queryStoreSqlStats(runtime, "sql:db");
-      throw new Error("expected unsupported");
-    } catch (err) {
-      expect(err).toBeInstanceOf(StoreSqlStatsError);
-      expect((err as StoreSqlStatsError).code).toBe(PG_STAT_STATEMENTS_UNSUPPORTED);
+describe("queryStoreSqlStats / locks on PGlite", () => {
+  test("say they need PostgreSQL", async () => {
+    const { runtime, close } = await bookingsRuntime();
+    for (const read of [queryStoreSqlStats, queryStoreSqlLocks]) {
+      const error = await read(runtime, "sql:db").catch((err: unknown) => err);
+      expect(error).toBeInstanceOf(StoreSqlStatsError);
+      expect((error as StoreSqlStatsError).code).toBe(PG_STAT_STATEMENTS_UNSUPPORTED);
+      expect((error as StoreSqlStatsError).message).toContain("need PostgreSQL");
     }
-    try {
-      await queryStoreSqlLocks(runtime, "sql:db");
-      throw new Error("expected unsupported");
-    } catch (err) {
-      expect(err).toBeInstanceOf(StoreSqlStatsError);
-      expect((err as StoreSqlStatsError).code).toBe(PG_STAT_STATEMENTS_UNSUPPORTED);
-    }
-    await runtime.close();
-  });
+    await close();
+  }, 30_000);
 });
 
 describe("StoreSqlStatsQueryTextGap", () => {

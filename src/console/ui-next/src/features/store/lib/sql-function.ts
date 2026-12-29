@@ -2,7 +2,7 @@
  * CREATE FUNCTION starter, templates, and preview SQL for the Functions sheet.
  */
 
-import { quotePgIdent } from "../../../../../../drivers/pg-rls.ts";
+import { quotePgIdent } from "./sql-ident.ts";
 
 /** Function language. */
 export type SqlFunctionLanguage = "plpgsql" | "sql";

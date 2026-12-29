@@ -2,13 +2,13 @@
  * Console Store projection + preview dual-test (console §9.5).
  */
 
-import { describe, expect, test } from "bun:test";
-import { defineTable } from "../../elements/store.ts";
-import { classify } from "../../elements/store/classify.ts";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { DryRunWriteIsolationError, withDryRun } from "../../kernel/dry-run.ts";
 import type { Manifest } from "../../manifest/types.ts";
+import { BOOKINGS_MANIFEST, bookingsRuntime } from "./bookings-store.fixture.ts";
 import {
   createManifestStoreRuntime,
+  deleteStore,
   editStore,
   isKnownConsoleSqlGate,
   isStoreSqlWrite,
@@ -155,7 +155,7 @@ describe("projectStoresList", () => {
     expect(tenants).toEqual([]);
   });
 
-  test("tenancy.enabled uses registry ids, not historical run strings", async () => {
+  test("tenants are the ones seen in runs", async () => {
     expect(tenancyEnabled({ ...MANIFEST, tenancy: { isolation: "row", enabled: true } })).toBe(
       true,
     );
@@ -164,11 +164,13 @@ describe("projectStoresList", () => {
       runtime: null,
       declaredFingerprint: "x",
       appliedFingerprint: null,
-      tenantIds: ["acme"],
-      runs: [{ flow: "x", tenant: "ghost-from-history" } as never],
+      runs: [
+        { flow: "x", tenant: "globex" } as never,
+        { flow: "x", tenant: "acme" } as never,
+        { flow: "y", tenant: "acme" } as never,
+      ],
     });
-    expect(tenants).toEqual(["acme"]);
-    expect(tenants).not.toContain("ghost-from-history");
+    expect([...tenants].sort()).toEqual(["acme", "globex"]);
   });
 });
 
@@ -232,535 +234,167 @@ describe("queryStore index", () => {
   });
 });
 
-describe("PII masking survives SELECT *", () => {
-  test("masks classified columns; reveal returns cleartext", async () => {
-    const runtime = await createManifestStoreRuntime(MANIFEST);
-    const bookings = defineTable("bookings", {
-      id: true,
-      email: classify({ pii: true }),
-      seats: true,
-    });
-    // Re-register sql with schema so classifications apply.
-    const { sql: declareSql } = await import("../../elements/store.ts");
-    runtime.register(
-      declareSql("db", {
-        schema: { bookings },
-        classify: { bookings: { email: { pii: true } } },
-      }),
+describe("SQL rows on PGlite", () => {
+  const ROW = { id: "b1", email: "secret@example.com", flight_id: "SK-119", seats: 2 };
+  let box: Awaited<ReturnType<typeof bookingsRuntime>>;
+  const browse = (extra: Partial<Parameters<typeof queryStore>[2]> = {}) =>
+    queryStore(box.runtime, BOOKINGS_MANIFEST, { ref: "sql:db", child: "bookings", ...extra });
+  const edit = (
+    input: { id?: string; child?: string; patch: Record<string, unknown> },
+    dryRun = false,
+  ) =>
+    editStore(
+      box.runtime,
+      BOOKINGS_MANIFEST,
+      { ref: "sql:db", child: "bookings", ...input },
+      { production: false, dryRun },
     );
-    const handle = await runtime.openRef("sql:db", {
-      effects: { writes: ["sql:db"] },
-      revealPii: true,
-    });
-    const sql = handle as import("../../elements/store.ts").SqlStoreHandle;
-    await sql.ensureTable(bookings);
-    await sql.insert(bookings).values({
-      id: "b1",
-      email: "secret@example.com",
-      seats: 2,
-    });
+  const sqlBox = (text: string, allowWrite = false) =>
+    runStoreSql(box.runtime, "sql:db", text, { allowWrite });
 
-    const masked = await queryStore(runtime, MANIFEST, {
-      ref: "sql:db",
-      child: "bookings",
-      revealPii: false,
-    });
-    expect(masked.rows?.[0]?.email).toBe("[redacted]");
-    expect(masked.masked).toBe(true);
-
-    const clear = await queryStore(runtime, MANIFEST, {
-      ref: "sql:db",
-      child: "bookings",
-      revealPii: true,
-    });
-    expect(clear.rows?.[0]?.email).toBe("secret@example.com");
+  beforeEach(async () => {
+    box = await bookingsRuntime([ROW]);
+    // The first one starts PGlite.
+  }, 30_000);
+  afterEach(async () => {
+    await box.close();
   });
 
-  test("browse masks owner_email / ownerEmail unless revealPii", async () => {
-    const { field, sql: declareSql, store } = await import("../../elements/store.ts");
-    const views = store.schema.table("views", {
-      id: field.text().primaryKey(),
-      ownerEmail: field.text().pii(),
-    });
-    const manifest: Manifest = {
-      oke: "1.0",
-      app: "pii-alias-browse",
-      stores: {
-        db: {
-          facet: "sql",
-          tables: {
-            views: {
-              columns: {
-                ownerEmail: { type: "text", pii: true, sqlName: "owner_email" },
-              },
-            },
-          },
-        },
-      },
-    };
-    const runtime = await createManifestStoreRuntime(manifest);
-    runtime.register(
-      declareSql("db", {
-        schema: { views },
-        classify: { views: { ownerEmail: { pii: true } } },
-      }),
-    );
-    const sql = (await runtime.openRef("sql:db", {
-      effects: { writes: ["sql:db"] },
-      revealPii: true,
-    })) as import("../../elements/store.ts").SqlStoreHandle;
-    await sql.ensureTable(views);
-    await sql.insert(views).values({ id: "view_web_board", ownerEmail: "aria@keel.dev" });
+  test("a classified column is masked until the read reveals it, and masked again after", async () => {
+    const masked = await browse();
+    expect(masked.rows).toEqual([{ ...ROW, email: "[redacted]" }]);
+    expect(masked.masked).toBe(true);
+    const clear = await browse({ revealPii: true });
+    expect(clear.rows).toEqual([ROW]);
+    expect(clear.masked).toBe(false);
+    expect((await browse()).masked).toBe(true);
+  });
 
+  test("the list marks the classified column", async () => {
     const { stores } = await projectStoresList({
-      manifest,
-      runtime,
+      manifest: BOOKINGS_MANIFEST,
+      runtime: box.runtime,
       declaredFingerprint: "x",
       appliedFingerprint: "x",
     });
-    const child = stores.find((s) => s.ref === "sql:db")?.children.find((c) => c.name === "views");
-    expect(child?.piiColumns).toContain("ownerEmail");
-    expect(child?.piiColumns).toContain("owner_email");
-
-    const masked = await queryStore(runtime, manifest, { ref: "sql:db", child: "views" });
-    expect(masked.masked).toBe(true);
-    expect(masked.rows?.[0]?.owner_email ?? masked.rows?.[0]?.ownerEmail).toBe("[redacted]");
-
-    const clear = await queryStore(runtime, manifest, {
-      ref: "sql:db",
-      child: "views",
-      revealPii: true,
-    });
-    expect(clear.masked).toBe(false);
-    expect(clear.rows?.[0]?.owner_email ?? clear.rows?.[0]?.ownerEmail).toBe("aria@keel.dev");
-
-    // A prior reveal open on this runtime must not leave browse unmasked.
-    const afterReveal = await queryStore(runtime, manifest, {
-      ref: "sql:db",
-      child: "views",
-    });
-    expect(afterReveal.masked).toBe(true);
-    expect(afterReveal.rows?.[0]?.owner_email ?? afterReveal.rows?.[0]?.ownerEmail).toBe(
-      "[redacted]",
-    );
-    await runtime.close();
+    const child = stores[0]?.children.find((c) => c.name === "bookings");
+    expect(child?.piiColumns).toContain("email");
+    expect(child).toMatchObject({ rls: true, rlsPolicyCount: 1 });
+    expect(stores[0]?.catalogError).toBeUndefined();
   });
 
-  test("edit rejects PII mask placeholder over classified column", async () => {
-    const runtime = await createManifestStoreRuntime(MANIFEST);
-    const bookings = defineTable("bookings", {
-      id: true,
-      email: classify({ pii: true }),
-      seats: true,
+  test("an edit, an insert and a delete go through the client", async () => {
+    expect(await edit({ id: "b1", patch: { flight_id: "SK-999" } })).toMatchObject({
+      applied: true,
+      dryRun: false,
     });
-    const { sql: declareSql } = await import("../../elements/store.ts");
-    runtime.register(
-      declareSql("db", {
-        schema: { bookings },
-        classify: { bookings: { email: { pii: true } } },
-      }),
-    );
-    const sql = (await runtime.openRef("sql:db", {
-      effects: { writes: ["sql:db"] },
-      revealPii: true,
-    })) as import("../../elements/store.ts").SqlStoreHandle;
-    await sql.ensureTable(bookings);
-    await sql.insert(bookings).values({ id: "b1", email: "secret@example.com", seats: 2 });
+    await edit({ patch: { id: "b2", flight_id: "SK-200", seats: 4 } });
+    const rows = (await browse({ revealPii: true })).rows;
+    expect(rows).toEqual([
+      { ...ROW, flight_id: "SK-999" },
+      { id: "b2", email: null, flight_id: "SK-200", seats: 4 },
+    ]);
+    expect(
+      await deleteStore(box.runtime, { ref: "sql:db", child: "bookings", ids: ["b1", "b2"] }),
+    ).toEqual({ deleted: 2 });
+    expect((await browse()).rows).toEqual([]);
+  });
 
+  test("a dry run changes nothing", async () => {
+    expect(await edit({ patch: { id: "b-dry", seats: 1 } }, true)).toMatchObject({
+      applied: false,
+      dryRun: true,
+    });
+    await edit({ id: "b1", patch: { seats: 9 } }, true);
+    expect((await browse({ revealPii: true })).rows).toEqual([ROW]);
+  });
+
+  test("an edit refuses the mask as a value", async () => {
+    await expect(edit({ id: "b1", patch: { email: "[redacted]" } })).rejects.toThrow(
+      /PII mask placeholder/,
+    );
+    expect((await browse({ revealPii: true })).rows).toEqual([ROW]);
+  });
+
+  test("a table outside the schema is an error that names it, not an empty list", async () => {
+    const message = 'table "boking" is not in the schema of store "db"';
+    await expect(browse({ child: "boking" })).rejects.toThrow(message);
+    await expect(edit({ child: "boking", id: "1", patch: { a: 1 } })).rejects.toThrow(message);
     await expect(
-      editStore(
-        runtime,
-        MANIFEST,
-        { ref: "sql:db", child: "bookings", id: "b1", patch: { email: "[redacted]" } },
-        { production: false, dryRun: false },
-      ),
-    ).rejects.toThrow(/PII mask placeholder/);
-
-    const after = await queryStore(runtime, MANIFEST, {
-      ref: "sql:db",
-      child: "bookings",
-      revealPii: true,
-    });
-    expect(after.rows?.[0]?.email).toBe("secret@example.com");
-  });
-});
-
-describe("editStore SQL apply", () => {
-  test("commits a column patch through memory SQL", async () => {
-    const runtime = await createManifestStoreRuntime(MANIFEST);
-    const bookings = defineTable("bookings", {
-      id: true,
-      flight_id: true,
-      seats: true,
-    });
-    const { sql: declareSql } = await import("../../elements/store.ts");
-    runtime.register(declareSql("db", { schema: { bookings } }));
-    const sql = (await runtime.openRef("sql:db", {
-      effects: { writes: ["sql:db"] },
-    })) as import("../../elements/store.ts").SqlStoreHandle;
-    await sql.ensureTable(bookings);
-    await sql.insert(bookings).values({ id: "b1", flight_id: "SK-119", seats: 2 });
-
-    const result = await editStore(
-      runtime,
-      MANIFEST,
-      { ref: "sql:db", child: "bookings", id: "b1", patch: { flight_id: "SK-999" } },
-      { production: false, dryRun: false },
-    );
-    expect(result.applied).toBe(true);
-    expect(result.dryRun).toBe(false);
-
-    const after = await queryStore(runtime, MANIFEST, {
-      ref: "sql:db",
-      child: "bookings",
-      revealPii: true,
-    });
-    expect(after.rows?.[0]?.flight_id).toBe("SK-999");
+      deleteStore(box.runtime, { ref: "sql:db", child: "boking", ids: ["1"] }),
+    ).rejects.toThrow(message);
   });
 
-  test("inserts a row when id is omitted and patch includes id", async () => {
-    const runtime = await createManifestStoreRuntime(MANIFEST);
-    const bookings = defineTable("bookings", {
-      id: true,
-      flight_id: true,
-      seats: true,
-    });
-    const { sql: declareSql } = await import("../../elements/store.ts");
-    runtime.register(declareSql("db", { schema: { bookings } }));
-    const sql = (await runtime.openRef("sql:db", {
-      effects: { writes: ["sql:db"] },
-    })) as import("../../elements/store.ts").SqlStoreHandle;
-    await sql.ensureTable(bookings);
-
-    const result = await editStore(
-      runtime,
-      MANIFEST,
-      {
-        ref: "sql:db",
-        child: "bookings",
-        patch: { id: "b2", flight_id: "SK-200", seats: 4 },
-      },
-      { production: false, dryRun: false },
-    );
-    expect(result.applied).toBe(true);
-
-    const after = await queryStore(runtime, MANIFEST, {
-      ref: "sql:db",
-      child: "bookings",
-      revealPii: true,
-    });
-    expect(after.rows).toEqual([{ id: "b2", flight_id: "SK-200", seats: 4 }]);
-  });
-
-  test("dry-run insert does not persist the row", async () => {
-    const runtime = await createManifestStoreRuntime(MANIFEST);
-    const bookings = defineTable("bookings", {
-      id: true,
-      flight_id: true,
-      seats: true,
-    });
-    const { sql: declareSql } = await import("../../elements/store.ts");
-    runtime.register(declareSql("db", { schema: { bookings } }));
-    const sql = (await runtime.openRef("sql:db", {
-      effects: { writes: ["sql:db"] },
-    })) as import("../../elements/store.ts").SqlStoreHandle;
-    await sql.ensureTable(bookings);
-
-    const preview = await editStore(
-      runtime,
-      MANIFEST,
-      {
-        ref: "sql:db",
-        child: "bookings",
-        patch: { id: "b-dry", flight_id: "SK-1", seats: 1 },
-      },
-      { production: false, dryRun: true },
-    );
-    expect(preview.applied).toBe(false);
-    expect(preview.dryRun).toBe(true);
-
-    const after = await queryStore(runtime, MANIFEST, {
-      ref: "sql:db",
-      child: "bookings",
-      revealPii: true,
-    });
-    expect(after.rows ?? []).toEqual([]);
-  });
-
-  test("refuses insert without patch.id", async () => {
-    const runtime = await createManifestStoreRuntime(MANIFEST);
-    const bookings = defineTable("bookings", { id: true, seats: true });
-    const { sql: declareSql } = await import("../../elements/store.ts");
-    runtime.register(declareSql("db", { schema: { bookings } }));
-    const sql = (await runtime.openRef("sql:db", {
-      effects: { writes: ["sql:db"] },
-    })) as import("../../elements/store.ts").SqlStoreHandle;
-    await sql.ensureTable(bookings);
-
-    await expect(
-      editStore(
-        runtime,
-        MANIFEST,
-        { ref: "sql:db", child: "bookings", patch: { seats: 2 } },
-        { production: false, dryRun: false },
-      ),
-    ).rejects.toThrow("sql insert requires an id in the patch");
-  });
-});
-
-describe("queryStore SQL catalog", () => {
-  test("indexes fall back to Manifest primaryKey / unique; extensions list and toggle", async () => {
-    const manifest = {
-      ...MANIFEST,
-      stores: {
-        ...MANIFEST.stores,
-        db: {
-          facet: "sql" as const,
-          tables: {
-            bookings: {
-              columns: {
-                id: { type: "text" as const, primaryKey: true },
-                email: { type: "text" as const, unique: true, pii: true },
-              },
-            },
-          },
-        },
-      },
-    };
-    const runtime = await createManifestStoreRuntime(manifest);
-    const indexes = await queryStore(runtime, manifest, {
-      ref: "sql:db",
-      child: "indexes",
-    });
-    expect(indexes.rows?.map((r) => r.name)).toEqual(["bookings_email_key", "bookings_pkey"]);
-    expect(indexes.masked).toBe(false);
-    const indexesAlias = await queryStore(runtime, manifest, {
-      ref: "sql:db",
-      child: "__indexes",
-    });
-    expect(indexesAlias.rows?.map((r) => r.name)).toEqual(indexes.rows?.map((r) => r.name));
-
-    const functions = await queryStore(runtime, manifest, {
-      ref: "sql:db",
-      child: "functions",
-    });
-    expect(functions.rows).toEqual([]);
-
-    const triggers = await queryStore(runtime, manifest, {
-      ref: "sql:db",
-      child: "triggers",
-    });
-    expect(triggers.rows).toEqual([]);
-
-    const policies = await queryStore(runtime, manifest, {
-      ref: "sql:db",
-      child: "policies",
-    });
-    expect(policies.rows).toEqual([]);
-
-    await editStore(
-      runtime,
-      manifest,
-      {
-        ref: "sql:db",
-        child: "policies",
-        id: "bookings:read_all",
-        patch: {
-          create: true,
-          name: "read_all",
-          table: "bookings",
-          command: "SELECT",
-          behavior: "PERMISSIVE",
-          roles: "public",
-          using: "true",
-          enableRls: true,
-        },
-      },
-      { production: false, dryRun: false },
-    );
-    const withPolicy = await queryStore(runtime, manifest, {
-      ref: "sql:db",
-      child: "policies",
-    });
-    expect(withPolicy.rows?.find((r) => r.name === "read_all")).toMatchObject({
+  test("catalogs are what the schema declares, marked as declared", async () => {
+    const indexes = await browse({ child: "indexes" });
+    expect(indexes.rows?.map((row) => row.columns).sort()).toEqual(["email", "flight_id", "id"]);
+    const policies = await browse({ child: "policies" });
+    expect(policies.rows).toHaveLength(1);
+    expect(policies.rows![0]).toMatchObject({
+      name: "seated",
       table: "bookings",
       command: "SELECT",
-      roles: "public",
-      using: "true",
+      permissive: "PERMISSIVE",
+      code: expect.stringContaining("using: sql`"),
+      no_code: null,
     });
+    expect((await browse({ child: "triggers" })).rows).toEqual([]);
+    expect((await browse({ child: "functions" })).rows).toEqual([]);
+    expect((await browse({ child: "extensions" })).rows).toEqual([]);
+    for (const row of [...indexes.rows!, ...policies.rows!]) expect(row.origin).toBe("declared");
+  });
 
-    const listedOn = await projectStoresList({
-      manifest,
+  test("a catalog object cannot be edited or deleted", async () => {
+    for (const child of ["policies", "extensions", "indexes"]) {
+      await expect(edit({ child, id: "x", patch: { drop: true } })).rejects.toThrow("is view only");
+      await expect(deleteStore(box.runtime, { ref: "sql:db", child, ids: ["x"] })).rejects.toThrow(
+        "is view only",
+      );
+    }
+  });
+
+  test("the SQL box needs PostgreSQL", async () => {
+    await expect(sqlBox("SELECT id FROM bookings")).rejects.toThrow("The SQL box needs PostgreSQL");
+  });
+
+  test("a write is refused with the write scope too, and changes nothing", async () => {
+    for (const text of [
+      "UPDATE bookings SET seats = 8",
+      "DELETE FROM bookings",
+      "EXPLAIN ANALYZE DELETE FROM bookings",
+      "CREATE TABLE t (id text)",
+    ]) {
+      await expect(sqlBox(text)).rejects.toThrow("console:store.sql:write");
+      await expect(sqlBox(text, true)).rejects.toThrow(
+        "Writing from the SQL box needs OKModel 0.12.5.",
+      );
+    }
+    expect((await browse({ revealPii: true })).rows).toEqual([ROW]);
+  });
+});
+
+describe("a Manifest with no live app", () => {
+  test("lists the declared tables, and opening one says no database is connected", async () => {
+    const runtime = await createManifestStoreRuntime(MANIFEST);
+    const { stores } = await projectStoresList({
+      manifest: MANIFEST,
       runtime,
       declaredFingerprint: "x",
-      appliedFingerprint: "x",
+      appliedFingerprint: null,
     });
-    const listedBookings = listedOn.stores
-      .find((s) => s.ref === "sql:db")
-      ?.children.find((c) => c.name === "bookings");
-    expect(listedBookings?.rls).toBe(true);
-    expect(listedBookings?.rlsPolicyCount).toBe(1);
-
-    await editStore(
-      runtime,
-      manifest,
-      {
-        ref: "sql:db",
-        child: "policies",
-        id: "bookings:read_all",
-        patch: { using: "false", roles: "public" },
-      },
-      { production: false, dryRun: false },
+    const db = stores.find((row) => row.ref === "sql:db");
+    expect(db?.children.filter((c) => c.kind === "table").map((c) => c.name)).toEqual([
+      "bookings",
+      "shipments",
+    ]);
+    for (const child of ["bookings", "policies"]) {
+      await expect(queryStore(runtime, MANIFEST, { ref: "sql:db", child })).rejects.toThrow(
+        'no database is connected to store "db"',
+      );
+    }
+    await expect(runStoreSql(runtime, "sql:db", "SELECT 1", { allowWrite: false })).rejects.toThrow(
+      "no database is connected",
     );
-    const altered = await queryStore(runtime, manifest, {
-      ref: "sql:db",
-      child: "policies",
-    });
-    expect(altered.rows?.find((r) => r.name === "read_all")).toMatchObject({
-      using: "false",
-      roles: "public",
-    });
-
-    await editStore(
-      runtime,
-      manifest,
-      {
-        ref: "sql:db",
-        child: "policies",
-        id: "bookings:read_all",
-        patch: { drop: true },
-      },
-      { production: false, dryRun: false },
-    );
-    const afterDrop = await queryStore(runtime, manifest, {
-      ref: "sql:db",
-      child: "policies",
-    });
-    expect(afterDrop.rows?.find((r) => r.name === "read_all")).toBeUndefined();
-
-    const extensions = await queryStore(runtime, manifest, {
-      ref: "sql:db",
-      child: "extensions",
-    });
-    expect(extensions.rows?.some((r) => r.name === "plpgsql" && r.enabled === true)).toBe(true);
-    expect(extensions.rows?.some((r) => r.name === "vector" && r.enabled === false)).toBe(true);
-    expect(extensions.rows?.some((r) => r.name === "timescaledb")).toBe(false);
-    expect(extensions.rows?.find((r) => r.name === "plpgsql")?.source).toBe("builtin");
-    expect(extensions.rows?.find((r) => r.name === "plpgsql")?.title).toBe("PL/pgSQL");
-    expect(extensions.rows?.find((r) => r.name === "amcheck")?.title).toBe("AM Check");
-    expect(extensions.rows?.find((r) => r.name === "vector")).toMatchObject({
-      title: "pgvector",
-      version: "0.8.0",
-      available: "0.8.6",
-      upgrade: true,
-      url: "https://github.com/pgvector/pgvector",
-    });
-
-    await editStore(
-      runtime,
-      manifest,
-      { ref: "sql:db", child: "extensions", id: "timescaledb", patch: { enabled: true } },
-      { production: false, dryRun: false },
-    );
-    const withTs = await queryStore(runtime, manifest, {
-      ref: "sql:db",
-      child: "extensions",
-    });
-    expect(withTs.rows?.find((r) => r.name === "timescaledb")).toMatchObject({
-      enabled: true,
-      source: "library",
-    });
-
-    await editStore(
-      runtime,
-      manifest,
-      { ref: "sql:db", child: "extensions", id: "vector", patch: { enabled: true } },
-      { production: false, dryRun: false },
-    );
-    const after = await queryStore(runtime, manifest, {
-      ref: "sql:db",
-      child: "extensions",
-    });
-    expect(after.rows?.find((r) => r.name === "vector")?.enabled).toBe(true);
-
-    await editStore(
-      runtime,
-      manifest,
-      { ref: "sql:db", child: "extensions", id: "vector", patch: { enabled: false } },
-      { production: false, dryRun: false },
-    );
-    const off = await queryStore(runtime, manifest, {
-      ref: "sql:db",
-      child: "extensions",
-    });
-    expect(off.rows?.find((r) => r.name === "vector")?.enabled).toBe(false);
-
-    await editStore(
-      runtime,
-      manifest,
-      { ref: "sql:db", child: "extensions", id: "vector", patch: { upgrade: true } },
-      { production: false, dryRun: false },
-    );
-    const vectorUp = await queryStore(runtime, manifest, {
-      ref: "sql:db",
-      child: "extensions",
-    });
-    expect(vectorUp.rows?.find((r) => r.name === "vector")).toMatchObject({
-      enabled: true,
-      version: "0.8.6",
-      available: "0.8.6",
-      upgrade: false,
-    });
-
-    await editStore(
-      runtime,
-      manifest,
-      { ref: "sql:db", child: "extensions", id: "amcheck", patch: { enabled: true } },
-      { production: false, dryRun: false },
-    );
-    const stale = await queryStore(runtime, manifest, {
-      ref: "sql:db",
-      child: "extensions",
-    });
-    expect(stale.rows?.find((r) => r.name === "amcheck")).toMatchObject({
-      enabled: true,
-      version: "1.3",
-      available: "1.4",
-      upgrade: true,
-    });
-
-    const preview = await editStore(
-      runtime,
-      manifest,
-      { ref: "sql:db", child: "extensions", id: "amcheck", patch: { upgrade: true } },
-      { production: false, dryRun: true },
-    );
-    expect(preview.applied).toBe(false);
-    const afterPreview = await queryStore(runtime, manifest, {
-      ref: "sql:db",
-      child: "extensions",
-    });
-    expect(afterPreview.rows?.find((r) => r.name === "amcheck")).toMatchObject({
-      version: "1.3",
-      upgrade: true,
-    });
-
-    await editStore(
-      runtime,
-      manifest,
-      { ref: "sql:db", child: "extensions", id: "amcheck", patch: { upgrade: true } },
-      { production: false, dryRun: false },
-    );
-    const upgraded = await queryStore(runtime, manifest, {
-      ref: "sql:db",
-      child: "extensions",
-    });
-    expect(upgraded.rows?.find((r) => r.name === "amcheck")).toMatchObject({
-      enabled: true,
-      version: "1.4",
-      available: "1.4",
-      upgrade: false,
-    });
     await runtime.close();
   });
 });
@@ -946,180 +580,14 @@ describe("queryStore files + object get/put", () => {
   });
 });
 
-describe("runStoreSql", () => {
-  test("accepts trailing semicolon and multiline SELECT", async () => {
-    const runtime = await createManifestStoreRuntime(MANIFEST);
-    const bookings = defineTable("bookings", {
-      id: true,
-      seats: true,
-    });
-    const { sql: declareSql } = await import("../../elements/store.ts");
-    runtime.register(declareSql("db", { schema: { bookings } }));
-    const sql = (await runtime.openRef("sql:db", {
-      effects: { writes: ["sql:db"] },
-    })) as import("../../elements/store.ts").SqlStoreHandle;
-    await sql.ensureTable(bookings);
-    await sql.insert(bookings).values({ id: "b1", seats: 2 });
-
-    const result = await runStoreSql(runtime, "sql:db", `SELECT *\nFROM "bookings"\nLIMIT 50;`, {
-      allowWrite: false,
-    });
-    expect(result.rows).toHaveLength(1);
-    expect(result.rows[0]?.id).toBe("b1");
-    await runtime.close();
-  });
-
-  test("runs INSERT / UPDATE / DELETE with SQL literals when allowWrite", async () => {
-    const runtime = await createManifestStoreRuntime(MANIFEST);
-    const bookings = defineTable("bookings", {
-      id: true,
-      seats: true,
-    });
-    const { sql: declareSql } = await import("../../elements/store.ts");
-    runtime.register(declareSql("db", { schema: { bookings } }));
-    const sql = (await runtime.openRef("sql:db", {
-      effects: { writes: ["sql:db"] },
-    })) as import("../../elements/store.ts").SqlStoreHandle;
-    await sql.ensureTable(bookings);
-
-    const inserted = await runStoreSql(
-      runtime,
-      "sql:db",
-      `INSERT INTO "bookings" ("id", "seats") VALUES ('b2', 4);`,
-      { allowWrite: true },
-    );
-    expect(inserted.rows[0]?.changes).toBe(1);
-
-    const updated = await runStoreSql(
-      runtime,
-      "sql:db",
-      `UPDATE "bookings" SET "seats" = 8 WHERE "id" = 'b2';`,
-      { allowWrite: true },
-    );
-    expect(updated.rows[0]?.changes).toBe(1);
-
-    const read = await runStoreSql(
-      runtime,
-      "sql:db",
-      `SELECT * FROM "bookings" WHERE "id" = 'b2'`,
-      {
-        allowWrite: false,
-      },
-    );
-    expect(read.rows[0]?.seats).toBe(8);
-
-    const deleted = await runStoreSql(
-      runtime,
-      "sql:db",
-      `DELETE FROM "bookings" WHERE "id" = 'b2';`,
-      { allowWrite: true },
-    );
-    expect(deleted.rows[0]?.changes).toBe(1);
-    await runtime.close();
-  });
-
-  test("isStoreSqlWrite matches DML, DDL, and EXPLAIN ANALYZE", () => {
+describe("isStoreSqlWrite", () => {
+  test("matches DML, DDL, and EXPLAIN ANALYZE", () => {
     expect(isStoreSqlWrite("SELECT 1")).toBe(false);
     expect(isStoreSqlWrite("EXPLAIN SELECT 1")).toBe(false);
     expect(isStoreSqlWrite("EXPLAIN ANALYZE SELECT 1")).toBe(true);
     expect(isStoreSqlWrite("CREATE TABLE t (id text)")).toBe(true);
     expect(isStoreSqlWrite("GRANT SELECT ON t TO public")).toBe(true);
     expect(isStoreSqlWrite("ANALYZE t")).toBe(true);
-  });
-
-  test("refuses writes without allowWrite", async () => {
-    const runtime = await createManifestStoreRuntime(MANIFEST);
-    await expect(
-      runStoreSql(runtime, "sql:db", `DELETE FROM "bookings" WHERE "id" = 'x'`, {
-        allowWrite: false,
-      }),
-    ).rejects.toThrow(/read-only/);
-    await runtime.close();
-  });
-
-  test("DDL and EXPLAIN ANALYZE require allowWrite; EXPLAIN does not", async () => {
-    const runtime = await createManifestStoreRuntime(MANIFEST);
-    await expect(
-      runStoreSql(runtime, "sql:db", `CREATE TABLE t (id text)`, { allowWrite: false }),
-    ).rejects.toThrow(/read-only/);
-    await expect(
-      runStoreSql(runtime, "sql:db", `GRANT SELECT ON t TO public`, { allowWrite: false }),
-    ).rejects.toThrow(/read-only/);
-    await expect(
-      runStoreSql(runtime, "sql:db", `EXPLAIN ANALYZE SELECT 1`, { allowWrite: false }),
-    ).rejects.toThrow(/read-only/);
-    try {
-      await runStoreSql(runtime, "sql:db", `EXPLAIN SELECT 1`, { allowWrite: false });
-    } catch (err) {
-      expect(String(err)).not.toMatch(/read-only/);
-    }
-    await runtime.close();
-  });
-
-  test("masks classified columns unless revealPii", async () => {
-    const runtime = await createManifestStoreRuntime(MANIFEST);
-    const bookings = defineTable("bookings", {
-      id: true,
-      email: classify({ pii: true }),
-      seats: true,
-    });
-    const { sql: declareSql } = await import("../../elements/store.ts");
-    runtime.register(
-      declareSql("db", {
-        schema: { bookings },
-        classify: { bookings: { email: { pii: true } } },
-      }),
-    );
-    const sql = (await runtime.openRef("sql:db", {
-      effects: { writes: ["sql:db"] },
-      revealPii: true,
-    })) as import("../../elements/store.ts").SqlStoreHandle;
-    await sql.ensureTable(bookings);
-    await sql.insert(bookings).values({
-      id: "b1",
-      email: "secret@example.com",
-      seats: 2,
-    });
-
-    const masked = await runStoreSql(runtime, "sql:db", `SELECT * FROM "bookings"`, {
-      allowWrite: false,
-    });
-    expect(masked.rows[0]?.email).toBe("[redacted]");
-    expect(masked.masked).toBe(true);
-
-    const clear = await runStoreSql(runtime, "sql:db", `SELECT * FROM "bookings"`, {
-      allowWrite: false,
-      revealPii: true,
-    });
-    expect(clear.rows[0]?.email).toBe("secret@example.com");
-    expect(clear.masked).toBe(false);
-    await runtime.close();
-  });
-
-  test("asGate is accepted on memory but not applied", async () => {
-    const runtime = await createManifestStoreRuntime(MANIFEST);
-    const bookings = defineTable("bookings", {
-      id: true,
-      seats: true,
-    });
-    const { sql: declareSql } = await import("../../elements/store.ts");
-    runtime.register(declareSql("db", { schema: { bookings } }));
-    const sql = (await runtime.openRef("sql:db", {
-      effects: { writes: ["sql:db"] },
-    })) as import("../../elements/store.ts").SqlStoreHandle;
-    await sql.ensureTable(bookings);
-    await sql.insert(bookings).values({ id: "b1", seats: 2 });
-
-    const result = await runStoreSql(runtime, "sql:db", `SELECT * FROM "bookings"`, {
-      allowWrite: false,
-      asGate: "public",
-    });
-    expect(result.asGate).toBe("public");
-    expect(result.asUserId).toBeNull();
-    expect(result.gateApplied).toBe(false);
-    expect(result.rls.applied).toBe(false);
-    expect(result.rows).toHaveLength(1);
-    await runtime.close();
   });
 });
 

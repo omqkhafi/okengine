@@ -3,8 +3,6 @@ import type { StoreListChild } from "@/client.ts";
 import {
   groupSqlChildren,
   isSqlCatalogChild,
-  isSqlExtensionChild,
-  isSqlPolicyChild,
   storeChildLabel,
   storeChildRlsPolicyCount,
   storeChildShowsRls,
@@ -38,8 +36,6 @@ describe("sql catalog children", () => {
     expect(storeChildLabel(child("policies", "policy"))).toBe("RLS Policies");
     expect(storeChildLabel(child("bookings"))).toBe("bookings");
     expect(isSqlCatalogChild(child("functions", "function"))).toBe(true);
-    expect(isSqlExtensionChild(child("extensions", "extension"))).toBe(true);
-    expect(isSqlPolicyChild(child("policies", "policy"))).toBe(true);
   });
 
   test("RLS badge is SQL tables only", () => {
@@ -49,7 +45,7 @@ describe("sql catalog children", () => {
     expect(storeChildShowsRls(child("policies", "policy"))).toBe(false);
   });
 
-  test("RLS policy count prefers the store-list stamp", () => {
+  test("RLS policy count prefers the store list", () => {
     const stamped = { ...child("bookings", "table"), rls: true, rlsPolicyCount: 2 };
     expect(storeChildRlsPolicyCount(stamped, null, "db")).toBe(2);
     expect(

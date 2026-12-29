@@ -1,3 +1,20 @@
+import { StoreRefusal, type StoreRefusalKind } from "./store-refusal.ts";
+
+/**
+ * Failure data of a refused Store call: the words to show, and the kind when the UI has its own.
+ *
+ * @param error - What the call threw
+ */
+export function refusalData(error: unknown): {
+  readonly reason: string;
+  readonly kind?: StoreRefusalKind;
+} {
+  return {
+    reason: statementError(error),
+    ...(error instanceof StoreRefusal ? { kind: error.kind } : {}),
+  };
+}
+
 /**
  * The message a failed statement should show: the server's, when there is one.
  * OKModel's own text for `select 1/0` is only "Invalid value". Its own module, so a

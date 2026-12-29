@@ -10,8 +10,6 @@ import {
   Key01Icon,
   PencilEdit01Icon,
   PlusSignIcon,
-  PuzzleIcon,
-  SecurityCheckIcon,
   UnfoldMoreIcon,
   UserIcon,
   ViewIcon,
@@ -43,8 +41,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useStoreDelete } from "../data/use-store-edit.ts";
 import { useStoreQuery } from "../data/use-store-query.ts";
-import { ExtensionLibrarySheet } from "../grid/extension-library-sheet.tsx";
-import { RlsPolicySheet } from "../grid/rls-policy-sheet.tsx";
 import { SqlFunctionSheet } from "../grid/sql-function-sheet.tsx";
 import { SqlIndexSheet } from "../grid/sql-index-sheet.tsx";
 import { SqlTriggerSheet } from "../grid/sql-trigger-sheet.tsx";
@@ -54,12 +50,25 @@ import { StoreDataGrid } from "../grid/store-data-grid.tsx";
 import { ToolbarTip } from "@/components/ui/toolbar-tip.tsx";
 import { buildStoreGridModel, type StoreGridRow } from "../lib/grid-model.ts";
 import { parseIndexQuery } from "../lib/index-query.ts";
+import { storeLocale } from "../lib/store-text.ts";
 import { childCatalogKind, groupSqlChildren, isSqlCatalogChild } from "../lib/sql-catalog.ts";
 import { QueryGateMenu } from "../query/query-gate-menu.tsx";
 import { TouchedByLists } from "./touched-by-section.tsx";
 
 /** Browse page sizes offered in the Rows select. */
 const BROWSE_LIMITS = [10, 25, 50, 100, 250, 500] as const;
+
+/** Extension fields its name cell shows. */
+const EXTENSION_HIDDEN: ReadonlySet<string> = new Set([
+  "name",
+  "version",
+  "available",
+  "upgrade",
+  "url",
+]);
+
+/** Policy fields its detail shows. */
+const POLICY_HIDDEN: ReadonlySet<string> = new Set(["id", "schema", "code", "no_code"]);
 
 /** Delay before an index keystroke becomes a store query. */
 const INDEX_SEARCH_DEBOUNCE_MS = 280;
@@ -111,8 +120,7 @@ export function BrowseSection({
   const [indexText, setIndexText] = useState("");
   const [topK, setTopK] = useState(5);
   const [deleting, setDeleting] = useState<readonly StoreGridRow[] | null>(null);
-  const [libraryOpen, setLibraryOpen] = useState(false);
-  const [policyOpen, setPolicyOpen] = useState(false);
+  const { dir, lang, text } = storeLocale();
   const [functionOpen, setFunctionOpen] = useState(false);
   const [indexOpen, setIndexOpen] = useState(false);
   const [triggerOpen, setTriggerOpen] = useState(false);
@@ -166,8 +174,7 @@ export function BrowseSection({
   const functionCatalog = catalogKind === "function";
   const indexCatalog = catalogKind === "index";
   const triggerCatalog = catalogKind === "trigger";
-  const catalogReadOnly = isSqlCatalogChild(child) && !extensionCatalog;
-  const authReadOnly = store.ref === "sql:oke_console" || catalogReadOnly;
+  const authReadOnly = store.ref === "sql:oke_console" || isSqlCatalogChild(child);
 
   const { columnTypes, primaryKeyColumns } = useMemo(() => {
     const table = manifest?.stores?.[store.name]?.tables?.[child.name];
@@ -199,72 +206,56 @@ export function BrowseSection({
       columnDescriptions: child.columnDescriptions,
       primaryKeyColumns,
     });
-    if (policyCatalog && store.ref !== "sql:oke_console") {
-      return {
-        ...built,
-        editable: true,
-        columns: built.columns
-          .filter((c) => c.key !== "id" && c.key !== "schema")
-          .map((c) => ({
-            ...c,
-            editable:
-              c.key === "roles" ||
-              c.key === "using" ||
-              c.key === "with_check" ||
-              c.key === "command" ||
-              c.key === "permissive",
-            ...(c.key === "origin" ? { label: "Origin" } : {}),
-            ...(c.key === "code" ? { label: "Code" } : {}),
-          })),
-      };
-    }
-    if (policyCatalog) {
-      return {
-        ...built,
-        editable: false,
-        columns: built.columns
-          .filter((c) => c.key !== "id" && c.key !== "schema")
-          .map((c) => ({ ...c, editable: false })),
-      };
-    }
-    if (extensionCatalog && store.ref !== "sql:oke_console") {
-      return {
-        ...built,
-        editable: true,
-        columns: built.columns
-          .filter(
-            (c) =>
-              c.key !== "name" &&
-              c.key !== "version" &&
-              c.key !== "available" &&
-              c.key !== "upgrade" &&
-              c.key !== "url",
-          )
-          .map((c) => ({
-            ...c,
-            type: c.key === "enabled" ? ("boolean" as const) : c.type,
-            editable: c.key === "enabled",
-            ...(c.key === "title" ? { label: "Name", format: "name-key" as const } : {}),
-            ...(c.key === "source" ? { label: "Source", format: "source" as const } : {}),
-          })),
-      };
-    }
     if (!authReadOnly) return built;
+    const hidden = extensionCatalog ? EXTENSION_HIDDEN : policyCatalog ? POLICY_HIDDEN : null;
+    const words = (value: unknown): unknown =>
+      value === "declared" || value === "live" || value === "available" ? text[value] : value;
+    // Text, not a switch: nothing here can be turned on.
+    const flag = (value: unknown): unknown =>
+      typeof value === "boolean" ? (value ? text.yes : text.no) : value;
     return {
       ...built,
       editable: false,
-      columns: built.columns.map((c) => ({ ...c, editable: false })),
+      rows:
+        catalogKind === null
+          ? built.rows
+          : built.rows.map((row) => ({
+              ...row,
+              cells: {
+                ...row.cells,
+                origin: words(row.cells["origin"]),
+                ...("enabled" in row.cells ? { enabled: flag(row.cells["enabled"]) } : {}),
+              },
+            })),
+      columns: built.columns
+        .filter((c) => hidden === null || !hidden.has(c.key))
+        .map((c) => ({
+          ...c,
+          editable: false,
+          ...(catalogKind !== null && c.key === "origin" ? { label: text.origin } : {}),
+          ...(policyCatalog && c.key === "name" ? { format: "open" as const } : {}),
+          ...(catalogKind !== null && c.key === "enabled"
+            ? { label: text.enabled, type: "string" as const }
+            : {}),
+          ...(extensionCatalog && c.key === "title"
+            ? { label: text.extensionName, format: "name-key" as const }
+            : {}),
+          ...(extensionCatalog && c.key === "source"
+            ? { label: text.extensionSource, format: "source" as const }
+            : {}),
+        })),
     };
   }, [
     browse.data,
     store.facet,
-    store.ref,
     child,
     columnTypes,
     primaryKeyColumns,
     authReadOnly,
+    catalogKind,
     extensionCatalog,
     policyCatalog,
+    text,
   ]);
 
   const onDeleteConfirm = (input: { confirmation: string; reason: string }) => {
@@ -382,38 +373,6 @@ export function BrowseSection({
           >
             <HugeiconsIcon icon={ZapIcon} className="size-3.5" aria-hidden />
             New trigger
-          </Button>
-        </ToolbarTip>
-      ) : null}
-
-      {policyCatalog && store.ref !== "sql:oke_console" ? (
-        <ToolbarTip label="CREATE POLICY on a table">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-6 gap-1 px-1.5 text-[11px] text-muted-foreground"
-            data-slot="rls-create-policy"
-            onClick={() => setPolicyOpen(true)}
-          >
-            <HugeiconsIcon icon={SecurityCheckIcon} className="size-3.5" aria-hidden />
-            Create policy
-          </Button>
-        </ToolbarTip>
-      ) : null}
-
-      {extensionCatalog && store.ref !== "sql:oke_console" ? (
-        <ToolbarTip label="Add Timescale, PostGIS, pg_cron…">
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="h-6 gap-1 px-1.5 text-[11px] text-muted-foreground"
-            data-slot="extension-library"
-            onClick={() => setLibraryOpen(true)}
-          >
-            <HugeiconsIcon icon={PuzzleIcon} className="size-3.5" aria-hidden />
-            Library
           </Button>
         </ToolbarTip>
       ) : null}
@@ -590,6 +549,16 @@ export function BrowseSection({
               This table’s own row policies apply here, so you may not see every row.
             </p>
           ) : null}
+          {policyCatalog || extensionCatalog ? (
+            <p
+              className="shrink-0 border-b border-border/60 px-3 py-1.5 text-xs text-muted-foreground"
+              dir={dir}
+              lang={lang}
+              data-slot="catalog-view-only"
+            >
+              {policyCatalog ? text.policies : text.extensions}
+            </p>
+          ) : null}
           <StoreDataGrid
             model={model}
             facet={store.facet}
@@ -614,35 +583,23 @@ export function BrowseSection({
             onInsertOpenChange={setInsertOpen}
             asGate={rlsAs.asGate}
             asUserId={rlsAs.asUserId}
-            onDeleteRows={
-              authReadOnly || extensionCatalog ? undefined : (rows) => setDeleting(rows)
-            }
+            catalogKind={catalogKind}
+            onDeleteRows={authReadOnly ? undefined : (rows) => setDeleting(rows)}
             onViewportContextMenu={
               store.ref === "sql:oke_console"
                 ? undefined
-                : policyCatalog
-                  ? () => setPolicyOpen(true)
-                  : functionCatalog
-                    ? () => setFunctionOpen(true)
-                    : indexCatalog
-                      ? () => setIndexOpen(true)
-                      : triggerCatalog
-                        ? () => setTriggerOpen(true)
-                        : store.facet === "sql" && !isSqlCatalogChild(child)
-                          ? () => setInsertOpen(true)
-                          : undefined
+                : functionCatalog
+                  ? () => setFunctionOpen(true)
+                  : indexCatalog
+                    ? () => setIndexOpen(true)
+                    : triggerCatalog
+                      ? () => setTriggerOpen(true)
+                      : store.facet === "sql" && !isSqlCatalogChild(child)
+                        ? () => setInsertOpen(true)
+                        : undefined
             }
           />
         </div>
-      ) : null}
-
-      {extensionCatalog && store.ref !== "sql:oke_console" ? (
-        <ExtensionLibrarySheet
-          open={libraryOpen}
-          onOpenChange={setLibraryOpen}
-          storeRef={store.ref}
-          presentNames={(model?.rows ?? []).map((row) => row.id)}
-        />
       ) : null}
 
       {indexCatalog && store.ref !== "sql:oke_console" ? (
@@ -664,16 +621,6 @@ export function BrowseSection({
           onOpenChange={setTriggerOpen}
           storeRef={store.ref}
           tables={groupSqlChildren(store.children).tables.map((row) => row.name)}
-        />
-      ) : null}
-
-      {policyCatalog && store.ref !== "sql:oke_console" ? (
-        <RlsPolicySheet
-          open={policyOpen}
-          onOpenChange={setPolicyOpen}
-          storeRef={store.ref}
-          tables={groupSqlChildren(store.children).tables.map((row) => row.name)}
-          manifest={manifest}
         />
       ) : null}
 

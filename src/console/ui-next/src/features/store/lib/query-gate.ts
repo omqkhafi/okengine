@@ -1,8 +1,8 @@
 /**
  * Query-console "view as Gate" choices — Operator, public, user, or policy.
  *
- * Gates are OKE authorization, not Postgres `TO` roles. Selecting one stamps
- * `oke.gate()` / `oke.user()` / `oke.has_scope()` on postgres / pglite.
+ * Gates are OKE authorization, not Postgres `TO` roles. Selecting one signs its user, scopes
+ * and tenant into the read.
  */
 
 import type { RlsCatalogGate, RlsGateCatalog } from "./rls-gate-catalog.ts";

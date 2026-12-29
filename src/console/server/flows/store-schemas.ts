@@ -8,7 +8,11 @@ import { z } from "zod";
 
 export const StoreNotFound = z.object({ ref: z.string() });
 /** A browse, a statement or an edit the database or a policy refused, in its own words. */
-export const StoreRefused = z.object({ reason: z.string() });
+export const StoreRefused = z.object({
+  reason: z.string(),
+  /** Set when the UI has its own words for the refusal. */
+  kind: z.enum(["sqlWrite", "sqlPglite", "noDatabase"]).optional(),
+});
 
 const WillNotFireOut = z.object({
   writerFlowIds: z.array(z.string()),
@@ -54,6 +58,7 @@ export const StoreListOut = z.object({
         .nullable(),
       contentAddressed: z.boolean(),
       driverId: z.enum(["memory", "fs", "s3"]).optional(),
+      catalogError: z.string().optional(),
       warnings: z.array(
         z.object({
           code: z.string(),

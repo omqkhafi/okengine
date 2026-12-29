@@ -23,12 +23,11 @@ import { cn } from "@/lib/utils.ts";
 import { CallPiiButton } from "@/features/units/call/call-pii-button.tsx";
 import { QueryResults } from "../query/query-results.tsx";
 import { pickQueryStore } from "../lib/query-defaults.ts";
-import { useStoreSql } from "../data/use-store-sql.ts";
 import { useStoreSqlAdvise } from "../data/use-store-sql-advise.ts";
 import { useStoreSqlLocks } from "../data/use-store-sql-locks.ts";
 import { useStoreSqlStats } from "../data/use-store-sql-stats.ts";
-import { indexAdvisorEnableMode } from "./advisor-enable.ts";
-import { PG_LIBRARY_EXTENSIONS, extensionInstallSql } from "../lib/pg-extension-library.ts";
+import { CREATE_INDEX_ADVISOR, CREATE_STATEMENT_STATS, storeLocale } from "../lib/store-text.ts";
+import { AdminStatement } from "./admin-statement.tsx";
 import { KvPerformancePanel } from "./kv-performance-panel.tsx";
 
 /** Props for {@link PerformancePanel}. */
@@ -73,7 +72,7 @@ export function PerformancePanel({
     store ? { ...statsInput!, ...(lockReveal ? { revealPii: true } : {}) } : null,
   );
   const advise = useStoreSqlAdvise();
-  const enableSql = useStoreSql();
+  const { text } = storeLocale();
 
   const statsError = errorMessage(stats.error);
   const statsCode = errorCode(stats.error);
@@ -104,12 +103,22 @@ export function PerformancePanel({
         title="pg_stat_statements is not preloaded"
         description={
           <>
-            Enabling the extension is not enough — add it to{" "}
-            <span className="font-mono">shared_preload_libraries</span> at container start, recreate{" "}
-            <span className="font-mono">store-sql</span>, then create the extension. Limitation:{" "}
-            {statsCode}.
+            Creating the extension is not enough — add it to{" "}
+            <span className="font-mono">shared_preload_libraries</span> and restart the database.
+            Limitation: {statsCode}.
           </>
         }
+      />
+    );
+  }
+
+  if (statsCode === "PgStatStatementsNotCreated") {
+    return (
+      <ExplorerEmpty
+        leading={leading}
+        icon={Activity03Icon}
+        title={text.statsMissingTitle}
+        description={<AdminStatement label={text.statsMissing} sql={CREATE_STATEMENT_STATS} />}
       />
     );
   }
@@ -120,18 +129,13 @@ export function PerformancePanel({
         leading={leading}
         icon={Activity03Icon}
         title="Engine telemetry unavailable"
-        description={
-          statsError ??
-          "pg_stat_statements is not available on this driver (memory, pglite, or CockroachDB)."
-        }
+        description={statsError ?? "pg_stat_statements needs PostgreSQL."}
       />
     );
   }
 
   const advisor = stats.data?.advisor;
-  const advisorMode = indexAdvisorEnableMode(advisor);
   const kpis = stats.data?.kpis;
-  const advisorCataloged = PG_LIBRARY_EXTENSIONS.some((ext) => ext.name === "index_advisor");
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden" data-slot="store-performance">
@@ -160,20 +164,14 @@ export function PerformancePanel({
               disabled={locks.isPending}
               onToggle={() => setLockReveal((v) => !v)}
             />
-            <AdvisorEnable
-              advisor={advisor}
-              pending={enableSql.isPending}
-              onEnable={() => {
-                void enableSql
-                  .mutateAsync({
-                    ref: store.ref,
-                    sql: extensionInstallSql("index_advisor", { cascade: true }),
-                    allowWrite: true,
-                    ...(tenant ? { tenant } : {}),
-                  })
-                  .then(() => stats.refetch());
-              }}
-            />
+            {advisor?.installed ? (
+              <span
+                className={cn(EXPLORER_STRIP_TOKEN_CLASS, EXPLORER_STRIP_TOKEN_IDLE_CLASS)}
+                data-slot="index-advisor-on"
+              >
+                Index Advisor on
+              </span>
+            ) : null}
           </>
         }
       />
@@ -187,16 +185,15 @@ export function PerformancePanel({
         <span className="font-mono">pg_stat_activity.query</span> can contain literals — collapsed
         until reveal. Limitation: {STORE_SQL_STATS_PII_GAP}. Not the Store browse / projectRun
         guarantee.
-        {advisorMode === "cta" ? (
-          <>
-            {" "}
-            Index Advisor is not in <span className="font-mono">pg_available_extensions</span>
-            {advisorCataloged
-              ? " — pin oke-postgres-advisor:18-alpine (or supabase/postgres)."
-              : "."}
-          </>
-        ) : null}
       </p>
+      {advisor && !advisor.installed ? (
+        <div
+          className="shrink-0 border-b border-border/60 px-3 py-1.5 text-xs text-muted-foreground"
+          data-slot="index-advisor-missing"
+        >
+          <AdminStatement label={text.advisorMissing} sql={CREATE_INDEX_ADVISOR} />
+        </div>
+      ) : null}
       <div className={EXPLORER_STRIP_CLASS}>
         <KpiChip
           label="Slow queries"
@@ -217,7 +214,7 @@ export function PerformancePanel({
       <div className="min-h-0 flex-1">
         <QueryResults
           rows={statementRows}
-          error={statsCode && statsCode !== "PgStatStatementsNotCreated" ? statsError : null}
+          error={statsError}
           pending={stats.isPending}
           meta={
             stats.data
@@ -275,43 +272,6 @@ export function PerformancePanel({
         />
       </div>
     </div>
-  );
-}
-
-function AdvisorEnable({
-  advisor,
-  pending,
-  onEnable,
-}: {
-  readonly advisor?: { readonly available: boolean; readonly installed: boolean };
-  readonly pending: boolean;
-  readonly onEnable: () => void;
-}): JSX.Element | null {
-  const mode = indexAdvisorEnableMode(advisor);
-  if (mode === "on") {
-    return (
-      <span
-        className={cn(EXPLORER_STRIP_TOKEN_CLASS, EXPLORER_STRIP_TOKEN_IDLE_CLASS)}
-        data-slot="index-advisor-on"
-      >
-        Index Advisor on
-      </span>
-    );
-  }
-  if (mode === "cta") return null;
-  if (mode !== "enable") return null;
-  return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      className="h-full rounded-none px-2 text-[11px]"
-      disabled={pending}
-      onClick={onEnable}
-      data-slot="index-advisor-enable"
-    >
-      Enable Index Advisor
-    </Button>
   );
 }
 

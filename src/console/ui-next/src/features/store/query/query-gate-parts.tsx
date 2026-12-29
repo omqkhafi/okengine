@@ -23,6 +23,7 @@ import {
   type QueryGatePolicyChoice,
   type QueryGateUserChoice,
 } from "../lib/query-gate.ts";
+import { storeLocale } from "../lib/store-text.ts";
 import { QueryGateViz } from "./query-gate-viz.tsx";
 
 /** User vs policy list under the As card. */
@@ -167,6 +168,7 @@ export function GateAsPicker({
   onSelectUser,
   hint,
 }: GateAsPickerProps): JSX.Element {
+  const { dir, lang, text } = storeLocale();
   const [query, setQuery] = useState("");
   const selected =
     tab === "user"
@@ -256,17 +258,12 @@ export function GateAsPicker({
         hint
       ) : selected ? (
         <p className="border-t border-border/60 px-2 py-2 text-[10px] leading-relaxed text-muted-foreground">
-          {tab === "user" && asUserId ? (
-            <>
-              View as <span className="font-medium text-foreground">{selected.label}</span> via{" "}
-              <span className="font-mono">{asGate}</span>.
-            </>
-          ) : (
-            <>
-              {selected.detail} Sets <span className="font-mono">oke.gate()</span> /{" "}
-              <span className="font-mono">oke.user()</span> for RLS.
-            </>
-          )}
+          <span className="font-medium text-foreground">{selected.label}</span>
+          {" · "}
+          <span className="font-mono">{asGate}</span>
+          <span className="block" dir={dir} lang={lang}>
+            {tab === "user" && asUserId ? text.asUser : text.asGate}
+          </span>
         </p>
       ) : null}
     </div>

@@ -645,7 +645,7 @@ export function QueryConsole({
         }
         subtitle={
           <span className="truncate font-mono text-[11px] leading-none text-muted-foreground">
-            {isSql ? "DML / DDL" : "list / get / set / delete / ttl"}
+            {isSql ? "SELECT / EXPLAIN" : "list / get / set / delete / ttl"}
             {selected
               ? ` · selection${pendingBatch.length > 1 ? ` (${pendingBatch.length})` : ""}`
               : isSql

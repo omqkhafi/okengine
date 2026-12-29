@@ -9,10 +9,9 @@ import { DryRunWriteIsolationError } from "../../../kernel/dry-run.ts";
 import { fail, flow, isFlowFailure } from "../../../kernel/index.ts";
 import type { ResourceRef } from "../../../manifest/types.ts";
 import { isoAt } from "../iso-at.ts";
-import { statementError } from "../statement-error.ts";
+import { refusalData } from "../statement-error.ts";
 import type { ConsoleState } from "../state.ts";
-import { resolveRlsIdentity } from "../../../elements/store.ts";
-import type { RlsIdentity } from "../../../drivers/pg-rls.ts";
+import { resolveViewAs, type ConsoleViewAs } from "../view-as.ts";
 import { isKnownConsoleSqlGate, StoreFileNotFoundError, tenancyDeclared } from "../store.ts";
 import {
   StoreQueryIn,
@@ -56,7 +55,7 @@ export function consoleStoreRls(
   state: ConsoleState,
   input: { readonly asGate?: string; readonly asUserId?: string },
 ):
-  | { readonly ok: true; readonly rls: RlsIdentity | null }
+  | { readonly ok: true; readonly rls: ConsoleViewAs | null }
   | { readonly ok: false; readonly reason: string } {
   if (input.asGate !== undefined && !isKnownConsoleSqlGate(state.manifest, input.asGate)) {
     return { ok: false, reason: `unknown gate: ${input.asGate}` };
@@ -69,7 +68,7 @@ export function consoleStoreRls(
   }
   return {
     ok: true,
-    rls: resolveRlsIdentity({
+    rls: resolveViewAs({
       asGate: input.asGate,
       asUserId: input.asUserId,
       identities: state.identities,
@@ -83,7 +82,7 @@ async function refused<T>(work: () => Promise<T>) {
   try {
     return await work();
   } catch (error) {
-    return fail("StoreRefused", { reason: statementError(error) });
+    return fail("StoreRefused", refusalData(error));
   }
 }
 
