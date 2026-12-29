@@ -17,6 +17,8 @@ const server = await serveConsole({
   cwd,
   secret: "playwright-console-secret",
   silentClaim: true,
+  // An ephemeral server: operators live in memory, no migrated database.
+  persist: false,
   // Memory drivers — same as the seeded suite. `env: "dev"` inherits
   // local REDIS_URL and hard-fails when compose is not up.
   env: "test",

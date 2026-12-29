@@ -5,12 +5,7 @@
  */
 
 import { readSchemaFingerprint, schemaFingerprint } from "../../cli/schema.ts";
-import {
-  memoryFilesDriver,
-  memoryIndexDriver,
-  memoryKvDriver,
-  memorySqlDriver,
-} from "../../drivers/memory.ts";
+import { memoryFilesDriver, memoryIndexDriver, memoryKvDriver } from "../../drivers/memory.ts";
 import {
   computedCacheKey,
   createStoreRuntime,
@@ -26,12 +21,10 @@ import {
   type FilesStoreFxHandle,
   type IndexStoreFxHandle,
   type KvStoreFxHandle,
-  type SqlStoreHandle,
   type StoreRuntime,
 } from "../../elements/store.ts";
-import { RLS_CONTEXT_DRIVERS, type RlsIdentity } from "../../drivers/pg-rls.ts";
 import { DryRunWriteIsolationError, withDryRun } from "../../kernel/dry-run.ts";
-import { addPiiFieldName, piiNameAliases, PII_MASK } from "../../elements/store/classify.ts";
+import { addPiiFieldName, PII_MASK } from "../../elements/store/classify.ts";
 import { rankIndexHits } from "./index-search.ts";
 import {
   browseModelTable,
@@ -44,15 +37,9 @@ import {
   type ModelAccess,
   type ModelTable,
 } from "./model-data.ts";
-import { isOkModelSchema } from "../../elements/store/okmodel-schema.ts";
+import { isOkModelSchema, type OkModelSchemaLike } from "../../elements/store/okmodel-schema.ts";
 import { engineTableSchema, isEngineTable } from "../../elements/store/engine-model.ts";
-import type {
-  ColumnClassification,
-  Effects,
-  Manifest,
-  ResourceRef,
-  StoreFacet,
-} from "../../manifest/types.ts";
+import type { Effects, Manifest, ResourceRef, StoreFacet } from "../../manifest/types.ts";
 import type { WideEvent } from "../../runs/types.ts";
 import { consoleAuthStoreEnabled, projectConsoleAuthStore } from "./auth-store.ts";
 import {
@@ -62,21 +49,17 @@ import {
   removeFilesCatalogRecords,
   upsertFilesCatalogRecord,
 } from "./files-catalog.ts";
+import { catalogConnection } from "./catalog-read.ts";
 import {
-  alterSqlPolicy,
-  createSqlPolicy,
-  dropSqlPolicy,
-  applySqlTableRls,
+  applyTableRowSecurity,
   listSqlCatalog,
-  listSqlTablePolicyCounts,
-  listSqlTableRls,
-  tableKey,
-  setSqlExtension,
-  setSqlRowSecurity,
+  listTableRowSecurity,
   sqlCatalogKind,
   sqlCatalogStoreChildren,
-  upgradeSqlExtension,
 } from "./sql-catalog.ts";
+import { StoreRefusal } from "./store-refusal.ts";
+import { statementError } from "./statement-error.ts";
+import type { ConsoleViewAs } from "./view-as.ts";
 
 /** Whether multi-tenancy is declared on the Manifest (off by default). */
 export function tenancyDeclared(manifest: Manifest | null): boolean {
@@ -134,9 +117,9 @@ export interface ConsoleStoreChild {
   readonly piiColumns: readonly string[];
   /** Column key → optional human description (SQL tables). */
   readonly columnDescriptions: Readonly<Record<string, string>>;
-  /** Live RLS (`pg_class.relrowsecurity`) when the engine can report it. */
+  /** Row-level security of a SQL table. Absent when the database has no such table. */
   readonly rls?: boolean;
-  /** Live + declared RLS policy count when the child is a SQL table. */
+  /** Policies on a SQL table. */
   readonly rlsPolicyCount?: number;
 }
 
@@ -152,6 +135,8 @@ export interface ConsoleStoreRow {
   readonly contentAddressed: boolean;
   /** Files driver when the runtime could open the handle (`memory` / `fs` / `s3`). */
   readonly driverId?: "memory" | "fs" | "s3";
+  /** Why the database's catalog could not be read: the tables then carry no RLS facts. */
+  readonly catalogError?: string;
   readonly warnings: ReadonlyArray<{
     readonly code: string;
     readonly message: string;
@@ -173,11 +158,6 @@ export interface ProjectStoresOptions {
    * `OKE_CONSOLE_AUTH_STORE=1`.
    */
   readonly includeAuthStore?: boolean;
-  /**
-   * Registry tenant ids when `tenancy.enabled` (from `oke_tenants`).
-   * Do not pass observational run-history strings.
-   */
-  readonly tenantIds?: readonly string[];
 }
 
 /**
@@ -192,11 +172,7 @@ export async function projectStoresList(options: ProjectStoresOptions): Promise<
 }> {
   const manifest = options.manifest;
   const tenancy = tenancyDeclared(manifest);
-  const tenants = tenancyEnabled(manifest)
-    ? [...(options.tenantIds ?? (await collectRegistryTenants(options.runtime)))]
-    : tenancy
-      ? collectTenants(options.runs ?? [])
-      : [];
+  const tenants = tenancy ? collectTenants(options.runs ?? []) : [];
 
   let drift: ConsoleMigrationDrift | null = null;
   if (manifest) {
@@ -218,13 +194,25 @@ export async function projectStoresList(options: ProjectStoresOptions): Promise<
   for (const [name, store] of Object.entries(manifest?.stores ?? {})) {
     const facet = store.facet;
     const ref = `${facet}:${name}` as ResourceRef;
-    const children = await withSqlTableRls(
-      options.runtime,
-      ref,
+    let children: readonly ConsoleStoreChild[] = childrenOf(
+      manifest!,
+      name,
       facet,
-      childrenOf(manifest!, name, facet, store, appTableSchemas(options.runtime, ref)),
-      store.tables,
+      store,
+      appTableSchemas(options.runtime, ref),
     );
+    let catalogError: string | undefined;
+    if (facet === "sql" && options.runtime !== null) {
+      try {
+        const schema = modelSchemaOf(options.runtime, ref);
+        children = applyTableRowSecurity(
+          children,
+          await listTableRowSecurity(options.runtime, name, schema),
+        );
+      } catch (error) {
+        catalogError = statementError(error);
+      }
+    }
     const replicaLagMs = facet === "sql" ? latestReplicaLag(options.runs ?? [], children) : null;
 
     let warnings: ConsoleStoreRow["warnings"] = [];
@@ -254,6 +242,7 @@ export async function projectStoresList(options: ProjectStoresOptions): Promise<
       migrationDrift: facet === "sql" ? drift : null,
       contentAddressed: facet === "files",
       ...(filesDriverId ? { driverId: filesDriverId } : {}),
+      ...(catalogError !== undefined ? { catalogError } : {}),
       warnings,
     });
   }
@@ -281,12 +270,20 @@ function childrenOf(
   const names: string[] = [];
   if (facet === "sql") {
     names.push(...Object.keys(store.tables ?? {}), ...(store.engineTables ?? []));
-    // Also surface table suffixes from effects when Manifest tables are sparse.
+    // Also surface table suffixes from effects when Manifest tables are sparse, except the
+    // ones another store declares: opening those here could only fail.
+    const elsewhere = new Set(
+      Object.entries(manifest.stores ?? {}).flatMap(([other, row]) =>
+        other !== storeName && row.facet === "sql"
+          ? [...Object.keys(row.tables ?? {}), ...(row.engineTables ?? [])]
+          : [],
+      ),
+    );
     for (const flow of Object.values(manifest.flows ?? {})) {
       for (const ref of [...(flow.effects?.reads ?? []), ...(flow.effects?.writes ?? [])]) {
         if (ref.startsWith("sql:")) {
           const table = ref.slice(4);
-          if (!names.includes(table)) names.push(table);
+          if (!names.includes(table) && !elsewhere.has(table)) names.push(table);
         }
       }
     }
@@ -324,7 +321,6 @@ function childrenOf(
       ...(facet === "sql"
         ? {
             kind: "table" as const,
-            rls: false,
             schema: engineTableSchema(childName) ?? schemas.get(childName) ?? "public",
             ...(isEngineTable(childName) ? { engine: true } : {}),
           }
@@ -337,15 +333,51 @@ function childrenOf(
   return [...tables, ...sqlCatalogStoreChildren(`${facet}:${storeName}` as ResourceRef)];
 }
 
+/** The store's OKModel schema, when it has one. */
+function modelSchemaOf(runtime: StoreRuntime, ref: ResourceRef): OkModelSchemaLike | undefined {
+  const decl = runtime.declarations?.get(ref);
+  return decl?.facet === "sql" && isOkModelSchema(decl.schema) ? decl.schema : undefined;
+}
+
+/**
+ * The OKModel store behind a `sql:` ref.
+ *
+ * @throws When there is none, naming what is missing
+ */
+async function modelStore(runtime: StoreRuntime, ref: ResourceRef): Promise<ModelTable["decl"]> {
+  const decl = runtime.declarations?.get(ref);
+  if (decl?.facet !== "sql") throw new Error(`unknown SQL store "${ref}"`);
+  if (isOkModelSchema(decl.schema)) return decl as ModelTable["decl"];
+  if ((await runtime.primarySql()) === undefined) {
+    throw new StoreRefusal(
+      "noDatabase",
+      `no database is connected to store "${decl.name}": the Console has the app's Manifest, not a running app`,
+    );
+  }
+  throw new Error(`store "${decl.name}" has no OKModel schema: the Console reads rows through one`);
+}
+
+/** The table a data call names. A name outside the store's schema is an error, not no rows. */
+async function modelChild(
+  runtime: StoreRuntime,
+  ref: ResourceRef,
+  table: string,
+): Promise<ModelTable> {
+  const decl = await modelStore(runtime, ref);
+  const found = await modelTable(runtime, ref, table);
+  if (found === undefined) {
+    throw new Error(`table "${table}" is not in the schema of store "${decl.name}"`);
+  }
+  return found;
+}
+
 /** Schema of each table whose OKModel declaration names one (`namespace`). */
 function appTableSchemas(
   runtime: StoreRuntime | null,
   ref: ResourceRef,
 ): ReadonlyMap<string, string> {
   const out = new Map<string, string>();
-  const decl = runtime?.declarations?.get(ref);
-  if (decl?.facet !== "sql" || !isOkModelSchema(decl.schema)) return out;
-  for (const entry of decl.schema.tables) {
+  for (const entry of (runtime && modelSchemaOf(runtime, ref)?.tables) ?? []) {
     const table = entry as { name?: unknown; options?: { namespace?: unknown } } | null;
     if (typeof table?.name === "string" && typeof table.options?.namespace === "string") {
       out.set(table.name, table.options.namespace);
@@ -354,66 +386,20 @@ function appTableSchemas(
   return out;
 }
 
+/** Indexes, policies and the rest come from the schema: `okm generate` changes them. */
+function refuseCatalogEdit(child: string): void {
+  if (sqlCatalogKind(child) !== null) {
+    throw new Error(
+      `"${child}" is view only: declare the change in the app's schema and run \`okm generate\``,
+    );
+  }
+}
+
 /** The engine writes its own tables; an edit from the data browser would corrupt that state. */
 function refuseEngineTable(ref: ResourceRef, child: string | undefined): void {
   if (ref.startsWith("sql:") && child !== undefined && isEngineTable(child)) {
     throw new Error(`"${child}" is an engine table: the Console only reads it`);
   }
-}
-
-async function withSqlTableRls(
-  runtime: StoreRuntime | null,
-  ref: ResourceRef,
-  facet: StoreFacet,
-  children: readonly ConsoleStoreChild[],
-  tables?: NonNullable<Manifest["stores"]>[string]["tables"],
-): Promise<readonly ConsoleStoreChild[]> {
-  const declared = declaredTableRls(tables);
-  const declaredCounts = declaredTablePolicyCounts(tables);
-  if (facet !== "sql" || runtime === null) {
-    return applySqlTableRls(children, new Map(), declared, declaredCounts);
-  }
-  try {
-    const sql = (await runtime.openRef(ref, { effects: { reads: [ref] } })) as SqlStoreHandle;
-    const policyCounts = mergePolicyCounts(await listSqlTablePolicyCounts(sql), declaredCounts);
-    return applySqlTableRls(children, await listSqlTableRls(sql), declared, policyCounts);
-  } catch {
-    return applySqlTableRls(children, new Map(), declared, declaredCounts);
-  }
-}
-
-function declaredTableRls(
-  tables: NonNullable<Manifest["stores"]>[string]["tables"] | undefined,
-): ReadonlyMap<string, boolean> {
-  const out = new Map<string, boolean>();
-  for (const [name, table] of Object.entries(tables ?? {})) {
-    if (table.rls === true || Object.keys(table.policies ?? {}).length > 0) {
-      out.set(tableKey("public", name), true);
-    }
-  }
-  return out;
-}
-
-function declaredTablePolicyCounts(
-  tables: NonNullable<Manifest["stores"]>[string]["tables"] | undefined,
-): ReadonlyMap<string, number> {
-  const out = new Map<string, number>();
-  for (const [name, table] of Object.entries(tables ?? {})) {
-    const n = Object.keys(table.policies ?? {}).length;
-    if (n > 0) out.set(tableKey("public", name), n);
-  }
-  return out;
-}
-
-function mergePolicyCounts(
-  live: ReadonlyMap<string, number>,
-  declared: ReadonlyMap<string, number>,
-): Map<string, number> {
-  const out = new Map(declared);
-  for (const [name, n] of live) {
-    out.set(name, Math.max(n, out.get(name) ?? 0));
-  }
-  return out;
 }
 
 function columnDescriptionsFor(
@@ -515,30 +501,6 @@ function collectTenants(runs: ReadonlyArray<{ readonly tenant?: string | null }>
   return [...set].sort();
 }
 
-/**
- * Membership-verified tenant ids from `oke_tenants` (Store picker).
- *
- * @param runtime - App store runtime
- */
-async function collectRegistryTenants(runtime: StoreRuntime | null): Promise<string[]> {
-  if (!runtime) return [];
-  for (const decl of runtime.declarations.values()) {
-    if (decl.facet !== "sql") continue;
-    try {
-      const handle = (await runtime.open(decl, {
-        effects: { reads: [decl.ref] },
-      })) as SqlStoreHandle;
-      const rows = await handle.raw(`SELECT id FROM oke_tenants ORDER BY id`);
-      return rows
-        .map((row) => (typeof row.id === "string" ? row.id : null))
-        .filter((id): id is string => id !== null);
-    } catch {
-      continue;
-    }
-  }
-  return [];
-}
-
 /** Query / browse input. */
 export interface StoreQueryInput {
   readonly ref: ResourceRef;
@@ -552,7 +514,7 @@ export interface StoreQueryInput {
   readonly revealPii?: boolean;
   readonly asGate?: string;
   readonly asUserId?: string;
-  readonly rls?: RlsIdentity;
+  readonly rls?: ConsoleViewAs;
   /** The operator asking, for the signed context of an OKModel table. */
   readonly operator?: string;
   /** The scopes the operator's session holds. */
@@ -658,7 +620,7 @@ function kvValueSizeBytes(value: unknown): number {
 function modelAccess(
   manifest: Manifest | null,
   tenant: string | undefined,
-  rls: RlsIdentity | undefined,
+  rls: ConsoleViewAs | undefined,
   who: { readonly operator?: string; readonly operatorScopes?: readonly string[] },
 ): ModelAccess | null {
   const asking = {
@@ -679,35 +641,23 @@ function modelAccess(
   };
 }
 
-/** The OKModel table a data call names, if the store has an OKModel schema. */
-async function modelChild(
-  runtime: StoreRuntime,
-  ref: ResourceRef,
-  child: string | undefined,
-): Promise<ModelTable | undefined> {
-  if (!ref.startsWith("sql:") || !child || sqlCatalogKind(child) !== null) return undefined;
-  return modelTable(runtime, ref, child);
-}
-
-/** True when the store's schema is an OKModel schema. */
-function isModelStore(runtime: StoreRuntime, ref: ResourceRef): boolean {
-  const decl = runtime.declarations?.get(ref);
-  return decl?.facet === "sql" && isOkModelSchema(decl.schema);
-}
-
 /** Stamp of an assumed principal on an OKModel table: OKModel scopes the client. */
-function modelStamp(rls: RlsIdentity, applied: boolean): NonNullable<StoreQueryResult["rls"]> {
+function modelStamp(rls: ConsoleViewAs, applied: boolean): NonNullable<StoreQueryResult["rls"]> {
   return { gate: rls.gate, userId: rls.userId, applied };
 }
 
 /** Refuse to write the mask a browse showed back over a PII column. */
 function refuseMaskedPatch(
-  runtime: StoreRuntime,
-  ref: ResourceRef,
-  table: string,
+  manifest: Manifest | null,
+  model: ModelTable,
   patch: Readonly<Record<string, unknown>>,
 ): void {
-  const pii = piiColumnsForRef(runtime, ref, table);
+  const { decl, shape } = model;
+  const store = manifest?.stores?.[decl.name];
+  const pii = new Set(store === undefined ? [] : piiColumnsFor(store, shape.name));
+  for (const [column, tags] of Object.entries(decl.classify?.[shape.name] ?? {})) {
+    if (tags.pii === true) addPiiFieldName(pii, column);
+  }
   for (const column of Object.keys(patch)) {
     if (pii.has(column) && patch[column] === PII_MASK) {
       throw new Error(
@@ -730,83 +680,9 @@ export async function queryStore(
   input: StoreQueryInput,
 ): Promise<StoreQueryResult> {
   const [facet] = input.ref.split(":") as [StoreFacet, string];
+  if (facet === "sql") return querySql(runtime, manifest, input);
   const effects: Effects = { reads: [input.ref] };
-  const catalog = input.child ? sqlCatalogKind(input.child) : null;
-  const rls = catalog ? undefined : input.rls;
-  const handle = await runtime.openRef(input.ref, {
-    effects,
-    revealPii: input.revealPii === true,
-    ...(rls ? { rls } : {}),
-  });
-
-  if (facet === "sql") {
-    const sql = handle as SqlStoreHandle;
-    const table = input.child;
-    const stamped = rlsStamp(sql.driverId, rls);
-    if (!table) {
-      return {
-        facet,
-        rows: [],
-        masked: !input.revealPii,
-        routedRole: sql.routedRole,
-        ...(stamped ? { rls: stamped } : {}),
-      };
-    }
-    if (catalog) {
-      const storeName = input.ref.split(":")[1] ?? "";
-      const rows = await listSqlCatalog(sql, catalog, manifest, storeName, input.limit ?? 200);
-      return { facet, rows, masked: false, routedRole: sql.routedRole };
-    }
-    const limit = input.limit ?? 50;
-    const model = await modelChild(runtime, input.ref, table);
-    // View-as has no client for a table outside the schema: nothing to show.
-    if (model || (rls && isModelStore(runtime, input.ref))) {
-      const access = modelAccess(manifest, input.tenant, rls, input);
-      // A failure is an error, never an empty list: that would hide a missing grant.
-      const rows =
-        access && model
-          ? await browseModelTable(model, {
-              ...access,
-              limit,
-              revealPii: input.revealPii === true,
-            })
-          : [];
-      return {
-        facet,
-        rows,
-        masked: !input.revealPii,
-        routedRole: sql.routedRole,
-        ...(model && hasRowPolicies(model) ? { appPolicies: true } : {}),
-        ...(rls ? { rls: modelStamp(rls, true) } : {}),
-      };
-    }
-    let sqlText = `SELECT * FROM "${table}"`;
-    const params: unknown[] = [];
-    if (input.tenant !== undefined) {
-      sqlText += ` WHERE "tenant_id" = ?`;
-      params.push(input.tenant);
-    }
-    sqlText += ` LIMIT ${limit}`;
-    try {
-      const rows = await sql.raw(sqlText, params);
-      return {
-        facet,
-        rows,
-        masked: !input.revealPii,
-        routedRole: sql.routedRole,
-        ...(stamped ? { rls: stamped } : {}),
-      };
-    } catch {
-      // Table may not exist yet — empty browse.
-      return {
-        facet,
-        rows: [],
-        masked: !input.revealPii,
-        routedRole: sql.routedRole,
-        ...(stamped ? { rls: stamped } : {}),
-      };
-    }
-  }
+  const handle = await runtime.openRef(input.ref, { effects });
 
   if (facet === "kv") {
     const kv = handle as KvStoreFxHandle;
@@ -881,6 +757,43 @@ export async function queryStore(
     };
   }
   return { facet, hits: await idx.list(listLimit), masked: false };
+}
+
+/** Browse one table through the OKModel client, or one catalog folder. */
+async function querySql(
+  runtime: StoreRuntime,
+  manifest: Manifest | null,
+  input: StoreQueryInput,
+): Promise<StoreQueryResult> {
+  const result = { facet: "sql" as const, routedRole: "primary" as const };
+  const { child, rls } = input;
+  if (!child) return { ...result, rows: [], masked: !input.revealPii };
+  const catalog = sqlCatalogKind(child);
+  if (catalog !== null) {
+    const store = input.ref.slice("sql:".length);
+    const schema = modelSchemaOf(runtime, input.ref);
+    // Nothing declares a catalog and no database holds one: the refusal says which is missing.
+    if (schema === undefined && (await catalogConnection(runtime, store)) === undefined) {
+      await modelStore(runtime, input.ref);
+    }
+    const rows = await listSqlCatalog(runtime, store, schema, catalog, input.limit ?? 200);
+    return { ...result, rows, masked: false };
+  }
+  // A failure is an error, never an empty list: that would hide a missing grant.
+  const model = await modelChild(runtime, input.ref, child);
+  const access = modelAccess(manifest, input.tenant, rls, input);
+  const revealPii = input.revealPii === true;
+  const rows =
+    access === null
+      ? []
+      : await browseModelTable(model, { ...access, limit: input.limit ?? 50, revealPii });
+  return {
+    ...result,
+    rows,
+    masked: !revealPii,
+    ...(hasRowPolicies(model) ? { appPolicies: true } : {}),
+    ...(rls ? { rls: modelStamp(rls, true) } : {}),
+  };
 }
 
 /** How many documents a text query scans before ranking. */
@@ -1026,7 +939,7 @@ export interface StoreEditInput {
   readonly confirmed?: boolean;
   readonly asGate?: string;
   readonly asUserId?: string;
-  readonly rls?: RlsIdentity;
+  readonly rls?: ConsoleViewAs;
   /** The operator asking, for the signed context of an OKModel table. */
   readonly operator?: string;
   /** The scopes the operator's session holds: a write is signed only with the write scope. */
@@ -1074,16 +987,13 @@ export async function editStore(
   const writers = manifest ? flowsTouching(manifest, effectRef, "writes") : [];
   const willNotFire = willNotFireFor(manifest ?? { oke: "1.0", app: "" }, writers);
 
-  const model = await modelChild(runtime, input.ref, input.child);
-  if (!model && input.rls && input.child && sqlCatalogKind(input.child) === null) {
-    if (isModelStore(runtime, input.ref)) {
-      throw new Error(`view as: table "${input.child}" is not in the store's OKModel schema`);
-    }
-  }
-  if (model) {
+  if (input.ref.startsWith("sql:")) {
+    if (!input.child) throw new Error("sql edit requires child");
+    refuseCatalogEdit(input.child);
+    const model = await modelChild(runtime, input.ref, input.child);
     const dryRun = options.dryRun === true;
     if (Object.keys(input.patch).length > 0) {
-      refuseMaskedPatch(runtime, input.ref, input.child!, input.patch);
+      refuseMaskedPatch(manifest, model, input.patch);
       const access = modelAccess(manifest, input.tenant, input.rls, input);
       if (!access) throw new Error("the assumed user is not in the selected tenant");
       await writeModelRow(model, { ...access, id: input.id, patch: input.patch, dryRun });
@@ -1100,13 +1010,13 @@ export async function editStore(
   }
 
   if (options.dryRun) {
-    // Dual test: withDryRun stubs send/ask; we also snapshot touched keys/rows
-    // and restore after — memory KV/SQL drivers do not auto-register with
+    // Dual test: withDryRun stubs send/ask; we also snapshot touched keys
+    // and restore after — memory KV and files drivers do not auto-register with
     // touchDryRunStore the way stub fx.store maps do.
     const snapshot = await snapshotEditTarget(runtime, input);
     try {
       const { wouldHaveFired } = await withDryRun(async () => {
-        await applyEdit(runtime, input, { revealPii: false, persistMeta: false });
+        await applyEdit(runtime, input, { persistMeta: false });
       });
       await restoreEditTarget(runtime, snapshot);
       return {
@@ -1115,15 +1025,6 @@ export async function editStore(
         willNotFire,
         applied: false,
         wouldHaveFired,
-        ...(input.rls
-          ? {
-              rls: {
-                gate: input.rls.gate,
-                userId: input.rls.userId,
-                applied: false,
-              },
-            }
-          : {}),
       };
     } catch (err) {
       await restoreEditTarget(runtime, snapshot);
@@ -1134,12 +1035,7 @@ export async function editStore(
     }
   }
 
-  const appliedRls = await applyEdit(
-    runtime,
-    input,
-    { revealPii: false, persistMeta: true },
-    manifest,
-  );
+  await applyEdit(runtime, input, { persistMeta: true });
   // Direct edit: invalidate cache for written resource (effects-derived).
   runtime.onWriteEffects({ writes: [effectRef] });
   void options.production;
@@ -1149,7 +1045,6 @@ export async function editStore(
     willNotFire,
     applied: true,
     wouldHaveFired: [],
-    ...(appliedRls ? { rls: appliedRls } : {}),
   };
 }
 
@@ -1161,26 +1056,6 @@ type EditSnapshot =
       readonly key: string;
       readonly value: unknown;
       readonly ttlMs: number | null;
-    }
-  | {
-      readonly kind: "sql";
-      readonly ref: ResourceRef;
-      readonly child: string;
-      readonly id: string;
-      readonly row: Record<string, unknown> | null;
-    }
-  | {
-      readonly kind: "extension";
-      readonly ref: ResourceRef;
-      readonly name: string;
-      readonly enabled: boolean;
-      readonly version: string | null;
-    }
-  | {
-      readonly kind: "policy";
-      readonly ref: ResourceRef;
-      readonly id: string;
-      readonly existed: boolean;
     }
   | {
       readonly kind: "files";
@@ -1224,58 +1099,6 @@ async function snapshotEditTarget(
       ttlMs: await kv.ttlMs(input.key),
     };
   }
-  if (facet === "sql" && input.child && input.id && sqlCatalogKind(input.child) === "policy") {
-    const sql = (await runtime.openRef(input.ref, {
-      effects: { reads: [input.ref] },
-    })) as SqlStoreHandle;
-    const rows = await listSqlCatalog(sql, "policy", null, "", 500);
-    return {
-      kind: "policy",
-      ref: input.ref,
-      id: input.id,
-      existed: rows.some((r) => String(r.id) === input.id),
-    };
-  }
-  if (facet === "sql" && input.child && input.id && sqlCatalogKind(input.child) === "extension") {
-    const sql = (await runtime.openRef(input.ref, {
-      effects: { reads: [input.ref] },
-    })) as SqlStoreHandle;
-    const rows = await listSqlCatalog(sql, "extension", null, "", 500);
-    const row = rows.find((r) => String(r.name) === input.id);
-    return {
-      kind: "extension",
-      ref: input.ref,
-      name: input.id,
-      enabled: row?.enabled === true,
-      version: typeof row?.version === "string" ? row.version : null,
-    };
-  }
-  if (facet === "sql" && input.child) {
-    const id = input.id ?? sqlInsertRowId(input.patch);
-    if (id) {
-      const sql = (await runtime.openRef(input.ref, {
-        effects: { reads: [input.ref] },
-      })) as SqlStoreHandle;
-      try {
-        const rows = await sql.raw(`SELECT * FROM "${input.child}" WHERE "id" = ? LIMIT 1`, [id]);
-        return {
-          kind: "sql",
-          ref: input.ref,
-          child: input.child,
-          id,
-          row: rows[0] ?? null,
-        };
-      } catch {
-        return {
-          kind: "sql",
-          ref: input.ref,
-          child: input.child,
-          id,
-          row: null,
-        };
-      }
-    }
-  }
   return { kind: "none" };
 }
 
@@ -1313,139 +1136,15 @@ async function restoreEditTarget(runtime: StoreRuntime, snapshot: EditSnapshot):
     }
     return;
   }
-  if (snapshot.kind === "policy") {
-    if (snapshot.existed) return;
-    const sql = (await runtime.openRef(snapshot.ref, {
-      effects: { writes: [snapshot.ref] },
-    })) as SqlStoreHandle;
-    try {
-      await dropSqlPolicy(sql, snapshot.id);
-    } catch {
-      /* best-effort restore */
-    }
-    return;
-  }
-  if (snapshot.kind === "extension") {
-    const sql = (await runtime.openRef(snapshot.ref, {
-      effects: { writes: [snapshot.ref] },
-    })) as SqlStoreHandle;
-    await setSqlExtension(sql, snapshot.name, snapshot.enabled);
-    if (snapshot.enabled && snapshot.version) {
-      await upgradeSqlExtension(sql, snapshot.name, snapshot.version);
-    }
-    return;
-  }
-  if (snapshot.kind === "sql") {
-    const sql = (await runtime.openRef(snapshot.ref, {
-      effects: { writes: [snapshot.ref] },
-    })) as SqlStoreHandle;
-    if (snapshot.row === null) {
-      try {
-        await sql.raw(`DELETE FROM "${snapshot.child}" WHERE "id" = ?`, [snapshot.id]);
-      } catch {
-        /* table may not exist */
-      }
-      return;
-    }
-    const cols = Object.keys(snapshot.row);
-    const assignments = cols.map((c) => `"${c}" = ?`).join(", ");
-    try {
-      await sql.raw(`UPDATE "${snapshot.child}" SET ${assignments} WHERE "id" = ?`, [
-        ...cols.map((c) => snapshot.row![c]),
-        snapshot.id,
-      ]);
-    } catch {
-      /* best-effort restore */
-    }
-  }
-}
-
-function findFileObjectsTable(
-  manifest: Manifest | null,
-): { readonly ref: ResourceRef; readonly table: string } | null {
-  if (!manifest?.stores) return null;
-  for (const [name, store] of Object.entries(manifest.stores)) {
-    if (store.facet === "sql" && store.tables && "file_objects" in store.tables) {
-      return { ref: `sql:${name}` as ResourceRef, table: "file_objects" };
-    }
-  }
-  return null;
-}
-
-async function upsertFileObjectsSql(
-  runtime: StoreRuntime,
-  manifest: Manifest | null,
-  storeRef: string,
-  row: {
-    readonly objectKey: string;
-    readonly originalName: string;
-    readonly contentType: string;
-    readonly sizeBytes: number;
-  },
-): Promise<void> {
-  const found = findFileObjectsTable(manifest);
-  if (!found) return;
-  try {
-    const sql = (await runtime.openRef(found.ref, {
-      effects: { writes: [found.ref] },
-    })) as SqlStoreHandle;
-    const existing = await sql.raw(
-      `SELECT "id" FROM "${found.table}" WHERE "object_key" = ? LIMIT 1`,
-      [row.objectKey],
-    );
-    if (existing.length > 0) {
-      await sql.raw(
-        `UPDATE "${found.table}" SET "original_name" = ?, "content_type" = ?, "size_bytes" = ?, "store_ref" = ? WHERE "object_key" = ?`,
-        [row.originalName, row.contentType, row.sizeBytes, storeRef, row.objectKey],
-      );
-      return;
-    }
-    await sql.raw(
-      `INSERT INTO "${found.table}" ("id", "object_key", "original_name", "content_type", "size_bytes", "store_ref") VALUES (?, ?, ?, ?, ?, ?)`,
-      [row.objectKey, row.objectKey, row.originalName, row.contentType, row.sizeBytes, storeRef],
-    );
-  } catch {
-    /* table missing or driver refused — catalog still holds the row */
-  }
-}
-
-async function deleteFileObjectsSql(
-  runtime: StoreRuntime,
-  manifest: Manifest | null,
-  storeRef: string,
-  keys: readonly string[],
-): Promise<void> {
-  const found = findFileObjectsTable(manifest);
-  if (!found || keys.length === 0) return;
-  try {
-    const sql = (await runtime.openRef(found.ref, {
-      effects: { writes: [found.ref] },
-    })) as SqlStoreHandle;
-    for (const key of keys) {
-      await sql.raw(`DELETE FROM "${found.table}" WHERE "object_key" = ? AND "store_ref" = ?`, [
-        key,
-        storeRef,
-      ]);
-    }
-  } catch {
-    /* best-effort */
-  }
 }
 
 async function applyEdit(
   runtime: StoreRuntime,
   input: StoreEditInput,
-  ctx: { readonly revealPii: boolean; readonly persistMeta?: boolean },
-  manifest?: Manifest | null,
-): Promise<StoreEditResult["rls"] | undefined> {
+  ctx: { readonly persistMeta: boolean },
+): Promise<void> {
   const [facet] = input.ref.split(":") as [StoreFacet, string];
-  const catalog = input.child ? sqlCatalogKind(input.child) : null;
-  const rls = catalog ? undefined : input.rls;
-  const handle = await runtime.openRef(input.ref, {
-    effects: { writes: [input.ref] },
-    revealPii: ctx.revealPii,
-    ...(rls ? { rls } : {}),
-  });
+  const handle = await runtime.openRef(input.ref, { effects: { writes: [input.ref] } });
 
   if (facet === "files") {
     const filesHandle = handle as FilesStoreFxHandle;
@@ -1461,22 +1160,15 @@ async function applyEdit(
     if (key !== requested) {
       await filesHandle.delete(requested);
     }
-    if (ctx.persistMeta !== false) {
+    if (ctx.persistMeta) {
       if (key !== requested) {
         await removeFilesCatalogRecords(filesHandle, [requested]);
-        await deleteFileObjectsSql(runtime, manifest ?? null, input.ref, [requested]);
       }
       await upsertFilesCatalogRecord(
         filesHandle,
         key,
         fileObjectRecord(originalName, bytes.byteLength, key),
       );
-      await upsertFileObjectsSql(runtime, manifest ?? null, input.ref, {
-        objectKey: key,
-        originalName,
-        contentType: inferFileContentType(originalName),
-        sizeBytes: bytes.byteLength,
-      });
     }
     return;
   }
@@ -1495,100 +1187,8 @@ async function applyEdit(
     return;
   }
 
-  if (facet === "sql") {
-    const sql = handle as SqlStoreHandle;
-    const table = input.child;
-    const id = input.id;
-    if (!table) throw new Error("sql edit requires child");
-    if (!id && sqlCatalogKind(table) !== null) {
-      throw new Error("sql edit requires child + id");
-    }
-    if (id && sqlCatalogKind(table) === "policy") {
-      if (input.patch.create === true) {
-        await createSqlPolicy(sql, input.patch);
-        return;
-      }
-      if (input.patch.drop === true) {
-        await dropSqlPolicy(sql, id);
-        return;
-      }
-      if (typeof input.patch.rls === "boolean") {
-        const tableName = typeof input.patch.table === "string" ? input.patch.table : id;
-        await setSqlRowSecurity(sql, tableName, input.patch.rls);
-        return;
-      }
-      await alterSqlPolicy(sql, id, input.patch);
-      return;
-    }
-    if (id && sqlCatalogKind(table) === "extension") {
-      if (input.patch.upgrade === true) {
-        const to = typeof input.patch.version === "string" ? input.patch.version : undefined;
-        await setSqlExtension(sql, id, true);
-        await upgradeSqlExtension(sql, id, to);
-        return;
-      }
-      const enabled = input.patch.enabled;
-      if (typeof enabled !== "boolean") {
-        throw new Error("extension edit requires boolean enabled or upgrade");
-      }
-      await setSqlExtension(sql, id, enabled, {
-        ...(typeof input.patch.schema === "string" ? { schema: input.patch.schema } : {}),
-        ...(typeof input.patch.version === "string" ? { version: input.patch.version } : {}),
-        ...(input.patch.cascade === true ? { cascade: true } : {}),
-      });
-      return;
-    }
-    const sets = Object.keys(input.patch);
-    if (sets.length === 0) return;
-    refuseMaskedPatch(runtime, input.ref, table, input.patch);
-    if (!id) {
-      const insertId = sqlInsertRowId(input.patch);
-      if (!insertId) throw new Error("sql insert requires an id in the patch");
-      const columns = sets.map((c) => `"${c}"`).join(", ");
-      const placeholders = sets.map(() => "?").join(", ");
-      await sql.raw(
-        `INSERT INTO "${table}" (${columns}) VALUES (${placeholders})`,
-        sets.map((c) => input.patch[c]),
-      );
-      return rlsStamp(sql.driverId, rls);
-    }
-    const assignments = sets.map((c) => `"${c}" = ?`).join(", ");
-    const params = [...sets.map((c) => input.patch[c]), id];
-    await sql.raw(`UPDATE "${table}" SET ${assignments} WHERE "id" = ?`, params);
-    return rlsStamp(sql.driverId, rls);
-  }
-
   throw new Error(`direct edit not supported for facet ${facet}`);
 }
-
-/**
- * Row id for a SQL insert (`patch.id`). Used when `input.id` is omitted.
- *
- * @param patch - Insert column values
- */
-function sqlInsertRowId(patch: Readonly<Record<string, unknown>>): string | undefined {
-  const raw = patch.id;
-  if (typeof raw === "string" && raw.length > 0) return raw;
-  if (typeof raw === "number" && Number.isFinite(raw)) return String(raw);
-  return undefined;
-}
-
-/** PII columns for a SQL child from the Manifest bound to this runtime. */
-function piiColumnsForRef(
-  runtime: StoreRuntime,
-  ref: ResourceRef,
-  table: string,
-): ReadonlySet<string> {
-  const manifest = runtimeManifest.get(runtime);
-  const storeName = ref.split(":")[1];
-  if (!storeName) return new Set();
-  const store = manifest?.stores?.[storeName];
-  if (!store) return new Set();
-  return new Set(piiColumnsFor(store, table));
-}
-
-/** Manifest captured when the Console runtime is created (for PII guard). */
-const runtimeManifest = new WeakMap<StoreRuntime, Manifest | null>();
 
 /** Delete rows/keys. */
 export interface StoreDeleteInput {
@@ -1612,14 +1212,25 @@ export interface StoreDeleteInput {
 export async function deleteStore(
   runtime: StoreRuntime,
   input: StoreDeleteInput,
-  manifest?: Manifest | null,
 ): Promise<{ readonly deleted: number }> {
   const [facet] = input.ref.split(":") as [StoreFacet, string];
   refuseEngineTable(input.ref, input.child);
+  let deleted = 0;
+  if (facet === "sql") {
+    if (!input.child) return { deleted };
+    refuseCatalogEdit(input.child);
+    const model = await modelChild(runtime, input.ref, input.child);
+    deleted = await deleteModelRows(model, input.ids ?? [], {
+      tenant: input.tenant,
+      ...(input.operator !== undefined ? { operator: input.operator } : {}),
+      ...(input.operatorScopes !== undefined ? { scopes: input.operatorScopes } : {}),
+    });
+    runtime.onWriteEffects({ writes: [`sql:${input.child}` as ResourceRef] });
+    return { deleted };
+  }
   const handle = await runtime.openRef(input.ref, {
     effects: { writes: [input.ref] },
   });
-  let deleted = 0;
   if (facet === "kv") {
     const kv = handle as KvStoreFxHandle;
     for (const key of input.keys ?? []) {
@@ -1636,34 +1247,13 @@ export async function deleteStore(
       }
     }
     await removeFilesCatalogRecords(filesHandle, removed);
-    await deleteFileObjectsSql(runtime, manifest ?? null, input.ref, removed);
-  } else if (facet === "sql") {
-    const sql = handle as SqlStoreHandle;
-    const table = input.child;
-    if (!table) return { deleted: 0 };
-    const model = await modelChild(runtime, input.ref, table);
-    if (model) {
-      deleted = await deleteModelRows(model, input.ids ?? [], {
-        tenant: input.tenant,
-        ...(input.operator !== undefined ? { operator: input.operator } : {}),
-        ...(input.operatorScopes !== undefined ? { scopes: input.operatorScopes } : {}),
-      });
-    } else {
-      for (const id of input.ids ?? []) {
-        await sql.raw(`DELETE FROM "${table}" WHERE "id" = ?`, [id]);
-        deleted++;
-      }
-    }
   } else if (facet === "index") {
     const idx = handle as IndexStoreFxHandle;
     for (const id of input.ids ?? []) {
       if (await idx.delete(id)) deleted++;
     }
   }
-  const effectRef = (
-    input.child && facet === "sql" ? `sql:${input.child}` : input.ref
-  ) as ResourceRef;
-  runtime.onWriteEffects({ writes: [effectRef] });
+  runtime.onWriteEffects({ writes: [input.ref] });
   return { deleted };
 }
 
@@ -1705,24 +1295,6 @@ export function isKnownConsoleSqlGate(manifest: Manifest | null, name: string): 
   return gate.kind !== "rate" && !name.startsWith("rate:");
 }
 
-function rlsStamp(
-  driverId: string,
-  identity: RlsIdentity | undefined,
-):
-  | {
-      readonly gate: string | null;
-      readonly userId: string;
-      readonly applied: boolean;
-    }
-  | undefined {
-  if (!identity) return undefined;
-  return {
-    gate: identity.gate,
-    userId: identity.userId,
-    applied: RLS_CONTEXT_DRIVERS.has(driverId),
-  };
-}
-
 /** DML / DDL heads — keep in sync with `isSqlWrite` in the query console. */
 const STORE_SQL_WRITE_HEADS = new Set([
   "INSERT",
@@ -1757,12 +1329,24 @@ export function isStoreSqlWrite(sql: string): boolean {
 }
 
 /**
- * Raw SQL console — read-only by default.
+ * The one place a write from the SQL box is refused. It comes back with OKModel 0.12.5, which
+ * runs one statement in one tenant with a preview.
+ */
+function refuseSqlWrite(): never {
+  throw new StoreRefusal(
+    "sqlWrite",
+    "Writing from the SQL box needs OKModel 0.12.5. Edit the row in its table instead: that keeps the tenant and the audit log right.",
+  );
+}
+
+/**
+ * Run one read of the SQL box on the viewer login, whose policies and signed context the
+ * database applies to the text itself.
  *
  * @param runtime - Store runtime
  * @param ref - SQL store ref
  * @param sqlText - SQL
- * @param options - Write allow + reveal + optional Gate
+ * @param options - Write allow + reveal + optional view-as
  */
 export async function runStoreSql(
   runtime: StoreRuntime,
@@ -1772,10 +1356,10 @@ export async function runStoreSql(
     readonly allowWrite: boolean;
     readonly revealPii?: boolean;
     readonly tenant?: string;
-    /** View rows as this Gate (`oke.gate` on postgres / pglite). */
     readonly asGate?: string;
     readonly asUserId?: string;
-    readonly rls?: RlsIdentity;
+    /** The principal signed into the read. */
+    readonly rls?: ConsoleViewAs;
     /** The operator asking, for the signed context of an OKModel store. */
     readonly operator?: string;
     /** Manifest (tenancy), for view as. */
@@ -1797,69 +1381,50 @@ export async function runStoreSql(
   readonly truncatedAt?: number;
 }> {
   const trimmed = sqlText.trim().replace(/;+\s*$/, "");
-  const isWrite = isStoreSqlWrite(trimmed);
-  if (isWrite && !options.allowWrite) {
-    throw new Error("SQL console is read-only by default — write requires console:store.sql:write");
-  }
-  const rls = options.rls;
-  const decl = runtime.declarations?.get(ref);
-  const model = decl?.facet === "sql" && isOkModelSchema(decl.schema) ? decl : undefined;
-  // On postgres a read runs on the viewer login, whose policies and signed context the
-  // database applies to the text itself. A write keeps the store handle's path.
-  const viewerRead = model !== undefined && !isWrite && runtime.modelUrl(model.name) !== undefined;
-  if (rls && model !== undefined) {
-    const schema = model.schema as ModelTable["decl"]["schema"];
-    if (!viewerRead || schema.tenancy?.strategy !== "rls") {
-      // Column tenancy filters in the client, which cannot filter a text.
+  if (isStoreSqlWrite(trimmed)) {
+    if (!options.allowWrite) {
       throw new Error(
-        "view as is not available in the SQL console for an OKModel store — browse the table instead",
+        "SQL console is read-only by default — write requires console:store.sql:write",
       );
     }
+    refuseSqlWrite();
   }
-  if (viewerRead) {
-    const access = modelAccess(options.manifest ?? null, options.tenant, rls, options);
-    const read =
-      access === null
-        ? { rows: [], truncated: false }
-        : await readModelSql(runtime, model as ModelTable["decl"], trimmed, {
-            ...access,
-            revealPii: options.revealPii === true,
-          });
-    const stamp = {
-      gate: rls?.gate ?? null,
-      userId: rls?.userId ?? "",
-      applied: rls !== undefined,
-    };
-    return {
-      rows: read.rows,
-      masked: !options.revealPii,
-      routedRole: "primary",
-      asGate: stamp.gate,
-      asUserId: stamp.userId.length > 0 ? stamp.userId : null,
-      gateApplied: stamp.applied,
-      rls: stamp,
-      ...(read.truncated ? { truncatedAt: SQL_CONSOLE_ROWS } : {}),
-    };
+  const rls = options.rls;
+  const model = await modelStore(runtime, ref);
+  if (runtime.modelUrl(model.name) === undefined) {
+    throw new StoreRefusal(
+      "sqlPglite",
+      "The SQL box needs PostgreSQL: PGlite has no read-only login to run a statement on. Browse the table instead.",
+    );
   }
-  const handle = (await runtime.openRef(ref, {
-    effects: isWrite ? { writes: [ref] } : { reads: [ref] },
-    revealPii: options.revealPii === true,
-    ...(rls ? { rls } : {}),
-  })) as SqlStoreHandle;
-  const stamped = rlsStamp(handle.driverId, rls) ?? {
-    gate: rls?.gate ?? options.asGate?.trim() ?? null,
-    userId: rls?.userId ?? options.asUserId?.trim() ?? "",
-    applied: false,
+  if (rls && model.schema.tenancy?.strategy !== "rls") {
+    // Other tenancy filters in the client, which cannot filter a text.
+    throw new Error(
+      "view as in the SQL console needs row-level security tenancy — browse the table instead",
+    );
+  }
+  const access = modelAccess(options.manifest ?? null, options.tenant, rls, options);
+  const read =
+    access === null
+      ? { rows: [], truncated: false }
+      : await readModelSql(runtime, model, trimmed, {
+          ...access,
+          revealPii: options.revealPii === true,
+        });
+  const stamp = {
+    gate: rls?.gate ?? null,
+    userId: rls?.userId ?? "",
+    applied: rls !== undefined,
   };
-  const rows = await handle.raw(trimmed);
   return {
-    rows,
+    rows: read.rows,
     masked: !options.revealPii,
-    routedRole: handle.routedRole,
-    asGate: stamped.gate,
-    asUserId: stamped.userId.length > 0 ? stamped.userId : options.asUserId?.trim() || null,
-    gateApplied: stamped.applied,
-    rls: stamped,
+    routedRole: "primary",
+    asGate: stamp.gate,
+    asUserId: stamp.userId.length > 0 ? stamp.userId : null,
+    gateApplied: stamp.applied,
+    rls: stamp,
+    ...(read.truncated ? { truncatedAt: SQL_CONSOLE_ROWS } : {}),
   };
 }
 
@@ -1875,10 +1440,8 @@ export function cacheKeyInvalidatedBy(key: string, writeRef: ResourceRef): boole
 }
 
 /**
- * Open a memory StoreRuntime seeded from Manifest stores (Console default).
- *
- * The Console Manifest sandbox uses memory drivers for every facet. Real app
- * boot resolves configured drivers before the Console binds to live runtimes.
+ * A StoreRuntime for a Manifest with no live app: memory KV, files and index, and no SQL
+ * driver. A SQL store lists the tables the Manifest declares and has no rows to open.
  *
  * @param manifest - Manifest snapshot
  * @param now - Clock
@@ -1889,7 +1452,6 @@ export async function createManifestStoreRuntime(
 ): Promise<StoreRuntime> {
   const runtime = createStoreRuntime({
     drivers: {
-      sql: memorySqlDriver,
       kv: memoryKvDriver,
       files: memoryFilesDriver,
       index: memoryIndexDriver,
@@ -1899,11 +1461,7 @@ export async function createManifestStoreRuntime(
   for (const [name, store] of Object.entries(manifest?.stores ?? {})) {
     switch (store.facet) {
       case "sql":
-        runtime.register(
-          declareSql(name, {
-            classify: sqlClassifyFromManifest(store),
-          }),
-        );
+        runtime.register(declareSql(name));
         break;
       case "kv":
         runtime.register(declareKv(name));
@@ -1916,82 +1474,5 @@ export async function createManifestStoreRuntime(
         break;
     }
   }
-  runtimeManifest.set(runtime, manifest);
   return runtime;
-}
-
-/**
- * Merge flat `store.classifications` with table-column tags from Manifest
- * `stores.*.tables.*.columns` into the nested `table → column → tags` shape
- * {@link declareSql} expects (driver-boundary masking).
- *
- * @param store - Manifest store row
- */
-function sqlClassifyFromManifest(
-  store: NonNullable<Manifest["stores"]>[string],
-): Readonly<Record<string, Readonly<Record<string, ColumnClassification>>>> {
-  const nested: Record<string, Record<string, ColumnClassification>> = {};
-
-  for (const [key, value] of Object.entries(store.classifications ?? {})) {
-    const dot = key.indexOf(".");
-    if (dot <= 0) continue;
-    const table = key.slice(0, dot);
-    const column = key.slice(dot + 1);
-    if (column.length === 0) continue;
-    const tags = classificationFromValue(value);
-    if (!tags) continue;
-    putClassifyAliases(nested, table, column, tags);
-  }
-
-  for (const [table, meta] of Object.entries(store.tables ?? {})) {
-    for (const [column, tags] of Object.entries(meta.columns ?? {})) {
-      const normalized = classificationFromValue(tags);
-      if (!normalized) continue;
-      putClassifyAliases(nested, table, column, normalized);
-      const sqlName =
-        "sqlName" in tags && typeof (tags as { sqlName?: unknown }).sqlName === "string"
-          ? (tags as { sqlName: string }).sqlName
-          : undefined;
-      if (sqlName) putClassifyAliases(nested, table, sqlName, normalized);
-    }
-  }
-
-  return nested;
-}
-
-/**
- * Register classify tags under JS and SQL spellings of a column.
- *
- * @param nested - table → column → tags
- * @param table - Table name
- * @param column - Manifest or SQL column name
- * @param tags - Classification tags
- */
-function putClassifyAliases(
-  nested: Record<string, Record<string, ColumnClassification>>,
-  table: string,
-  column: string,
-  tags: ColumnClassification,
-): void {
-  const row = { ...(nested[table] ?? {}) };
-  for (const name of piiNameAliases(column)) {
-    row[name] = tags;
-  }
-  nested[table] = row;
-}
-
-/**
- * Normalize a Manifest classification value into tags, or null when not a
- * tag object (e.g. string / string[] classification forms).
- *
- * @param value - Manifest classification value
- */
-function classificationFromValue(value: unknown): ColumnClassification | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const v = value as Record<string, unknown>;
-  const tags: ColumnClassification = {};
-  if (v.pii === true) tags.pii = true;
-  if (v.sensitive === true) tags.sensitive = true;
-  if (typeof v.retain === "string") tags.retain = v.retain;
-  return Object.keys(tags).length > 0 ? tags : null;
 }

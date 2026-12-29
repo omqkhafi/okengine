@@ -23,6 +23,7 @@ import {
   type QueryGateMode,
   type RlsPickerValue,
 } from "../lib/query-gate.ts";
+import { storeLocale } from "../lib/store-text.ts";
 import { mergeRlsGateCatalog, rlsGateCatalog } from "../lib/rls-gate-catalog.ts";
 import {
   GateAsPicker,
@@ -47,6 +48,7 @@ export interface QueryGateMenuProps {
  */
 export function QueryGateMenu({ manifest, value, onChange }: QueryGateMenuProps): JSX.Element {
   const { asGate, asUserId } = value;
+  const { dir, lang, text } = storeLocale();
   const gatesQuery = useGates(true);
   const identitiesQuery = useFlowsIdentities();
   const catalog = useMemo(
@@ -144,13 +146,17 @@ export function QueryGateMenu({ manifest, value, onChange }: QueryGateMenuProps)
         </GateModeStrip>
         {mode === "operator" ? (
           <GateModeDetail title="Operator" badge="Default">
-            Row policies apply. No <span className="font-mono">oke.gate()</span> stamp.
+            <span dir={dir} lang={lang}>
+              {text.asOperator}
+            </span>
           </GateModeDetail>
         ) : null}
         {mode === "public" ? (
           <GateModeDetail title="Public">
-            {publicDetail} Sets <span className="font-mono">oke.gate()</span> to{" "}
-            <span className="font-mono">public</span>.
+            {publicDetail}{" "}
+            <span dir={dir} lang={lang}>
+              {text.asPublic}
+            </span>
           </GateModeDetail>
         ) : null}
         {mode === "as" ? (

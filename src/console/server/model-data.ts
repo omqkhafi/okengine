@@ -50,6 +50,8 @@ interface ModelColumn {
   readonly primaryKey: boolean;
   readonly hasDefault: boolean;
   readonly nullable: boolean;
+  /** What the client takes when it is not a string: `"number"`, `"bigint"`, `"date"`. */
+  readonly as: string | undefined;
 }
 
 /** One table of an OKModel store, ready to browse. */
@@ -141,10 +143,22 @@ function shapesOf(schema: OkModelSchemaLike): Promise<ReadonlyMap<string, ModelS
 
 async function buildShapes(schema: OkModelSchemaLike): Promise<ReadonlyMap<string, ModelShape>> {
   const { schemaFactsInProcess } = await import("../../schema-facts/describe.ts");
+  const { schemaTables } = await import("okmodel/validate");
   const facts = await schemaFactsInProcess(schema);
+  const declared = schemaTables(
+    schema as unknown as Parameters<typeof schemaTables>[0],
+  ) as Readonly<
+    Record<
+      string,
+      {
+        readonly fields: Readonly<Record<string, { readonly as?: string; readonly time?: string }>>;
+      }
+    >
+  >;
   const entries = new Map((schema.tables as readonly TableEntry[]).map((t) => [t.name, t]));
   return new Map(
     facts.tables.map((table) => {
+      const fields = declared[table.declared ?? table.name]?.fields;
       const columns = table.columns.map((c) => ({
         name: c.name,
         field: c.field ?? c.name,
@@ -153,6 +167,7 @@ async function buildShapes(schema: OkModelSchemaLike): Promise<ReadonlyMap<strin
         primaryKey: c.primaryKey,
         hasDefault: c.hasDefault,
         nullable: c.nullable,
+        as: fields?.[c.field ?? c.name]?.time ?? fields?.[c.field ?? c.name]?.as,
       }));
       // Column tenancy puts the tenant column in the primary key; the scope supplies it.
       const tenant = schema.tenancy?.key;
@@ -368,7 +383,11 @@ export async function browseModelTable(
     ...(granted !== undefined ? { select: visible.map((c) => c.field) } : {}),
     ...(where !== undefined ? { where } : {}),
   });
-  const rows = found.map((row) => Object.fromEntries(visible.map((c) => [c.name, row[c.field]])));
+  // JSON has no BigInt: it travels as text, and `columnValue` reads it back.
+  const cell = (value: unknown) => (typeof value === "bigint" ? value.toString() : value);
+  const rows = found.map((row) =>
+    Object.fromEntries(visible.map((c) => [c.name, cell(row[c.field])])),
+  );
   return maskRows(rows, {
     classifications: buildClassificationMap(decl.classify ?? {}),
     table: shape.name,
@@ -416,7 +435,12 @@ function columnValue(column: ModelColumn | undefined, value: unknown): unknown {
   const { type } = column;
   if (type === "text" || /^(var)?char/.test(type)) return value;
   if (value === "" && column.nullable) return null;
-  if (type === "integer" || type === "smallint" || type === "real" || type === "double precision") {
+  if (column.as === "date") {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? value : date;
+  }
+  if (column.as === "bigint") return /^-?\d+$/.test(value) ? BigInt(value) : value;
+  if (column.as === "number" || /^(integer|smallint|real|double precision)$/.test(type)) {
     const n = Number(value);
     return value.trim() !== "" && Number.isFinite(n) ? n : value;
   }

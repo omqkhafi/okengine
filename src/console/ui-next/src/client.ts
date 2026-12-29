@@ -1025,9 +1025,9 @@ export type StoreListChild = {
   readonly willNotFire: StoreWillNotFire;
   readonly piiColumns: readonly string[];
   readonly columnDescriptions: Readonly<Record<string, string>>;
-  /** Live RLS when the engine reported `pg_class.relrowsecurity`. */
+  /** Row-level security: the database's, or the schema's on PGlite. */
   readonly rls?: boolean;
-  /** Live + declared RLS policy count when the child is a SQL table. */
+  /** Policies counted with {@link StoreListChild.rls}. */
   readonly rlsPolicyCount?: number;
 };
 
@@ -1038,6 +1038,8 @@ export type StoreListStore = {
   readonly name: string;
   readonly description?: string;
   readonly children: readonly StoreListChild[];
+  /** Why row-level security could not be read. Its flags are then absent. */
+  readonly catalogError?: string;
   readonly replicaLagMs: number | null;
   readonly migrationDrift: {
     readonly declared: string;
@@ -1256,7 +1258,7 @@ export type StoreSqlInput = {
   readonly allowWrite?: boolean;
   /** When true, classified columns return cleartext (audited). Default masks. */
   readonly revealPii?: boolean;
-  /** View rows as this Gate (`oke.gate` on postgres / pglite). */
+  /** View rows as this Gate: its principal is signed into the read. */
   readonly asGate?: string;
   readonly asUserId?: string;
 };

@@ -2,7 +2,7 @@
  * CREATE TRIGGER starter, templates, and preview SQL for the Triggers sheet.
  */
 
-import { quotePgIdent } from "../../../../../../drivers/pg-rls.ts";
+import { quotePgIdent } from "./sql-ident.ts";
 
 /** When the trigger fires. */
 export type SqlTriggerTiming = "BEFORE" | "AFTER" | "INSTEAD OF";

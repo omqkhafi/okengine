@@ -25,11 +25,10 @@ import {
   signalRegistry,
   storeRegistry,
 } from "../../kernel/element-registries.ts";
-import { createManifestStoreRuntime } from "../server/store.ts";
 import { bindHostInvokeUserFlow, type ConsoleInvokeUserFlow } from "../server/invoke-user-flow.ts";
 import { executeSeedInvoke } from "./seed-invoke-ops.ts";
 import { UI_NEXT_SEEDED_MANIFEST } from "./ui-next-seed-manifest.ts";
-import { seedUiNextStoreData } from "./ui-next-seed-store.ts";
+import { createUiNextSeedRuntime } from "./ui-next-seed-store.ts";
 
 const memoryDrivers = {
   store: { kv: { dev: "memory", test: "memory", prod: "memory" } },
@@ -166,7 +165,7 @@ export async function bootUiNextSeedInvoke(options: BootUiNextSeedInvokeOptions 
   resetFlowSeq();
 
   const manifest = options.manifest ?? UI_NEXT_SEEDED_MANIFEST;
-  const runtime = options.storeRuntime ?? (await createOwnedSeedRuntime(manifest));
+  const runtime = options.storeRuntime ?? (await createUiNextSeedRuntime());
 
   bindSeedHttpSurface(runtime, manifest);
 
@@ -191,12 +190,7 @@ export async function bootUiNextSeedInvoke(options: BootUiNextSeedInvokeOptions 
     invokeUserFlow: bindHostInvokeUserFlow(app),
     stop: async () => {
       await app.stop();
+      if (options.storeRuntime === undefined) await runtime.close();
     },
   };
-}
-
-async function createOwnedSeedRuntime(manifest: Manifest): Promise<StoreRuntime> {
-  const runtime = await createManifestStoreRuntime(manifest);
-  await seedUiNextStoreData(runtime);
-  return runtime;
 }

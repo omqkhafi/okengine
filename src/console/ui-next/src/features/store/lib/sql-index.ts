@@ -2,7 +2,7 @@
  * CREATE INDEX starter, templates, and preview SQL for the Indexes sheet.
  */
 
-import { isPgIdent, quotePgIdent } from "../../../../../../drivers/pg-rls.ts";
+import { isPgIdent, quotePgIdent } from "./sql-ident.ts";
 
 /** Index access method. */
 export type SqlIndexMethod = "btree" | "hash" | "gin" | "gist" | "brin";

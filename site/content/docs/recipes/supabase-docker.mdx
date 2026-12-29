@@ -113,8 +113,8 @@ cloud pausing does not apply to this Docker image — you own uptime.
 | Create  | `CREATE EXTENSION IF NOT EXISTS pg_stat_statements`                |
 | Advisor | `CREATE EXTENSION IF NOT EXISTS index_advisor CASCADE` when listed |
 
-Console **Performance** then reads engine stats. Enable Index Advisor from the
-same view when `pg_available_extensions` lists it.
+Run both as an administrator: the Console never creates an extension. **Performance** then reads
+engine stats, and shows each statement to copy while its extension is missing.
 
 ## Troubleshooting
 

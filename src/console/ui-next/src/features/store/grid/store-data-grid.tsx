@@ -104,6 +104,8 @@ import {
   tsvToMatrix,
   type CellRange,
 } from "../lib/cell-selection.ts";
+import type { SqlCatalogKind } from "../lib/sql-catalog.ts";
+import { storeLocale } from "../lib/store-text.ts";
 import { cellExportText, importHits, parseImportRecords, rowsToCsv } from "../lib/grid-transfer.ts";
 
 /** Props for {@link StoreDataGrid}. */
@@ -133,10 +135,12 @@ export interface StoreDataGridProps {
   readonly insertOpen?: boolean;
   readonly onInsertOpenChange?: (open: boolean) => void;
   readonly onDeleteRows?: (rows: readonly StoreGridRow[]) => void;
-  /** Gate identity for row DML (`oke.*` stamp). Catalog DDL ignores this. */
+  /** Catalog folder shown, when the rows are database objects. They are view only. */
+  readonly catalogKind?: SqlCatalogKind | null;
+  /** Gate a row edit is signed as. */
   readonly asGate?: string | null;
   readonly asUserId?: string | null;
-  /** Two-finger / right-click empty grid (Create policy / insert). */
+  /** Two-finger / right-click empty grid (insert, or a create sheet). */
   readonly onViewportContextMenu?: () => void;
 }
 
@@ -242,6 +246,7 @@ export function StoreDataGrid({
   insertOpen = false,
   onInsertOpenChange,
   onDeleteRows,
+  catalogKind = null,
   asGate = null,
   asUserId = null,
   onViewportContextMenu,
@@ -814,19 +819,10 @@ export function StoreDataGrid({
               }}
               onCommit={(next) => onCellEdit(row.id, col.key, next)}
               onInspect={() => setInspect({ rowId: row.id, column: col.key })}
-              onUpgrade={
-                row.cells.upgrade === true
-                  ? () => {
-                      void commitBatch(
-                        [{ rowId: row.id, key: "upgrade", prev: row.cells.upgrade, next: true }],
-                        {
-                          notice: `Upgraded ${row.id}`,
-                          track: false,
-                        },
-                      );
-                    }
-                  : undefined
-              }
+              onOpen={() => {
+                setDetailRow(row);
+                setDetailOpen(true);
+              }}
             />
           );
         },
@@ -1369,6 +1365,7 @@ export function StoreDataGrid({
         model={model}
         row={detailRow ? (model.rows.find((row) => row.id === detailRow.id) ?? detailRow) : null}
         facet={facet}
+        catalogKind={catalogKind}
         storeRef={storeRef}
         childName={childName}
         tenant={tenant}
@@ -1490,7 +1487,9 @@ export function StoreDataGrid({
           </span>
         ) : (
           <span className="ml-auto opacity-60">
-            Click to select · two-finger click opens sheet · drag a range · type to edit
+            {catalogKind === null
+              ? "Click to select · two-finger click opens sheet · drag a range · type to edit"
+              : storeLocale().text.readOnlyHint}
           </span>
         )}
       </div>
@@ -1552,7 +1551,7 @@ function StoreGridBodyCell({
   onEditEnd,
   onCommit,
   onInspect,
-  onUpgrade,
+  onOpen,
 }: {
   readonly row: StoreGridRow;
   readonly col: StoreGridColumn;
@@ -1571,7 +1570,8 @@ function StoreGridBodyCell({
   readonly onEditEnd: () => void;
   readonly onCommit: (next: string) => void;
   readonly onInspect: () => void;
-  readonly onUpgrade?: () => void;
+  /** Open the row's detail. */
+  readonly onOpen: () => void;
 }): JSX.Element {
   const value = displayValue;
   const numeric = isNumericType(col.type);
@@ -1672,6 +1672,20 @@ function StoreGridBodyCell({
     >
       {col.format === "source" ? (
         <SourceBadge value={text} />
+      ) : col.format === "open" ? (
+        <button
+          type="button"
+          className="min-w-0 flex-1 truncate text-start underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-none"
+          title={storeLocale().text.openPolicy}
+          data-slot="open-row-detail"
+          onPointerDown={(event) => event.stopPropagation()}
+          onClick={(event) => {
+            event.stopPropagation();
+            onOpen();
+          }}
+        >
+          {text}
+        </button>
       ) : col.format === "name-key" ? (
         <ExtensionTitle
           title={text}
@@ -1686,10 +1700,6 @@ function StoreGridBodyCell({
         <ExtensionIdChip
           name={typeof row.cells.name === "string" ? row.cells.name : ""}
           version={row.cells.version != null ? String(row.cells.version) : ""}
-          available={row.cells.available != null ? String(row.cells.available) : ""}
-          upgradeable={row.cells.upgrade === true}
-          saving={saving}
-          onUpgrade={onUpgrade}
         />
       ) : null}
       {inspectable ? <JsonInspectButton onInspect={onInspect} /> : null}
@@ -1730,17 +1740,9 @@ function ExtensionTitle({
 function ExtensionIdChip({
   name,
   version,
-  available,
-  upgradeable,
-  saving,
-  onUpgrade,
 }: {
   readonly name: string;
   readonly version: string;
-  readonly available: string;
-  readonly upgradeable: boolean;
-  readonly saving: boolean;
-  readonly onUpgrade?: () => void;
 }): JSX.Element | null {
   if (!name && !version) return null;
   return (
@@ -1753,26 +1755,6 @@ function ExtensionIdChip({
         <span className="inline-flex items-center bg-amber-500/10 px-1.5 font-semibold tabular-nums text-amber-800 dark:text-amber-300">
           v{version}
         </span>
-      ) : null}
-      {upgradeable && available && onUpgrade ? (
-        <>
-          <span className="w-px self-stretch bg-border/60" aria-hidden />
-          <button
-            type="button"
-            disabled={saving}
-            title={`Upgrade to ${available}`}
-            aria-label={`Upgrade ${name} from ${version} to ${available}`}
-            className="inline-flex items-center bg-emerald-500/15 px-1.5 font-semibold tracking-wide text-emerald-800 uppercase hover:bg-emerald-500/25 disabled:opacity-50 dark:text-emerald-300"
-            onPointerDown={(event) => event.stopPropagation()}
-            onDoubleClick={(event) => event.stopPropagation()}
-            onClick={(event) => {
-              event.stopPropagation();
-              if (!saving) onUpgrade();
-            }}
-          >
-            Upgrade
-          </button>
-        </>
       ) : null}
     </span>
   );

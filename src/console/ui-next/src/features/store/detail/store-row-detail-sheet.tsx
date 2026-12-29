@@ -33,6 +33,8 @@ import {
 } from "../lib/grid-model.ts";
 import { isStorePiiMask, parseStoreCellDraft, sanitizeStorePatch } from "../lib/patch.ts";
 import { isRtlText } from "../lib/rtl.ts";
+import type { SqlCatalogKind } from "../lib/sql-catalog.ts";
+import { PolicyCode } from "./policy-code.tsx";
 
 /** Props for {@link StoreRowDetailSheet}. */
 export interface StoreRowDetailSheetProps {
@@ -41,6 +43,8 @@ export interface StoreRowDetailSheetProps {
   readonly model: StoreGridModel;
   readonly row: StoreGridRow | null;
   readonly facet: "sql" | "kv" | "files" | "index";
+  /** Set when the row is a database object, which is view only and has no history. */
+  readonly catalogKind?: SqlCatalogKind | null;
   readonly storeRef: string;
   readonly childName: string;
   readonly tenant?: string | null;
@@ -61,6 +65,7 @@ export function StoreRowDetailSheet({
   model,
   row,
   facet,
+  catalogKind = null,
   storeRef,
   childName,
   tenant,
@@ -166,7 +171,7 @@ export function StoreRowDetailSheet({
             <TabButton active={tab === "json"} onClick={() => setTab("json")} id="json">
               JSON
             </TabButton>
-            {facet === "sql" ? (
+            {facet === "sql" && catalogKind === null ? (
               <TabButton active={tab === "history"} onClick={() => setTab("history")} id="history">
                 History
               </TabButton>
@@ -260,6 +265,12 @@ export function StoreRowDetailSheet({
               />
             </div>
           )}
+          {catalogKind === "policy" && tab === "fields" ? (
+            <PolicyCode
+              code={String(row.cells["code"] ?? "")}
+              noCode={(row.cells["no_code"] ?? null) as string | null}
+            />
+          ) : null}
         </div>
 
         {error ? <SheetError slot="row-detail-error">{error}</SheetError> : null}

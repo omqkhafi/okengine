@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { serveConsole } from "../../src/console/server/serve.ts";
 import {
   appendUiNextSeedRun,
-  seedUiNextStoreData,
+  createUiNextSeedRuntime,
   UI_NEXT_SEEDED_MANIFEST,
   UI_NEXT_SEED_VAULT_LAYERS,
 } from "../../src/console/ui-next/ui-next-seed.ts";
@@ -29,6 +29,8 @@ const server = await serveConsole({
   cwd,
   secret: "playwright-console-ui-next-secret",
   silentClaim: true,
+  // An ephemeral server: operators live in memory, no migrated database.
+  persist: false,
   // Match kernel unit tests: test drivers (memory) so local .env redis URLs
   // do not hard-fail the Playwright webServer boot.
   env: "test",
@@ -41,9 +43,8 @@ if (!runs) {
   throw new Error("ui-next fixture: Console bootResult.runs missing");
 }
 await appendUiNextSeedRun(runs);
-if (server.console.state.storeRuntime) {
-  await seedUiNextStoreData(server.console.state.storeRuntime);
-}
+const storeRuntime = await createUiNextSeedRuntime();
+server.console.state.storeRuntime = storeRuntime;
 
 // Thin host-app substitute so Traces Replay hits the real console.traces.replay
 // path (same as `oke replay`) without loading a project entry in the fixture.
@@ -53,7 +54,7 @@ server.console.state.replayTrace = async ({ event, dryRun }) => ({
 
 const { bootUiNextSeedInvoke } = await import("../../src/console/ui-next/seed-invoke-host.ts");
 const seedInvoke = await bootUiNextSeedInvoke({
-  ...(server.console.state.storeRuntime ? { storeRuntime: server.console.state.storeRuntime } : {}),
+  storeRuntime,
   manifest: UI_NEXT_SEEDED_MANIFEST,
 });
 server.console.state.invokeUserFlow = seedInvoke.invokeUserFlow;

@@ -21,7 +21,13 @@ import { identityOf } from "../../kernel/principal.ts";
 import { signedPostgres, type SignedPostgres } from "../../kernel/signed-db.fixture.ts";
 import { OKE_TEST_POSTGRES_URL } from "../../tables/test-helpers.ts";
 import { leaseSharedModelDb } from "../../test/shared-model-db.ts";
-import { deleteStore, editStore, queryStore, runStoreSql } from "./store.ts";
+import {
+  adviseStoreSqlIndex,
+  queryStoreSqlLocks,
+  queryStoreSqlStats,
+  StoreSqlStatsError,
+} from "./store-stats.ts";
+import { deleteStore, editStore, projectStoresList, queryStore, runStoreSql } from "./store.ts";
 
 /** Declared in camel case so `casing: "snake"` renames the table and its columns. */
 const userAccounts = table("userAccounts", {
@@ -209,7 +215,9 @@ async function postgresCase(
     modelConnect: async () => (url, options) =>
       connect(url!, { ...(options as object), catalogDir: database.catalogDir } as never),
   });
-  runtime.register(store.sql("db", { schema: declared }));
+  runtime.register(
+    store.sql("db", { schema: declared, classify: { diaries: { body: { pii: true } } } }),
+  );
   return {
     runtime,
     database,
@@ -225,6 +233,149 @@ async function postgresCase(
       await database.drop();
     },
   };
+}
+
+/** One statement as the database's owner. */
+async function asAdmin(box: Case, statement: string): Promise<void> {
+  const admin = new Bun.SQL(box.database!.adminUrl, { max: 1 });
+  try {
+    await admin.unsafe(statement);
+  } finally {
+    await admin.close();
+  }
+}
+
+/** The catalog lists and statistics, which read the same way under both tenancy kinds. */
+function catalogTests(open: () => Case, table: string): void {
+  const list = async (child: string) =>
+    (await queryStore(open().runtime, manifest, { ref: "sql:db", child, limit: 1000 })).rows!;
+
+  test("every catalog list reads the database, with typed cells and an origin", async () => {
+    await asAdmin(open(), `CREATE INDEX by_hand ON ${table} (tenant_id)`);
+    const indexes = await list("indexes");
+    expect(indexes.find((row) => row.name === "by_hand")).toMatchObject({ table, origin: "live" });
+    expect(indexes.find((row) => row.name === `${table}_pkey`)?.origin).toBe("declared");
+
+    const extensions = await list("extensions");
+    expect(extensions.find((row) => row.name === "plpgsql")?.enabled).toBe(true);
+    expect(extensions.find((row) => row.name === "plpgsql")?.origin).toBe("live");
+    expect(extensions.find((row) => row.name === "pg_stat_statements")?.origin).toBe("available");
+    for (const child of ["functions", "triggers", "policies"]) {
+      for (const row of await list(child)) expect(typeof row.name).toBe("string");
+    }
+    for (const row of await list("triggers")) expect(typeof row.enabled).toBe("boolean");
+    await asAdmin(open(), "DROP INDEX by_hand");
+  });
+
+  test("a policy made by hand is shown as live, with code to paste", async () => {
+    await asAdmin(
+      open(),
+      `CREATE POLICY by_hand ON ${table} AS RESTRICTIVE FOR DELETE TO PUBLIC USING (tenant_id <> 'locked')`,
+    );
+    try {
+      const row = (await list("policies")).find((policy) => policy.name === "by_hand");
+      expect(row).toMatchObject({
+        table,
+        origin: "live",
+        command: "DELETE",
+        permissive: "RESTRICTIVE",
+        roles: "public",
+        no_code: null,
+      });
+      expect(row!.code).toContain('as: "restrictive"');
+      expect(row!.code).toContain("using: sql`(tenant_id <> 'locked'::text)`");
+    } finally {
+      await asAdmin(open(), `DROP POLICY by_hand ON ${table}`);
+    }
+  });
+
+  test("the list carries each table's row-level security", async () => {
+    const { runtime } = open();
+    const { stores } = await projectStoresList({
+      manifest: { ...manifest, stores: { db: { facet: "sql", tables: { [table]: {} } } } },
+      runtime,
+      declaredFingerprint: "x",
+      appliedFingerprint: "x",
+    });
+    expect(stores[0]!.catalogError).toBeUndefined();
+    const child = stores[0]!.children.find((row) => row.name === table);
+    const policies = (await list("policies")).filter((row) => row.table === table);
+    expect(child?.rlsPolicyCount).toBe(policies.length);
+    expect(typeof child?.rls).toBe("boolean");
+  });
+
+  test("a catalog that cannot be read is an error, not an empty list", async () => {
+    const { app } = open().database!.names;
+    await asAdmin(open(), "REVOKE SELECT ON pg_catalog.pg_policies FROM PUBLIC");
+    try {
+      await expect(list("policies")).rejects.toThrow("permission denied");
+    } finally {
+      await asAdmin(open(), "GRANT SELECT ON pg_catalog.pg_policies TO PUBLIC");
+    }
+    expect(app).toBeDefined();
+  });
+
+  test("statistics never create the extension, and then show the app's own queries", async () => {
+    const { runtime } = open();
+    const missing = await queryStoreSqlStats(runtime, "sql:db").catch((error: unknown) => error);
+    expect(missing).toBeInstanceOf(StoreSqlStatsError);
+    expect((missing as StoreSqlStatsError).code).toBe("PgStatStatementsNotCreated");
+    expect((missing as StoreSqlStatsError).message).toContain(
+      "CREATE EXTENSION IF NOT EXISTS pg_stat_statements;",
+    );
+    const enabled = async () =>
+      (await list("extensions")).find((row) => row.name === "pg_stat_statements")?.enabled;
+    expect(await enabled()).toBe(false);
+
+    await asAdmin(open(), "CREATE EXTENSION pg_stat_statements");
+    expect(await enabled()).toBe(true);
+    const app = new Bun.SQL(open().database!.urls.app, { max: 1 });
+    await app.unsafe(`SELECT count(*) AS app_query_marker, pg_sleep(0.2) FROM ${table}`);
+    await app.close();
+    const stats = await queryStoreSqlStats(runtime, "sql:db").catch((error: unknown) => error);
+    if (stats instanceof StoreSqlStatsError) {
+      // A server started without the library cannot collect statements.
+      expect(stats.code).toBe("PgStatStatementsNotPreloaded");
+      return;
+    }
+    const texts = (stats as Awaited<ReturnType<typeof queryStoreSqlStats>>).statements.map(
+      (row) => row.query,
+    );
+    expect(texts.some((text) => text?.includes("app_query_marker"))).toBe(true);
+  });
+
+  test("locks read, and the advisor's statement is a bound parameter", async () => {
+    const { runtime } = open();
+    expect((await queryStoreSqlLocks(runtime, "sql:db")).rows).toEqual([]);
+    const statement = `SELECT '$1; it''s' AS a FROM ${table}`.replace(";", "");
+    await asAdmin(
+      open(),
+      `CREATE FUNCTION public.index_advisor(query text) RETURNS TABLE (
+         startup_cost_before jsonb, startup_cost_after jsonb, total_cost_before jsonb,
+         total_cost_after jsonb, index_statements text[], errors text[])
+       LANGUAGE sql AS $$ SELECT '1'::jsonb, '1'::jsonb, '2'::jsonb, '1'::jsonb, ARRAY[query], ARRAY[]::text[] $$;
+       GRANT EXECUTE ON FUNCTION public.index_advisor(text) TO PUBLIC`,
+    );
+    const advice = await adviseStoreSqlIndex(runtime, "sql:db", statement);
+    expect(advice.indexStatements).toEqual([statement]);
+    await asAdmin(open(), "DROP FUNCTION public.index_advisor(text)");
+  });
+}
+
+/** A SQL box write is refused with the scope, and before the database without PostgreSQL too. */
+async function expectWritesRefused(box: Case, table: string): Promise<void> {
+  for (const text of [
+    `UPDATE ${table} SET tenant_id = 'x'`,
+    `EXPLAIN ANALYZE DELETE FROM ${table}`,
+    `DROP TABLE ${table}`,
+  ]) {
+    await expect(
+      runStoreSql(box.runtime, "sql:db", text, { allowWrite: false, ...OPERATOR }),
+    ).rejects.toThrow("console:store.sql:write");
+    await expect(
+      runStoreSql(box.runtime, "sql:db", text, { allowWrite: true, ...OPERATOR }),
+    ).rejects.toThrow("Writing from the SQL box needs OKModel 0.12.5.");
+  }
 }
 
 const variants: { name: string; open: () => Promise<Case> }[] = [
@@ -339,10 +490,20 @@ for (const variant of variants) {
       expect(result.rows).toEqual([{ id: "free", name: "Free" }]);
     });
 
+    test("a write from the SQL box is refused and changes nothing", async () => {
+      const before = (await browse()).rows;
+      await expectWritesRefused(box, "user_accounts");
+      expect((await browse()).rows).toEqual(before!);
+    });
+
+    if (variant.name === "postgres") catalogTests(() => box, "user_accounts");
+
     test("the SQL console refuses view as", async () => {
       await expect(
         runStoreSql(box.runtime, "sql:db", "SELECT 1", { allowWrite: false, ...as("u1", "acme") }),
-      ).rejects.toThrow("view as is not available in the SQL console");
+      ).rejects.toThrow(
+        variant.name === "pglite" ? "needs PostgreSQL" : "row-level security tenancy",
+      );
     });
   });
 }
@@ -530,6 +691,34 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
       await expect(sqlBox("EXPLAIN DELETE FROM notes")).rejects.toThrow("permission denied");
     });
 
+    test("a write from the SQL box is refused and changes nothing", async () => {
+      const before = (await browse("notes")).rows;
+      await expectWritesRefused(box, "notes");
+      expect((await browse("notes")).rows).toEqual(before!);
+    });
+
+    test("the SQL box masks a classified column until the read reveals it", async () => {
+      const text = "SELECT 'a@acme.test' AS body";
+      const masked = await sqlBox(text);
+      expect(masked.masked).toBe(true);
+      expect(masked.rows).toEqual([{ body: "[redacted]" }]);
+      expect((await sqlBox(text, { revealPii: true })).rows).toEqual([{ body: "a@acme.test" }]);
+    });
+
+    catalogTests(() => box, "notes");
+
+    test("a policy OKModel writes itself offers a reason and no code", async () => {
+      const reasons = new Map(
+        (await browse("policies", { limit: 1000 })).rows!.map((row) => [
+          `${String(row.table)}.${String(row.name)}`,
+          [row.origin, row.no_code, row.code === ""],
+        ]),
+      );
+      expect(reasons.get("notes.notes_tenant")).toEqual(["declared", "tenancy", true]);
+      expect(reasons.get("invoices.access_read")).toEqual(["declared", "access", true]);
+      expect(reasons.get("diaries.owner_only")).toEqual(["declared", null, false]);
+    });
+
     test("view as works in the SQL box on rls tenancy", async () => {
       const read = await sqlBox(
         "SELECT memo FROM invoices",
@@ -581,3 +770,42 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
     }, 120_000);
   },
 );
+
+describe("Console data browser, column types", () => {
+  test("a bigint, a numeric and a date are written from form text as the client takes them", async () => {
+    const items = table("items", {
+      id: t.bigint({ as: "bigint" }).primaryKey(),
+      count: t.bigint({ as: "number" }),
+      code: t.bigint(),
+      price: t.numeric(10, 2, { as: "number" }).nullable(),
+      due: t.timestamptz({ mode: "date" }).nullable(),
+    });
+    const itemsSchema = schema({ tables: [items] });
+    const lease = await leaseSharedModelDb([itemsSchema]);
+    const runtime = createStoreRuntime({
+      drivers: { sql: pgliteDriver, ...memoryOthers },
+      sqlUrl: "memory://items",
+      modelConnect: async () => lease.connect,
+    });
+    runtime.register(store.sql("db", { schema: itemsSchema }));
+    const at = { ref: "sql:db", child: "items" } as const;
+    const apply = { production: false, dryRun: false };
+    try {
+      await editStore(runtime, null, { ...at, patch: { id: "5", count: "6", code: "7" } }, apply);
+      await editStore(
+        runtime,
+        null,
+        { ...at, id: "5", patch: { count: "8", price: "9.5", due: "2026-01-02T00:00:00.000Z" } },
+        apply,
+      );
+      const { rows } = await queryStore(runtime, null, at);
+      expect(JSON.parse(JSON.stringify(rows))).toEqual([
+        { id: "5", count: 8, code: "7", price: 9.5, due: "2026-01-02T00:00:00.000Z" },
+      ]);
+      expect(await deleteStore(runtime, { ...at, ids: ["5"] })).toEqual({ deleted: 1 });
+    } finally {
+      await runtime.close();
+      lease.release();
+    }
+  }, 30_000);
+});

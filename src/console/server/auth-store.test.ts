@@ -179,7 +179,7 @@ describe("console auth store", () => {
     expect(roles.rows?.some((r) => r.id === "role_ops")).toBe(true);
   });
 
-  test("catalog folders project Manifest-style indexes and empty functions", () => {
+  test("the indexes folder lists the declared keys", () => {
     const src = source();
     const indexes = queryConsoleAuthStore(src, {
       ref: CONSOLE_AUTH_STORE_REF,
@@ -187,30 +187,6 @@ describe("console auth store", () => {
     });
     expect(indexes.rows?.some((r) => r.table === AUTH_TABLES.operators)).toBe(true);
     expect(indexes.masked).toBe(false);
-
-    const functions = queryConsoleAuthStore(src, {
-      ref: CONSOLE_AUTH_STORE_REF,
-      child: "functions",
-    });
-    expect(functions.rows).toEqual([]);
-
-    const triggers = queryConsoleAuthStore(src, {
-      ref: CONSOLE_AUTH_STORE_REF,
-      child: "triggers",
-    });
-    expect(triggers.rows).toEqual([]);
-
-    const extensions = queryConsoleAuthStore(src, {
-      ref: CONSOLE_AUTH_STORE_REF,
-      child: "extensions",
-    });
-    expect(extensions.rows?.some((r) => r.name === "plpgsql")).toBe(true);
-
-    const policies = queryConsoleAuthStore(src, {
-      ref: CONSOLE_AUTH_STORE_REF,
-      child: "policies",
-    });
-    expect(policies.rows).toEqual([]);
   });
 
   test("mutations against oke_console are refused", () => {

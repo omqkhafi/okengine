@@ -2,8 +2,8 @@
  * Seed invoke ops — Call API returns store rows, not `{ ok, flow, userId }`.
  */
 
-import { describe, expect, test } from "bun:test";
-import { createManifestStoreRuntime } from "../server/store.ts";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import type { StoreRuntime } from "../../elements/store.ts";
 import {
   decodeListCursor,
   encodeListCursor,
@@ -15,7 +15,7 @@ import {
   seedInvokeOp,
 } from "./seed-invoke-ops.ts";
 import { UI_NEXT_SEEDED_MANIFEST } from "./ui-next-seed-manifest.ts";
-import { seedUiNextStoreData, UI_NEXT_SEED_STORE_COUNTS } from "./ui-next-seed-store.ts";
+import { createUiNextSeedRuntime, UI_NEXT_SEED_STORE_COUNTS } from "./ui-next-seed-store.ts";
 
 function decl(flowId: string) {
   const flow = UI_NEXT_SEEDED_MANIFEST.flows?.[flowId];
@@ -25,12 +25,6 @@ function decl(flowId: string) {
 
 function pathOf(flowId: string): string {
   return decl(flowId).trigger?.http?.path ?? "/";
-}
-
-async function seededRuntime() {
-  const runtime = await createManifestStoreRuntime(UI_NEXT_SEEDED_MANIFEST);
-  await seedUiNextStoreData(runtime);
-  return runtime;
 }
 
 describe("seedInvokeOp", () => {
@@ -68,40 +62,43 @@ describe("primarySqlTable / parentFilter / placeholder", () => {
 });
 
 describe("executeSeedInvoke", () => {
+  // One seed for the file: each test reads or moves rows the others do not count.
+  let runtime: StoreRuntime;
+  beforeAll(async () => {
+    runtime = await createUiNextSeedRuntime();
+  }, 30_000);
+  afterAll(async () => {
+    await runtime.close();
+  });
+
   test("lists real task rows with a total, not an ok echo", async () => {
-    const runtime = await seededRuntime();
-    try {
-      const out = await executeSeedInvoke({
-        runtime,
-        manifest: UI_NEXT_SEEDED_MANIFEST,
-        flowId: "tasks.list",
-        path: pathOf("tasks.list"),
-        decl: decl("tasks.list"),
-        input: {},
-        userId: "user_demo",
-      });
-      expect(out).not.toHaveProperty("error");
-      const data = out as {
-        items: Array<{ id: string; identifier?: string }>;
-        count: number;
-        total: number;
-      };
-      expect(data.items.length).toBe(SEED_INVOKE_LIST_LIMIT);
-      expect(data.count).toBe(SEED_INVOKE_LIST_LIMIT);
-      expect(data.total).toBe(UI_NEXT_SEED_STORE_COUNTS.sqlTasks);
-      expect((out as { limit: number; offset: number }).limit).toBe(SEED_INVOKE_LIST_LIMIT);
-      expect((out as { offset: number }).offset).toBe(0);
-      expect(decodeListCursor((out as { nextCursor: string }).nextCursor)).toBe(
-        SEED_INVOKE_LIST_LIMIT,
-      );
-      expect(data.items.every((row) => typeof row.id === "string")).toBe(true);
-    } finally {
-      /* memory runtime */
-    }
+    const out = await executeSeedInvoke({
+      runtime,
+      manifest: UI_NEXT_SEEDED_MANIFEST,
+      flowId: "tasks.list",
+      path: pathOf("tasks.list"),
+      decl: decl("tasks.list"),
+      input: {},
+      userId: "user_demo",
+    });
+    expect(out).not.toHaveProperty("error");
+    const data = out as {
+      items: Array<{ id: string; identifier?: string }>;
+      count: number;
+      total: number;
+    };
+    expect(data.items.length).toBe(SEED_INVOKE_LIST_LIMIT);
+    expect(data.count).toBe(SEED_INVOKE_LIST_LIMIT);
+    expect(data.total).toBe(UI_NEXT_SEED_STORE_COUNTS.sqlTasks);
+    expect((out as { limit: number; offset: number }).limit).toBe(SEED_INVOKE_LIST_LIMIT);
+    expect((out as { offset: number }).offset).toBe(0);
+    expect(decodeListCursor((out as { nextCursor: string }).nextCursor)).toBe(
+      SEED_INVOKE_LIST_LIMIT,
+    );
+    expect(data.items.every((row) => typeof row.id === "string")).toBe(true);
   });
 
   test("get / update / delete return the row that moved", async () => {
-    const runtime = await seededRuntime();
     const get = await executeSeedInvoke({
       runtime,
       manifest: UI_NEXT_SEEDED_MANIFEST,
@@ -165,7 +162,6 @@ describe("executeSeedInvoke", () => {
   });
 
   test("create inserts a task and returns the new row", async () => {
-    const runtime = await seededRuntime();
     const created = await executeSeedInvoke({
       runtime,
       manifest: UI_NEXT_SEEDED_MANIFEST,
@@ -196,7 +192,6 @@ describe("executeSeedInvoke", () => {
   });
 
   test("list honors q, spaceKey, limit, offset, and cursor", async () => {
-    const runtime = await seededRuntime();
     const filtered = await executeSeedInvoke({
       runtime,
       manifest: UI_NEXT_SEEDED_MANIFEST,
@@ -260,7 +255,6 @@ describe("executeSeedInvoke", () => {
   });
 
   test("archive returns the updated task, not ok-only", async () => {
-    const runtime = await seededRuntime();
     const archived = await executeSeedInvoke({
       runtime,
       manifest: UI_NEXT_SEEDED_MANIFEST,

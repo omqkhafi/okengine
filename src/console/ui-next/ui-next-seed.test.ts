@@ -8,8 +8,8 @@ import {
   createUiNextOperationRuns,
   createUiNextSeedRun,
   createUiNextSeedRuns,
+  createUiNextSeedRuntime,
   isConsoleSeeded,
-  seedUiNextStoreData,
   UI_NEXT_SEED_DIGEST_RUN_ID,
   UI_NEXT_SEED_DRAFTS_RUN_ID,
   UI_NEXT_SEED_FAIL_RUN_ID,
@@ -371,12 +371,10 @@ describe("ui-next seed", () => {
     }
   });
 
-  test("seedUiNextStoreData fills all four facets with non-zero rows", async () => {
-    const { createManifestStoreRuntime, queryStore } = await import("../server/store.ts");
-    const runtime = await createManifestStoreRuntime(UI_NEXT_SEEDED_MANIFEST);
+  test("createUiNextSeedRuntime fills all four facets with non-zero rows", async () => {
+    const { queryStore } = await import("../server/store.ts");
+    const runtime = await createUiNextSeedRuntime();
     try {
-      await seedUiNextStoreData(runtime);
-
       const tasks = await queryStore(runtime, UI_NEXT_SEEDED_MANIFEST, {
         ref: "sql:db",
         child: "tasks",

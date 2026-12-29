@@ -3,12 +3,8 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import {
-  clientErrorText,
-  storeQuery,
-  type StoreQueryInput,
-  type StoreQueryResult,
-} from "@/client.ts";
+import { storeQuery, type StoreQueryInput, type StoreQueryResult } from "@/client.ts";
+import { storeErrorText, storeLocale } from "../lib/store-text.ts";
 
 /** React Query key factory for store browse. */
 export const STORE_QUERY_KEY = ["console.store.query"] as const;
@@ -51,7 +47,7 @@ export function useStoreQuery(input: StoreQueryInput | null, enabled: boolean) {
     queryFn: async () => {
       if (!input) throw new Error("Missing store query input");
       const res = await storeQuery(input);
-      if (res.error) throw new Error(clientErrorText(res.error));
+      if (res.error) throw new Error(storeErrorText(res.error, storeLocale().text));
       if (!res.data) throw new Error("Empty store query");
       return res.data;
     },

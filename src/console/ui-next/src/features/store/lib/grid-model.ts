@@ -29,8 +29,8 @@ export interface StoreGridColumn {
   readonly description?: string;
   /** Header label when it should differ from {@link StoreGridColumn.key}. */
   readonly label?: string;
-  /** Display formatter for derived KV metadata or a name + key badge. */
-  readonly format?: "ttl" | "bytes" | "name-key" | "source";
+  /** Display formatter for derived KV metadata, a name + key badge, or a name that opens the row. */
+  readonly format?: "ttl" | "bytes" | "name-key" | "source" | "open";
 }
 
 /** Normalized grid model. */

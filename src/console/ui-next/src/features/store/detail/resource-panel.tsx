@@ -33,6 +33,7 @@ import {
   storeChildShowsRls,
 } from "../lib/sql-catalog.ts";
 import { resourceHeaderChildRef, STORE_FACET_SPECS } from "../lib/store-tree.ts";
+import { storeLocale } from "../lib/store-text.ts";
 import { BrowseSection } from "./browse-section.tsx";
 
 /** Props for {@link ResourcePanel}. */
@@ -223,6 +224,16 @@ export function ResourcePanel({
           ) : undefined
         }
       />
+
+      {store.catalogError !== undefined ? (
+        <p
+          className="shrink-0 border-b border-destructive/25 bg-destructive/5 px-3 py-1.5 text-xs text-destructive"
+          role="alert"
+          data-slot="catalog-error"
+        >
+          {storeLocale().text.catalogError}: <bdi>{store.catalogError}</bdi>
+        </p>
+      ) : null}
 
       {store.warnings.length > 0 ? (
         <div className="flex shrink-0 items-start gap-2 border-b border-amber-500/25 bg-amber-500/5 px-3 py-1.5">

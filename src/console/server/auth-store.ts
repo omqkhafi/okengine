@@ -23,7 +23,7 @@ import type {
   StoreQueryInput,
   StoreQueryResult,
 } from "./store.ts";
-import { fallbackExtensions, sqlCatalogKind, sqlCatalogStoreChildren } from "./sql-catalog.ts";
+import { sqlCatalogKind, sqlCatalogStoreChildren } from "./sql-catalog.ts";
 
 /** Manifest-style store name for the Console auth schema. */
 export const CONSOLE_AUTH_STORE_NAME = "oke_console";
@@ -289,7 +289,9 @@ export function projectConsoleAuthStore(): ConsoleStoreRow {
     };
   }).sort((a, b) => a.name.localeCompare(b.name));
 
-  const withCatalog = [...children, ...sqlCatalogStoreChildren(CONSOLE_AUTH_STORE_REF)];
+  // The rows come from the auth plane, not a database: its keys are the only catalog it has.
+  const indexes = sqlCatalogStoreChildren(CONSOLE_AUTH_STORE_REF).filter((c) => c.kind === "index");
+  const withCatalog = [...children, ...indexes];
 
   return {
     ref: CONSOLE_AUTH_STORE_REF,
@@ -331,11 +333,10 @@ export function queryConsoleAuthStore(
             table: spec.name,
             columns: "id" in spec.columns ? "id" : (Object.keys(spec.columns)[0] ?? ""),
             unique: true,
+            origin: "declared",
             def: `PRIMARY KEY (${"id" in spec.columns ? "id" : (Object.keys(spec.columns)[0] ?? "")})`,
           }))
-        : catalog === "extension"
-          ? fallbackExtensions()
-          : [];
+        : [];
     return { facet: "sql", rows, masked: false };
   }
   const spec = AUTH_TABLE_SPECS.find((s) => s.name === table);

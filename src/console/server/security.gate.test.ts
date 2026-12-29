@@ -5,7 +5,7 @@
  * an 18th panel's flows are covered automatically.
  */
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +16,7 @@ import type { Manifest } from "../../manifest/types.ts";
 import type { WideEvent } from "../../runs/types.ts";
 import type { ConsoleAppHandle } from "./app.ts";
 import { AUTH_RATE_LIMIT } from "./auth-rate.ts";
+import { bookingsRuntime, type BookingRow } from "./bookings-store.fixture.ts";
 import { projectRun } from "./flows.ts";
 import { maskWideEventForConsole, piiFieldNamesFromManifest } from "./runs-pii.ts";
 import { startConsoleApp } from "./serve.ts";
@@ -80,6 +81,20 @@ describe("console security gates (whole surface)", () => {
     };
     operatorToken = claimBody.data.accessToken;
     operatorId = claimBody.data.operatorId;
+  });
+
+  let closeBookings: (() => Promise<void>) | undefined;
+  /** Point the Console at a live store that holds `rows`, for one test. */
+  const useBookings = async (rows: readonly BookingRow[]) => {
+    const { runtime, close } = await bookingsRuntime(rows);
+    handle.state.storeRuntime = runtime;
+    closeBookings = close;
+  };
+  afterEach(async () => {
+    if (closeBookings === undefined) return;
+    handle.state.storeRuntime = null;
+    await closeBookings();
+    closeBookings = undefined;
   });
 
   afterAll(async () => {
@@ -237,30 +252,7 @@ describe("console security gates (whole surface)", () => {
 
   test("5c. store browse never returns unmasked PII without reveal; reveal is audited", async () => {
     const leak = "browse-gate@example.com";
-    const { defineTable } = await import("../../elements/store.ts");
-    const { classify } = await import("../../elements/store/classify.ts");
-    const { sql: declareSql } = await import("../../elements/store.ts");
-    const bookings = defineTable("bookings", {
-      id: true,
-      email: classify({ pii: true }),
-      seats: true,
-    });
-    if (!handle.state.storeRuntime) {
-      const { createManifestStoreRuntime } = await import("./store.ts");
-      handle.state.storeRuntime = await createManifestStoreRuntime(handle.state.manifest);
-    }
-    handle.state.storeRuntime.register(
-      declareSql("db", {
-        schema: { bookings },
-        classify: { bookings: { email: { pii: true } } },
-      }),
-    );
-    const sqlHandle = (await handle.state.storeRuntime.openRef("sql:db", {
-      effects: { writes: ["sql:db"] },
-      revealPii: true,
-    })) as import("../../elements/store.ts").SqlStoreHandle;
-    await sqlHandle.ensureTable(bookings);
-    await sqlHandle.insert(bookings).values({ id: "b1", email: leak, seats: 2 });
+    await useBookings([{ id: "b1", email: leak, seats: 2 }]);
 
     const browseRes = await handle.app.fetch(
       new Request("http://console.test/console/store/query", {
@@ -306,34 +298,11 @@ describe("console security gates (whole surface)", () => {
     expect(audit!.data?.id).toBe("b1");
     expect(audit!.data?.column).toBe("email");
     expect(audit!.data?.operatorId).toBe(operatorId);
-  });
+  }, 30_000);
 
   test("5d. store browse revealPii returns cleartext and is audited", async () => {
     const leak = "browse-all@example.com";
-    const { defineTable } = await import("../../elements/store.ts");
-    const { classify } = await import("../../elements/store/classify.ts");
-    const { sql: declareSql } = await import("../../elements/store.ts");
-    const bookings = defineTable("bookings", {
-      id: true,
-      email: classify({ pii: true }),
-      seats: true,
-    });
-    if (!handle.state.storeRuntime) {
-      const { createManifestStoreRuntime } = await import("./store.ts");
-      handle.state.storeRuntime = await createManifestStoreRuntime(handle.state.manifest);
-    }
-    handle.state.storeRuntime.register(
-      declareSql("db", {
-        schema: { bookings },
-        classify: { bookings: { email: { pii: true } } },
-      }),
-    );
-    const sqlHandle = (await handle.state.storeRuntime.openRef("sql:db", {
-      effects: { writes: ["sql:db"] },
-      revealPii: true,
-    })) as import("../../elements/store.ts").SqlStoreHandle;
-    await sqlHandle.ensureTable(bookings);
-    await sqlHandle.insert(bookings).values({ id: "b2", email: leak, seats: 1 });
+    await useBookings([{ id: "b2", email: leak, seats: 2 }]);
 
     const res = await handle.app.fetch(
       new Request("http://console.test/console/store/query", {
@@ -362,54 +331,14 @@ describe("console security gates (whole surface)", () => {
     expect(audit!.data?.ref).toBe("sql:db");
     expect(audit!.data?.child).toBe("bookings");
     expect(audit!.data?.operatorId).toBe(operatorId);
-  });
+  }, 30_000);
 
-  test("5e. store SQL masks PII unless revealPii; reveal is audited", async () => {
+  test("5e. a store SQL reveal is audited, also when the store refuses the statement", async () => {
     const leak = "sql-console@example.com";
-    const { defineTable } = await import("../../elements/store.ts");
-    const { classify } = await import("../../elements/store/classify.ts");
-    const { sql: declareSql } = await import("../../elements/store.ts");
-    const bookings = defineTable("bookings", {
-      id: true,
-      email: classify({ pii: true }),
-      seats: true,
-    });
-    if (!handle.state.storeRuntime) {
-      const { createManifestStoreRuntime } = await import("./store.ts");
-      handle.state.storeRuntime = await createManifestStoreRuntime(handle.state.manifest);
-    }
-    handle.state.storeRuntime.register(
-      declareSql("db", {
-        schema: { bookings },
-        classify: { bookings: { email: { pii: true } } },
-      }),
-    );
-    const sqlHandle = (await handle.state.storeRuntime.openRef("sql:db", {
-      effects: { writes: ["sql:db"] },
-      revealPii: true,
-    })) as import("../../elements/store.ts").SqlStoreHandle;
-    await sqlHandle.ensureTable(bookings);
-    await sqlHandle.insert(bookings).values({ id: "b3", email: leak, seats: 1 });
+    await useBookings([{ id: "b3", email: leak, seats: 2 }]);
 
-    const maskedRes = await handle.app.fetch(
-      new Request("http://console.test/console/store/sql", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          authorization: `Bearer ${operatorToken}`,
-        },
-        body: JSON.stringify({ ref: "sql:db", sql: `SELECT * FROM "bookings" WHERE "id" = 'b3'` }),
-      }),
-    );
-    expect(maskedRes.status).toBe(200);
-    const maskedBody = (await maskedRes.json()) as {
-      data: { masked: boolean; rows?: readonly Record<string, unknown>[] };
-    };
-    expect(maskedBody.data.masked).toBe(true);
-    expect(maskedBody.data.rows?.[0]?.email).toBe(PII_MASK);
-    expect(JSON.stringify(maskedBody)).not.toContain(leak);
-
-    const revealRes = await handle.app.fetch(
+    // The masking of a statement's rows needs PostgreSQL: model-data.test.ts.
+    const res = await handle.app.fetch(
       new Request("http://console.test/console/store/sql", {
         method: "POST",
         headers: {
@@ -423,23 +352,20 @@ describe("console security gates (whole surface)", () => {
         }),
       }),
     );
-    expect(revealRes.status).toBe(200);
-    const revealBody = (await revealRes.json()) as {
-      data: { masked: boolean; rows?: readonly Record<string, unknown>[] };
-    };
-    expect(revealBody.data.masked).toBe(false);
-    expect(revealBody.data.rows?.[0]?.email).toBe(leak);
+    const text = await res.text();
+    expect(JSON.parse(text)).toMatchObject({
+      error: { code: "StoreRefused", data: { kind: "sqlPglite" } },
+    });
+    expect(text).not.toContain(leak);
 
     const runs = await handle.state.listRuns();
-    const sqlRuns = runs.filter((r: WideEvent) => r.flow === "console.store.sql");
-    const auditRun = sqlRuns.find((r: WideEvent) =>
-      r.logs.some((l) => l.message === "console.store.sql.reveal"),
-    );
-    expect(auditRun).toBeDefined();
-    const audit = auditRun!.logs.find((l) => l.message === "console.store.sql.reveal");
-    expect(audit!.data?.ref).toBe("sql:db");
-    expect(audit!.data?.operatorId).toBe(operatorId);
-  });
+    const audit = runs
+      .filter((r: WideEvent) => r.flow === "console.store.sql")
+      .flatMap((r: WideEvent) => r.logs)
+      .find((l) => l.message === "console.store.sql.reveal");
+    expect(audit?.data?.ref).toBe("sql:db");
+    expect(audit?.data?.operatorId).toBe(operatorId);
+  }, 30_000);
 
   test("5f. store SQL lock reveal is audited as console.store.sql.stats.reveal", async () => {
     const res = await handle.app.fetch(
