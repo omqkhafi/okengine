@@ -4,7 +4,7 @@
  * Runs the schema-facts step (the schema module in a child process), reads
  * the Manifest with those facts, and reports:
  * a Manifest that records another catalog hash, a table list an enabled
- * element needs (`okeVaultTables`), no or several stores that carry the
+ * element needs (`okeVaultTables`), an `access()` table with no tenant policy and no `shared: true`, no or several stores that carry the
  * engine tables, and the PostgreSQL floor and extensions the schema declares.
  *
  * Exit codes: 0 clean · 1 findings · 2 could not run (no `okmodel.config.ts`,
@@ -100,7 +100,12 @@ export async function runCheck(options: CheckOptions = {}): Promise<number> {
   // Lazy: the compiler and the facts step load only when the command runs.
   const refresh = options.refresh ?? (await import("../schema-facts/run.ts")).refreshSchemaFacts;
   const step = await refresh(root);
-  if (!step.ok) return couldNotRun(step.code, step.message, step.file);
+  if (!step.ok) {
+    // OKModel refuses a permissive policy on a tenant table; for `access()` that is `shared: true`.
+    const shared = /Policy access_\w+ on \S+ must be restrictive/.test(step.message);
+    const hint = shared ? " access({ shared: true }) is for a table with no tenant policy." : "";
+    return couldNotRun(step.code, `${step.message}${hint}`, step.file);
+  }
   const facts = step.facts;
   const schemaFile = facts.source?.path;
 
@@ -127,6 +132,15 @@ export async function runCheck(options: CheckOptions = {}): Promise<number> {
   const findings: { code: string; message: string; file?: string }[] = [
     ...engineStateFindings(modelStores, schemaFile),
     ...tableListFindings(modelStores, { vault: vaultOn }, schemaFile),
+    ...facts.tables
+      .filter((table) => table.noBaseAccess === true)
+      .map((table) => ({
+        code: "access-no-tenant",
+        message:
+          `table "${table.name}" has access() policies and no tenant policy, so it shows no rows. ` +
+          "Pass shared: true to access().",
+        ...(schemaFile !== undefined ? { file: schemaFile } : {}),
+      })),
   ];
 
   // Reported, but not a failure: nothing says the recorded Manifest is wrong.
@@ -217,7 +231,8 @@ export async function checkCli(args: readonly string[]): Promise<number> {
 
 Offline checks of the OKModel schema: runs okmodel.config.ts's schema module,
 then reports a Manifest recording another catalog hash, a missing table list
-(okeVaultTables with the built-in vault), no or several engine-state stores,
+(okeVaultTables with the built-in vault), no or several engine-state stores, an access() table that
+shows no rows (no tenant policy and no shared: true),
 and the PostgreSQL floor and extensions the schema declares.
 
 --database  Also run okm check against the database (it connects, so it is off

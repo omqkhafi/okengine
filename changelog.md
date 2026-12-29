@@ -19,6 +19,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - **`okmodel` `^0.12.4` is required.** After upgrading, run `oke db generate` and apply the migration before the new app version starts: it replaces the context functions of a signed session, and with `roles.reporting` a policy without `to` also covers the reporting role. A database kept with `oke db push` needs one push, which rebuilds expression indexes that 0.12.3 built without part of their declaration. The [OKModel v0.12.4 upgrade notes](https://github.com/omqkhafi/okmodel/blob/v0.12.4/changelog.md) list the rest (partitioned tables, `auditDdl()`, `compositeTenancy()`).
 - To drop an old signing key, deploy the app without `OKE_CONTEXT_KEY_PREVIOUS` first, then run `oke migrate`. The documented order was the reverse.
 
+#### Row access rules
+
+- **A `console:` scope is signed into the database context only for an operator.** A user, service or job principal that held one (through view-as, for example) no longer carries it, so a hand-written policy that read it for them no longer matches.
+
 #### Signed database context
 
 - **An app with `rlsTenancy` on PostgreSQL must declare `session: okeSession(...)` in its `schema()`**, or it stops at boot (OKE1122). Before, the tenant was a plain setting that any SQL on the `oke_app` login could change. The context is now HMAC-signed by OKModel 0.12.4 and verified in the database, so `SET app.tenant` and `SET app.unscoped` do nothing. Set `OKE_CONTEXT_KEY` (32 bytes or more) and run `oke migrate` before the app signs with it. `columnTenancy` needs no key and has no database boundary.
@@ -39,6 +43,15 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - `oke dev` writes `OKE_CONTEXT_KEY` to `.env.local`; `oke doctor` reports a missing or short key, a key table the app login can reach, and clock skew.
 
 ### ✨ Added
+
+#### Row access rules
+
+- **`access()` in `okengine/access`** writes a table's row policies from the scopes the app already uses: `"any"`, `"own"` or `"open"` per command, a command left out is denied to all but an operator, and `console:store.sql:read` / `:write` open reads and writes to operators. It returns plain OKModel policies (`access_read`, `access_create`, `access_update`, `access_delete`), `restrictive` on a tenant table and `permissive` with `shared: true`.
+  ```typescript
+  policies: access(session, "invoices", { owner: "ownerId", read: "own", create: "own", update: "own", delete: "any" }),
+  ```
+- Boot fails on an `access()` resource the app does not have (OKE1401), and a table name with capitals is the scope resource in `snake_case` (`orderItems` is `order_items`). Invalid rules or an unsigned session are OKE1124.
+- `oke check` reports `access-no-tenant`: an `access()` table with no tenant policy and no `shared: true`, which shows no rows.
 
 #### Rate limits and KV without Redis
 

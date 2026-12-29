@@ -143,6 +143,10 @@ export const OKE_ERROR_TEXT: Readonly<Record<string, OkeErrorText>> = {
       'store.sql "{store}" has no signed session context, so row-level security on Postgres would not be a tenant boundary: any SQL on the app login can set the tenant itself.',
     fix: 'Pass the signed session to the schema: schema({ session: okeSession({ keys: [process.env.OKE_CONTEXT_KEY] }), … }) with okeSession from "okengine/session-context", then run `oke migrate` with the same keys.',
   },
+  STORE_ACCESS_INVALID: {
+    cause: 'access("{resource}"): {reason}.',
+    fix: 'Pass the signed session of okeSession(), a table resource name, and "any", "own" (with owner) or "open" per command.',
+  },
   STORE_CONTEXT_REFUSED: {
     cause: "The database refused the signed session context (reason {reason}).",
     fix: "Reason context: check the clock of the app host against the database host, and that a transaction does not wait for a connection longer than maxAge. Reason key: run `oke migrate` with every key the instances sign with.",

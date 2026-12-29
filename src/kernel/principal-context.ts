@@ -38,7 +38,11 @@ export function sessionValuesOf(principal: Principal): SessionPrincipalValues {
   return {
     ...(anonymous ? {} : { principal: principal.id }),
     kind: anonymous ? "anonymous" : principal.kind,
-    scopes: principal.scopes,
+    // A `console:` scope is an operator's. Row policies trust it, so no other kind is signed with one.
+    scopes:
+      principal.kind === "operator"
+        ? principal.scopes
+        : principal.scopes.filter((scope) => !scope.startsWith("console:")),
     surface: principal.surface,
     ...(principal.actor !== undefined ? { actor: principal.actor } : {}),
     ...(principal.request !== "" ? { request: principal.request } : {}),

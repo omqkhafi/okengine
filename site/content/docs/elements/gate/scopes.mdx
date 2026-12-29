@@ -90,7 +90,8 @@ canGrant(["invoices:read"], ["invoices:write"]); // false
 
 ## What a boot checks
 
-Boot reads the scopes your gates, Signal and Clock `grants`, and CDC `changed({ grants })` declare.
+Boot reads the scopes your gates, Signal and Clock `grants`, CDC `changed({ grants })`, and
+[`access()`](/docs/elements/gate/rls#access-policies) row policies declare.
 It fails on the first scope that:
 
 - is not in the grammar (OKE1400),
@@ -99,7 +100,8 @@ It fails on the first scope that:
   user plane.
 
 Each error names where the scope was declared. What the app "has" comes from the Manifest: every
-SQL table is a resource with its columns as fields, every flow `unit.name` is the named action
+SQL table is a resource with its columns as fields (a table name with capitals is its `snake_case`
+form: `orderItems` is `order_items`), every flow `unit.name` is the named action
 `name` of resource `unit`, and the engine's own (`pii:reveal`, `store.sql:read`, …). Pass
 `scopes` to `bootApplication` to give a catalog by hand. With neither a Manifest nor a catalog, boot
 checks grammar and plane only.

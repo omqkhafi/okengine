@@ -516,7 +516,11 @@ async function openApplication(
   const needs = resolveElementNeeds(options);
 
   // 0. Scopes — a declared scope that is not valid fails before anything opens.
-  const scopeSite = options.gates?.length || options.signals?.length || options.clocks?.length;
+  const scopeSite =
+    options.gates?.length ||
+    options.signals?.length ||
+    options.clocks?.length ||
+    options.stores?.some((s) => s.facet === "sql" && isOkModelSchema(s.schema));
   if (scopeSite || options.manifest) {
     const href = new URL("../auth/scopes-boot.ts", import.meta.url).href;
     ((await import(href)) as typeof import("../auth/scopes-boot.ts")).assertBootScopes(options);

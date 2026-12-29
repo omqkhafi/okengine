@@ -101,6 +101,11 @@ export interface SchemaFactsTable {
    * follows these wakes for cross-instance invalidation.
    */
   readonly watch?: true;
+  /**
+   * The table has `access()` policies, all restrictive, and no permissive policy
+   * (no tenant policy, no `shared: true`), so it shows no rows. Present only when true.
+   */
+  readonly noBaseAccess?: true;
   /** Absent for an engine table, and for a table OKModel cannot write schemas for. */
   readonly validators?: SchemaFactsValidators;
 }

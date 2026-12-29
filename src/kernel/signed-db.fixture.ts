@@ -66,6 +66,11 @@ export interface SignedPostgres {
   /** The admin URL of the database. */
   readonly adminUrl: string;
   readonly names: RoleNames;
+  /**
+   * The app's `.okm` folder. `connect({ catalogDir })` needs it when a policy targets a
+   * role whose name is not its key, or OKModel 0.12.4 stops with OKM1520.
+   */
+  readonly catalogDir: string;
   /** Each role's login URL. */
   readonly urls: Readonly<Record<OkeDbRoleKey, string>>;
   /** `okm migrate apply` again, with these variables for the schema module. */
@@ -81,11 +86,13 @@ export interface SignedPostgres {
  * @param server - An admin URL of the server
  * @param schemaSource - Source of the schema module
  * @param env - Variables the schema module reads
+ * @param generate - More arguments of `okm generate` (`--ack CODE="reason"`)
  */
 export async function signedPostgres(
   server: string,
   schemaSource: string,
   env: Record<string, string> = {},
+  generate: readonly string[] = [],
 ): Promise<SignedPostgres> {
   const names = roleNames();
   const database = `oke_signed_${process.pid}_${names.app.slice(-8)}`;
@@ -116,11 +123,12 @@ export async function signedPostgres(
       else process.env[key] = value;
     }
   }
-  await okm(root, ["generate", "init"], overlay);
+  await okm(root, ["generate", "init", ...generate], overlay);
   await okm(root, ["migrate", "apply"], overlay);
   return {
     adminUrl,
     names,
+    catalogDir: join(root, ".okm"),
     urls: {
       app: role[OKE_DB_URL_ENV.app]!,
       migrate: role[OKE_DB_URL_ENV.migrate]!,

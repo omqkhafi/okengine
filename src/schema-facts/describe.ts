@@ -122,12 +122,22 @@ export function tablesOf(catalog: unknown, facts: TablesByName = {}): SchemaFact
     };
     columnsByTable.set(table, [...(columnsByTable.get(table) ?? []), column]);
   }
+  // Restrictive policies only narrow: without a permissive one a table shows no rows.
+  const access = new Set<string>();
+  const permissive = new Set<string>();
+  for (const obj of list) {
+    const parent = obj.identity.parent?.name;
+    if (obj.kind !== "policy" || parent === undefined) continue;
+    if (obj.definition["restrictive"] !== true) permissive.add(parent);
+    else if (/^access_(read|create|update|delete)$/.test(obj.identity.name)) access.add(parent);
+  }
   const names = [...new Set(list.filter((o) => o.kind === "table").map((o) => o.identity.name))];
   return names.sort().map((name) => ({
     name,
     ...(declaredNames.has(name) ? { declared: declaredNames.get(name)! } : {}),
     engine: isEngineTable(name),
     columns: columnsByTable.get(name) ?? [],
+    ...(access.has(name) && !permissive.has(name) ? { noBaseAccess: true as const } : {}),
   }));
 }
 
