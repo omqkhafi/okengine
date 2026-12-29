@@ -6,7 +6,7 @@
  * `OKE_TEST_POSTGRES_URL` (an admin login), on real PostgreSQL (the CI
  * `postgres · <major>` job runs every suite that reads it, this one included):
  *
- * - **postgres**: the four logins `okm roles apply` creates, the schema pushed by the
+ * - **postgres**: the five logins `okm roles apply` creates, the schema pushed by the
  *   migration role, the app as `oke_app` (DML only, no `BYPASSRLS`, nothing on the
  *   key table).
  * - **pglite**: one in-process connection, so the roles are entered with `SET ROLE`
@@ -46,7 +46,7 @@ const { schema: appSchema, session } = isolationSchema([KEY]);
 
 // ── One database per driver ───────────────────────────────────────────────────
 
-type Role = "app" | "console";
+type Role = "app" | "console" | "viewer";
 type Cell = unknown;
 
 /** The database a variant runs on, and the ways in. */
@@ -60,14 +60,13 @@ interface Db {
   run(who: Role | "admin", text: string): Promise<Cell[][]>;
   /** Run `statements` as `who` in one transaction, then roll it back (or commit on `true`). */
   inTx<T>(who: Role, fn: (run: (text: string) => Promise<Cell[][]>) => Promise<T>): Promise<T>;
-  /** The app and Console logins' URLs (postgres only). */
+  /** The app login's URL (postgres only). */
   readonly appUrl: string | undefined;
-  readonly consoleUrl: string | undefined;
   close(): Promise<void>;
 }
 
-/** PGlite's two roles: DML for the app (under RLS) and the Console (past it), neither on the keys. */
-function roleStatements(names: Record<Role, string>): readonly string[] {
+/** PGlite's roles: DML under RLS for the app and the Console, neither on the keys. */
+function roleStatements(names: Record<"app" | "console", string>): readonly string[] {
   return [
     `GRANT USAGE ON SCHEMA public TO "${names.app}", "${names.console}"`,
     `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "${names.app}", "${names.console}"`,
@@ -85,9 +84,9 @@ async function openPgliteDb(): Promise<Db> {
   // itself is not used: the suite connects its own, under roles of its own names.
   const harness = await testing(pool, { schema: appSchema });
   const names = roleNames();
-  const roles = { app: names.app, console: names.console } as const;
+  const roles = { app: names.app, console: names.console, viewer: names.viewer } as const;
   await pool.execute(`CREATE ROLE "${names.app}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
-  await pool.execute(`CREATE ROLE "${names.console}" NOLOGIN NOSUPERUSER BYPASSRLS`);
+  await pool.execute(`CREATE ROLE "${names.console}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
   for (const statement of roleStatements(roles)) await pool.execute(statement);
   // The one connection is the app login: everything runs as it unless a check says otherwise.
   await pool.execute(`SET ROLE "${roles.app}"`);
@@ -107,7 +106,6 @@ async function openPgliteDb(): Promise<Db> {
     roles,
     connect,
     appUrl: undefined,
-    consoleUrl: undefined,
     run: as,
     async inTx(who, fn) {
       await pool.execute(`SET ROLE "${roles[who]}"`);
@@ -133,7 +131,8 @@ export const appSchema = isolationSchema([${JSON.stringify(KEY)}]).schema;
 
 async function openPostgresDb(): Promise<Db> {
   const database = await signedPostgres(OKE_TEST_POSTGRES_URL!, SCHEMA_SOURCE);
-  const roles = { app: database.names.app, console: database.names.console } as const;
+  const { app, console, viewer } = database.names;
+  const roles = { app, console, viewer } as const;
   const urls: Record<Role, string> = database.urls;
   const withSql = async <T>(url: string, fn: (sql: Bun.SQL) => Promise<T>) => {
     const sql = new Bun.SQL(url, { max: 1 });
@@ -150,7 +149,6 @@ async function openPostgresDb(): Promise<Db> {
     roles,
     connect,
     appUrl: urls.app,
-    consoleUrl: urls.console,
     run: (who, text) =>
       withSql(who === "admin" ? database.adminUrl : urls[who], async (sql) =>
         rowsOf(await sql.unsafe(text).values()),
@@ -508,14 +506,18 @@ for (const variant of variants) {
         expect(row!.map(Number)).toEqual([0, 0, 0]);
       });
 
-      test("oke_console sees every tenant", async () => {
-        await tenant("a").notes.insert({ title: "a-1" });
-        await tenant("b").notes.insert({ title: "b-1" });
-        await as("a", "u1").docs.insert({ title: "a-doc", ownerId: "u1" });
-        expect(await count(db, "console", "notes")).toBe(2);
-        expect(await count(db, "console", "docs")).toBe(1);
-        expect(await count(db, "app", "notes")).toBe(0);
-      });
+      test.skipIf(variant.name !== "postgres")(
+        "no Console login reads every tenant by itself",
+        async () => {
+          await tenant("a").notes.insert({ title: "a-1" });
+          await tenant("b").notes.insert({ title: "b-1" });
+          // The console login inherits nothing from the app role.
+          const refused = await refusal(() => count(db, "console", "notes"));
+          expect(refused?.message).toMatch(/permission denied/);
+          // The viewer may select, and row-level security answers nothing unsigned.
+          expect(await count(db, "viewer", "notes")).toBe(0);
+        },
+      );
 
       test("oke_console runs no DDL", async () => {
         for (const statement of [
@@ -526,22 +528,6 @@ for (const variant of variants) {
         ]) {
           const refused = await refusal(() => db.run("console", statement));
           expect(refused?.message, statement).toMatch(/permission denied|must be owner/);
-        }
-      });
-
-      test("the OKModel client refuses the console role, which bypasses RLS (OKM1707)", async () => {
-        const console_ = (await (variant.name === "postgres"
-          ? connectBun(db.consoleUrl!, { schema: appSchema, session } as never)
-          : undefined)) as Client | undefined;
-        if (console_ === undefined) return; // pglite: one connection, one role at a time
-        try {
-          await console_.connected;
-          const refused = await refusal(() =>
-            console_.for({ tenantId: "a" }).notes.find({ limit: 1 }),
-          );
-          expect(refused?.code).toBe("OKM1707");
-        } finally {
-          await console_.close();
         }
       });
 
