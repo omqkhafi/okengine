@@ -66,11 +66,11 @@ export const builtinAr = {
     },
     "1840": {
       cause: 'مهمة {surface} "{handler}" بلا مستأجر ولمست جدول المستأجرين "{table}".',
-      fix: "أصدر الإشارة من طلب له مستأجر، أو استخدم ساعة لكل مستأجر، أو اقتصر على الجداول العامة. اضبط flow({ tenantScoped: false }) للعمل العام عن قصد.",
+      fix: "أصدر الإشارة من طلب له مستأجر، أو استخدم ساعة لكل مستأجر، أو اقتصر على الجداول العامة. اضبط flow('{ tenantScoped: false }') للعمل العام عن قصد.",
     },
     "1850": {
       cause: "{where} يستدعي unscoped() في شيفرة تعمل بصفة مستخدم ({surface}).",
-      fix: 'استعلم عبر fx.store(db) فهو داخل مستأجر المتصل أصلاً. العمل عبر المستأجرين مكانه عامل إشارة أو مهمة ساعة أو تدفق CDC أو flow({ plane: "operator" }) مع unscoped("السبب").',
+      fix: 'استعلم عبر fx.store(db) فهو داخل مستأجر المتصل أصلاً. العمل عبر المستأجرين مكانه عامل إشارة أو مهمة ساعة أو تدفق CDC أو flow(\'{ plane: "operator" }\') مع unscoped("السبب").',
     },
     "1851": {
       cause: "{where} يستدعي unscoped() بلا سبب.",
@@ -78,7 +78,7 @@ export const builtinAr = {
     },
     "1852": {
       cause: "{where} يستدعي trusted() في شيفرة تعمل بصفة مستخدم ({surface}).",
-      fix: 'trusted() يرفع فحص المستأجر عن SQL الخام. استخدم العميل المكتوب fx.store(db) فهو داخل مستأجر المتصل أصلاً. الـ SQL الخام بلا شرط مستأجر مكانه عامل إشارة أو مهمة ساعة أو تدفق CDC أو flow({ plane: "operator" }) مع trusted(client, "السبب").',
+      fix: 'trusted() يرفع فحص المستأجر عن SQL الخام. استخدم العميل المكتوب fx.store(db) فهو داخل مستأجر المتصل أصلاً. الـ SQL الخام بلا شرط مستأجر مكانه عامل إشارة أو مهمة ساعة أو تدفق CDC أو flow(\'{ plane: "operator" }\') مع trusted(client, "السبب").',
     },
     "1853": {
       cause: "{where} يستدعي trusted() بلا سبب نصي صريح.",
@@ -103,11 +103,11 @@ export const builtinAr = {
     },
     "1114": {
       cause: "{url} يتصل بصفته {login}، وهو {reason}: لن تُطبَّق سياسات أمان الصفوف.",
-      fix: "اجعل {url} حساب {app} (لا المالك ولا superuser ولا BYPASSRLS). الترحيلات تستخدم {migrate}، وأداة بيانات الـ Console تستخدم {console}. أنشئ الأدوار بـ `okm roles apply --admin-env <NAME> --transfer-schema-ownership` (الخيار يجعل `oke_migrate` مالك المخطط `public`).",
+      fix: "اجعل {url} حساب {app} (لا المالك ولا superuser ولا BYPASSRLS). الترحيلات تستخدم {migrate}، وأداة بيانات الـ Console تستخدم {console}. أنشئ الأدوار بـ `okm roles apply --admin-env '<NAME>' --transfer-schema-ownership` (الخيار يجعل `oke_migrate` مالك المخطط `public`).",
     },
     "1510": {
       cause: "{count} أسرار بلا قيمة في أي طبقة حل.",
-      fix: "عيّن كل اسم (`oke vault set <name>` أو `.env.local`).",
+      fix: "عيّن كل اسم (`oke vault set '<name>'` أو `.env.local`).",
     },
   },
   errors: {

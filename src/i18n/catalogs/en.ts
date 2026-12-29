@@ -66,11 +66,11 @@ export const builtinEn = {
     },
     "1840": {
       cause: 'The {surface} job "{handler}" has no tenant and touched the tenant table "{table}".',
-      fix: "Emit from a tenant request, use a per-tenant clock, or touch only global tables. Set flow({ tenantScoped: false }) for work that is global on purpose.",
+      fix: "Emit from a tenant request, use a per-tenant clock, or touch only global tables. Set flow('{ tenantScoped: false }') for work that is global on purpose.",
     },
     "1850": {
       cause: "{where} calls unscoped() in code that runs as a user ({surface}).",
-      fix: 'Query fx.store(db), which is already inside the caller\'s tenant. Cross-tenant work goes in a Signal worker, a Clock job, a CDC flow, or a flow({ plane: "operator" }), with unscoped("reason").',
+      fix: 'Query fx.store(db), which is already inside the caller\'s tenant. Cross-tenant work goes in a Signal worker, a Clock job, a CDC flow, or a flow(\'{ plane: "operator" }\'), with unscoped("reason").',
     },
     "1851": {
       cause: "{where} calls unscoped() without a reason.",
@@ -78,7 +78,7 @@ export const builtinEn = {
     },
     "1852": {
       cause: "{where} calls trusted() in code that runs as a user ({surface}).",
-      fix: 'trusted() lifts the tenant check on raw SQL. Use the typed client fx.store(db), which is already inside the caller\'s tenant. Raw SQL without a tenant predicate goes in a Signal worker, a Clock job, a CDC flow, or a flow({ plane: "operator" }), with trusted(client, "reason").',
+      fix: 'trusted() lifts the tenant check on raw SQL. Use the typed client fx.store(db), which is already inside the caller\'s tenant. Raw SQL without a tenant predicate goes in a Signal worker, a Clock job, a CDC flow, or a flow(\'{ plane: "operator" }\'), with trusted(client, "reason").',
     },
     "1853": {
       cause: "{where} calls trusted() without a literal reason.",
@@ -104,11 +104,11 @@ export const builtinEn = {
     },
     "1114": {
       cause: "{url} connects as {login}, which is {reason}: row-level security would not hold.",
-      fix: "Set {url} to the {app} login (not the owner, a superuser, or BYPASSRLS). Migrations use {migrate}; the Console data tool uses {console}. Create the roles with `okm roles apply --admin-env <NAME> --transfer-schema-ownership` (the flag makes `oke_migrate` the owner of schema `public`).",
+      fix: "Set {url} to the {app} login (not the owner, a superuser, or BYPASSRLS). Migrations use {migrate}; the Console data tool uses {console}. Create the roles with `okm roles apply --admin-env '<NAME>' --transfer-schema-ownership` (the flag makes `oke_migrate` the owner of schema `public`).",
     },
     "1510": {
       cause: "{count} secrets have no value in any resolution layer.",
-      fix: "Set each name (`oke vault set <name>`, or `.env.local`).",
+      fix: "Set each name (`oke vault set '<name>'`, or `.env.local`).",
     },
   },
   errors: {
