@@ -588,9 +588,9 @@ export default defineConfig({
 });
 ```
 
-`oke dev` creates the five roles on its local database (fixed dev passwords, safe to run again) and writes the five URLs to `.env.local`; the admin login stays in `OKE_STORE_SQL_URL` and is used for nothing else. For any other database, run `okm roles apply --admin-env <NAME>` once, as an admin login, and put real passwords in the five URLs.
+`oke dev` creates the five roles on its local database (fixed dev passwords, safe to run again) and writes the five URLs to `.env.local`; the admin login stays in `OKE_STORE_SQL_URL` and is used for nothing else. For any other database, run `okm roles apply --admin-env <NAME> --transfer-schema-ownership` once, as an admin login, and put real passwords in the five URLs. The flag makes `oke_migrate` the owner of schema `public`.
 
-A database made by an earlier release still has `BYPASSRLS` on the console login, and `okm roles apply` does not take it away (OKM1914). `oke dev` does it on its local database; on any other, run this once as an admin, then `okm roles apply --admin-env <NAME>`, `oke db generate`, and apply the migration (it grants the viewer its reads):
+A database made by an earlier release still has `BYPASSRLS` on the console login, and `okm roles apply` does not take it away (OKM1914). `oke dev` does it on its local database; on any other, run this once as an admin, then `okm roles apply --admin-env <NAME> --transfer-schema-ownership`, `oke db generate`, and apply the migration (it grants the viewer its reads):
 
 ```sql
 alter role oke_console nobypassrls;

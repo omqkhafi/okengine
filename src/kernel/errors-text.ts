@@ -131,7 +131,7 @@ export const OKE_ERROR_TEXT: Readonly<Record<string, OkeErrorText>> = {
   },
   STORE_ROLE_REFUSED: {
     cause: "{url} connects as {login}, which is {reason}: row-level security would not hold.",
-    fix: "Set {url} to the {app} login (not the owner, a superuser, or BYPASSRLS). Migrations use {migrate}; the Console data tool uses {console}. Create the roles with `okm roles apply`.",
+    fix: "Set {url} to the {app} login (not the owner, a superuser, or BYPASSRLS). Migrations use {migrate}; the Console data tool uses {console}. Create the roles with `okm roles apply --admin-env <NAME> --transfer-schema-ownership` (the flag makes `oke_migrate` the owner of schema `public`).",
   },
   STORE_ENGINE_TABLES_MISSING: {
     cause:
@@ -171,17 +171,17 @@ export const OKE_ERROR_TEXT: Readonly<Record<string, OkeErrorText>> = {
   STORE_CONSOLE_URL_MISSING: {
     cause:
       "The Console operator store needs {url}, the {console} login, and it is not set. The app login ({app}) has no grant on the Console tables.",
-    fix: "Set {url} to the {console} login. `oke dev` creates it and writes it to .env.local; elsewhere `okm roles apply` creates it from okmodel.config.ts. `oke doctor` shows the role URLs.",
+    fix: "Set {url} to the {console} login. `oke dev` creates it and writes it to .env.local; elsewhere `okm roles apply --admin-env <NAME> --transfer-schema-ownership` (the flag makes `oke_migrate` the owner of schema `public`) creates it from okmodel.config.ts. `oke doctor` shows the role URLs.",
   },
   STORE_CONSOLE_VIEWER_URL_MISSING: {
     cause:
       "The Console reads the database as {url}, the {viewer} login, and it is not set. That login can only read.",
-    fix: "Set {url} to the {viewer} login, and declare `roles.reporting` in okmodel.config.ts. `oke dev` creates it and writes it to .env.local; elsewhere `okm roles apply` creates it. `oke doctor` shows the role URLs.",
+    fix: "Set {url} to the {viewer} login, and declare `roles.reporting` in okmodel.config.ts. `oke dev` creates it and writes it to .env.local; elsewhere `okm roles apply --admin-env <NAME> --transfer-schema-ownership` (the flag makes `oke_migrate` the owner of schema `public`) creates it. `oke doctor` shows the role URLs.",
   },
   STORE_VAULT_URL_MISSING: {
     cause:
       "The built-in vault needs {url}, the {vault} login, and it is not set. The app login ({app}) has no grant on the vault tables.",
-    fix: "Set {url} to the {vault} login, and declare `roles.vault` in okmodel.config.ts. `oke dev` creates it and writes it to .env.local; elsewhere `okm roles apply` creates it. `oke doctor` shows the role URLs.",
+    fix: "Set {url} to the {vault} login, and declare `roles.vault` in okmodel.config.ts. `oke dev` creates it and writes it to .env.local; elsewhere `okm roles apply --admin-env <NAME> --transfer-schema-ownership` (the flag makes `oke_migrate` the owner of schema `public`) creates it. `oke doctor` shows the role URLs.",
   },
   SCOPE_INVALID: {
     cause: 'The scope "{scope}" at {where} is not valid: {reason}.',

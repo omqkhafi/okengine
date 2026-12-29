@@ -21,6 +21,10 @@ import {
 } from "../drivers/pg-roles.ts";
 import { probeSessionContext, type SessionContextFacts } from "../drivers/pg-session-probe.ts";
 
+/** How `doctor` writes the command for a database that is not the local one. */
+const ROLES_APPLY =
+  "`okm roles apply --admin-env <NAME> --transfer-schema-ownership` (the flag makes `oke_migrate` the owner of schema `public`)";
+
 /** One role URL. */
 export interface RoleUrlReport {
   readonly key: OkeDbRoleKey;
@@ -120,7 +124,7 @@ export async function rolesReport(options: RolesReportOptions): Promise<
         findings.push({
           code: "db_role",
           severity: "error",
-          message: `DATABASE_URL connects as ${entry.login.name}, ${reason} — the runtime refuses it (OKE1114). Set DATABASE_URL to the ${entry.expected} login; \`oke dev\` creates the roles, elsewhere run \`okm roles apply\``,
+          message: `DATABASE_URL connects as ${entry.login.name}, ${reason} — the runtime refuses it (OKE1114). Set DATABASE_URL to the ${entry.expected} login; \`oke dev\` creates the roles, elsewhere run ${ROLES_APPLY}`,
         });
       }
     }
@@ -135,14 +139,14 @@ export async function rolesReport(options: RolesReportOptions): Promise<
       findings.push({
         code: "db_role",
         severity: "warn",
-        message: `CONSOLE_DATABASE_URL is not set — the Console will not start (OKE1117): its operator tables are closed to ${OKE_DB_ROLES.app}. Set it to the ${entry.expected} login (\`oke dev\` creates it and writes it to .env.local; elsewhere \`okm roles apply\` creates it from okmodel.config.ts)`,
+        message: `CONSOLE_DATABASE_URL is not set — the Console will not start (OKE1117): its operator tables are closed to ${OKE_DB_ROLES.app}. Set it to the ${entry.expected} login (\`oke dev\` creates it and writes it to .env.local; elsewhere ${ROLES_APPLY} creates it from okmodel.config.ts)`,
       });
     }
     if (entry.key === "viewer" && !entry.set) {
       findings.push({
         code: "db_role",
         severity: "warn",
-        message: `VIEWER_DATABASE_URL is not set — the Console will not start (OKE1125): it reads the database as the ${entry.expected} login. Declare \`roles.reporting\` in okmodel.config.ts and set it (\`oke dev\` creates it and writes it to .env.local; elsewhere \`okm roles apply\`)`,
+        message: `VIEWER_DATABASE_URL is not set — the Console will not start (OKE1125): it reads the database as the ${entry.expected} login. Declare \`roles.reporting\` in okmodel.config.ts and set it (\`oke dev\` creates it and writes it to .env.local; elsewhere run ${ROLES_APPLY})`,
       });
     }
     findings.push(...consoleLoginFindings(entry, urls));
@@ -150,7 +154,7 @@ export async function rolesReport(options: RolesReportOptions): Promise<
       findings.push({
         code: "db_role",
         severity: "error",
-        message: `VAULT_DATABASE_URL is not set — the app does not boot (OKE1121): the vault tables are closed to ${OKE_DB_ROLES.app}. Set it to the ${entry.expected} login (\`oke dev\` creates it and writes it to .env.local; elsewhere \`okm roles apply\` creates it from okmodel.config.ts)`,
+        message: `VAULT_DATABASE_URL is not set — the app does not boot (OKE1121): the vault tables are closed to ${OKE_DB_ROLES.app}. Set it to the ${entry.expected} login (\`oke dev\` creates it and writes it to .env.local; elsewhere ${ROLES_APPLY} creates it from okmodel.config.ts)`,
       });
     }
   }
@@ -187,7 +191,7 @@ function consoleLoginFindings(entry: RoleUrlReport, urls: readonly RoleUrlReport
     }
     if (reach?.inherits.includes(app) === true) {
       problems.push(
-        `${login.name} inherits ${app} — declare \`memberOf: [{ role: "app", inherit: false }]\` and run \`okm roles apply\``,
+        `${login.name} inherits ${app} — declare \`memberOf: [{ role: "app", inherit: false }]\` and run ${ROLES_APPLY}`,
       );
     }
   }

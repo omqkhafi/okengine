@@ -6,7 +6,9 @@ import { defineConfig } from "okmodel/migrate";
  *
  * Five database roles, one per kind of work. Each URL is in its own variable;
  * the config holds names, never a password. `oke dev` creates the five on the local
- * database; for any other database run `okm roles apply --admin-env <NAME>` once.
+ * database; for any other database run this once, as an admin login:
+ * `okm roles apply --admin-env <NAME> --transfer-schema-ownership`
+ * The flag makes `oke_migrate` the owner of schema `public`.
  *
  * | Role          | Variable               | Does                                                 |
  * | ------------- | ---------------------- | ---------------------------------------------------- |

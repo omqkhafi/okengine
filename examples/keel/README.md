@@ -41,7 +41,8 @@ Dev vault fallbacks in `src/core.ts` let Docker boot without real keys. Copy
 | `oke_vault`   | `VAULT_DATABASE_URL`   | the built-in vault: its tables only       |
 
 `oke dev` creates them on the local database. For any other database run
-`okm roles apply --admin-env <NAME>` once, then `oke migrate`.
+`okm roles apply --admin-env <NAME> --transfer-schema-ownership` once, as an admin login, then
+`oke migrate`. The flag makes `oke_migrate` the owner of schema `public`.
 
 ## Tests
 

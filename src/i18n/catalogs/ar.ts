@@ -103,7 +103,7 @@ export const builtinAr = {
     },
     "1114": {
       cause: "{url} يتصل بصفته {login}، وهو {reason}: لن تُطبَّق سياسات أمان الصفوف.",
-      fix: "اجعل {url} حساب {app} (لا المالك ولا superuser ولا BYPASSRLS). الترحيلات تستخدم {migrate}، وأداة بيانات الـ Console تستخدم {console}. أنشئ الأدوار بـ `okm roles apply`.",
+      fix: "اجعل {url} حساب {app} (لا المالك ولا superuser ولا BYPASSRLS). الترحيلات تستخدم {migrate}، وأداة بيانات الـ Console تستخدم {console}. أنشئ الأدوار بـ `okm roles apply --admin-env <NAME> --transfer-schema-ownership` (الخيار يجعل `oke_migrate` مالك المخطط `public`).",
     },
     "1510": {
       cause: "{count} أسرار بلا قيمة في أي طبقة حل.",

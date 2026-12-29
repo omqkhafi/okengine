@@ -27,7 +27,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
     },
   }
   ```
-- Upgrading an existing database: run `alter role oke_console nobypassrls;` as an admin (`oke dev` does it locally), then `okm roles apply`, `oke db generate`, and apply the migration.
+- Upgrading an existing database: run `alter role oke_console nobypassrls;` as an admin (`oke dev` does it locally), then `okm roles apply --admin-env <NAME> --transfer-schema-ownership` (the flag makes `oke_migrate` the owner of schema `public`), `oke db generate`, and apply the migration.
 - **The operator now sees what the app's row policies allow.** A hand-written policy that checks only the owner hides its rows until it also allows `includes(session.handles.scopes, "console:store.sql:read")`. Browsing and the SQL box sign `console:store.sql:read`, edits `console:store.sql:write` when the operator holds it.
 - **SQL box reads are read-only.** They return at most 500 rows, `select *` on a table with a hidden column is refused, and a failed statement returns `StoreRefused` with PostgreSQL's message.
 - A Console edit or delete that changes no row fails with "no row was changed", and a failed browse shows the error instead of an empty table.

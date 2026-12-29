@@ -21,6 +21,7 @@ import { connect as connectPglite, open as openPglite } from "okmodel/pg/pglite"
 import { testing } from "okmodel/testing";
 
 import { memoryDrivers } from "../drivers/memory.ts";
+import { urlAs } from "../drivers/pg-roles.ts";
 import { pgliteDriver } from "../drivers/pglite.ts";
 import { assertAppLogin } from "../elements/store/app-role.ts";
 import { queryStore } from "../console/server/store.ts";
@@ -65,13 +66,19 @@ interface Db {
   close(): Promise<void>;
 }
 
-/** PGlite's roles: DML under RLS for the app and the Console, neither on the keys. */
-function roleStatements(names: Record<"app" | "console", string>): readonly string[] {
+/**
+ * PGlite's roles, shaped like the real ones: DML under RLS for the app, SELECT under
+ * RLS for the viewer, and a Console role that holds nothing until it sets the app role.
+ * None reaches the keys.
+ */
+function roleStatements(names: Readonly<Record<Role, string>>): readonly string[] {
   return [
-    `GRANT USAGE ON SCHEMA public TO "${names.app}", "${names.console}"`,
-    `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "${names.app}", "${names.console}"`,
-    `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "${names.app}", "${names.console}"`,
-    `REVOKE ALL ON okm_session_keys FROM "${names.app}", "${names.console}"`,
+    `GRANT USAGE ON SCHEMA public TO "${names.app}", "${names.console}", "${names.viewer}"`,
+    `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "${names.app}"`,
+    `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO "${names.app}"`,
+    `GRANT SELECT ON ALL TABLES IN SCHEMA public TO "${names.viewer}"`,
+    `REVOKE ALL ON okm_session_keys FROM "${names.app}", "${names.viewer}"`,
+    `GRANT "${names.app}" TO "${names.console}" WITH INHERIT FALSE`,
   ];
 }
 
@@ -87,6 +94,7 @@ async function openPgliteDb(): Promise<Db> {
   const roles = { app: names.app, console: names.console, viewer: names.viewer } as const;
   await pool.execute(`CREATE ROLE "${names.app}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
   await pool.execute(`CREATE ROLE "${names.console}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
+  await pool.execute(`CREATE ROLE "${names.viewer}" NOLOGIN NOSUPERUSER NOBYPASSRLS`);
   for (const statement of roleStatements(roles)) await pool.execute(statement);
   // The one connection is the app login: everything runs as it unless a check says otherwise.
   await pool.execute(`SET ROLE "${roles.app}"`);
@@ -506,16 +514,97 @@ for (const variant of variants) {
         expect(row!.map(Number)).toEqual([0, 0, 0]);
       });
 
+      test("the bare oke_console login reads and writes no app table", async () => {
+        await tenant("a").notes.insert({ title: "a-1" });
+        for (const statement of [
+          `SELECT count(*) FROM notes`,
+          `SELECT count(*) FROM docs`,
+          `SELECT count(*) FROM plans`,
+          `INSERT INTO notes ("tenantId", title) VALUES ('a', 'x')`,
+          `UPDATE notes SET title = 'x'`,
+          `DELETE FROM notes`,
+        ]) {
+          const refused = await refusal(() => db.run("console", statement));
+          expect(refused?.message, statement).toMatch(/permission denied/);
+        }
+      });
+
+      test("after SET LOCAL ROLE oke_app, oke_console reads and writes one tenant", async () => {
+        await tenant("a").notes.insert({ title: "a-1" });
+        await tenant("b").notes.insert({ title: "b-1" });
+        const seen = await db.inTx("console", async (run) => {
+          await run(`SET LOCAL ROLE "${db.roles.app}"`);
+          // The app role with no signed context is still under row-level security.
+          const unsigned = await run(`SELECT title FROM notes`);
+          await run(`SELECT set_config('okm.ctx', '${signedContext("a")}', true)`);
+          await run(`INSERT INTO notes ("tenantId", title) VALUES ('a', 'a-2')`);
+          await run(`UPDATE notes SET title = title || '!'`);
+          const own = await run(`SELECT title FROM notes ORDER BY id`);
+          const other = await refusal(() =>
+            run(`INSERT INTO notes ("tenantId", title) VALUES ('b', 'x')`),
+          );
+          return { unsigned, own, other: other?.message };
+        });
+        expect(seen.unsigned).toEqual([]);
+        expect(seen.own).toEqual([["a-1!"], ["a-2!"]]);
+        expect(seen.other).toMatch(/row-level security/);
+      });
+
+      test("oke_viewer reads only under row-level security, and cannot write", async () => {
+        await tenant("a").notes.insert({ title: "a-1" });
+        await tenant("b").notes.insert({ title: "b-1" });
+        expect(await count(db, "viewer", "notes")).toBe(0);
+        const signed = await db.inTx("viewer", async (run) => {
+          await run(`SELECT set_config('okm.ctx', '${signedContext("a")}', true)`);
+          return run(`SELECT title FROM notes ORDER BY id`);
+        });
+        expect(signed).toEqual([["a-1"]]);
+        for (const statement of [
+          `INSERT INTO notes ("tenantId", title) VALUES ('a', 'x')`,
+          `UPDATE notes SET title = 'x'`,
+          `DELETE FROM notes`,
+          `TRUNCATE notes`,
+        ]) {
+          const refused = await refusal(() => db.run("viewer", statement));
+          expect(refused?.message, statement).toMatch(/permission denied/);
+        }
+      });
+
+      // PGlite checks SET ROLE against the superuser that opened the connection.
+      test.skipIf(variant.name !== "postgres")("oke_viewer cannot SET ROLE", async () => {
+        for (const role of [db.roles.app, db.roles.console, "postgres"]) {
+          const refused = await refusal(() => db.run("viewer", `SET ROLE "${role}"`));
+          expect(refused?.message, role).toMatch(/permission denied/);
+        }
+      });
+
       test.skipIf(variant.name !== "postgres")(
-        "no Console login reads every tenant by itself",
+        "the OKModel client refuses a login with BYPASSRLS (OKM1707)",
         async () => {
-          await tenant("a").notes.insert({ title: "a-1" });
-          await tenant("b").notes.insert({ title: "b-1" });
-          // The console login inherits nothing from the app role.
-          const refused = await refusal(() => count(db, "console", "notes"));
-          expect(refused?.message).toMatch(/permission denied/);
-          // The viewer may select, and row-level security answers nothing unsigned.
-          expect(await count(db, "viewer", "notes")).toBe(0);
+          const role = `oke_bypass_${crypto.randomUUID().replaceAll("-", "").slice(0, 8)}`;
+          const password = "oke-bypass-test-password";
+          // A member of the app role, so only BYPASSRLS stands between it and a read.
+          await db.run(
+            "admin",
+            `CREATE ROLE "${role}" LOGIN BYPASSRLS PASSWORD '${password}' IN ROLE "${db.roles.app}"`,
+          );
+          try {
+            const bypassing = (await connectBun(urlAs(db.appUrl!, role, password), {
+              schema: appSchema,
+              session,
+            } as never)) as unknown as Client;
+            try {
+              await bypassing.connected;
+              const refused = await refusal(() =>
+                bypassing.for({ tenantId: "a" }).notes.find({ limit: 1 }),
+              );
+              expect(refused?.code).toBe("OKM1707");
+            } finally {
+              await bypassing.close();
+            }
+          } finally {
+            await db.run("admin", `DROP ROLE "${role}"`);
+          }
         },
       );
 

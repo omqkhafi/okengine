@@ -104,7 +104,7 @@ export const builtinEn = {
     },
     "1114": {
       cause: "{url} connects as {login}, which is {reason}: row-level security would not hold.",
-      fix: "Set {url} to the {app} login (not the owner, a superuser, or BYPASSRLS). Migrations use {migrate}; the Console data tool uses {console}. Create the roles with `okm roles apply`.",
+      fix: "Set {url} to the {app} login (not the owner, a superuser, or BYPASSRLS). Migrations use {migrate}; the Console data tool uses {console}. Create the roles with `okm roles apply --admin-env <NAME> --transfer-schema-ownership` (the flag makes `oke_migrate` the owner of schema `public`).",
     },
     "1510": {
       cause: "{count} secrets have no value in any resolution layer.",
