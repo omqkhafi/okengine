@@ -262,6 +262,25 @@ function viewPrincipal(access: ModelAccess, viewAs: ModelViewAs): Principal {
   };
 }
 
+/**
+ * The client the Console's engine pages read on: the viewer login signed as the
+ * operator, across tenants. On PGlite, the store's own client.
+ *
+ * @param runtime - Store runtime
+ * @param decl - OKModel store
+ * @param access - Who is asking
+ */
+export async function operatorReadClient(
+  runtime: StoreRuntime,
+  decl: ModelTable["decl"],
+  access: ModelAccess,
+): Promise<object> {
+  const root = onPostgres(runtime, decl)
+    ? await viewerRoot(runtime, decl)
+    : await ownRoot(runtime, decl);
+  return scopeModelClient(root, decl.schema, operatorPrincipal(access, null, false), BROWSE_REASON);
+}
+
 /** The client a browse reads on. */
 async function readClient(target: ModelTable, access: ModelAccess): Promise<Client> {
   const { runtime, decl } = target;

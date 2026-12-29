@@ -21,6 +21,7 @@ describe("consoleCommandItems", () => {
       "go:/observability",
       "go:/vault",
       "go:/access",
+      "go:/audit",
       "theme:light",
       "theme:dark",
       "theme:system",

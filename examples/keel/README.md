@@ -48,6 +48,16 @@ grant it `CREATE` on the database (`grant create on database <db> to oke_migrate
 Keel's tables are in `public`. The engine's are in schema `oke`, and the Console's in
 `oke_console`.
 
+## Audit log
+
+`src/db/schema.ts` passes Keel's 23 tables to `audit()`, so every insert, update and delete is
+recorded in `oke.oke_audit` with who made it. Read it on the Console's **Audit** page, or in a
+row's **History** tab. The app signs who it runs as with `OKE_CONTEXT_KEY` (32 bytes or more);
+`oke dev` and `oke test` set it for you.
+
+A database that already ran the earlier migrations needs `oke migrate --allow-protected` once:
+migration `0009_audit-log` revokes `PUBLIC` from the audit functions.
+
 ## Tests
 
 ```bash

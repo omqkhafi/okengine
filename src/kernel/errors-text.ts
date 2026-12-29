@@ -147,6 +147,10 @@ export const OKE_ERROR_TEXT: Readonly<Record<string, OkeErrorText>> = {
     cause: 'access("{resource}"): {reason}.',
     fix: 'Pass the signed session of okeSession(), a table resource name, and "any", "own" (with owner) or "open" per command.',
   },
+  STORE_AUDIT_INVALID: {
+    cause: "audit(): {reason}.",
+    fix: 'Pass the signed session of okeSession(), app tables that have a primary key, reveal entries that name a .sensitive() field, and keep as a span ("13 months") or "forever".',
+  },
   STORE_CONTEXT_REFUSED: {
     cause: "The database refused the signed session context (reason {reason}).",
     fix: "Reason context: check the clock of the app host against the database host, and that a transaction does not wait for a connection longer than maxAge. Reason key: run `oke migrate` with every key the instances sign with.",

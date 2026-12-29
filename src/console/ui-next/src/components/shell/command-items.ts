@@ -13,6 +13,7 @@ import {
   Settings01Icon,
   Shapes01Icon,
   Sun03Icon,
+  TransactionHistoryIcon,
   WorkflowSquare08Icon,
 } from "@hugeicons/core-free-icons";
 import type { CommandItem } from "@/components/shell/command-palette.tsx";
@@ -72,6 +73,13 @@ const MODULES: ReadonlyArray<{
     icon: BiometricAccessIcon,
     keywords: ["keys", "api", "scopes"],
     shortcut: "access",
+  },
+  {
+    title: "Audit",
+    to: "/audit",
+    icon: TransactionHistoryIcon,
+    keywords: ["history", "changes", "log"],
+    shortcut: "audit",
   },
 ];
 

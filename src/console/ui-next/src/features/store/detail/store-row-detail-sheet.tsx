@@ -1,5 +1,5 @@
 /**
- * Store row detail Sheet — Fields / JSON tabs, in-sheet edit, delete.
+ * Store row detail Sheet — Fields / JSON / History tabs, in-sheet edit, delete.
  */
 
 import { useEffect, useMemo, useState, type JSX } from "react";
@@ -22,6 +22,7 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+import { RowHistory } from "../../audit/row-history.tsx";
 import { useStoreEdit } from "../data/use-store-edit.ts";
 import { RevealCell } from "./reveal-cell.tsx";
 import {
@@ -69,7 +70,7 @@ export function StoreRowDetailSheet({
   onDeleteRow,
 }: StoreRowDetailSheetProps): JSX.Element {
   const edit = useStoreEdit();
-  const [tab, setTab] = useState<"fields" | "json">("fields");
+  const [tab, setTab] = useState<"fields" | "json" | "history">("fields");
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
@@ -165,6 +166,11 @@ export function StoreRowDetailSheet({
             <TabButton active={tab === "json"} onClick={() => setTab("json")} id="json">
               JSON
             </TabButton>
+            {facet === "sql" ? (
+              <TabButton active={tab === "history"} onClick={() => setTab("history")} id="history">
+                History
+              </TabButton>
+            ) : null}
           </div>
         </SheetHeader>
 
@@ -243,6 +249,8 @@ export function StoreRowDetailSheet({
                 );
               })}
             </ul>
+          ) : tab === "history" ? (
+            <RowHistory storeRef={storeRef} table={childName} row={row.cells} tenant={tenant} />
           ) : (
             <div className="rounded-md border border-border/60" data-slot="row-json">
               <HighlightedJson

@@ -64,6 +64,8 @@ const latestByRoot = new Map<string, Latest>();
 const defaultSpawn: FactsSpawn = (args, cwd) => {
   const proc = Bun.spawn([process.execPath, ...args], {
     cwd,
+    // As this process has it now: without `env`, Bun passes the environment it started with.
+    env: process.env,
     stdout: "ignore",
     stderr: "pipe",
     stdin: "ignore",

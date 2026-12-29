@@ -5,7 +5,12 @@
  * `casing: "snake"` writes the SQL columns as `space_id`. The engine tables are
  * global engine state, so the schema carries column tenancy for them; Keel
  * itself is one workspace, so its own tables are `global()`.
+ *
+ * `audit()` records who changed a row of each Keel table, with no code in a flow.
+ * It needs the signed session, so the app needs `OKE_CONTEXT_KEY`.
  */
+import { audit } from "okengine/audit";
+import { okeSession } from "okengine/session-context";
 import { okeConsoleTables, okeTables, okeVaultTables } from "okengine/tables";
 import { schema } from "okmodel/pg";
 import { columnTenancy } from "okmodel/tenancy";
@@ -61,6 +66,40 @@ export {
   views,
 };
 
+/** Who the work runs as, signed into every transaction. The audit log reads it. */
+export const session = okeSession({
+  keys: [process.env.OKE_CONTEXT_KEY, process.env.OKE_CONTEXT_KEY_PREVIOUS],
+});
+
+/** Keel's own tables, all of them recorded. */
+const tables = [
+  activity,
+  comments,
+  custom_field_values,
+  custom_fields,
+  documents,
+  file_objects,
+  form_submissions,
+  forms,
+  goals,
+  inbox,
+  members,
+  project_updates,
+  projects,
+  recurrence,
+  sections,
+  spaces,
+  tags,
+  task_assignees,
+  task_dependencies,
+  task_followers,
+  task_tags,
+  tasks,
+  views,
+];
+
+const trail = audit(session, tables);
+
 export const appSchema = schema({
   casing: "snake",
   defaults: { bigint: "number" },
@@ -70,31 +109,13 @@ export const appSchema = schema({
     ...okeVaultTables,
     // The Console's operators and sessions, in schema `oke_console`.
     ...okeConsoleTables,
-    activity,
-    comments,
-    custom_field_values,
-    custom_fields,
-    documents,
-    file_objects,
-    form_submissions,
-    forms,
-    goals,
-    inbox,
-    members,
-    project_updates,
-    projects,
-    recurrence,
-    sections,
-    spaces,
-    tags,
-    task_assignees,
-    task_dependencies,
-    task_followers,
-    task_tags,
-    tasks,
-    views,
+    ...trail.tables,
+    ...tables,
   ],
+  functions: trail.functions,
+  triggers: trail.triggers,
   tenancy: columnTenancy({ key: "tenantId", type: "text" }),
+  session,
 });
 
 export default appSchema;

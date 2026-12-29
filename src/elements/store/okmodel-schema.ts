@@ -36,6 +36,39 @@ export interface OkModelSchemaLike {
 /** Where `access()` keeps the scopes its policies name, on the function it returns. */
 export const ACCESS_SCOPES: unique symbol = Symbol.for("oke.access.scopes");
 
+/** Set on the `oke_audit` table of a schema that declares the prune function. */
+export const AUDIT_PRUNE: unique symbol = Symbol.for("oke.audit.prune");
+
+/** Set on the `oke_audit` table: the declared names of the tables it records. */
+export const AUDIT_TABLES: unique symbol = Symbol.for("oke.audit.tables");
+
+/**
+ * The tables a schema's audit log records, by declared name.
+ *
+ * @param schema - An OKModel `schema()` result
+ * @returns `undefined` when the schema has no audit log
+ */
+export function auditedTablesOf(schema: OkModelSchemaLike): readonly string[] | undefined {
+  for (const entry of schema.tables) {
+    const tables = (entry as { readonly [AUDIT_TABLES]?: readonly string[] } | null)?.[
+      AUDIT_TABLES
+    ];
+    if (tables !== undefined) return tables;
+  }
+  return undefined;
+}
+
+/**
+ * True when the schema's audit log has rows to prune.
+ *
+ * @param schema - An OKModel `schema()` result
+ */
+export function prunesAudit(schema: OkModelSchemaLike): boolean {
+  return schema.tables.some(
+    (entry) => (entry as { readonly [AUDIT_PRUNE]?: true } | null)?.[AUDIT_PRUNE] === true,
+  );
+}
+
 /** A table whose policies came from `access()`. */
 export interface AccessTable {
   readonly table: string;

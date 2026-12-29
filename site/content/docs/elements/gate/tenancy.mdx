@@ -358,7 +358,9 @@ const all = await fx.store(db).unscoped("rebuild search index").tasks.find({ lim
   a user is that user.
 - **Record.** The reason is stamped on each effect the unscoped client makes (`effects[].unscoped`
   on the run) and the Manifest lists every use as `flows.<name>.unscoped: [{ reason, source }]`. The
-  audit log reads the same field once it lands.
+  [audit log](/docs/elements/store/audit) records who changed each row, unscoped work included,
+  with `kind` and `principal` from the signed context; the reason itself is on the run, not in the
+  log.
 - Under row-level security an unscoped client is read-only; a write is OKModel's OKM1701.
 
 ## Raw SQL: `trusted`

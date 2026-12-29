@@ -58,7 +58,12 @@ import type {
   ModelTarget,
   StoreModelClient,
 } from "./okmodel.ts";
-import { hasOkeSession, isOkModelSchema, type OkModelSchemaLike } from "./okmodel-schema.ts";
+import {
+  hasOkeSession,
+  isOkModelSchema,
+  prunesAudit,
+  type OkModelSchemaLike,
+} from "./okmodel-schema.ts";
 import type { Principal } from "../../kernel/principal.ts";
 import type { LoginProbe } from "./app-role.ts";
 import { withStoreErrorMap } from "./store-errors.ts";
@@ -462,6 +467,26 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     const stopping = cacheWatches;
     cacheWatches = [];
     await Promise.all(stopping.map((watch) => watch.stop()));
+  }
+  // The retention of `audit()`: one loop per store whose schema declares the prune function.
+  let auditPrunes: Promise<Array<{ stop(): Promise<void> }>> | undefined;
+  /** Start the loops once, after the OKModel clients are open. Loaded on first use. */
+  async function startAuditPrunes(): Promise<void> {
+    const stores = modelDecls().filter((decl) => prunesAudit(decl.schema));
+    if (stores.length === 0) return;
+    auditPrunes ??= import("./audit-prune.ts").then(({ auditPruneBatch, startAuditPrune }) =>
+      stores.flatMap((decl) => {
+        const client = runtime.systemModel(decl.name, "oke.audit");
+        return client === undefined ? [] : [startAuditPrune(auditPruneBatch(client))];
+      }),
+    );
+    await auditPrunes;
+  }
+  async function stopAuditPrunes(): Promise<void> {
+    const started = auditPrunes;
+    auditPrunes = undefined;
+    const stopping = await started?.catch(() => []);
+    await Promise.all((stopping ?? []).map((prune) => prune.stop()));
   }
   const declarations = new Map<string, StoreDecl>();
   // Loaded on first use: a runtime without `appRole` never imports the check.
@@ -899,9 +924,11 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
       selectEngineStore(decls);
       await (await modelLifecycle()).start();
       await startCacheWatches();
+      await startAuditPrunes();
     },
     async stopModels() {
       await stopCacheWatches();
+      await stopAuditPrunes();
       await models?.stop();
       await Promise.all([...otherLogins.values()].map((lifecycle) => lifecycle.stop()));
       otherLogins.clear();
@@ -954,6 +981,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     },
     async close() {
       await stopCacheWatches();
+      await stopAuditPrunes();
       await models?.stop();
       await Promise.all([...otherLogins.values()].map((lifecycle) => lifecycle.stop()));
       otherLogins.clear();

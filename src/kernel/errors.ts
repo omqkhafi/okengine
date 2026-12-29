@@ -391,6 +391,11 @@ const OKE_ERROR_ROWS = {
    */
   STORE_CONSOLE_VIEWER_URL_MISSING: { code: 1125, domain: "store" },
   /**
+   * `audit()` was given an unsigned session, a table it cannot audit, or a `keep` or `reveal`
+   * that is not valid. Thrown when the schema module loads.
+   */
+  STORE_AUDIT_INVALID: { code: 1126, domain: "store" },
+  /**
    * A scope string is not in the scope grammar (`res:act`, `res:act:own`, `res.field:act`,
    * `console:name[:action]`). Refused at boot, and when a role or key is built from it.
    */

@@ -8,6 +8,7 @@ import {
   BiometricAccessIcon,
   ChartAnalysisIcon,
   Shapes01Icon,
+  TransactionHistoryIcon,
   WorkflowSquare08Icon,
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
@@ -51,6 +52,7 @@ const navItems: ReadonlyArray<{
   },
   { title: "Vault", to: "/vault", icon: AccessIcon, shortcut: "vault" },
   { title: "Access", to: "/access", icon: BiometricAccessIcon, shortcut: "access" },
+  { title: "Audit", to: "/audit", icon: TransactionHistoryIcon, shortcut: "audit" },
 ];
 
 /**
