@@ -200,6 +200,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### CI
 
+- The docs site shows the newest release instead of `main`. The `Deploy site` workflow moves the branch `release` to the tag's commit after a release succeeds, or by hand to any release tag, and Vercel builds only that branch. Pull requests no longer get a preview.
 - `bun run ci:quick`: lint, format, dependency check, typecheck, and the unit tests next to what you changed, in minutes. Run it before opening a pull request. The full suite, the Postgres jobs, the gate, and the site build stay in CI (`bun run ci` runs them locally).
 - `bun run deps:check` (`scripts/check-deps.ts`) fails when code imports a package `package.json` does not declare, when shipped code relies on a devDependency, or when an OKModel adapter (`okmodel/pg/*`, `okmodel/migrate`) needs an optional peer driver that nothing declares. It runs in the `lint · fmt` job.
 - `.bun-version` pins Bun (1.5.0). CI reads it, `ci:quick` refuses another version, and the cloud-session hook `.claude/hooks/session-start.sh` installs it and the workspace, so a session no longer starts on an older Bun. A test keeps `.bun-version`, `packageManager`, and `engines.bun` equal.

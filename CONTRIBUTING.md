@@ -44,7 +44,7 @@ Until then it stays in Triage. Backlog means it is accepted and not Ready.
 
 Branch from `main`. Name the branch `type/short-name`, for example `feat/pluggable-decider` or `chore/github-workflow`.
 
-`main` is the only long-lived branch and the default branch. Every pull request targets `main`, and version tags (`v*`) are cut from it. Do not push directly to `main`. A feature branch squashes into `main`, and its `Closes #N` closes the issue when it merges.
+`main` is the default branch and the only one to work from. The branch `release` is what the docs site is built from: the `Deploy site` workflow moves it, so never commit to it. Every pull request targets `main`, and version tags (`v*`) are cut from it. Do not push directly to `main`. A feature branch squashes into `main`, and its `Closes #N` closes the issue when it merges.
 
 ### Pull requests
 
@@ -87,6 +87,10 @@ A new item starts in Triage. An open pull request moves its issue to In review. 
 ### Release
 
 `bun run bump` promotes `## Unreleased` into `## vX.Y.Z`. The release is a normal pull request into `main`. After it merges, tag `main` with `v*`. Pushing the tag opens the GitHub Release from that section and closes the matching milestone. npm and JSR publish from the release workflow on that tag, not from a pull request.
+
+### Docs site
+
+The site ([oke.omqkhafi.dev](https://oke.omqkhafi.dev)) shows the newest release, not `main`. When the release workflow succeeds, `Deploy site` (`.github/workflows/deploy-vercel.yml`) moves the branch `release` to the tag's commit and Vercel builds it. A merge to `main` and a pull request publish nothing and get no preview. A docs fix therefore goes live with the next release. To publish a tag by hand or go back to an older one, see [`site/README.md`](site/README.md#publishing).
 
 ## Propose a change
 

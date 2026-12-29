@@ -17,6 +17,14 @@ export const DATA_INPUTS: readonly DataInput[] = [
     tests: ["scripts/publish.gate.test.ts"],
   },
   {
+    when: [
+      ".github/workflows/deploy-vercel.yml",
+      ".github/workflows/release.yml",
+      "site/vercel.json",
+    ],
+    tests: ["scripts/deploy-ref.test.ts"],
+  },
+  {
     when: [".github/workflows/ci.yml", ".github/rulesets/**"],
     tests: [
       "scripts/ci/plan.test.ts",
