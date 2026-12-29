@@ -36,7 +36,10 @@ import { rankIndexHits } from "./index-search.ts";
 import {
   browseModelTable,
   deleteModelRows,
+  hasRowPolicies,
   modelTable,
+  readModelSql,
+  SQL_CONSOLE_ROWS,
   writeModelRow,
   type ModelAccess,
   type ModelTable,
@@ -512,6 +515,8 @@ export interface StoreQueryInput {
   readonly rls?: RlsIdentity;
   /** The operator asking, for the signed context of an OKModel table. */
   readonly operator?: string;
+  /** The scopes the operator's session holds. */
+  readonly operatorScopes?: readonly string[];
 }
 
 /** Query result shape. */
@@ -537,6 +542,8 @@ export interface StoreQueryResult {
   readonly facetDistribution?: Record<string, Record<string, number>>;
   readonly masked: boolean;
   readonly routedRole?: "primary" | "replica";
+  /** The table declares row policies: they decide which rows the operator sees too. */
+  readonly appPolicies?: boolean;
   readonly rls?: {
     readonly gate: string | null;
     readonly userId: string;
@@ -612,9 +619,12 @@ function modelAccess(
   manifest: Manifest | null,
   tenant: string | undefined,
   rls: RlsIdentity | undefined,
-  operator: string | undefined,
+  who: { readonly operator?: string; readonly operatorScopes?: readonly string[] },
 ): ModelAccess | null {
-  const asking = operator !== undefined ? { operator } : {};
+  const asking = {
+    ...(who.operator !== undefined ? { operator: who.operator } : {}),
+    ...(who.operatorScopes !== undefined ? { scopes: who.operatorScopes } : {}),
+  };
   if (!rls) return { tenant, ...asking };
   if (rls.userId && tenant !== undefined && rls.tenantId !== tenant) return null;
   // A flow is scoped to its caller's tenant only when tenancy is on; view-as is the same.
@@ -711,24 +721,22 @@ export async function queryStore(
     const model = await modelChild(runtime, input.ref, table);
     // View-as has no client for a table outside the schema: nothing to show.
     if (model || (rls && isModelStore(runtime, input.ref))) {
-      const access = modelAccess(manifest, input.tenant, rls, input.operator);
-      let rows: Record<string, unknown>[] = [];
-      try {
-        if (access && model) {
-          rows = await browseModelTable(model, {
-            ...access,
-            limit,
-            revealPii: input.revealPii === true,
-          });
-        }
-      } catch {
-        // Not migrated yet, or nothing this principal may read — empty browse.
-      }
+      const access = modelAccess(manifest, input.tenant, rls, input);
+      // A failure is an error, never an empty list: that would hide a missing grant.
+      const rows =
+        access && model
+          ? await browseModelTable(model, {
+              ...access,
+              limit,
+              revealPii: input.revealPii === true,
+            })
+          : [];
       return {
         facet,
         rows,
         masked: !input.revealPii,
         routedRole: sql.routedRole,
+        ...(model && hasRowPolicies(model) ? { appPolicies: true } : {}),
         ...(rls ? { rls: modelStamp(rls, true) } : {}),
       };
     }
@@ -981,6 +989,8 @@ export interface StoreEditInput {
   readonly rls?: RlsIdentity;
   /** The operator asking, for the signed context of an OKModel table. */
   readonly operator?: string;
+  /** The scopes the operator's session holds: a write is signed only with the write scope. */
+  readonly operatorScopes?: readonly string[];
 }
 
 /** Result of a direct store edit (preview or applied). */
@@ -1033,7 +1043,7 @@ export async function editStore(
     const dryRun = options.dryRun === true;
     if (Object.keys(input.patch).length > 0) {
       refuseMaskedPatch(runtime, input.ref, input.child!, input.patch);
-      const access = modelAccess(manifest, input.tenant, input.rls, input.operator);
+      const access = modelAccess(manifest, input.tenant, input.rls, input);
       if (!access) throw new Error("the assumed user is not in the selected tenant");
       await writeModelRow(model, { ...access, id: input.id, patch: input.patch, dryRun });
     }
@@ -1548,6 +1558,8 @@ export interface StoreDeleteInput {
   readonly keys?: readonly string[];
   /** The operator asking, for the signed context of an OKModel table. */
   readonly operator?: string;
+  /** The scopes the operator's session holds. */
+  readonly operatorScopes?: readonly string[];
 }
 
 /**
@@ -1592,6 +1604,7 @@ export async function deleteStore(
       deleted = await deleteModelRows(model, input.ids ?? [], {
         tenant: input.tenant,
         ...(input.operator !== undefined ? { operator: input.operator } : {}),
+        ...(input.operatorScopes !== undefined ? { scopes: input.operatorScopes } : {}),
       });
     } else {
       for (const id of input.ids ?? []) {
@@ -1721,6 +1734,10 @@ export async function runStoreSql(
     readonly asGate?: string;
     readonly asUserId?: string;
     readonly rls?: RlsIdentity;
+    /** The operator asking, for the signed context of an OKModel store. */
+    readonly operator?: string;
+    /** Manifest (tenancy), for view as. */
+    readonly manifest?: Manifest | null;
   },
 ): Promise<{
   readonly rows: readonly Record<string, unknown>[];
@@ -1734,6 +1751,8 @@ export async function runStoreSql(
     readonly userId: string;
     readonly applied: boolean;
   };
+  /** Set when the read stopped at this many rows. */
+  readonly truncatedAt?: number;
 }> {
   const trimmed = sqlText.trim().replace(/;+\s*$/, "");
   const isWrite = isStoreSqlWrite(trimmed);
@@ -1741,12 +1760,44 @@ export async function runStoreSql(
     throw new Error("SQL console is read-only by default — write requires console:store.sql:write");
   }
   const rls = options.rls;
-  if (rls && isModelStore(runtime, ref)) {
-    // OKModel scopes its own client, not SQL text: a stamped statement would not be the
-    // principal's query.
-    throw new Error(
-      "view as is not available in the SQL console for an OKModel store — browse the table instead",
-    );
+  const decl = runtime.declarations?.get(ref);
+  const model = decl?.facet === "sql" && isOkModelSchema(decl.schema) ? decl : undefined;
+  // On postgres a read runs on the viewer login, whose policies and signed context the
+  // database applies to the text itself. A write keeps the store handle's path.
+  const viewerRead = model !== undefined && !isWrite && runtime.modelUrl(model.name) !== undefined;
+  if (rls && model !== undefined) {
+    const schema = model.schema as ModelTable["decl"]["schema"];
+    if (!viewerRead || schema.tenancy?.strategy !== "rls") {
+      // Column tenancy filters in the client, which cannot filter a text.
+      throw new Error(
+        "view as is not available in the SQL console for an OKModel store — browse the table instead",
+      );
+    }
+  }
+  if (viewerRead) {
+    const access = modelAccess(options.manifest ?? null, options.tenant, rls, options);
+    const read =
+      access === null
+        ? { rows: [], truncated: false }
+        : await readModelSql(runtime, model as ModelTable["decl"], trimmed, {
+            ...access,
+            revealPii: options.revealPii === true,
+          });
+    const stamp = {
+      gate: rls?.gate ?? null,
+      userId: rls?.userId ?? "",
+      applied: rls !== undefined,
+    };
+    return {
+      rows: read.rows,
+      masked: !options.revealPii,
+      routedRole: "primary",
+      asGate: stamp.gate,
+      asUserId: stamp.userId.length > 0 ? stamp.userId : null,
+      gateApplied: stamp.applied,
+      rls: stamp,
+      ...(read.truncated ? { truncatedAt: SQL_CONSOLE_ROWS } : {}),
+    };
   }
   const handle = (await runtime.openRef(ref, {
     effects: isWrite ? { writes: [ref] } : { reads: [ref] },

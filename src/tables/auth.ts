@@ -26,7 +26,23 @@ const apiKeys = table(
     revokedAt: ms().nullable().sqlName("revoked_at"),
     tenantId: t.text().nullable().sqlName("tenant_id"),
   },
-  engineTable(["select", "insert", "update"]),
+  engineTable(["select", "insert", "update"], {
+    select: [
+      "id",
+      "plane",
+      "name",
+      "scopes",
+      "expires_at",
+      "rate_limit",
+      "ip_allowlist",
+      "creator_id",
+      "creator_scopes",
+      "created_at",
+      "last_used_at",
+      "revoked_at",
+      "tenant_id",
+    ],
+  }),
 );
 
 /** User-plane identities. */
@@ -43,7 +59,9 @@ const identities = table(
     updatedAt: ms().sqlName("updated_at"),
     extraJson: t.text().default("{}").sensitive().sqlName("extra_json"),
   },
-  engineTable(["select", "insert", "update"]),
+  engineTable(["select", "insert", "update"], {
+    select: ["id", "email_verified", "status", "created_at", "updated_at"],
+  }),
 );
 
 /** Sign-in methods linked to an identity. */
@@ -60,7 +78,9 @@ const credentials = table(
     updatedAt: ms().sqlName("updated_at"),
   },
   {
-    ...engineTable(["select", "insert", "update"]),
+    ...engineTable(["select", "insert", "update"], {
+      select: ["id", "user_id", "provider", "created_at", "updated_at"],
+    }),
     indexes: (c) => [
       index(c.provider, c.providerAccountId).name("oke_credentials_provider_idx"),
       index(c.userId).name("oke_credentials_user_idx"),

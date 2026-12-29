@@ -29,9 +29,10 @@ export default defineConfig({
 | `prod` | Production deploy          | Shared durable backends                               |
 
 Missing `dev` pins fill from `prod` (`fillDevFromProd`), except under `channel`: a channel
-provider has no local copy, so a filled pin would send to real people from `dev`. Only `dev` /
-`test` / `prod` keys are valid — rename `local` → `dev` and `docker` → `prod` if you still have the
-old maps.
+provider has no local copy, so a filled pin would send to real people from `dev`.
+
+Only `dev` / `test` / `prod` keys are valid. If you still have the old maps, rename `local` →
+`dev` and `docker` → `prod`.
 
 ## Quick start
 
@@ -101,10 +102,14 @@ Built-in defaults (`DRIVER_DEFAULTS`) when a key is omitted:
 | `channel.sms`   | — (opt-in) | —         | —          |
 | `runs`          | `files`    | `memory`  | `files`    |
 
-For `store.kv`, which also holds the rate limit counters: one server can use `memory`; several
-servers without Redis use `postgres` (needs the [engine tables](/docs/reference/engine-tables),
-each take is a database statement); very high traffic or one very hot key wants `redis`. See
-[Rate limits](/docs/elements/gate/rate-limits#where-the-counters-live).
+`store.kv` also holds the rate limit counters. Choose its driver by how the app is served:
+
+- One server can use `memory`.
+- Several servers without Redis use `postgres`. It needs the
+  [engine tables](/docs/reference/engine-tables), and each take is a database statement.
+- Very high traffic or one very hot key wants `redis`.
+
+See [Rate limits](/docs/elements/gate/rate-limits#where-the-counters-live).
 
 `store.index` and `ai` have no single three-env default table — set them explicitly when you need them. `channel.sms`, `whatsapp` and `push` have no default in any env. `drivers.decide` defaults to `{ test: "mock" }`. Unset `dev` and `prod` call the decider host. create-oke templates pin `vault.dev: "vault"` (built-in) because the default `dev` driver is `env`.
 

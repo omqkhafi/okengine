@@ -12,7 +12,7 @@ export type QueryGateMode = "operator" | "public" | "as";
 
 /** One row in the query-console Gate menu. */
 export type QueryGateChoice = {
-  /** `operator` = default (bypasses RLS). Otherwise a Gate name. */
+  /** `operator` = default, as the Console operator. Otherwise a Gate name. */
   readonly id: string;
   readonly label: string;
   readonly detail: string;
@@ -73,7 +73,7 @@ export function queryGateChoices(catalog: RlsGateCatalog): readonly QueryGateCho
     {
       id: "operator",
       label: "Operator",
-      detail: "Full admin access. Bypasses Row Level Security.",
+      detail: "Your Console access. The app’s row policies apply.",
       kind: "operator",
     },
     {

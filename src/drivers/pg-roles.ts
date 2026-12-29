@@ -1,12 +1,17 @@
 /**
- * The four database roles — one per kind of database work.
+ * The five database roles — one per kind of database work.
  *
- * | Role          | URL                     | Does                                       |
- * | ------------- | ----------------------- | ------------------------------------------ |
- * | `oke_migrate` | `MIGRATE_DATABASE_URL`  | owns the schema, runs DDL (`oke migrate`)  |
- * | `oke_app`     | `DATABASE_URL`          | the runtime: DML only, always under RLS    |
- * | `oke_console` | `CONSOLE_DATABASE_URL`  | the developer team's data tool: `BYPASSRLS`, no DDL |
- * | `oke_vault`   | `VAULT_DATABASE_URL`    | the built-in vault: DML on the vault tables only    |
+ * | Role          | URL                     | Does                                              |
+ * | ------------- | ----------------------- | ------------------------------------------------- |
+ * | `oke_migrate` | `MIGRATE_DATABASE_URL`  | owns the schema, runs DDL (`oke migrate`)         |
+ * | `oke_app`     | `DATABASE_URL`          | the runtime: DML only, always under RLS           |
+ * | `oke_console` | `CONSOLE_DATABASE_URL`  | the Console's operator tables, and its edits as `oke_app` |
+ * | `oke_viewer`  | `VIEWER_DATABASE_URL`   | the Console's reads: `SELECT` only, member of no role |
+ * | `oke_vault`   | `VAULT_DATABASE_URL`    | the built-in vault: DML on the vault tables only  |
+ *
+ * `oke_console` is a member of `oke_app` without inheriting it: it holds the app's
+ * rights only inside a transaction that sets the role. The viewer is a login of its
+ * own, so no statement it runs can switch to another role.
  *
  * The roles are declared in the app's `okmodel.config.ts` (`roles`) and created
  * by `okm roles apply`. This module holds their names and URL variables, the
@@ -20,9 +25,10 @@ export const OKE_DB_ROLES = {
   app: "oke_app",
   console: "oke_console",
   vault: "oke_vault",
+  viewer: "oke_viewer",
 } as const;
 
-/** One of the four kinds of database work. */
+/** One of the five kinds of database work. */
 export type OkeDbRoleKey = keyof typeof OKE_DB_ROLES;
 
 /** The environment variable that holds each role's URL. */
@@ -31,10 +37,8 @@ export const OKE_DB_URL_ENV = {
   app: "DATABASE_URL",
   console: "CONSOLE_DATABASE_URL",
   vault: "VAULT_DATABASE_URL",
+  viewer: "VIEWER_DATABASE_URL",
 } as const satisfies Record<OkeDbRoleKey, string>;
-
-/** Why the Console role has `BYPASSRLS` (`bypassRls` in the OKModel config). */
-export const OKE_CONSOLE_BYPASS_REASON = "Console data admin";
 
 /** What a login can do, read from the catalog. */
 export interface LoginRole {
@@ -46,6 +50,16 @@ export interface LoginRole {
   readonly ownsTables: boolean;
   /** May create objects in a schema it can see (`CREATE` on a non-system schema). */
   readonly canCreate: boolean;
+}
+
+/** What the Console's two logins can do beyond {@link LoginRole}. */
+export interface LoginReach {
+  /** Roles the login is a member of, however it holds them. */
+  readonly memberOf: readonly string[];
+  /** Roles whose rights it has without `SET ROLE` (inherited membership). */
+  readonly inherits: readonly string[];
+  /** May insert, update, delete or truncate a table, or advance a sequence. */
+  readonly canWrite: boolean;
 }
 
 /** The part of a SQL client {@link readLoginRole} needs (`Bun.SQL`, a driver connection). */
@@ -93,6 +107,49 @@ export async function readLoginRole(client: RoleProbeClient): Promise<LoginRole>
 }
 
 /**
+ * One statement: the login's memberships, what it inherits, and whether it can write
+ * a table or a sequence of a user schema (directly, through `PUBLIC`, or inherited).
+ */
+export const LOGIN_REACH_SQL = `
+SELECT
+  coalesce((SELECT string_agg(g.rolname, ',') FROM pg_roles g
+    WHERE g.oid <> r.oid AND pg_has_role(r.oid, g.oid, 'MEMBER')), '') AS member_of,
+  coalesce((SELECT string_agg(g.rolname, ',') FROM pg_roles g
+    WHERE g.oid <> r.oid AND pg_has_role(r.oid, g.oid, 'USAGE')), '') AS inherits,
+  EXISTS (
+    SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_'
+      AND CASE
+        WHEN c.relkind IN ('r', 'p', 'v', 'm', 'f')
+          THEN has_table_privilege(r.oid, c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE')
+            OR has_any_column_privilege(r.oid, c.oid, 'INSERT, UPDATE')
+        WHEN c.relkind = 'S' THEN has_sequence_privilege(r.oid, c.oid, 'USAGE, UPDATE')
+        ELSE false
+      END
+  ) AS can_write
+FROM pg_roles r WHERE r.rolname = current_user`;
+
+/**
+ * Read what the connected login reaches: memberships and writes.
+ *
+ * @param client - A connected SQL client
+ * @throws when the catalog returns no row for `current_user`
+ */
+export async function readLoginReach(client: RoleProbeClient): Promise<LoginReach> {
+  const [row] = await client.unsafe(LOGIN_REACH_SQL);
+  if (row === undefined) throw new Error("oke db roles: pg_roles has no row for current_user");
+  const names = (value: unknown) =>
+    String(value ?? "")
+      .split(",")
+      .filter(Boolean);
+  return {
+    memberOf: names(row.member_of),
+    inherits: names(row.inherits),
+    canWrite: row.can_write === true,
+  };
+}
+
+/**
  * Why a login must not be the runtime's `DATABASE_URL`, or `undefined` when it may.
  * A superuser or a table owner can turn row-level security off; `BYPASSRLS` skips it.
  *
@@ -111,9 +168,26 @@ export function appRoleRefusal(login: LoginRole): string | undefined {
  * @param url - A `postgres://` URL
  */
 export async function probeLoginRole(url: string): Promise<LoginRole> {
+  return probeWith(url, readLoginRole);
+}
+
+/**
+ * {@link readLoginReach} on a connection of its own.
+ *
+ * @param url - A `postgres://` URL
+ */
+export async function probeLoginReach(url: string): Promise<LoginReach> {
+  return probeWith(url, readLoginReach);
+}
+
+/** One short connection with Bun's native client. */
+async function probeWith<T>(
+  url: string,
+  read: (client: RoleProbeClient) => Promise<T>,
+): Promise<T> {
   const sql = new Bun.SQL(url, { max: 1, connectionTimeout: 10 });
   try {
-    return await readLoginRole(sql as unknown as RoleProbeClient);
+    return await read(sql as unknown as RoleProbeClient);
   } finally {
     await sql.close();
   }
@@ -139,7 +213,7 @@ export function urlAs(adminUrl: string, user: string, password: string): string 
 }
 
 /**
- * Passwords `oke dev` gives the four roles on the local database. Long enough
+ * Passwords `oke dev` gives the five roles on the local database. Long enough
  * for `okm roles apply`'s password floor; they protect a throwaway local database
  * only, never a deployed one.
  */
@@ -148,13 +222,14 @@ export const OKE_DEV_PASSWORDS = {
   app: "oke-dev-app-password-local",
   console: "oke-dev-console-password",
   vault: "oke-dev-vault-password-local",
+  viewer: "oke-dev-viewer-password-local",
 } as const satisfies Record<OkeDbRoleKey, string>;
 
 /**
- * The four role URLs for a local database.
+ * The five role URLs for a local database.
  *
  * @param adminUrl - A URL for the database (any login; host, port, name are kept)
- * @param names - Login names (default: the four `oke_*` roles; a suite on a shared server passes its own)
+ * @param names - Login names (default: the five `oke_*` roles; a suite on a shared server passes its own)
  */
 export function devRoleUrls(
   adminUrl: string,

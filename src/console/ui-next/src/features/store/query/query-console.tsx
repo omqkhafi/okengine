@@ -314,6 +314,7 @@ export function QueryConsole({
                 : `${data.rows.length} row${data.rows.length === 1 ? "" : "s"}`,
               `routed ${data.routedRole}`,
             ];
+            if (data.truncatedAt !== undefined) bits.push(`first ${data.truncatedAt} rows`);
             if (data.masked) bits.push("PII masked");
             else if (includePii) bits.push("PII visible");
             if (data.rls?.gate ?? data.asGate) {

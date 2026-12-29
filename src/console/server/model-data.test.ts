@@ -1,23 +1,25 @@
 /**
- * The Console data browser on an OKModel `store.sql`: browse, edit, delete and
- * view-as through the OKModel client, on PGlite and, when
- * `OKE_TEST_POSTGRES_URL` is set, on PostgreSQL with the `oke_console` login.
+ * The Console data browser and SQL box on an OKModel `store.sql`: browse, edit, delete
+ * and view-as through the OKModel client, on PGlite and, when `OKE_TEST_POSTGRES_URL`
+ * is set, on PostgreSQL with the logins `okm roles apply` makes: reads as the viewer,
+ * edits as `oke_console` setting the app role.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { schema, table, t } from "okmodel/pg";
-import { open as openBun } from "okmodel/pg/bun";
+import { index, schema, table, t } from "okmodel/pg";
+import { connect } from "okmodel/pg/bun";
 import { columnTenancy, global, rlsTenancy } from "okmodel/tenancy";
-import { testing } from "okmodel/testing";
 
 import { memoryDrivers } from "../../drivers/memory.ts";
 import { pgliteDriver } from "../../drivers/pglite.ts";
 import { postgresDriver } from "../../drivers/postgres.ts";
+import { access } from "../../elements/store/access.ts";
 import { store } from "../../elements/store/declare.ts";
 import { okeSession } from "../../elements/store/session.ts";
 import { createStoreRuntime, type StoreRuntime } from "../../elements/store/runtime.ts";
 import type { Manifest } from "../../manifest/types.ts";
-import { signedPostgres } from "../../kernel/signed-db.fixture.ts";
-import { appLoginFor, isolatedPostgres, OKE_TEST_POSTGRES_URL } from "../../tables/test-helpers.ts";
+import { identityOf } from "../../kernel/principal.ts";
+import { signedPostgres, type SignedPostgres } from "../../kernel/signed-db.fixture.ts";
+import { OKE_TEST_POSTGRES_URL } from "../../tables/test-helpers.ts";
 import { leaseSharedModelDb } from "../../test/shared-model-db.ts";
 import { deleteStore, editStore, queryStore, runStoreSql } from "./store.ts";
 
@@ -38,28 +40,110 @@ const columnSchema = schema({
   casing: "snake",
   tenancy: columnTenancy({ key: "tenantId", type: "text" }),
 });
+const path = (file: string) =>
+  JSON.stringify(new URL(`../../elements/store/${file}`, import.meta.url).pathname);
+/** The same schema, for the `okm` child that applies it. */
+const COLUMN_SOURCE = `import { schema, table, t } from "okmodel/pg";
+import { columnTenancy, global } from "okmodel/tenancy";
+const userAccounts = table("userAccounts", {
+  id: t.identity(),
+  emailAddress: t.text(),
+  age: t.integer().default(0),
+  passwordHash: t.text().default("s3cret").hidden(),
+});
+const plans = table("plans", { id: t.text().primaryKey(), name: t.text() }, { tenancy: global("shared by every tenant") });
+export const columnSchema = schema({
+  tables: [userAccounts, plans],
+  casing: "snake",
+  tenancy: columnTenancy({ key: "tenantId", type: "text" }),
+});
+`;
+
 const CONTEXT_KEY = "console-data-context-key-0123456789abcdef";
+const session = okeSession({ keys: [CONTEXT_KEY] });
 const notes = table("notes", {
   id: t.identity(),
   title: t.text(),
   secret: t.text().hidden().nullable(),
 });
+const invoices = table(
+  "invoices",
+  { id: t.identity(), ownerId: t.text(), memo: t.text(), secret: t.text().hidden().nullable() },
+  {
+    policies: access(session, "invoices", {
+      owner: "ownerId",
+      read: "own",
+      create: "own",
+      update: "own",
+      delete: "any",
+    }),
+    indexes: (c) => [index(c.ownerId)],
+  },
+);
+/** A hand-written policy that checks the owner only, so it hides rows from the operator too. */
+const diaries = table(
+  "diaries",
+  { id: t.identity(), ownerId: t.text(), body: t.text() },
+  {
+    policies: () => ({
+      owner_only: {
+        as: "restrictive" as const,
+        for: "all" as const,
+        using: { ownerId: session.handles.principal },
+        check: { ownerId: session.handles.principal },
+      },
+    }),
+    indexes: (c) => [index(c.ownerId)],
+  },
+);
+const catalogs = table(
+  "catalogs",
+  { id: t.text().primaryKey(), name: t.text() },
+  {
+    tenancy: global("shared by every tenant"),
+    policies: access(session, "catalogs", { shared: true, read: "any", create: "any" }),
+  },
+);
 const rlsSchema = schema({
-  tables: [notes],
+  tables: [notes, invoices, diaries, catalogs],
   casing: "snake",
   tenancy: rlsTenancy({ key: "tenantId", type: "text" }),
-  session: okeSession({ keys: [CONTEXT_KEY] }),
+  session,
 });
-/** The same schema, for the `okm` child that applies it. */
-const RLS_SOURCE = `import { schema, table, t } from "okmodel/pg";
-import { rlsTenancy } from "okmodel/tenancy";
-import { okeSession } from ${JSON.stringify(new URL("../../elements/store/session.ts", import.meta.url).pathname)};
+const RLS_SOURCE = `import { index, schema, table, t } from "okmodel/pg";
+import { global, rlsTenancy } from "okmodel/tenancy";
+import { okeSession } from ${path("session.ts")};
+import { access } from ${path("access.ts")};
+const session = okeSession({ keys: [${JSON.stringify(CONTEXT_KEY)}] });
 const notes = table("notes", { id: t.identity(), title: t.text(), secret: t.text().hidden().nullable() });
+const invoices = table(
+  "invoices",
+  { id: t.identity(), ownerId: t.text(), memo: t.text(), secret: t.text().hidden().nullable() },
+  {
+    policies: access(session, "invoices", { owner: "ownerId", read: "own", create: "own", update: "own", delete: "any" }),
+    indexes: (c) => [index(c.ownerId)],
+  },
+);
+const diaries = table(
+  "diaries",
+  { id: t.identity(), ownerId: t.text(), body: t.text() },
+  {
+    policies: () => ({
+      owner_only: { as: "restrictive", for: "all", using: { ownerId: session.handles.principal }, check: { ownerId: session.handles.principal } },
+    }),
+    indexes: (c) => [index(c.ownerId)],
+  },
+);
+const catalogs = table(
+  "catalogs",
+  { id: t.text().primaryKey(), name: t.text() },
+  { tenancy: global("shared by every tenant"), policies: access(session, "catalogs", { shared: true, read: "any", create: "any" }) },
+);
 export const rlsSchema = schema({
-  tables: [notes],
+  tables: [notes, invoices, diaries, catalogs],
   casing: "snake",
   tenancy: rlsTenancy({ key: "tenantId", type: "text" }),
-  session: okeSession({ keys: [${JSON.stringify(CONTEXT_KEY)}] }),
+  session,
 });
 `;
 
@@ -71,15 +155,18 @@ const manifest = {
 } as unknown as Manifest;
 
 const { sql: _sql, ...memoryOthers } = memoryDrivers;
-const PG = (await isolatedPostgres())?.url;
 
 /** A browse or edit as a user of `tenant`. */
-const as = (userId: string, tenantId: string) => ({
-  rls: { gate: "member", userId, scopes: [], tenantId },
+const as = (userId: string, tenantId: string, scopes: readonly string[] = []) => ({
+  rls: { gate: "member", userId, scopes: [...scopes], tenantId },
 });
+
+/** What the Console's session holds. */
+const OPERATOR = { operator: "operator:test", operatorScopes: ["console:*"] };
 
 interface Case {
   runtime: StoreRuntime;
+  database?: SignedPostgres;
   close(): Promise<void>;
 }
 
@@ -102,61 +189,38 @@ async function pgliteCase(): Promise<Case> {
   };
 }
 
-/** The app login for the runtime and a `BYPASSRLS` login as `CONSOLE_DATABASE_URL`. */
-async function postgresCase(url: string) {
-  const harness = await testing(openBun({ url }), { schema: columnSchema });
-  const app = await appLoginFor(url);
-  const name = `oke_test_console_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
-  const admin = new Bun.SQL(url, { max: 1 });
-  for (const statement of [
-    `CREATE ROLE "${name}" LOGIN NOSUPERUSER BYPASSRLS PASSWORD 'pw${name}'`,
-    `GRANT USAGE ON SCHEMA public TO "${name}"`,
-    `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO "${name}"`,
-  ]) {
-    await admin.unsafe(statement);
-  }
-  const consoleUrl = new URL(url);
-  consoleUrl.username = name;
-  consoleUrl.password = `pw${name}`;
-  const before = process.env.CONSOLE_DATABASE_URL;
-  process.env.CONSOLE_DATABASE_URL = consoleUrl.toString();
-  const runtime = createStoreRuntime({
-    drivers: { sql: postgresDriver, ...memoryOthers },
-    sql: { db: { name: "db", primary: { url: app.url } } },
-    modelAdapter: "bun",
-  });
-  runtime.register(store.sql("db", { schema: columnSchema }));
-  return {
-    runtime,
-    async close() {
-      if (before === undefined) delete process.env.CONSOLE_DATABASE_URL;
-      else process.env.CONSOLE_DATABASE_URL = before;
-      await runtime.close();
-      await harness.close();
-      await admin.unsafe(`DROP OWNED BY "${name}"`);
-      await admin.unsafe(`DROP ROLE "${name}"`);
-      await admin.close();
-      await app.drop();
-    },
+/** The schema as `okm` applies it, with the five logins of a starter. */
+async function postgresCase(
+  source: string,
+  declared: typeof columnSchema | typeof rlsSchema,
+): Promise<Case> {
+  const database = await signedPostgres(OKE_TEST_POSTGRES_URL!, source);
+  const before = {
+    console: process.env.CONSOLE_DATABASE_URL,
+    viewer: process.env.VIEWER_DATABASE_URL,
   };
-}
-
-/** The signed schema as `okm` applies it: the app login, and `oke_console` for the operator. */
-async function signedCase(server: string): Promise<Case> {
-  const database = await signedPostgres(server, RLS_SOURCE);
-  const before = process.env.CONSOLE_DATABASE_URL;
   process.env.CONSOLE_DATABASE_URL = database.urls.console;
+  process.env.VIEWER_DATABASE_URL = database.urls.viewer;
   const runtime = createStoreRuntime({
     drivers: { sql: postgresDriver, ...memoryOthers },
     sql: { db: { name: "db", primary: { url: database.urls.app } } },
     modelAdapter: "bun",
+    // The app's `.okm` folder is under the throwaway project, not the cwd.
+    modelConnect: async () => (url, options) =>
+      connect(url!, { ...(options as object), catalogDir: database.catalogDir } as never),
   });
-  runtime.register(store.sql("db", { schema: rlsSchema }));
+  runtime.register(store.sql("db", { schema: declared }));
   return {
     runtime,
+    database,
     async close() {
-      if (before === undefined) delete process.env.CONSOLE_DATABASE_URL;
-      else process.env.CONSOLE_DATABASE_URL = before;
+      for (const [name, value] of [
+        ["CONSOLE_DATABASE_URL", before.console],
+        ["VIEWER_DATABASE_URL", before.viewer],
+      ] as const) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
       await runtime.close();
       await database.drop();
     },
@@ -165,7 +229,9 @@ async function signedCase(server: string): Promise<Case> {
 
 const variants: { name: string; open: () => Promise<Case> }[] = [
   { name: "pglite", open: pgliteCase },
-  ...(PG ? [{ name: "postgres", open: () => postgresCase(PG) }] : []),
+  ...(OKE_TEST_POSTGRES_URL
+    ? [{ name: "postgres", open: () => postgresCase(COLUMN_SOURCE, columnSchema) }]
+    : []),
 ];
 
 for (const variant of variants) {
@@ -181,7 +247,7 @@ for (const variant of variants) {
       editStore(
         box.runtime,
         manifest,
-        { ref: "sql:db", child: "user_accounts", ...input },
+        { ref: "sql:db", child: "user_accounts", ...OPERATOR, ...input },
         { production: false, dryRun },
       );
     const emails = async (extra: Partial<Parameters<typeof queryStore>[2]> = {}) =>
@@ -218,7 +284,9 @@ for (const variant of variants) {
 
     test("view as cannot change another tenant's row", async () => {
       const id = String((await browse({ tenant: "globex" })).rows![0]!.id);
-      await edit({ id, patch: { email_address: "taken@acme.test" }, ...as("u1", "acme") });
+      await expect(
+        edit({ id, patch: { email_address: "taken@acme.test" }, ...as("u1", "acme") }),
+      ).rejects.toThrow("no row was changed");
       expect(await emails({ tenant: "globex" })).toEqual(["g@globex.test"]);
     });
 
@@ -245,13 +313,22 @@ for (const variant of variants) {
         ids: [String(added.id)],
       });
       expect(await emails({ tenant: "acme" })).toEqual(["a@acme.test"]);
+      await expect(edit({ id: "999999", patch: { age: "1" } })).rejects.toThrow(
+        "no row was changed",
+      );
     });
 
     test("a global table browses without a tenant filter", async () => {
       await editStore(
         box.runtime,
         manifest,
-        { ref: "sql:db", child: "plans", tenant: "acme", patch: { id: "free", name: "Free" } },
+        {
+          ref: "sql:db",
+          child: "plans",
+          tenant: "acme",
+          patch: { id: "free", name: "Free" },
+          ...OPERATOR,
+        },
         { production: false },
       );
       const result = await queryStore(box.runtime, manifest, {
@@ -271,40 +348,236 @@ for (const variant of variants) {
 }
 
 describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
-  "Console data browser, RLS tenancy behind BYPASSRLS, postgres",
+  "Console data browser and SQL box, rls tenancy, postgres",
   () => {
     let box: Case;
-    const browse = (extra: Partial<Parameters<typeof queryStore>[2]> = {}) =>
-      queryStore(box.runtime, manifest, { ref: "sql:db", child: "notes", ...extra });
+    const browse = (child: string, extra: Partial<Parameters<typeof queryStore>[2]> = {}) =>
+      queryStore(box.runtime, manifest, { ref: "sql:db", child, ...OPERATOR, ...extra });
+    const edit = (
+      child: string,
+      input: Omit<Parameters<typeof editStore>[2], "ref" | "child">,
+      dryRun = false,
+    ) =>
+      editStore(
+        box.runtime,
+        manifest,
+        { ref: "sql:db", child, ...OPERATOR, ...input },
+        { production: false, dryRun },
+      );
+    const sqlBox = (text: string, extra: Partial<Parameters<typeof runStoreSql>[3]> = {}) =>
+      runStoreSql(box.runtime, "sql:db", text, {
+        allowWrite: false,
+        manifest,
+        operator: "operator:test",
+        ...extra,
+      });
+    const column = async (child: string, name: string, extra = {}) =>
+      (await browse(child, extra)).rows!.map((row) => String(row[name])).sort();
+    const idOf = async (child: string, name: string, value: string) =>
+      String((await browse(child)).rows!.find((row) => row[name] === value)!.id);
 
     beforeAll(async () => {
-      box = await signedCase(OKE_TEST_POSTGRES_URL!);
+      box = await postgresCase(RLS_SOURCE, rlsSchema);
       for (const [tenant, title] of [
         ["acme", "a"],
         ["globex", "g"],
-      ]) {
-        await editStore(
-          box.runtime,
-          manifest,
-          { ref: "sql:db", child: "notes", patch: { title, tenant_id: tenant } },
-          { production: false },
-        );
+      ] as const) {
+        await edit("notes", { patch: { title, secret: "hush", tenant_id: tenant } });
       }
-    }, 60_000);
+      for (const [tenant, owner, memo] of [
+        ["acme", "u1", "u1-acme"],
+        ["acme", "u2", "u2-acme"],
+        ["globex", "u1", "u1-globex"],
+      ] as const) {
+        await edit("invoices", { patch: { owner_id: owner, memo, tenant_id: tenant } });
+      }
+      await edit("catalogs", { patch: { id: "c1", name: "Shared" } });
+      // The hand-written policy refuses the operator, so the owner's rows come from SQL.
+      const admin = new Bun.SQL(box.database!.adminUrl, { max: 1 });
+      await admin.unsafe(
+        `INSERT INTO diaries (tenant_id, owner_id, body) VALUES ('acme', 'u1', 'mine'), ('acme', 'u2', 'theirs')`,
+      );
+      await admin.close();
+    }, 90_000);
 
     afterAll(async () => {
       await box.close();
     });
 
-    test("the operator reads through the console login, hidden columns dropped", async () => {
-      expect((await browse()).rows!.map((row) => row.title).sort()).toEqual(["a", "g"]);
-      const one = (await browse({ tenant: "globex" })).rows!;
-      expect(one).toEqual([{ id: expect.anything(), title: "g", tenant_id: "globex" }]);
+    test("the operator browses every tenant or one, without hidden columns", async () => {
+      expect(await column("notes", "title")).toEqual(["a", "g"]);
+      expect((await browse("notes", { tenant: "globex" })).rows).toEqual([
+        { id: expect.anything(), title: "g", tenant_id: "globex" },
+      ]);
+      expect(await column("invoices", "memo")).toEqual(["u1-acme", "u1-globex", "u2-acme"]);
+      expect((await browse("notes")).appPolicies).toBeUndefined();
     });
 
-    test("view as runs on the app login, under the tenant policy", async () => {
-      const rows = (await browse(as("u1", "acme"))).rows!;
-      expect(rows.map((row) => row.title)).toEqual(["a"]);
+    test("a hand-written owner policy hides rows from the operator, and the result says so", async () => {
+      const result = await browse("diaries");
+      expect(result.rows).toEqual([]);
+      expect(result.appPolicies).toBe(true);
     });
+
+    test("view as matches the app login for every rule", async () => {
+      await box.runtime.startModels();
+      const decl = box.runtime.declarations.get("sql:db") as Parameters<
+        StoreRuntime["modelClient"]
+      >[0];
+      const cases = [
+        ["invoices", "u1", "acme", ["invoices:read"]],
+        ["invoices", "u1", "acme", ["invoices:read:own"]],
+        ["invoices", "u1", "acme", []],
+        ["invoices", "u1", "globex", ["invoices:read:own"]],
+        ["catalogs", "u1", "acme", ["catalogs:read"]],
+        ["catalogs", "u1", "acme", []],
+        ["diaries", "u1", "acme", []],
+      ] as const;
+      for (const [child, user, tenant, scopes] of cases) {
+        const facts = { userId: user, operatorId: null, scopes };
+        const app = box.runtime.modelClient(
+          decl,
+          identityOf("http", "r1", tenant, facts),
+          () => {},
+        ) as unknown as Record<string, { find(o: object): Promise<{ id: unknown }[]> }>;
+        const expected = (await app[child]!.find({ limit: 50 })).map((r) => String(r.id)).sort();
+        const seen = await column(child, "id", as(user, tenant, scopes));
+        expect([child, tenant, scopes, seen]).toEqual([child, tenant, scopes, expected]);
+      }
+      expect(await column("invoices", "memo", as("u1", "acme", ["invoices:read:own"]))).toEqual([
+        "u1-acme",
+      ]);
+    });
+
+    test("an edit, an insert and a delete run as the app role inside the row's tenant", async () => {
+      const id = await idOf("invoices", "memo", "u2-acme");
+      await edit("invoices", { id, patch: { memo: "edited" } });
+      expect(await column("invoices", "memo")).toContain("edited");
+      await edit("invoices", { id, patch: { memo: "u2-acme" } });
+
+      await edit("invoices", { tenant: "acme", patch: { owner_id: "u9", memo: "extra" } });
+      const added = await idOf("invoices", "memo", "extra");
+      expect(
+        await deleteStore(box.runtime, {
+          ref: "sql:db",
+          child: "invoices",
+          ids: [added],
+          ...OPERATOR,
+        }),
+      ).toEqual({ deleted: 1 });
+      // Another tenant's row is not there for a write scoped to this one.
+      await expect(
+        edit("invoices", { id, tenant: "globex", patch: { memo: "x" } }),
+      ).rejects.toThrow("no row was changed");
+    });
+
+    test("a preview leaves nothing", async () => {
+      const id = await idOf("invoices", "memo", "u2-acme");
+      await edit("invoices", { id, patch: { memo: "never" } }, true);
+      await edit("invoices", { tenant: "acme", patch: { owner_id: "u9", memo: "never" } }, true);
+      expect(await column("invoices", "memo")).toEqual(["u1-acme", "u1-globex", "u2-acme"]);
+    });
+
+    test("an operator without the write scope changes nothing", async () => {
+      const id = await idOf("invoices", "memo", "u2-acme");
+      const reader = { operatorScopes: ["console:store.sql:read"] };
+      await expect(edit("invoices", { id, patch: { memo: "x" }, ...reader })).rejects.toThrow(
+        "no row was changed",
+      );
+      await expect(
+        edit("invoices", { tenant: "acme", patch: { owner_id: "u9", memo: "x" }, ...reader }),
+      ).rejects.toThrow();
+      await expect(
+        deleteStore(box.runtime, { ref: "sql:db", child: "invoices", ids: [id], ...reader }),
+      ).rejects.toThrow("no row was changed");
+      expect(await column("invoices", "memo")).toEqual(["u1-acme", "u1-globex", "u2-acme"]);
+    });
+
+    test("the SQL box reads every tenant, read-only, and says why a statement failed", async () => {
+      const read = await sqlBox("SELECT memo FROM invoices ORDER BY memo");
+      expect(read.rows).toEqual([{ memo: "u1-acme" }, { memo: "u1-globex" }, { memo: "u2-acme" }]);
+      expect(read.truncatedAt).toBeUndefined();
+      expect((await sqlBox("SELECT 1 AS n, 2 AS n")).rows).toEqual([{ n: "1", n_2: "2" }]);
+      expect((await sqlBox("SELECT generate_series(1, 600)")).truncatedAt).toBe(500);
+      await expect(sqlBox("SELECT 1/0")).rejects.toThrow("division by zero");
+      await expect(sqlBox("SELECT * FROM invoices")).rejects.toThrow(
+        "invoices has hidden columns (secret): name the columns you select",
+      );
+      await expect(sqlBox("SELECT secret FROM invoices")).rejects.toThrow("permission denied");
+      await expect(sqlBox("SELECT set_config('role', 'x', true); SELECT 1")).rejects.toThrow();
+      await expect(
+        sqlBox("WITH d AS (DELETE FROM notes RETURNING 1) SELECT * FROM d"),
+      ).rejects.toThrow();
+      await expect(sqlBox("DELETE FROM notes")).rejects.toThrow("console:store.sql:write");
+      expect(await column("notes", "title")).toEqual(["a", "g"]);
+    });
+
+    test("the SQL box cannot switch to the app role and read a hidden column", async () => {
+      const { app } = box.database!.names;
+      await expect(
+        sqlBox(
+          `SELECT set_config('role', '${app}', true), query_to_xml('select secret from invoices', true, true, '')`,
+        ),
+      ).rejects.toThrow(/permission denied to set role/);
+    });
+
+    test("EXPLAIN plans on the viewer login, one statement only", async () => {
+      const plan = await sqlBox("EXPLAIN SELECT memo FROM invoices");
+      expect(JSON.stringify(plan.rows)).toContain("invoices");
+      await expect(sqlBox("EXPLAIN SELECT 1; COMMIT; DELETE FROM notes")).rejects.toThrow(
+        "one statement",
+      );
+      await expect(sqlBox("EXPLAIN DELETE FROM notes")).rejects.toThrow("permission denied");
+    });
+
+    test("view as works in the SQL box on rls tenancy", async () => {
+      const read = await sqlBox(
+        "SELECT memo FROM invoices",
+        as("u1", "acme", ["invoices:read:own"]),
+      );
+      expect(read.rows).toEqual([{ memo: "u1-acme" }]);
+      expect(read.gateApplied).toBe(true);
+    });
+  },
+);
+
+describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
+  "upgrade from the four roles, postgres",
+  () => {
+    test("the bypass goes, the viewer reads, and the console login reads nothing by itself", async () => {
+      const database = await signedPostgres(OKE_TEST_POSTGRES_URL!, RLS_SOURCE, {}, [], {
+        previousRoles: true,
+      });
+      const run = async (url: string, statement: string) => {
+        const sql = new Bun.SQL(url, { max: 1 });
+        try {
+          return (await sql.unsafe(statement)) as Record<string, unknown>[];
+        } finally {
+          await sql.close();
+        }
+      };
+      const bypass = async () =>
+        (
+          await run(
+            database.adminUrl,
+            `SELECT rolbypassrls AS "on" FROM pg_roles WHERE rolname = '${database.names.console}'`,
+          )
+        )[0]!.on;
+      try {
+        await run(database.adminUrl, "INSERT INTO notes (tenant_id, title) VALUES ('acme', 'a')");
+        expect(await bypass()).toBe(true);
+        await database.upgrade();
+        expect(await bypass()).toBe(false);
+        // Granted to the viewer, and closed without signed scopes.
+        expect(await run(database.urls.viewer, "SELECT count(*)::int AS n FROM notes")).toEqual([
+          { n: 0 },
+        ]);
+        await expect(run(database.urls.console, "SELECT count(*) FROM notes")).rejects.toThrow(
+          "permission denied",
+        );
+      } finally {
+        await database.drop();
+      }
+    }, 120_000);
   },
 );

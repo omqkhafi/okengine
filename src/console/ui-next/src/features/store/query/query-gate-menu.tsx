@@ -144,7 +144,7 @@ export function QueryGateMenu({ manifest, value, onChange }: QueryGateMenuProps)
         </GateModeStrip>
         {mode === "operator" ? (
           <GateModeDetail title="Operator" badge="Default">
-            Bypasses RLS. No <span className="font-mono">oke.gate()</span> stamp.
+            Row policies apply. No <span className="font-mono">oke.gate()</span> stamp.
           </GateModeDetail>
         ) : null}
         {mode === "public" ? (

@@ -148,7 +148,9 @@ The check reads table names only. A table of an older shape (a column added late
 
 Each engine table declares what the runtime login (`oke_app`) really does to it, read off the code that touches the table. Nothing is granted by accident: a table the engine never deletes from does not give `oke_app` `DELETE`, and an append-only log does not give it `UPDATE`. The migration role owns every table.
 
-The Console data login (`oke_console`) is a member of `oke_app` (`memberOf: ["app"]`, the `roles` key, so `SET LOCAL ROLE oke_app` works). On every table the runtime uses it takes the app role's rights as they are, so it can do nothing there that the runtime cannot. The five [vault tables](#vault-tables) and the six [Console tables](#console-tables) are the exception. Only the built-in vault touches the first, and only the Console the second. The Console tables so they declare `grants: { app: [], console: [...] }`. `oke_app` gets nothing on them, and `oke_console` gets what the Console does to each. That grant names the `console` role, so a schema that spreads `okeConsoleTables` fails with OKM1910 when `okmodel.config.ts` has no `console` role. Every starter declares it.
+The Console edits a row as `oke_app`: `oke_console` is a member of it with `inherit: false` and sets that role for the edit, so it can do nothing there that the runtime cannot. It reads as `oke_viewer` (`roles.reporting`), which holds `select` on the tables below: every column, or a named list that leaves out the `.hidden()` and `.sensitive()` ones (`oke_api_keys.hash`, the stored idempotency response, credential and identity secrets, channel addresses). A schema that spreads `okeTables` or `okeAuthTables` therefore needs a `reporting` role, or `oke db generate` fails with OKM1910. Every starter declares it.
+
+The five [vault tables](#vault-tables) and the six [Console tables](#console-tables) are the exception: the viewer holds nothing on them. Only the built-in vault touches the first, and only the Console's operator store the second. The Console tables declare `grants: { app: [], console: [...], reporting: [] }`. That `console` key names the `console` role, so a schema that spreads `okeConsoleTables` fails with OKM1910 when `okmodel.config.ts` has none.
 
 | Table                     | `oke_app` may                  | Why                                                          |
 | ------------------------- | ------------------------------ | ------------------------------------------------------------ |
@@ -178,7 +180,7 @@ The Console data login (`oke_console`) is a member of `oke_app` (`memberOf: ["ap
 
 ### Vault tables
 
-The built-in vault connects as `oke_vault` (`VAULT_DATABASE_URL`), never as the app login, and so do `oke vault` and the Console's vault pages. These five tables declare `grants: { app: [], vault: [...] }`: `oke_app` and `oke_console` get `permission denied` on every statement, and `oke_vault` gets:
+The built-in vault connects as `oke_vault` (`VAULT_DATABASE_URL`), never as the app login, and so do `oke vault` and the Console's vault pages. These five tables declare `grants: { app: [], vault: [...] }`: `oke_app`, `oke_console` and `oke_viewer` get `permission denied` on every statement, and `oke_vault` gets:
 
 | Table               | `oke_vault` may                | Why                                                              |
 | ------------------- | ------------------------------ | ---------------------------------------------------------------- |
@@ -209,7 +211,7 @@ The Console operator store connects as `oke_console` (`CONSOLE_DATABASE_URL`), n
 | `oke_sessions`             | select, insert, delete | The store is rewritten whole (delete, then insert) |
 | `oke_refresh_tokens`       | select, insert, delete | The store is rewritten whole (delete, then insert) |
 
-Without `CONSOLE_DATABASE_URL`, a project with a Postgres `DATABASE_URL` cannot start the Console: it stops with [OKE1117](/docs/reference/errors) and says to set the URL. A read-only Console would log nobody in (the claim wizard and every sign-in write these tables), and falling back to the app login would only fail on the first write. A project with no Postgres URL at all (a local PGlite store) has no roles, and keeps the local operator store under `.oke/console-pg`. `oke dev` creates `oke_console` and writes `CONSOLE_DATABASE_URL` to `.env.local`; `oke doctor` says how to set it.
+Without `CONSOLE_DATABASE_URL`, a project with a Postgres `DATABASE_URL` cannot start the Console: it stops with [OKE1117](/docs/reference/errors) and says to set the URL. A read-only Console would log nobody in (the claim wizard and every sign-in write these tables), and falling back to the app login would only fail on the first write. A project with no Postgres URL at all (a local PGlite store) has no roles, and keeps the local operator store under `.oke/console-pg`. `oke dev` creates `oke_console` and writes `CONSOLE_DATABASE_URL` to `.env.local`; `oke doctor` says how to set it. The viewer has its own URL, `VIEWER_DATABASE_URL` ([OKE1125](/docs/reference/errors)).
 
 A table of your own that the runtime never touches takes `grants: { app: [] }`, and `oke_app` gets `permission denied` on it.
 

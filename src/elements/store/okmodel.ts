@@ -54,6 +54,16 @@ export interface ModelTarget {
    * named statements for this store. Absent is `"unnamed"`.
    */
   readonly prepared?: DbPrepared;
+  /** A Console login: its own session, and whether it only reads. */
+  readonly console?: ConsoleLoginOptions;
+}
+
+/** How a Console login connects. */
+export interface ConsoleLoginOptions {
+  /** `connect({ session })`, in place of the schema's. */
+  readonly session: object;
+  /** `connect({ readOnly: { role } })`: the reporting role this login is. */
+  readonly readOnly?: { readonly role: string };
 }
 
 /** Lifecycle of the OKModel clients of one store runtime. */
@@ -177,6 +187,14 @@ async function openModelClient(
   const options = {
     schema: target.schema,
     ...(hasOkeSession(target.schema) ? { session: target.schema.session } : {}),
+    // The Console shows why a statement failed, so its errors keep the server's values.
+    ...(target.console !== undefined
+      ? {
+          session: target.console.session,
+          ...(target.console.readOnly !== undefined ? { readOnly: target.console.readOnly } : {}),
+          errors: { includeValues: true },
+        }
+      : {}),
     ...(target.poolMax !== undefined && pooled ? { max: target.poolMax } : {}),
     // Bun only: its named mode names proven key lookups and one-row writes, caps at 512 shapes, and falls back behind a pooler.
     // postgres.js, pg and Neon name every parameterised statement (no cap, no fallback: server memory, 42P05/26000, wrong statement),

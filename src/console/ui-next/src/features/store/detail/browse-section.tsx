@@ -580,7 +580,16 @@ export function BrowseSection({
           />
         </div>
       ) : model ? (
-        <div className="min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1 flex-col">
+          {browse.data?.appPolicies ? (
+            <p
+              className="shrink-0 border-b border-border/60 px-3 py-1 text-[11px] text-muted-foreground"
+              role="status"
+              data-slot="browse-app-policies"
+            >
+              This table’s own row policies apply here, so you may not see every row.
+            </p>
+          ) : null}
           <StoreDataGrid
             model={model}
             facet={store.facet}

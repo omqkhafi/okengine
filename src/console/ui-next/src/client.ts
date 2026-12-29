@@ -1037,6 +1037,8 @@ export type StoreQueryResult = {
     readonly meta?: Readonly<Record<string, unknown>>;
   }>;
   readonly masked: boolean;
+  /** Set when the app's own row policies apply to what the operator sees. */
+  readonly appPolicies?: boolean;
   readonly routedRole?: "primary" | "replica";
   readonly rls?: {
     readonly gate: string | null;
@@ -1197,6 +1199,8 @@ export type StoreSqlInput = {
 /** Success payload from `POST /console/store/sql` (matches server `StoreSqlOut`). */
 export type StoreSqlResult = {
   readonly rows: ReadonlyArray<Readonly<Record<string, unknown>>>;
+  /** Set when a read stopped at this many rows. */
+  readonly truncatedAt?: number;
   readonly masked: boolean;
   readonly routedRole: "primary" | "replica";
   readonly asGate: string | null;

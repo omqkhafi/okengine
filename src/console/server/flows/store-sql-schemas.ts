@@ -30,6 +30,7 @@ export const StoreSqlOut = z.object({
   asUserId: z.string().nullable(),
   gateApplied: z.boolean(),
   rls: StoreRlsOut.optional(),
+  truncatedAt: z.number().optional(),
 });
 
 export const StoreSqlStatsIn = z.object({

@@ -276,7 +276,8 @@ widen what a caller sees, so write yours as `restrictive`.
 | ------------- | ---------------------- | ------------------------------------------ |
 | `oke_migrate` | `MIGRATE_DATABASE_URL` | Owns the schema and runs DDL.              |
 | `oke_app`     | `DATABASE_URL`         | The runtime. Always under RLS.             |
-| `oke_console` | `CONSOLE_DATABASE_URL` | The team's data tool. Bypasses it, no DDL. |
+| `oke_console` | `CONSOLE_DATABASE_URL` | Operator tables and Console edits, no DDL. |
+| `oke_viewer`  | `VIEWER_DATABASE_URL`  | The Console's reads. Always under RLS.     |
 | `oke_vault`   | `VAULT_DATABASE_URL`   | The built-in vault. The vault tables only. |
 
 The runtime refuses a superuser or table owner as `DATABASE_URL` (OKE1114). Declaring the roles is
@@ -285,20 +286,32 @@ covered in [Store · SQL](/docs/elements/store/sql#database-roles). Per-table ri
 
 ## In the Console
 
-The data browser reads and edits through the OKModel client.
+No Console login skips row-level security. Reads go to the read-only viewer login, signed for the operator with exactly the scope `console:store.sql:read`, which `access()` opens reads to.
 
-| You are                  | Login         | You see                                       |
-| ------------------------ | ------------- | --------------------------------------------- |
-| Operator                 | `oke_console` | Every tenant, or the one selected.            |
-| Viewing as a user / Gate | `oke_app`     | What that principal's own query would return. |
+| You are                  | Login                          | You see or change                             |
+| ------------------------ | ------------------------------ | --------------------------------------------- |
+| Operator, browsing       | `oke_viewer`                   | Every tenant, or the one selected.            |
+| Viewing as a user / Gate | `oke_viewer`, signed as them   | What that principal's own query would return. |
+| Operator, editing        | `oke_console`, `role: oke_app` | The row, inside its tenant.                   |
+| Editing as a user / Gate | `oke_app`                      | What that principal may change.               |
+| SQL box read             | `oke_viewer`                   | What the statement returns, up to 500 rows.   |
 
-Columns marked `.hidden()` are never shown. Columns classified `pii` are masked until you reveal them.
+An edit is signed with `console:store.sql:write` only when the operator holds it. A write the policies refuse changes no row, and the Console says so.
 
-With `rlsTenancy`, OKModel refuses its client on a login that bypasses RLS (OKM1707), so the operator
-view runs plain SQL over the same visible columns on the `oke_console` connection.
+**Your own policies apply to the operator too.** A policy written by hand that checks only the owner hides those rows, and the Console says above the grid that the app's policies apply. To let an operator read them, add the scope to the policy:
 
-The SQL console cannot view as a principal on an OKModel store: a raw statement is not scoped by the
-client. Browse the table instead.
+```typescript
+using: or([
+  { ownerId: session.handles.principal },
+  includes(session.handles.scopes, "console:store.sql:read"),
+]),
+```
+
+`console:*` does not match a row policy: name the scope.
+
+Columns marked `.hidden()` are never shown, and the viewer has no grant on them, so `select *` on such a table is refused in the SQL box: name the columns. Columns classified `pii` are masked until you reveal them, by column name in the SQL box.
+
+The SQL box runs a plain `EXPLAIN` in a read-only transaction. `EXPLAIN ANALYZE` runs the statement, so it needs the write scope like any write. With `rlsTenancy` the box can also view as a principal; with `columnTenancy` browse the table instead.
 
 ## Table-map stores
 
