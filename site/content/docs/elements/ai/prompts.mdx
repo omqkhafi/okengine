@@ -191,20 +191,13 @@ Pass the fields you need as the second argument to `fx.ask` — do not invent `t
 
 ## Embeds (related)
 
-`ai.embed` is a separate declaration for vector pipelines into `store.index`:
+`fx.embed(model, text)` returns the vector of a text and records `embeds` (not `asks`):
 
 ```typescript
-export const kb = ai.embed("kb", {
-  model: "smart",
-  into: "knowledge",
-});
-
 const vector = await fx.embed(smart, "install guide");
-const hits = await fx.search(kb, "how to install", { topK: 5 });
 ```
 
-`fx.embed` records `embeds` (not `asks`). Missing `into` or a non-vector index fails at
-runtime with `ai: embed "…" has no into` / vector-index errors.
+Store it in a vector column of your own table: [search by meaning](/docs/elements/store/search#search-by-meaning).
 
 ## Troubleshooting
 

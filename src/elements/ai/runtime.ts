@@ -11,7 +11,7 @@ import { currentAbortSignal } from "../../kernel/abort-scope.ts";
 import { hasJournalLease } from "../../kernel/journal.ts";
 import { readAgentApproval, resolveAgentApproval } from "./approval.ts";
 import { createMcpClient, type McpClient } from "./mcp-client.ts";
-import type { AiAgentDecl, AiEmbedDecl, AiModelDecl, AiPromptDecl } from "./declare.ts";
+import type { AiAgentDecl, AiModelDecl, AiPromptDecl } from "./declare.ts";
 import { setAgentEventLog } from "./agent-event-slot.ts";
 import type {
   CreateAiRuntimeOptions,
@@ -61,8 +61,6 @@ export function createAiRuntime(options: CreateAiRuntimeOptions = {}): AiRuntime
   for (const p of options.prompts ?? []) prompts.set(p.name, p);
   const agents = new Map<string, AiAgentDecl>();
   for (const a of options.agents ?? []) agents.set(a.name, a);
-  const embeds = new Map<string, AiEmbedDecl>();
-  for (const e of options.embeds ?? []) embeds.set(e.name, e);
   const models = new Map<string, AiModelDecl>();
   for (const m of options.models ?? []) models.set(m.name, m);
 
@@ -140,7 +138,6 @@ export function createAiRuntime(options: CreateAiRuntimeOptions = {}): AiRuntime
   const runtime: AiRuntime = {
     prompts,
     agents,
-    embeds,
     autoCacheDisabled: true,
     journalingForced,
     denials,
@@ -160,25 +157,6 @@ export function createAiRuntime(options: CreateAiRuntimeOptions = {}): AiRuntime
 
     async callMcp(ref, input, signal) {
       return mcpClient.call(ref, input, signal ?? currentAbortSignal());
-    },
-
-    async embed(embedName, id, text) {
-      const decl = embeds.get(embedName);
-      if (!decl) throw new Error(`ai: unknown embed "${embedName}"`);
-      if (!decl.into) throw new Error(`ai: embed "${embedName}" has no into`);
-      const index = options.indexes?.[decl.into];
-      if (!index) {
-        throw new Error(`ai: index "${decl.into}" not registered`);
-      }
-      if (index.driverId === "meilisearch") {
-        throw new Error(
-          `ai: embed into "${decl.into}" needs a vector index (memory/pgvector) — ` +
-            `"${index.driverId}" is full-text; embeddings don't apply`,
-        );
-      }
-      const modelName = decl.model ?? [...models.keys()][0] ?? "mock";
-      const vector = await this.embedVector(modelName, text);
-      await index.upsert(id, vector, { text });
     },
 
     async resolveApproval(id, decision, ctx) {

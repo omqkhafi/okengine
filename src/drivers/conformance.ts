@@ -132,7 +132,6 @@ export async function runIndexConformance(
     name?: string;
     dims?: number;
     url?: string;
-    sql?: import("./types.ts").SqlConnection;
   } = {},
 ): Promise<void> {
   const dims = openOpts.dims ?? 3;
@@ -140,7 +139,6 @@ export async function runIndexConformance(
     name: openOpts.name ?? "conf",
     dims,
     url: openOpts.url,
-    sql: openOpts.sql,
   });
   try {
     await index.upsert("d1", [1, 0, 0], { t: 1 });

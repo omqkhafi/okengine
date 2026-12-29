@@ -14,7 +14,6 @@ import { applyClockTimezoneDefaults } from "../../elements/clock/declare.ts";
 import { catalogFromTemplates, mergeTemplateCatalogs } from "../../elements/channel/declare.ts";
 import {
   aiAgentRegistry,
-  aiEmbedRegistry,
   aiMcpServerRegistry,
   aiModelRegistry,
   aiPromptRegistry,
@@ -53,7 +52,6 @@ export function resolveDeclarations(
           channelTemplates: [],
           aiModels: [],
           aiPrompts: [],
-          aiEmbeds: [],
           aiAgents: [],
           aiMcpServers: [],
         }
@@ -67,7 +65,6 @@ export function resolveDeclarations(
           channelTemplates: channelTemplateRegistry.slice(),
           aiModels: aiModelRegistry.slice(),
           aiPrompts: aiPromptRegistry.slice(),
-          aiEmbeds: aiEmbedRegistry.slice(),
           aiAgents: aiAgentRegistry.slice(),
           aiMcpServers: aiMcpServerRegistry.slice(),
         };
@@ -81,7 +78,6 @@ export function resolveDeclarations(
     channelTemplateRegistry.length = 0;
     aiModelRegistry.length = 0;
     aiPromptRegistry.length = 0;
-    aiEmbedRegistry.length = 0;
     aiAgentRegistry.length = 0;
     aiMcpServerRegistry.length = 0;
   }
@@ -131,7 +127,6 @@ export function resolveDeclarations(
   const effectiveAi = mergeAiOptions(options.ai, {
     models: registrySnapshot.aiModels,
     prompts: registrySnapshot.aiPrompts,
-    embeds: registrySnapshot.aiEmbeds,
     agents: registrySnapshot.aiAgents,
     mcpServers: registrySnapshot.aiMcpServers,
   });

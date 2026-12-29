@@ -31,7 +31,6 @@ import type {
   FxVerifyOtpOptions,
   FxDeliverOtpOptions,
   FxAskOptions,
-  FxSearchOptions,
 } from "./call-options.ts";
 import type { JsonStreamResult } from "../json-result.ts";
 import type { FxRuns } from "./runs.ts";
@@ -211,14 +210,6 @@ export interface Fx {
    * @param text - Text to embed
    */
   embed(model: NamedRef, text: string): Promise<readonly number[]>;
-  /**
-   * Similarity search over an index/embed (records `read` on the embed ref).
-   *
-   * @param embed - Index / embed name or handle
-   * @param query - Query text or vector
-   * @param opts - Search options
-   */
-  search(embed: NamedRef, query: unknown, opts?: FxSearchOptions): Promise<unknown[]>;
   /**
    * Outbound HTTP to an arbitrary URL (records `fetch` on the hostname).
    *

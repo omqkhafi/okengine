@@ -24,8 +24,6 @@ import {
   applyTenancyDefaults,
   applyHandlerGrants,
   assertTenantSafeSchema,
-  resolveSearchEmbedDefaults,
-  assertSearchConfig,
 } from "./extract/project-config.ts";
 
 export type { SourceFile, ExtractManifestOptions } from "./extract/types.ts";
@@ -177,20 +175,6 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
   if (Object.keys(journeys).length > 0) manifest.journeys = journeys;
   if (Object.keys(drivers).length > 0) manifest.drivers = drivers;
   if (scope.tenancy) manifest.tenancy = scope.tenancy;
-  if (scope.store) {
-    const storeManifest: NonNullable<Manifest["store"]> = {};
-    if (scope.store.search?.embed) {
-      storeManifest.search = {
-        embed: {
-          model: scope.store.search.embed.model,
-          dims: scope.store.search.embed.dims,
-        },
-      };
-    }
-    if (storeManifest.search?.embed) {
-      manifest.store = storeManifest;
-    }
-  }
   if (scope.i18n) manifest.i18n = scope.i18n;
   if (scope.topology) manifest.topology = scope.topology;
   if (scope.images) manifest.images = scope.images;
@@ -198,8 +182,6 @@ export async function extractManifest(options: ExtractManifestOptions = {}): Pro
   applyTenancyDefaults(manifest);
   applyHandlerGrants(manifest);
   assertTenantSafeSchema(manifest);
-  resolveSearchEmbedDefaults(manifest);
-  assertSearchConfig(manifest);
 
   return manifest;
 }

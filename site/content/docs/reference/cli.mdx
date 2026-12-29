@@ -133,7 +133,7 @@ Override app / console / mcp listen ports in `oke.config.ts` `ports` — see
 | `check`      | OKModel schema checks (offline; `--database` adds `okm check`) | `--manifest`, `--env`, `--database`, `--target`, `--json`; exit `0` clean · `1` findings · `2` could not run                                              |
 | `stack`      | Preview images / tags / ports (writes nothing)                 | `--config`, `--json`                                                                                                                                      |
 | `schema`     | Core + auth tables → `.oke/schema/oke.ts`                      | `generate` (`--check`, `--manifest`, `--out`)                                                                                                             |
-| `db`         | Domain schema                                                  | `push` · `generate` · `migrate` · `status` · `check` · `seed` · `search-backfill`                                                                         |
+| `db`         | Domain schema                                                  | `push` · `generate` · `migrate` · `status` · `check` · `seed`                                                                                             |
 | `client`     | Ambient types for a separate frontend repo                     | `add <url>` (`--out`)                                                                                                                                     |
 | `vault`      | Secrets                                                        | `set` · `list` · `import` · `key` · `init` · `status` · `seal` · `unseal` · `rotate` · `rotate-master` · `audit` · `purge-expired` · `backup` · `restore` |
 | `docker`     | Derive compose · clean leftover stacks                         | `--prod\|-p`, `--out`, `--config`, `--manifest`; sub `clean`                                                                                              |
@@ -155,14 +155,12 @@ Bare `oke` (TTY) opens the interactive board; `oke --help` prints the catalogue.
 
 ### `oke db` detail
 
-`push`, `generate`, `migrate` and `seed` take `--env name` (`dev` · `test` · `prod`). Seed adds `--force`, `--entry`. Search-backfill adds
-`--batch n` and a `<table>` positional.
+`push`, `generate`, `migrate` and `seed` take `--env name` (`dev` · `test` · `prod`). Seed adds `--force`, `--entry`.
 
 ```bash
 oke db push --env dev
 oke db migrate --env prod
 oke db seed --force
-oke db search-backfill notes --batch 500
 ```
 
 ### `oke db` on OKModel

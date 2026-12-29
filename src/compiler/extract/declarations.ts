@@ -362,20 +362,6 @@ export function visitDeclarationCall(
       }
     }
 
-    if (obj === "ai" && prop === "embed") {
-      const embedName = stringArg(call.arguments[0]);
-      if (embedName) {
-        const bindingName = enclosingConstName(call, program);
-        if (bindingName) {
-          scope.bindings.set(bindingName, {
-            kind: "embed",
-            ref: embedName,
-            facet: "index",
-          });
-        }
-      }
-    }
-
     // model.prompt("ticket-triage", { version, evals, budget, via, timeout })
     if (prop === "prompt") {
       const promptName = stringArg(call.arguments[0]);

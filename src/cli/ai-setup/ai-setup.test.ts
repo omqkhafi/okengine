@@ -116,7 +116,8 @@ describe("apply", () => {
     expect(ts).not.toContain("driverId:");
     expect(ts).toContain('ai.model("local"');
     expect(ts).toContain('ai.model("vision"');
-    expect(ts).toContain("docsEmbed");
+    expect(ts).toContain('ai.model("embed"');
+    expect(ts).not.toContain("ai.embed(");
     expect(ts).toContain('smart.prompt("summarize-note"');
   });
 

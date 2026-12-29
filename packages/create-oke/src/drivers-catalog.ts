@@ -74,7 +74,6 @@ export const FILES_CHOICES: readonly DriverChoice[] = [
 export const INDEX_CHOICES: readonly DriverChoice[] = [
   { value: "none", label: "none" },
   { value: "memory", label: "memory" },
-  { value: "pgvector", label: "pgvector" },
   { value: "meilisearch", label: "meilisearch" },
 ];
 

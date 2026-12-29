@@ -152,7 +152,6 @@ Column `type` uses the Manifest's vocabulary (`timestamptz` is `timestamp` with 
 | --------------------------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
 | Tenant-safe tables (`gate.auth.tenant`) | Skipped       | Tenancy is declared on the schema (`schema({ tenancy })`) and enforced when it is built. The Manifest holds no RLS policies to read. |
 | Live reads (`fx.live(table, …)`)        | Skipped       | A live read is a read in a Flow. No table is marked live and no signal is added.                                                     |
-| Search (`.searchable()`, `.embed()`)    | Skipped       | The facts carry no search declarations, so there is nothing to resolve or refuse.                                                    |
 
 A table-map store in the same app is checked as before.
 
@@ -176,7 +175,7 @@ When you boot with a Manifest and a `store.sql` has an OKModel schema, boot comp
 
 - The Manifest records another catalog hash than the schema now has.
 - The Manifest has the store with no `okmodel` field: it was recorded before schema facts.
-- No OKModel store declares all 20 tables of `okeTables`, or more than one does.
+- No OKModel store declares all 17 tables of `okeTables`, or more than one does.
 - The built-in vault is on and no OKModel store declares `okeVaultTables`.
 
 The code loads only for such a boot, so the startup graph of an app without an OKModel store does not grow.

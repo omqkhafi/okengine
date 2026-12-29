@@ -344,11 +344,11 @@ const INDEX_MODES: ReadonlyArray<{
     id: "vector",
     label: "vector",
     icon: Binary,
-    drivers: "memory · pgvector",
+    drivers: "memory",
     upsert: "upsert(id, vector, meta?)",
     search: "search(vector, topK?)",
     score: "cosine similarity",
-    useFor: "Embeddings — ai.embed / fx.search",
+    useFor: "Vectors in tests",
   },
   {
     id: "text",

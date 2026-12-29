@@ -1,14 +1,35 @@
-# Search quality before the move to OKModel
+# Search quality
+
+## `okengine/search` (2026-12-29)
+
+`searchText({ title: "A", body: "B" })` as the column and `searchFor()` as the query. PostgreSQL 16, OKModel 0.12.4, Bun 1.5.0, 4 cores, one cloud container. Same 300 documents and 60 queries.
+
+| queries      | nDCG@10 | recall@10 | MRR   | answered | no result |
+| ------------ | ------- | --------- | ----- | -------- | --------- |
+| all (60)     | 0.826   | 0.767     | 0.927 | 58/60    | 0         |
+| Arabic (24)  | 0.761   | 0.610     | 0.896 | 22/24    | 0         |
+| English (24) | 0.835   | 0.820     | 0.923 | 24/24    | 0         |
+| mixed (12)   | 0.936   | 0.972     | 1.000 | 12/12    | 0         |
+
+q11 and q16, two Arabic plurals, have no grade-2 answer in the top 10.
+
+On 100k rows, through a flow with the app's login, column tenancy with one tenant and `limit` 20: p50 5.6 ms, p95 24 ms (180 samples, each a new input so the flow cache answers none of them; every query returned 20 rows). GIN index 13.4 MiB.
+
+# Before the move
+
+The measurements below chose the design. The `current` rows are the engine 0.24 shipped (`fx.store(db).search` on table maps). Its code is removed, so those rows cannot be run again.
+
+## Search quality before the move to OKModel
 
 Measured on PostgreSQL 16.16 with pgvector 0.6.0 (Ubuntu packages), OKModel 0.12.3, Bun 1.5.0, 4 cores and 15 GiB, one cloud container. 300 documents and 60 graded queries (24 Arabic, 24 English, 12 mixed) in [`testset/`](testset), committed before any engine ran.
 
-## Worse than today
+### Worse than today
 
 - **Quality, recommended setup:** no language is worse on average, and no single query scores below today's.
 - **Speed, recommended setup:** p95 on 100k rows is 35 ms against 25 ms today. p50 is 6 ms against 19 ms. The two-column index and columns also take about twice the space.
 - **A single `arabic` configuration with OKModel's default match is worse than today on English:** nDCG@10 0.240 against 0.538. With any-word matching it is 0.754, but q27 ("standing desks") and q30 ("refunds") still score below today, because `arabic` does not stem English.
 
-## Recommendation
+### Recommendation
 
 Generate **two `tsvector` columns** on a searchable table, one with `arabic` and one with `english`, title weight `A` and body weight `B`, each with a GIN index. **Match any word**, not all words. Rank each column with `relevance()` and fuse the two lists with OKE's reciprocal-rank fusion. Do not fold the text.
 
@@ -27,11 +48,11 @@ What would change it:
 - If the p95 of any-word matching is too high on real data, keep two columns and try all words first, any word only when that returns too little. All words has p95 2 ms. This fallback was not measured.
 - A larger test set graded by someone else. See the limits at the end.
 
-## Quality
+### Quality
 
 "Any word" joins the query words with `or`, which `websearch_to_tsquery` reads. "answered" counts queries with a grade-2 document in the top 10. "no result" counts queries that returned nothing. MRR counts the first document with grade 1 or 2. nDCG uses a gain of `2^grade - 1`.
 
-### All 60 queries
+#### All 60 queries
 
 | engine                                                          | nDCG@10 | recall@10 | MRR   | answered | no result |
 | --------------------------------------------------------------- | ------- | --------- | ----- | -------- | --------- |
@@ -54,7 +75,7 @@ What would change it:
 | hybrid: two: arabic, english + vector (fake embedder)           | 0.737   | 0.651     | 0.860 | 56/60    | 0         |
 | hybrid: two: arabic, english, any word + vector (fake embedder) | 0.825   | 0.771     | 0.946 | 60/60    | 0         |
 
-### Arabic (24)
+#### Arabic (24)
 
 | engine                                                          | nDCG@10 | recall@10 | MRR   | answered | no result |
 | --------------------------------------------------------------- | ------- | --------- | ----- | -------- | --------- |
@@ -77,7 +98,7 @@ What would change it:
 | hybrid: two: arabic, english + vector (fake embedder)           | 0.675   | 0.548     | 0.821 | 22/24    | 0         |
 | hybrid: two: arabic, english, any word + vector (fake embedder) | 0.769   | 0.635     | 0.927 | 24/24    | 0         |
 
-### English (24)
+#### English (24)
 
 | engine                                                          | nDCG@10 | recall@10 | MRR   | answered | no result |
 | --------------------------------------------------------------- | ------- | --------- | ----- | -------- | --------- |
@@ -100,7 +121,7 @@ What would change it:
 | hybrid: two: arabic, english + vector (fake embedder)           | 0.726   | 0.657     | 0.872 | 23/24    | 0         |
 | hybrid: two: arabic, english, any word + vector (fake embedder) | 0.833   | 0.806     | 0.958 | 24/24    | 0         |
 
-### Mixed (12)
+#### Mixed (12)
 
 | engine                                                          | nDCG@10 | recall@10 | MRR   | answered | no result |
 | --------------------------------------------------------------- | ------- | --------- | ----- | -------- | --------- |
@@ -125,7 +146,7 @@ What would change it:
 
 `two: arabic, english` (no folding) was added after the first run, to separate the effect of two columns from the effect of folding. No grade was changed after results were seen.
 
-### Queries each engine loses
+#### Queries each engine loses
 
 | engine                                                          | no 2-grade answer in the top 10                                                                                                                                                             | scores below today                      |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
@@ -150,11 +171,11 @@ What would change it:
 
 The query texts are in [`testset/queries.psv`](testset/queries.psv). The two the recommendation still misses are Arabic plurals. PostgreSQL's `arabic_stem` gives `اجتماعات` → `اجتماعا` but `اجتماع` → `اجتماع`, and `صلاحيات` → `صلاحيا` but `الصلاحيات` → `صلاح`. It also keeps stop words such as `في` and `من`.
 
-## Hybrid: plumbing only
+### Hybrid: plumbing only
 
 The vector half uses a fake embedder (hashed character trigrams, 64 dimensions, [`embed.ts`](embed.ts)). It shows that an OKModel `nearest()` list and a `relevance()` list fuse through `fuseRrf`. **It says nothing about the quality of any embedding model**, so the hybrid and vector-only rows are not evidence for or against hybrid search. HNSW is approximate and built as rows arrive, so the vector-only row can move in the third decimal between runs.
 
-## 100k rows
+### 100k rows
 
 60 queries, 3 timed passes after a warm-up, `limit` 10, one client on the same machine. "build" is the time to turn search on for loaded rows: for today's engine, what `oke db search-backfill` runs; for OKModel, adding the generated columns and indexes with the DDL OKModel itself emitted.
 
@@ -170,7 +191,7 @@ The vector half uses a fake embedder (hashed character trigrams, 64 dimensions, 
 - It also loads every row of `oke_search_df` for the table on each query (45,652 terms here).
 - The rows are recombined from the 300 documents, so each word matches far more rows than in real data. This inflates the cost of any-word matching.
 
-## HNSW, 100k vectors
+### HNSW, 100k vectors
 
 768 dimensions, unit vectors around 1,000 random centres, 200 queries. The index is the one OKModel declares (`hnsw (embedding vector_cosine_ops)`, so `m` 16 and `ef_construction` 64).
 
@@ -186,7 +207,7 @@ The vector half uses a fake embedder (hashed character trigrams, 64 dimensions, 
 
 Real embeddings cluster differently, so read the recall as the behaviour of the index, not as a promise.
 
-## What OKModel 0.12.3 cannot express
+### What OKModel 0.12.3 cannot express
 
 1. **A generated column that calls a declared SQL function.** With `fn("p_norm", { volatility: "immutable", ... })` in `schema({ functions })`, `okm generate` stops with `OKM1848: function p_norm(text) does not exist (SQLSTATE 42883)`, also when an earlier migration already created the function. `testing()` fails with the same SQLSTATE. So "`simple` or `arabic` over a text normalised by an immutable SQL function" is **not expressible**. The `+fold` rows are a substitute: the same fold written inline with `regexp_replace` and `translate` ([`fold.ts`](fold.ts)), with the query folded in TypeScript.
 2. **Applying a SQL function to the query text.** `matches()` and `relevance()` take a string.
@@ -194,7 +215,7 @@ Real embeddings cluster differently, so read the recall as the behaviour of the 
 4. **A text search configuration.** I found no declaration for one in the package docs or exports.
 5. **Any-word matching.** `match` is `natural`, `all-words`, `phrase` or `advanced`. The only way found is to write `or` into a `natural` query, which OKE would have to do with the user's text (a leading `-` or a quote keeps its `websearch_to_tsquery` meaning).
 
-## Limits
+### Limits
 
 - One author (Claude) wrote the documents, the queries and the grades, and no native reviewer checked them.
 - 60 queries. Differences of a few hundredths are noise.
@@ -202,7 +223,7 @@ Real embeddings cluster differently, so read the recall as the behaviour of the 
 - No query expects an Arabic query to find an English document about the same thing. Lexical search cannot do that.
 - Today's engine was called through `createSqlStoreHandle(...).search()`, the method `fx.store(db).search` calls, not through an HTTP app.
 
-## Run it
+### Run it
 
 Needs PostgreSQL 16 with pgvector and a login that can create databases. It makes its own databases and drops them. It does not run in PR CI.
 
@@ -212,5 +233,7 @@ bun test src/bench/search-relevance            # metric and test-set checks
 bun src/bench/search-relevance/quality.ts      # the quality tables
 bun src/bench/search-relevance/scale.ts        # 100k rows and 100k vectors
 ```
+
+`quality.ts` compares `okengine/search` with OKModel variants; `scale.ts` measures it first.
 
 The server needs `max_connections` of about 400 for `quality.ts`.

@@ -1,5 +1,5 @@
 import { on, flow, call, http, fail, type Fx } from "okengine";
-import { ilike, or } from "okmodel/pg";
+import { searchFor } from "okengine/search";
 import { z } from "zod";
 
 import { db, member, openaiKey, publicDocsUrl, taskIndex } from "@/core";
@@ -36,7 +36,7 @@ async function upsertTask(fx: Fx, row: Record<string, unknown>): Promise<void> {
   }
 }
 
-/** QUERY search — index first, SQL fallback. */
+/** QUERY search — Meilisearch when it is bound, full-text search in the database otherwise. */
 export const query = on(
   http.query("/search", { in: SearchIn, out: SearchOut }).gate(member),
   flow("search.query", {
@@ -64,11 +64,10 @@ export const query = on(
         );
       }
       const { tasks } = fx.store(db);
-      const needle = `%${input.q.trim()}%`;
+      // Whole words, the best match first: Arabic, English, or both in one query.
       const rows = await tasks.find({
-        where: or([{ title: ilike(needle) }, { identifier: ilike(needle) }]),
+        search: searchFor(input.q.trim()),
         select: ["id", "title", "identifier"],
-        orderBy: { identifier: "asc" },
         limit: 500,
       });
       return fx.json.with(

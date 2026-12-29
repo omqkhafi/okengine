@@ -16,7 +16,6 @@ import { http, type HttpMethod, type HttpTrigger } from "../../kernel/triggers.t
 import type { Manifest } from "../../manifest/types.ts";
 import {
   aiAgentRegistry,
-  aiEmbedRegistry,
   aiMcpServerRegistry,
   aiModelRegistry,
   aiPromptRegistry,
@@ -104,7 +103,6 @@ function clearElementRegistries(): void {
   channelTemplateRegistry.length = 0;
   aiModelRegistry.length = 0;
   aiPromptRegistry.length = 0;
-  aiEmbedRegistry.length = 0;
   aiAgentRegistry.length = 0;
   aiMcpServerRegistry.length = 0;
 }

@@ -4,12 +4,11 @@
  * @module
  */
 
-import { SearchConfigError } from "../../elements/store/search-errors.ts";
-import type { DeclaredColumn, Manifest } from "../../manifest/types.ts";
-import { identifierName, stringArg, type AstNode, type Literal } from "../effects-infer.ts";
+import type { Manifest } from "../../manifest/types.ts";
+import { type AstNode, type Literal } from "../effects-infer.ts";
 import { isModelStore } from "../okmodel-store.ts";
 import type { ProjectScope } from "./types.ts";
-import { objectProp, boolProp, numberProp } from "./ast.ts";
+import { objectProp, boolProp } from "./ast.ts";
 
 export function applyOkeTenantConfig(opts: AstNode | undefined, scope: ProjectScope): void {
   const gate = objectProp(opts, "gate");
@@ -46,54 +45,6 @@ export function applyTenancyDefaults(manifest: Manifest): void {
   for (const secret of Object.values(manifest.vault ?? {})) {
     if (secret.perTenant === undefined) secret.perTenant = true;
   }
-}
-
-/**
- * Stamp project default for field `.embed()` from
- * `oke({ store: { search: { embed: { model, dims } } } })`.
- *
- * @param opts - `oke({…})` options object
- * @param scope - Project scope
- */
-export function applyOkeStoreSearchConfig(opts: AstNode | undefined, scope: ProjectScope): void {
-  const store = objectProp(opts, "store");
-  const search = objectProp(store, "search");
-  const embed = objectProp(search, "embed");
-  if (!embed) return;
-  const dims = numberProp(embed, "dims");
-  if (dims === undefined || !(Number.isInteger(dims) && dims > 0)) {
-    throw new Error(
-      `extract: oke({ store: { search: { embed } } }) requires dims: positive integer`,
-    );
-  }
-  const modelNode = objectProp(embed, "model");
-  let model: string | undefined = stringArg(modelNode);
-  if (!model && modelNode) {
-    const bindingName = identifierName(modelNode);
-    if (bindingName) {
-      const binding = scope.bindings.get(bindingName);
-      model = binding?.ref ?? bindingName;
-    } else if (modelNode.type === "MemberExpression") {
-      const prop = identifierName((modelNode as AstNode & { property: AstNode }).property);
-      if (prop === "name") {
-        const obj = (modelNode as AstNode & { object: AstNode }).object;
-        const objName = identifierName(obj);
-        if (objName) {
-          const binding = scope.bindings.get(objName);
-          model = binding?.ref ?? objName;
-        }
-      }
-    }
-  }
-  if (!model) {
-    throw new Error(
-      `extract: oke({ store: { search: { embed } } }) requires model (ai.model handle or name string)`,
-    );
-  }
-  scope.store = {
-    ...scope.store,
-    search: { embed: { model, dims } },
-  };
 }
 
 /**
@@ -138,74 +89,6 @@ export function assertTenantSafeSchema(manifest: Manifest): void {
         throw new Error(
           `extract: table "${storeName}.${tableName}" needs store.schema.policy.tenant(...) or store.schema.unscoped() when gate.auth.tenant is on`,
         );
-      }
-    }
-  }
-}
-
-/**
- * Inherit `oke({ store: { search: { embed } } })` onto every column that
- * called `.embed()`, then stamp concrete `{ model, dims }` on the Manifest.
- * Per-field values win when set.
- */
-export function resolveSearchEmbedDefaults(manifest: Manifest): void {
-  const project = manifest.store?.search?.embed;
-  for (const store of Object.values(manifest.stores ?? {})) {
-    // OKModel stores are skipped on purpose: facts carry no search declarations.
-    if (store.facet !== "sql" || !store.tables || isModelStore(store)) continue;
-    for (const [tableName, table] of Object.entries(store.tables)) {
-      for (const [colName, col] of Object.entries(table.columns ?? {})) {
-        if (!col || typeof col !== "object") continue;
-        const declared = col as DeclaredColumn;
-        // `embed: {}` is stamped when `.embed()` was called with no options.
-        if (declared.embed === undefined) continue;
-        const model = declared.embed.model ?? project?.model;
-        const dims = declared.embed.dims ?? project?.dims;
-        if (!model || dims === undefined || !(Number.isInteger(dims) && dims > 0)) {
-          throw new SearchConfigError(
-            tableName,
-            colName,
-            `.embed() needs model and dims — set oke({ store: { search: { embed: { model, dims } } } }) or pass them on .embed({ model, dims })`,
-          );
-        }
-        declared.embed = { model, dims };
-      }
-    }
-  }
-}
-
-/**
- * Fail-loud hybrid-search config: `.embed()` requires an `ai` element;
- * `.embed()` without `searchable` is already rejected in parseFieldChain.
- * Call after {@link resolveSearchEmbedDefaults} so columns carry concrete dims.
- */
-export function assertSearchConfig(manifest: Manifest): void {
-  const hasAi =
-    manifest.ai !== undefined &&
-    (Object.keys(manifest.ai.models ?? {}).length > 0 ||
-      Object.keys(manifest.ai.prompts ?? {}).length > 0 ||
-      Object.keys(manifest.ai.agents ?? {}).length > 0);
-  for (const store of Object.values(manifest.stores ?? {})) {
-    // OKModel stores are skipped on purpose: facts carry no search declarations.
-    if (store.facet !== "sql" || !store.tables || isModelStore(store)) continue;
-    for (const [tableName, table] of Object.entries(store.tables)) {
-      for (const [colName, col] of Object.entries(table.columns ?? {})) {
-        if (!col || typeof col !== "object") continue;
-        const declared = col as DeclaredColumn;
-        if (declared.embed && !hasAi) {
-          throw new SearchConfigError(
-            tableName,
-            colName,
-            `.embed() requires a configured ai element (ai.model / ai.embed). Remove .embed() for BM25-only search, or declare an embedding model.`,
-          );
-        }
-        if (declared.embed && !declared.searchable) {
-          throw new SearchConfigError(
-            tableName,
-            colName,
-            `.embed() requires a prior .searchable() on the same field`,
-          );
-        }
       }
     }
   }

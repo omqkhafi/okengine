@@ -11,7 +11,7 @@
 "use client";
 
 import { MotionConfig, motion } from "framer-motion";
-import { Bot, Braces, Layers, Sparkles, type LucideIcon } from "lucide-react";
+import { Bot, Braces, Sparkles, type LucideIcon } from "lucide-react";
 import { BeatPing, RevealGroup, RevealItem, useTick } from "@/components/docs/reveal";
 import { CHIP_TONE } from "@/lib/element-tones";
 import { cn } from "@/lib/cn";
@@ -46,14 +46,6 @@ const BLOCKS: ReadonlyArray<{
     kind: "Versioned artifact",
     physics: "fx.ask validates the response against `out`",
     forUse: "Typed triage, summaries, structured answers",
-  },
-  {
-    id: "embed",
-    icon: Layers,
-    declare: 'ai.embed("kb", { into: index })',
-    kind: "Embedding pipeline",
-    physics: "Vectors land in store.index — searched via fx.search",
-    forUse: "Knowledge base, semantic recall",
   },
   {
     id: "agent",

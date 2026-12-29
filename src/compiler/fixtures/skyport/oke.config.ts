@@ -2,12 +2,12 @@ import { defineConfig } from "okengine/config";
 
 export default defineConfig({
   drivers: {
-    prod: ["postgres", "redis", "s3", "smtp", "vault", "anthropic", "pgvector"],
+    prod: ["postgres", "redis", "s3", "smtp", "vault", "anthropic", "meilisearch"],
     store: {
       sql: { dev: { driver: "postgres" }, test: "pglite", prod: { driver: "postgres" } },
       kv: { prod: "redis" },
       files: { prod: "s3" },
-      index: { prod: "pgvector" },
+      index: { prod: "meilisearch" },
     },
     signal: { prod: "redis" },
     vault: { prod: "vault" },

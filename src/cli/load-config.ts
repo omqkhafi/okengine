@@ -39,7 +39,6 @@ function dockerOrProdId(map: EnvDriverInput | undefined): string | undefined {
 export function defaultImagesFromConfig(config: OkeConfig): Readonly<Record<string, string>> {
   const out: Record<string, string> = {};
   const sql = dockerOrProdId(config.drivers?.store?.sql);
-  const index = dockerOrProdId(config.drivers?.store?.index);
   const kv = dockerOrProdId(config.drivers?.store?.kv);
   const signal = dockerOrProdId(config.drivers?.signal);
   const clock = dockerOrProdId(config.drivers?.clock);
@@ -51,14 +50,12 @@ export function defaultImagesFromConfig(config: OkeConfig): Readonly<Record<stri
   const needsSql =
     sql === "postgres" ||
     sql === "pgvector" ||
-    index === "pgvector" ||
     clock === "postgres" ||
     journal === "postgres" ||
     (config.drivers?.prod ?? []).some((p) => p === "postgres" || p === "pgvector");
 
   if (needsSql) {
-    out["store.sql"] =
-      sql === "pgvector" || index === "pgvector" ? DEFAULT_PGVECTOR_IMAGE : DEFAULT_SQL_IMAGE;
+    out["store.sql"] = sql === "pgvector" ? DEFAULT_PGVECTOR_IMAGE : DEFAULT_SQL_IMAGE;
     // PgDog in front of Postgres — caps real server connections under horizontal scale.
     out.pgdog = DEFAULT_PGDOG_IMAGE;
   }

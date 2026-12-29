@@ -39,7 +39,6 @@ import { resolveStoreRef, type NamedRef } from "./refs.ts";
  * that no property names reach the edge bundle.
  *
  * @param stores - Rows of the in-memory stub, by resource ref
- * @param getFx - The run's `fx`, built after its surfaces
  */
 export function createStoreSurface(
   options: CreateFxOptions,
@@ -51,7 +50,6 @@ export function createStoreSurface(
   rlsInvokeContext: () => { rls?: RlsIdentity },
   gated: FxGated,
   stores: Map<string, Map<string, unknown>>,
-  getFx: () => Fx,
 ): Fx["store"] {
   const journal = options.journal;
   function stubStoreHandle(ref: ResourceRef): FxStubStoreHandle {
@@ -257,7 +255,6 @@ export function createStoreSurface(
           gated,
           capability,
           ...(refuse !== undefined ? { refuseTenantTable: refuse } : {}),
-          ask: (model, input) => getFx().ask(model, input),
           beginSignal: async () => {
             const bus = options.signalRuntime?.bus;
             if (!bus) return undefined;

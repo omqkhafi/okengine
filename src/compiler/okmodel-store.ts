@@ -137,9 +137,6 @@ export type DefinitionOf = (
  *   `oke.tenant()` RLS policy on each table; OKModel declares tenancy on the
  *   schema (`schema({ tenancy })`) and refuses a table without a decision when
  *   the schema is built, so the Manifest has no policies to read.
- * - **search** (`resolveSearchEmbedDefaults`, `assertSearchConfig`): skipped.
- *   Facts carry no `.searchable()`/`.embed()` declarations, so there is nothing
- *   to resolve or to refuse.
  *
  * @param stores - Manifest stores, by name
  * @param refs - OKModel-shaped declarations the compiler found

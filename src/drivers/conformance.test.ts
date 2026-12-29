@@ -16,7 +16,6 @@ import { memoryFilesDriver, memoryIndexDriver, memoryKvDriver, memorySqlDriver }
 import { meilisearchDriver } from "./meilisearch.ts";
 import { createMeilisearchFakeFetch } from "./meilisearch.test.ts";
 import { PGLITE_DEFAULT_DATADIR, pgliteDriver, resolvePgliteDataDir } from "./pglite.ts";
-import { pgvectorDriver } from "./pgvector.ts";
 import { createPostgresFakeClient, postgresDriver } from "./postgres.ts";
 import { createRedisFakeClient, redisDriver } from "./redis.ts";
 import { startupRedisUrl } from "../test/reset-element-registries.ts";
@@ -65,7 +64,6 @@ describe("files conformance", () => {
 
 describe("index conformance", () => {
   test("memory", () => runIndexConformance(memoryIndexDriver, { dims: 3 }));
-  test("pgvector", () => runIndexConformance(pgvectorDriver, { dims: 3 }));
 });
 
 describe("text index conformance", () => {
@@ -89,7 +87,6 @@ describe("protocol naming", () => {
       fsDriver.id,
       s3Driver.id,
       memoryIndexDriver.id,
-      pgvectorDriver.id,
       meilisearchDriver.id,
     ];
     expect(ids).toEqual([
@@ -102,7 +99,6 @@ describe("protocol naming", () => {
       "fs",
       "s3",
       "memory",
-      "pgvector",
       "meilisearch",
     ]);
     for (const id of ids) {

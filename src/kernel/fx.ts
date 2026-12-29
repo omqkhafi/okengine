@@ -37,7 +37,6 @@ export type {
   LiveQuery,
   FxDeliverOtpOptions,
   FxAskOptions,
-  FxSearchOptions,
 } from "./fx/call-options.ts";
 export { sseFrame, sseComment, isSseFrame } from "./fx/json.ts";
 export type { SseFrame, JsonPage, FxJson } from "./fx/json.ts";

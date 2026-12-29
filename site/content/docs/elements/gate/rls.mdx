@@ -315,8 +315,7 @@ The SQL box runs a plain `EXPLAIN` in a read-only transaction. `EXPLAIN ANALYZE`
 
 ## Table-map stores
 
-A `store.sql` declared with `store.schema.table` (needed today for
-[hybrid search](/docs/elements/store/search)) still stamps the Gate identity into the session for
+A `store.sql` declared with `store.schema.table` still stamps the Gate identity into the session for
 `store.schema.policy.*`. No command creates those policies, so create the table and its policies with
 SQL. Automatic table creation refuses a missing table that declares row-level security.
 

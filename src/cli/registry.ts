@@ -254,7 +254,7 @@ export const OKE_COMMANDS: readonly CliCommand[] = [
   },
   {
     name: "db",
-    summary: "domain schema — push · generate · migrate · status · check · seed · search-backfill",
+    summary: "domain schema — push · generate · migrate · status · check · seed",
     subcommands: [
       {
         name: "push",
@@ -354,26 +354,6 @@ export const OKE_COMMANDS: readonly CliCommand[] = [
             summary: "Skip docker/prod confirmation prompt",
           },
           ENTRY,
-          HELP,
-        ],
-      },
-      {
-        name: "search-backfill",
-        summary: "Rebuild hybrid-search stats / embeddings (never auto on push)",
-        positionals: "<table>",
-        flags: [
-          {
-            long: "--batch",
-            takesValue: true,
-            valueName: "n",
-            summary: "Rows per page (default 32)",
-          },
-          {
-            long: "--env",
-            takesValue: true,
-            valueName: "name",
-            summary: "Config env (dev|test|prod)",
-          },
           HELP,
         ],
       },

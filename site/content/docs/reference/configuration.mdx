@@ -120,7 +120,7 @@ See [Rate limits](/docs/elements/gate/rate-limits#where-the-counters-live).
 | `store.sql`        | env driver map | `postgres` · `pglite` · `memory`                                                 |
 | `store.kv`         | env driver map | `memory` · `redis` · `postgres`                                                  |
 | `store.files`      | env driver map | `memory` · `fs` · `s3`                                                           |
-| `store.index`      | env driver map | `memory` · `pgvector` · `meilisearch`                                            |
+| `store.index`      | env driver map | `memory` (tests) · `meilisearch`                                                 |
 | `signal`           | env driver map | `memory` · `redis` (boot); `postgres` · `nats` fail loud until clients bind      |
 | `clock`            | env driver map | `memory` · `postgres` · `file` · `frozen`                                        |
 | `journal`          | env driver map | `memory` · `file` · `postgres`                                                   |

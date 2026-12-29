@@ -266,8 +266,6 @@ export function renderAiTs(input: AiSetupApplyInput): string {
       `  model: process.env.OKE_AI_EMBED_MODEL ?? "${input.embedModel}",`,
       ...apiKeySpreadLines(apiKeyEnv),
       `});`,
-      ``,
-      `export const docsEmbed = ai.embed("docs", { model: embedModel });`,
     );
   }
 

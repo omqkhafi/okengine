@@ -1,5 +1,5 @@
 /**
- * Unit tests for hybrid-search embed wiring in `oke ai setup` / create-oke.
+ * Unit tests for `oke ai setup` / create-oke.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -7,11 +7,8 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync, mkdirSync, existsSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  DEFAULT_SEARCH_EMBED_DIMS,
   applyAiSetup,
   ensureAiApiKeyVaultSecret,
-  ensureAppStoreSearchEmbed,
-  ensureNotesBodyEmbed,
   ensureSummarizeNotePrompt,
   envNameToCamelBinding,
   hasAiApiKeyVaultSecret,
@@ -22,70 +19,16 @@ import {
   upsertEnv,
 } from "./apply.ts";
 
-describe("ensureNotesBodyEmbed", () => {
-  test("adds bare .embed() after .searchable() on body", () => {
-    const src = `
-export const notes = store.schema.table("notes", {
-  id: field.id().primaryKey(),
-  title: field.text().searchable({ weight: 2 }).notNull(),
-  body: field.text().searchable().notNull(),
-});
-`;
-    expect(ensureNotesBodyEmbed(src)).toContain(
-      "body: field.text().searchable().embed().notNull()",
-    );
-  });
-
-  test("is idempotent when .embed() already present", () => {
-    const src = `body: field.text().searchable().embed().notNull(),`;
-    expect(ensureNotesBodyEmbed(src)).toBe(src);
-  });
-
-  test("adds .searchable().embed() when body has neither", () => {
-    const src = `body: field.text().notNull(),`;
-    expect(ensureNotesBodyEmbed(src)).toBe(`body: field.text().searchable().embed().notNull(),`);
-  });
-});
-
-describe("ensureAppStoreSearchEmbed", () => {
-  test("expands oke({ name }) with store.search.embed + embedModel import", () => {
-    const src = `import "@/core";
-import { oke } from "okengine/http";
-
-export const app = oke({ name: "notes" });
-`;
-    const next = ensureAppStoreSearchEmbed(src, DEFAULT_SEARCH_EMBED_DIMS);
-    expect(next).toContain(`import { embedModel } from "@/core";`);
-    expect(next).toContain(`embed: { model: embedModel, dims: ${DEFAULT_SEARCH_EMBED_DIMS} }`);
-    expect(next).toContain(`name: "notes"`);
-  });
-
-  test("is idempotent when store.search.embed already set", () => {
-    const src = `import { embedModel } from "@/core";
-export const app = oke({
-  name: "notes",
-  store: {
-    search: {
-      embed: { model: embedModel, dims: 768 },
-    },
-  },
-});
-`;
-    expect(ensureAppStoreSearchEmbed(src, 768)).toBe(src);
-  });
-});
-
 describe("renderAiTs embed", () => {
-  test("documents SQL .embed() vs index ai.embed pipeline", () => {
+  test("declares the embedding model only", () => {
     const out = renderAiTs({
       driver: "openai-compatible",
       provider: "openai-compatible",
       embedModel: "nomic-embed-text",
     });
     expect(out).toContain("export const embedModel");
-    expect(out).toContain("store: { search: { embed } }");
-    expect(out).toContain("export const docsEmbed = ai.embed");
-    expect(out).toContain("separate from SQL");
+    expect(out).toContain("fx.embed(embedModel, text)");
+    expect(out).not.toContain("ai.embed(");
   });
 });
 

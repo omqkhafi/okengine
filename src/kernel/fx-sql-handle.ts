@@ -44,8 +44,6 @@ export interface GatedSqlHandleOptions {
   readonly refuseTenantTable?: (table: unknown) => void;
   /** Capability token for per-table ref checks. */
   readonly capability: CapabilityToken;
-  /** `fx.ask` — optional search rerank. */
-  readonly ask: (model: string, input: unknown) => Promise<unknown>;
   /**
    * Open the signal outbox for emits inside {@link SqlStoreHandle.transaction}.
    * Absent when the app has no signal runtime.
@@ -58,10 +56,10 @@ export interface GatedSqlHandleOptions {
 /**
  * Lazy, capability-gated proxy over a driver-backed {@link SqlStoreHandle}.
  *
- * @param options - Declaration, opener, gate, and rerank hook
+ * @param options - Declaration, opener, and gate
  */
 export function createGatedSqlHandle(options: GatedSqlHandleOptions): SqlStoreHandle {
-  const { decl, open, gated, capability, ask, refuseTenantTable } = options;
+  const { decl, open, gated, capability, refuseTenantTable } = options;
   const ref = decl.ref as `sql:${string}`;
   let cached: SqlStoreHandle | undefined;
   const ensure = async (): Promise<SqlStoreHandle> => {
@@ -320,42 +318,6 @@ export function createGatedSqlHandle(options: GatedSqlHandleOptions): SqlStoreHa
       return gatedTable("read", table, async () => {
         const h = await ensure();
         return h.page(table, pageOptions);
-      });
-    },
-    search(table, searchOptions) {
-      return gatedTable("read", table, async () => {
-        const h = await ensure();
-        const result = await h.search(table, searchOptions);
-        // Optional rerank via fx.ask — only when explicitly requested.
-        if (
-          searchOptions.rerank &&
-          typeof searchOptions.rerank === "object" &&
-          searchOptions.rerank.model
-        ) {
-          const model = searchOptions.rerank.model;
-          const pk = "id";
-          const docs = result.data.map((row) => ({
-            id: String(row[pk] ?? ""),
-            text: Object.values(row)
-              .filter((v) => typeof v === "string")
-              .join("\n"),
-            score: 0,
-          }));
-          const out = (await ask(model, {
-            query: searchOptions.query,
-            docs,
-          })) as { rankedIds?: string[] };
-          if (out.rankedIds && out.rankedIds.length > 0) {
-            const byId = new Map(result.data.map((r) => [String(r[pk] ?? ""), r]));
-            return {
-              ...result,
-              data: out.rankedIds
-                .map((id) => byId.get(id))
-                .filter((r): r is NonNullable<typeof r> => r !== undefined),
-            };
-          }
-        }
-        return result;
       });
     },
     ensureTable(table) {

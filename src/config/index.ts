@@ -532,7 +532,7 @@ export function assertDriverSafety(drivers: DriversConfig | undefined): void {
       const id = driverRefId(map[env]);
       if (id === "sqlite" || id === "libsql") {
         throw new Error(
-          `oke.config: "${id}" was removed — use postgres (dev/prod) or pglite (test); index → pgvector/memory`,
+          `oke.config: "${id}" was removed — use postgres (dev/prod) or pglite (test); index → meilisearch/memory`,
         );
       }
     }

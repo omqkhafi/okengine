@@ -7,13 +7,7 @@ import { connect, open } from "okmodel/pg/bun";
 import { pgvector } from "okmodel/pg/pgvector";
 import { testing } from "okmodel/testing";
 
-import { connectPostgres } from "../../drivers/postgres.ts";
-import type { DeclaredColumn, Manifest } from "../../manifest/types.ts";
-import { runSearchBackfill } from "../../elements/store/search-backfill.ts";
-import { fuseRrf, type RankedHit } from "../../elements/store/search-fusion.ts";
-import { createSqlStoreHandle } from "../../elements/store/sql-session.ts";
-import { field, store } from "../../elements/store.ts";
-import { okeTestSchema } from "../../tables/test-helpers.ts";
+import { arabicEnglish, fuse, searchFor, searchText } from "../../elements/store/search.ts";
 import { fakeEmbed, EMBED_DIMS } from "./embed.ts";
 import { fold, foldSql } from "./fold.ts";
 import { K } from "./metrics.ts";
@@ -44,11 +38,26 @@ export interface Variant {
 }
 
 export const VARIANTS: readonly Variant[] = [
-  { name: "english", columns: [{ column: "search", language: "english", folded: false }] },
-  { name: "arabic", columns: [{ column: "search", language: "arabic", folded: false }] },
-  { name: "simple", columns: [{ column: "search", language: "simple", folded: false }] },
-  { name: "simple+fold", columns: [{ column: "search", language: "simple", folded: true }] },
-  { name: "arabic+fold", columns: [{ column: "search", language: "arabic", folded: true }] },
+  {
+    name: "english",
+    columns: [{ column: "search", language: "english", folded: false }],
+  },
+  {
+    name: "arabic",
+    columns: [{ column: "search", language: "arabic", folded: false }],
+  },
+  {
+    name: "simple",
+    columns: [{ column: "search", language: "simple", folded: false }],
+  },
+  {
+    name: "simple+fold",
+    columns: [{ column: "search", language: "simple", folded: true }],
+  },
+  {
+    name: "arabic+fold",
+    columns: [{ column: "search", language: "arabic", folded: true }],
+  },
   // Added after the first run, to separate "two columns" from "folding".
   {
     name: "two: arabic, english",
@@ -84,7 +93,11 @@ function vectorOf(c: Lexical): string {
 
 /** The OKModel schema of one variant. */
 export function variantSchema(variant: Variant) {
-  const columns: Record<string, unknown> = { id: t.text(), title: t.text(), body: t.text() };
+  const columns: Record<string, unknown> = {
+    id: t.text(),
+    title: t.text(),
+    body: t.text(),
+  };
   for (const c of variant.columns) {
     columns[c.column] = t.tsvector().generated(() => sqlText(vectorOf(c)));
   }
@@ -126,14 +139,6 @@ export function variantEngine(url: string, variant: Variant): Engine {
   };
 }
 
-/** OKE's reciprocal-rank fusion over id lists, at its default k. */
-export function fuse(lists: readonly (readonly string[])[]): string[] {
-  const named = new Map<string, RankedHit[]>(
-    lists.map((ids, n) => [String(n), ids.map((id, i) => ({ id, score: 0, rank: i + 1 }))]),
-  );
-  return fuseRrf(named).map((h) => h.id);
-}
-
 /** Set up one variant on an empty database and load the documents. */
 export async function openVariant(
   url: string,
@@ -141,7 +146,9 @@ export async function openVariant(
   docs: readonly Doc[],
 ): Promise<Engine> {
   // `testing()` applies the catalog; it is left open so the tables stay.
-  const harness = await testing(open({ url }), { schema: variantSchema(variant) });
+  const harness = await testing(open({ url }), {
+    schema: variantSchema(variant),
+  });
   const engine = variantEngine(url, variant);
   const db = new Bun.SQL(url);
   for (const d of docs) {
@@ -157,80 +164,42 @@ export async function openVariant(
   };
 }
 
-const currentDocs = store.schema.table("docs", {
-  id: field.text().primaryKey(),
-  title: field.text().searchable({ weight: 2 }).notNull(),
-  body: field.text().searchable().notNull(),
-});
-
-const CURRENT_MANIFEST = {
-  version: 1,
-  stores: {
-    app: {
-      facet: "sql",
-      tables: {
-        docs: {
-          columns: {
-            id: { type: "text", sqlName: "id", primaryKey: true },
-            title: { type: "text", sqlName: "title", searchable: { weight: 2 } },
-            body: { type: "text", sqlName: "body", searchable: { weight: 1 } },
-          } satisfies Record<string, DeclaredColumn>,
-        },
-      },
-    },
+const searchDocs = table(
+  "docs",
+  {
+    id: t.text(),
+    title: t.text(),
+    body: t.text(),
+    search: searchText({ title: "A", body: "B" }),
   },
-} as unknown as Manifest;
+  { indexes: (c) => [index(c.search).using("gin")] },
+);
 
-/** The engine tables the current search keeps its corpus statistics in. */
-export async function applyEngineTables(url: string): Promise<void> {
-  await testing(open({ url }), { schema: okeTestSchema() });
-}
-
-/**
- * Turn today's search on for a loaded `docs` table: what `oke db search-backfill`
- * runs (shadow column, GIN index, corpus statistics).
- */
-export async function backfillCurrent(url: string): Promise<void> {
-  const conn = await connectPostgres({ url });
-  const warn = console.warn;
-  console.warn = () => {};
-  try {
-    await runSearchBackfill(conn, CURRENT_MANIFEST, { table: "docs", batchSize: 1000 });
-  } finally {
-    console.warn = warn;
-    await conn.close();
-  }
-}
-
-/** Today's search through `.search()`, the method `fx.store(db).search` calls. */
-export async function currentEngine(url: string): Promise<Engine> {
-  const conn = await connectPostgres({ url });
-  const handle = createSqlStoreHandle("sql:app", {
-    connection: conn,
-    classifications: new Map(),
-    routedRole: "primary",
-    domainDdl: "off",
+/** What an app gets from `okengine/search`: its column, and `searchFor()` as the query. */
+export async function openSearch(url: string, docs: readonly Doc[]): Promise<Engine> {
+  const app = schema({
+    tables: [searchDocs],
+    searchLanguages: [arabicEnglish],
   });
+  // `testing()` applies the catalog; it is left open so the tables stay.
+  const harness = await testing(open({ url }), { schema: app });
+  const db = connect(url, { schema: app });
+  for (const d of docs) await db.docs.insert({ id: d.id, title: d.title, body: d.body });
   return {
-    name: "current",
+    name: "okengine/search",
     search: async (query, limit = K) => {
-      const out = await handle.search(currentDocs, { query, limit });
-      return out.data.map((row) => String(row["id"]));
+      const rows = await db.docs.find({
+        select: ["id"],
+        search: searchFor(query),
+        limit,
+      });
+      return rows.map((r) => r.id);
     },
-    close: () => conn.close(),
+    close: async () => {
+      await db.close();
+      await harness.close();
+    },
   };
-}
-
-export async function openCurrent(url: string, docs: readonly Doc[]): Promise<Engine> {
-  await applyEngineTables(url);
-  const db = new Bun.SQL(url);
-  await db`create table docs (id text primary key, title text not null, body text not null)`;
-  for (const d of docs) {
-    await db`insert into docs (id, title, body) values (${d.id}, ${d.title}, ${d.body})`;
-  }
-  await db.close();
-  await backfillCurrent(url);
-  return currentEngine(url);
 }
 
 const vector = pgvector();
@@ -249,7 +218,10 @@ export async function openVector(
   const harness = await testing(open({ url }), { schema: app });
   const db = connect(url, { schema: app }) as any;
   for (const d of docs) {
-    await db.doc_vectors.insert({ id: d.id, embedding: fakeEmbed(`${d.title} ${d.body}`) });
+    await db.doc_vectors.insert({
+      id: d.id,
+      embedding: fakeEmbed(`${d.title} ${d.body}`),
+    });
   }
   const nearest = async (query: string, limit: number): Promise<string[]> => {
     const rows: Array<{ id: string }> = await db.doc_vectors.find({

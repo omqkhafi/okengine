@@ -8,7 +8,7 @@
 import { join } from "node:path";
 
 import {
-  openCurrent,
+  openSearch,
   openVariant,
   openVector,
   VARIANTS,
@@ -84,9 +84,9 @@ const engines: Engine[] = [];
 try {
   await checkFold(await freshDatabase("fold"));
 
-  const current = await openCurrent(await freshDatabase("current"), docs);
-  engines.push(current);
-  results.push(await measure(current));
+  const search = await openSearch(await freshDatabase("search"), docs);
+  engines.push(search);
+  results.push(await measure(search));
 
   // Every variant twice: all words (OKModel's default), then any word.
   const opened = new Map<string, Engine>();
@@ -131,12 +131,14 @@ for (const group of GROUPS) {
     );
   }
 }
-const now = results[0]!;
+const shipped = results[0]!;
 console.log("\n## queries");
 for (const r of results) {
   const missed = r.perQuery.filter((q) => !q.answered).map((q) => q.id);
-  const worse = r.perQuery.filter((q, i) => q.ndcg < now.perQuery[i]!.ndcg - 1e-9).map((q) => q.id);
+  const worse = r.perQuery
+    .filter((q, i) => q.ndcg < shipped.perQuery[i]!.ndcg - 1e-9)
+    .map((q) => q.id);
   console.log(
-    `- ${r.name}\n  no answer: ${missed.join(" ")}\n  worse than current: ${worse.join(" ")}`,
+    `- ${r.name}\n  no answer: ${missed.join(" ")}\n  worse than okengine/search: ${worse.join(" ")}`,
   );
 }

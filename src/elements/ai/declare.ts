@@ -1,5 +1,5 @@
 /**
- * AI declaration — models, versioned prompts, embeds, agents.
+ * AI declaration — models, versioned prompts, agents.
  *
  * Physics: inference · prompts · embeddings · agents.
  */
@@ -8,7 +8,6 @@ import {
   aiAgentRegistry,
   aiDeciderRegistry,
   aiDecisionRegistry,
-  aiEmbedRegistry,
   aiMcpServerRegistry,
   aiModelRegistry,
   aiPromptRegistry,
@@ -73,12 +72,6 @@ export interface AiPromptOptions {
   readonly timeout?: AiTimeout;
   readonly in?: unknown;
   readonly out?: unknown;
-}
-
-/** Options for {@link ai.embed}. */
-export interface AiEmbedOptions {
-  readonly model?: AiModelDecl | string;
-  readonly into?: { readonly name: string; readonly facet?: string } | string;
 }
 
 /** Who may have to approve one agent tool before it runs. */
@@ -277,14 +270,6 @@ export interface AiPromptDecl {
   readonly out?: unknown;
 }
 
-/** Declared embedding pipeline into `store.index`. */
-export interface AiEmbedDecl {
-  readonly kind: "embed";
-  readonly name: string;
-  readonly model?: string;
-  readonly into?: string;
-}
-
 /** Approval held on one tool. The predicate stays in code. */
 export interface AiAgentApprovalDecl {
   readonly gate: string;
@@ -380,13 +365,6 @@ export interface AiNamespace {
    */
   model(name: string, options?: AiModelOptions): AiModelDecl;
   /**
-   * Declare an embedding pipeline into a store.index.
-   *
-   * @param name - Embed id
-   * @param options - Model + destination index
-   */
-  embed(name: string, options?: AiEmbedOptions): AiEmbedDecl;
-  /**
    * Declare a bounded agent whose tools are the app's own flows.
    *
    * @param name - Agent id
@@ -460,7 +438,6 @@ export interface AiNamespace {
 export function listAiDecls(): {
   readonly models: readonly AiModelDecl[];
   readonly prompts: readonly AiPromptDecl[];
-  readonly embeds: readonly AiEmbedDecl[];
   readonly agents: readonly AiAgentDecl[];
   readonly deciders: readonly AiDeciderDecl[];
   readonly decisions: readonly AiDecisionDecl[];
@@ -469,7 +446,6 @@ export function listAiDecls(): {
   return {
     models: aiModelRegistry.slice(),
     prompts: aiPromptRegistry.slice(),
-    embeds: aiEmbedRegistry.slice(),
     agents: aiAgentRegistry.slice(),
     deciders: aiDeciderRegistry.slice(),
     decisions: aiDecisionRegistry.slice(),
@@ -483,7 +459,6 @@ export function listAiDecls(): {
 export function resetAiDecls(): void {
   aiModelRegistry.length = 0;
   aiPromptRegistry.length = 0;
-  aiEmbedRegistry.length = 0;
   aiAgentRegistry.length = 0;
   aiDeciderRegistry.length = 0;
   aiDecisionRegistry.length = 0;
@@ -541,25 +516,6 @@ export const ai = {
       },
     };
     aiModelRegistry.push(decl);
-    return decl;
-  },
-
-  /**
-   * Declare an embedding pipeline into a store.index.
-   *
-   * @param name - Embed id
-   * @param options - Model + destination index
-   */
-  embed(name: string, options: AiEmbedOptions = {}): AiEmbedDecl {
-    const model = typeof options.model === "string" ? options.model : options.model?.name;
-    const into = typeof options.into === "string" ? options.into : options.into?.name;
-    const decl: AiEmbedDecl = {
-      kind: "embed",
-      name,
-      ...(model !== undefined ? { model } : {}),
-      ...(into !== undefined ? { into } : {}),
-    };
-    aiEmbedRegistry.push(decl);
     return decl;
   },
 

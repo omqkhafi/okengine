@@ -28,8 +28,6 @@ export type {
   AiAgentToolOptions,
   AiToolApproval,
   AiBudgetDecl,
-  AiEmbedDecl,
-  AiEmbedOptions,
   AiMcpServerAuthOptions,
   AiMcpServerDecl,
   AiMcpServerOptions,

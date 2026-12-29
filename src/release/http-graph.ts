@@ -20,8 +20,7 @@ export interface HttpGraphForbidden {
 
 /**
  * Forbidden static imports for `okengine/http`.
- * `zod` and the hybrid-search runtime (`search-runtime`) load on first use
- * elsewhere; a static edge puts them on every cold start.
+ * `zod` loads on first use elsewhere; a static edge puts it on every cold start.
  */
 export const HTTP_STATIC_GRAPH_FORBIDDEN: readonly HttpGraphForbidden[] = [
   {
@@ -31,13 +30,6 @@ export const HTTP_STATIC_GRAPH_FORBIDDEN: readonly HttpGraphForbidden[] = [
       specifier.startsWith("zod/") ||
       specifier.includes("node_modules/zod/") ||
       specifier.includes("node_modules/zod@"),
-  },
-  {
-    id: "hybrid-search runtime",
-    test: (specifier) =>
-      specifier.includes("search-runtime.ts") ||
-      specifier.includes("search-runtime.js") ||
-      /(^|\/)search-runtime$/.test(specifier),
   },
   {
     id: "fx runtime",

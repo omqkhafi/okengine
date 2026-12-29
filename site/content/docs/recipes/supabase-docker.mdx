@@ -41,16 +41,16 @@ refs from `OKE_STORE_SQL_*`. Driver id stays `postgres`.
 <Step>
 ### Use pgvector when you need it
 
+Declare the extension on your schema, as in [search by meaning](/docs/elements/store/search#search-by-meaning):
+
 ```typescript
-drivers: {
-  store: {
-    index: { test: "memory", prod: "pgvector" },
-  },
-},
+import { pgvector } from "okmodel/pg/pgvector";
+
+export const vec = pgvector();
+export const appSchema = schema({ tables, extensions: [vec] });
 ```
 
-`CREATE EXTENSION IF NOT EXISTS vector` runs when the `pgvector` index driver opens —
-the extension ships in this image.
+`oke db migrate` creates the extension — it ships in this image.
 
 </Step>
 
@@ -146,7 +146,7 @@ own Vault / Store · files / Signal for those concerns.
 
 - [Supabase (provider)](/docs/providers/supabase) — managed cloud alternative
 - [Postgres](/docs/recipes/postgres) — generic recipe this one takes precedence over
-- [Store · Index](/docs/elements/store#index) — `pgvector`-backed vector search
+- [Search by meaning](/docs/elements/store/search#search-by-meaning) — `pgvector` vector search
 
 ## Next
 
