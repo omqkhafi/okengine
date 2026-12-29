@@ -23,10 +23,7 @@ import {
 } from "./engines.ts";
 import { dropDatabases, freshDatabase } from "./server.ts";
 import { postgresDriver } from "../../drivers/postgres.ts";
-import {
-  searchApp,
-  searchSchema,
-} from "../../elements/store/search.fixture.ts";
+import { searchApp, searchSchema } from "../../elements/store/search.fixture.ts";
 import { createStoreRuntime } from "../../elements/store/runtime.ts";
 import { oke } from "../../kernel/app.ts";
 import { signedPostgres } from "../../kernel/signed-db.fixture.ts";
@@ -108,9 +105,7 @@ async function latency(engine: Engine) {
     samples: samples.length,
     p50Ms: percentile(samples, 50),
     p95Ms: percentile(samples, 95),
-    p95ByGroup: Object.fromEntries(
-      [...byGroup].map(([g, s]) => [g, percentile(s, 95)]),
-    ),
+    p95ByGroup: Object.fromEntries([...byGroup].map(([g, s]) => [g, percentile(s, 95)])),
   };
 }
 
@@ -122,10 +117,7 @@ const TENANT = "a";
  * tenant, `searchFor()` inside a flow, `limit` 20.
  */
 async function measureSearch(docs: readonly Doc[]) {
-  const fixture = new URL(
-    "../../elements/store/search.fixture.ts",
-    import.meta.url,
-  ).pathname;
+  const fixture = new URL("../../elements/store/search.fixture.ts", import.meta.url).pathname;
   const database = await signedPostgres(
     process.env.OKE_TEST_POSTGRES_URL!,
     `import { searchSchema } from ${JSON.stringify(fixture)};
@@ -149,9 +141,7 @@ export const appSchema = searchSchema("column", [process.env.OKE_CONTEXT_KEY!]).
        where indrelid = 'articles'::regclass and pg_get_indexdef(indexrelid) like '%gin%'`,
     );
 
-    const { db: store, bindings } = searchApp(
-      searchSchema("column", [KEY]).schema,
-    );
+    const { db: store, bindings } = searchApp(searchSchema("column", [KEY]).schema);
     const app = oke({
       name: "search-scale",
       stores: [store],
@@ -180,10 +170,7 @@ export const appSchema = searchSchema("column", [process.env.OKE_CONTEXT_KEY!]).
     const engine: Engine = {
       name: "okengine/search, one tenant, limit 20",
       search: async (q) => {
-        const result = await search(
-          { q: `${q} zzq${call++}` },
-          { tenant: TENANT },
-        );
+        const result = await search({ q: `${q} zzq${call++}` }, { tenant: TENANT });
         const rows = result.data as Array<{ id: string }> | null;
         if (!rows) throw new Error(JSON.stringify(result.error));
         fewest = Math.min(fewest, rows.length);
@@ -192,10 +179,7 @@ export const appSchema = searchSchema("column", [process.env.OKE_CONTEXT_KEY!]).
       close: async () => {},
     };
     const measured = await latency(engine);
-    if (fewest < 1)
-      throw new Error(
-        "a query found nothing: the timing would not be a search",
-      );
+    if (fewest < 1) throw new Error("a query found nothing: the timing would not be a search");
     return {
       name: engine.name,
       indexBytes: sizes.index_bytes,
@@ -224,12 +208,9 @@ async function measureVariant(variant: Variant, docs: readonly Doc[]) {
     "select indexname as name, indexdef as ddl from pg_indexes where tablename = 'docs' and indexdef like '%gin%'",
   );
   if (columns.length === 0 || indexes.length !== columns.length) {
-    throw new Error(
-      `${variant.name}: expected one generated column and one GIN index each`,
-    );
+    throw new Error(`${variant.name}: expected one generated column and one GIN index each`);
   }
-  for (const c of columns)
-    await db.unsafe(`alter table docs drop column ${c.name}`);
+  for (const c of columns) await db.unsafe(`alter table docs drop column ${c.name}`);
   await load(db, docs);
   await db.unsafe("vacuum analyze docs");
   const before = await tableBytes(db, "docs");
@@ -242,9 +223,7 @@ async function measureVariant(variant: Variant, docs: readonly Doc[]) {
   await db.unsafe("vacuum analyze docs");
   let indexBytes = 0;
   for (const i of indexes) {
-    const [row] = await db.unsafe(
-      `select pg_relation_size('${i.name}')::float8 as n`,
-    );
+    const [row] = await db.unsafe(`select pg_relation_size('${i.name}')::float8 as n`);
     indexBytes += row.n;
   }
   const columnBytes = (await tableBytes(db, "docs")) - before;
@@ -313,27 +292,19 @@ async function measureHnsw() {
   );
 
   const query = vectorSource(3);
-  const queries = Array.from(
-    { length: VECTOR_QUERIES },
-    () => `[${query().join(",")}]`,
-  );
+  const queries = Array.from({ length: VECTOR_QUERIES }, () => `[${query().join(",")}]`);
   const top = async (sql: string, q: string) => {
     const t0 = performance.now();
     const rows: Array<{ id: number }> = await db.unsafe(sql, [q]);
     return { ids: rows.map((r) => r.id), ms: performance.now() - t0 };
   };
   // `+ 0` hides the operator from the index: an exact scan.
-  const exactSql =
-    "select id from items order by (embedding <=> $1::vector) + 0 limit 10";
-  const approxSql =
-    "select id from items order by embedding <=> $1::vector limit 10";
+  const exactSql = "select id from items order by (embedding <=> $1::vector) + 0 limit 10";
+  const approxSql = "select id from items order by embedding <=> $1::vector limit 10";
   const exact: Array<{ ids: number[]; ms: number }> = [];
   for (const q of queries) exact.push(await top(exactSql, q));
-  const [plan] = await db.unsafe(`explain (format json) ${approxSql}`, [
-    queries[0],
-  ]);
-  if (!JSON.stringify(plan).includes(index.name))
-    throw new Error("the HNSW index is not used");
+  const [plan] = await db.unsafe(`explain (format json) ${approxSql}`, [queries[0]]);
+  if (!JSON.stringify(plan).includes(index.name)) throw new Error("the HNSW index is not used");
 
   const search = [];
   for (const efSearch of [40, 100, 200]) {
@@ -367,27 +338,13 @@ async function measureHnsw() {
   };
 }
 
-const out = join(
-  import.meta.dir,
-  "..",
-  "results",
-  "search-relevance-scale.json",
-);
+const out = join(import.meta.dir, "..", "results", "search-relevance-scale.json");
 try {
   const docs = corpus();
   const lexical: object[] = [await measureSearch(docs)];
   console.log(lexical.at(-1));
-  for (const name of [
-    "two: arabic, english",
-    "two: arabic+fold, english",
-    "arabic",
-  ]) {
-    lexical.push(
-      await measureVariant(
-        anyWordOf(VARIANTS.find((v) => v.name === name)!),
-        docs,
-      ),
-    );
+  for (const name of ["two: arabic, english", "two: arabic+fold, english", "arabic"]) {
+    lexical.push(await measureVariant(anyWordOf(VARIANTS.find((v) => v.name === name)!), docs));
     console.log(lexical.at(-1));
   }
   // The default all-words match, to price what any-word matching costs.

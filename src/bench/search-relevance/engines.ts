@@ -7,12 +7,7 @@ import { connect, open } from "okmodel/pg/bun";
 import { pgvector } from "okmodel/pg/pgvector";
 import { testing } from "okmodel/testing";
 
-import {
-  arabicEnglish,
-  fuse,
-  searchFor,
-  searchText,
-} from "../../elements/store/search.ts";
+import { arabicEnglish, fuse, searchFor, searchText } from "../../elements/store/search.ts";
 import { fakeEmbed, EMBED_DIMS } from "./embed.ts";
 import { fold, foldSql } from "./fold.ts";
 import { K } from "./metrics.ts";
@@ -87,9 +82,7 @@ export function anyWordOf(variant: Variant): Variant {
 
 /** `sql` text that OKModel stores as written. */
 function sqlText(text: string) {
-  return sql(
-    Object.assign([text], { raw: [text] }) as unknown as TemplateStringsArray,
-  );
+  return sql(Object.assign([text], { raw: [text] }) as unknown as TemplateStringsArray);
 }
 
 function vectorOf(c: Lexical): string {
@@ -123,11 +116,7 @@ export function variantSchema(variant: Variant) {
 export function variantEngine(url: string, variant: Variant): Engine {
   // The schema is built from data, so the client's row types are not known here.
   const db = connect(url, { schema: variantSchema(variant) }) as any;
-  const one = async (
-    c: Lexical,
-    query: string,
-    limit: number,
-  ): Promise<string[]> => {
+  const one = async (c: Lexical, query: string, limit: number): Promise<string[]> => {
     let text = c.folded ? fold(query) : query;
     if (variant.anyWord) text = text.split(/\s+/).join(" or ");
     const options = { language: c.language };
@@ -142,11 +131,8 @@ export function variantEngine(url: string, variant: Variant): Engine {
   return {
     name: variant.name,
     search: async (query, limit = K) => {
-      if (variant.columns.length === 1)
-        return one(variant.columns[0]!, query, limit);
-      const lists = await Promise.all(
-        variant.columns.map((c) => one(c, query, FUSE_DEPTH)),
-      );
+      if (variant.columns.length === 1) return one(variant.columns[0]!, query, limit);
+      const lists = await Promise.all(variant.columns.map((c) => one(c, query, FUSE_DEPTH)));
       return fuse(lists).slice(0, limit);
     },
     close: () => db.close(),
@@ -190,10 +176,7 @@ const searchDocs = table(
 );
 
 /** What an app gets from `okengine/search`: its column, and `searchFor()` as the query. */
-export async function openSearch(
-  url: string,
-  docs: readonly Doc[],
-): Promise<Engine> {
+export async function openSearch(url: string, docs: readonly Doc[]): Promise<Engine> {
   const app = schema({
     tables: [searchDocs],
     searchLanguages: [arabicEnglish],
@@ -201,8 +184,7 @@ export async function openSearch(
   // `testing()` applies the catalog; it is left open so the tables stay.
   const harness = await testing(open({ url }), { schema: app });
   const db = connect(url, { schema: app });
-  for (const d of docs)
-    await db.docs.insert({ id: d.id, title: d.title, body: d.body });
+  for (const d of docs) await db.docs.insert({ id: d.id, title: d.title, body: d.body });
   return {
     name: "okengine/search",
     search: async (query, limit = K) => {
@@ -262,10 +244,10 @@ export async function openVector(
     hybrid: (lexical) => ({
       name: `hybrid: ${lexical.name} + vector (fake embedder)`,
       search: async (query, limit = K) =>
-        fuse([
-          await lexical.search(query, FUSE_DEPTH),
-          await nearest(query, FUSE_DEPTH),
-        ]).slice(0, limit),
+        fuse([await lexical.search(query, FUSE_DEPTH), await nearest(query, FUSE_DEPTH)]).slice(
+          0,
+          limit,
+        ),
       close: async () => {},
     }),
   };

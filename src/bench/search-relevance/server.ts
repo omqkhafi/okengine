@@ -6,10 +6,7 @@ const base = process.env.OKE_TEST_POSTGRES_URL;
 const made: string[] = [];
 
 async function onServer(statement: string): Promise<void> {
-  if (!base)
-    throw new Error(
-      "Set OKE_TEST_POSTGRES_URL to a PostgreSQL 16 server with pgvector",
-    );
+  if (!base) throw new Error("Set OKE_TEST_POSTGRES_URL to a PostgreSQL 16 server with pgvector");
   const admin = new Bun.SQL(base, { max: 1 });
   try {
     await admin.unsafe(statement);

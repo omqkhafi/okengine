@@ -27,15 +27,9 @@ const GROUPS = ["all", "ar", "en", "mixed"] as const;
 /** The SQL fold and the query fold must be the same function. */
 async function checkFold(url: string): Promise<void> {
   const db = new Bun.SQL(url);
-  for (const text of [
-    ...docs.flatMap((d) => [d.title, d.body]),
-    ...queries.map((q) => q.text),
-  ]) {
-    const [row] = await db.unsafe(`select ${foldSql("$1::text")} as folded`, [
-      text,
-    ]);
-    if (row.folded !== fold(text))
-      throw new Error(`fold differs between SQL and TS: ${text}`);
+  for (const text of [...docs.flatMap((d) => [d.title, d.body]), ...queries.map((q) => q.text)]) {
+    const [row] = await db.unsafe(`select ${foldSql("$1::text")} as folded`, [text]);
+    if (row.folded !== fold(text)) throw new Error(`fold differs between SQL and TS: ${text}`);
   }
   await db.close();
 }
@@ -97,11 +91,7 @@ try {
   // Every variant twice: all words (OKModel's default), then any word.
   const opened = new Map<string, Engine>();
   for (const variant of [...VARIANTS, ...VARIANTS.map(anyWordOf)]) {
-    const engine = await openVariant(
-      await freshDatabase("variant"),
-      variant,
-      docs,
-    );
+    const engine = await openVariant(await freshDatabase("variant"), variant, docs);
     engines.push(engine);
     opened.set(variant.name, engine);
     results.push(await measure(engine));
@@ -111,11 +101,8 @@ try {
   const bestOf = (any: boolean): Engine =>
     opened.get(
       results
-        .filter(
-          (r) => opened.has(r.name) && r.name.endsWith(", any word") === any,
-        )
-        .toSorted((a, b) => b.groups["all"]!.ndcg - a.groups["all"]!.ndcg)[0]!
-        .name,
+        .filter((r) => opened.has(r.name) && r.name.endsWith(", any word") === any)
+        .toSorted((a, b) => b.groups["all"]!.ndcg - a.groups["all"]!.ndcg)[0]!.name,
     )!;
 
   const vectorEngines = await openVector(await freshDatabase("vector"), docs);
@@ -135,9 +122,7 @@ await Bun.write(
 );
 
 for (const group of GROUPS) {
-  console.log(
-    `\n## ${group}\n| engine | nDCG@10 | recall@10 | MRR | answered | empty |`,
-  );
+  console.log(`\n## ${group}\n| engine | nDCG@10 | recall@10 | MRR | answered | empty |`);
   console.log("|---|---|---|---|---|---|");
   for (const r of results) {
     const g = r.groups[group]!;
