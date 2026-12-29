@@ -463,6 +463,8 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 🐛 Fixed
 
+#### Schema facts
+
 - **The schema facts step passes the current environment to its child process,** so a variable set at run time reaches the schema it imports.
 
 #### Engine tables in schema `oke`

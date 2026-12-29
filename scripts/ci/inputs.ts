@@ -89,6 +89,7 @@ export const NOT_AN_INPUT: Readonly<Record<string, string>> = {
   "src/cli/dev.test.ts": "spawns the CLI by path and reads its own temp project",
   "src/drivers/clock-postgres.test.ts": "spawns a child script by path",
   "src/elements/signal.test.ts": "spawns child scripts by path",
+  "src/elements/store/audit.test.ts": "writes its migrations to a temp folder and reads them there",
   "src/kernel/journal-boot.test.ts": "spawns a child script by path",
   "src/kernel/boot-bind/honor-config.test.ts": "globs its own temp folder",
 };
