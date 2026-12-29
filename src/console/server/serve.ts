@@ -43,6 +43,7 @@ export const CONSOLE_SPA_PATHS = [
   "/overview",
   "/flows",
   "/flows/decisions",
+  "/audit",
   "/store",
   "/vault",
   "/observability",

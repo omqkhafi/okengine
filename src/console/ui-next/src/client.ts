@@ -234,6 +234,67 @@ async function consoleFetch<T>(path: string, init?: RequestInit): Promise<Consol
   return body;
 }
 
+/** One change of one row, from `audit()` of `okengine/audit`. */
+export interface AuditEntry {
+  readonly id: string;
+  readonly at: string;
+  readonly tenant: string | null;
+  readonly principal: string;
+  readonly kind: string | null;
+  readonly actor: string | null;
+  readonly surface: string | null;
+  readonly request: string | null;
+  readonly login: string;
+  readonly table: string;
+  readonly op: "insert" | "update" | "delete";
+  readonly rowKey: string;
+  /** The row, or for an update the changed columns as `[before, after]`. */
+  readonly changes: Record<string, unknown>;
+}
+
+/** One page, newest first. `enabled: false` when no schema carries a log. */
+export interface AuditPageResult {
+  readonly enabled: boolean;
+  readonly tables: readonly string[];
+  readonly entries: readonly AuditEntry[];
+  /** `before` of the next page. */
+  readonly next?: string;
+}
+
+/** What narrows the audit list. */
+export interface AuditListInput {
+  readonly table?: string;
+  readonly rowKey?: string;
+  readonly person?: string;
+  readonly tenant?: string;
+  readonly op?: AuditEntry["op"];
+  readonly from?: string;
+  readonly to?: string;
+  readonly before?: string;
+}
+
+/** QUERY /console/audit */
+export async function auditList(body: AuditListInput): Promise<ConsoleApiResult<AuditPageResult>> {
+  return consoleFetch<AuditPageResult>("/console/audit", {
+    method: "QUERY",
+    body: JSON.stringify(body),
+  });
+}
+
+/** QUERY /console/audit/row — the history of one data browser row. */
+export async function auditRow(body: {
+  readonly ref: string;
+  readonly table: string;
+  readonly row: Readonly<Record<string, unknown>>;
+  readonly tenant?: string;
+  readonly before?: string;
+}): Promise<ConsoleApiResult<AuditPageResult>> {
+  return consoleFetch<AuditPageResult>("/console/audit/row", {
+    method: "QUERY",
+    body: JSON.stringify(body),
+  });
+}
+
 /**
  * GET /console/setup/status
  */

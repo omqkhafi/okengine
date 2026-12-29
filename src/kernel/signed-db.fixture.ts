@@ -94,8 +94,12 @@ export interface SignedPostgres {
   readonly catalogDir: string;
   /** Each role's login URL. */
   readonly urls: Readonly<Record<OkeDbRoleKey, string>>;
+  /** The app directory `okm` runs in: its `migrations/` folder holds what was generated. */
+  readonly root: string;
+  /** `okm generate` again, with these variables for the schema module. */
+  generate(name: string, env: Record<string, string>, args?: readonly string[]): Promise<void>;
   /** `okm migrate apply` again, with these variables for the schema module. */
-  apply(env: Record<string, string>): Promise<void>;
+  apply(env: Record<string, string>, args?: readonly string[]): Promise<void>;
   /**
    * What an app made with `previousRoles` does to upgrade: the starter's config, then
    * `oke dev` (the roles), `okm generate` and `okm migrate apply`.
@@ -170,7 +174,10 @@ export async function signedPostgres(
       vault: role[OKE_DB_URL_ENV.vault]!,
       viewer: role[OKE_DB_URL_ENV.viewer]!,
     },
-    apply: (next) => okm(root, ["migrate", "apply"], { ...role, ...next }),
+    root,
+    generate: (name, next, args = []) =>
+      okm(root, ["generate", name, ...args], { ...role, ...next }),
+    apply: (next, args = []) => okm(root, ["migrate", "apply", ...args], { ...role, ...next }),
     async upgrade() {
       await writeConfig(root, starterRoles(names));
       await applyRoles();

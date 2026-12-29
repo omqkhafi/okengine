@@ -1,6 +1,6 @@
 /**
  * Remember each Console module's last URL search so sidebar hops
- * restore Overview / Flows / Store / Observability / Vault / Access instead of wiping them.
+ * restore Overview / Flows / Store / Observability / Vault / Access / Audit instead of wiping them.
  */
 
 /** Authenticated Console modules that own URL search. */
@@ -11,6 +11,7 @@ export const CONSOLE_MODULE_PATHS = [
   "/observability",
   "/vault",
   "/access",
+  "/audit",
 ] as const;
 
 /** Pathname for a Console module. */

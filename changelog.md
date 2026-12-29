@@ -14,6 +14,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 💥 Breaking Changes
 
+#### Audit log
+
+- **`oke test` and Keel now read `OKE_CONTEXT_KEY`.** Keel's schema has an `okeSession()`, so it needs the key (`oke dev` writes one, `oke test` sets a random one for the run). Upgrading a Keel database that ran the earlier migrations needs `oke migrate --allow-protected` once, because `0009_audit-log` revokes `PUBLIC` from the audit functions.
+
 #### Engine tables live in schema `oke`
 
 - **The engine tables moved from `public` to the PostgreSQL schema `oke`, and the six Console tables to `oke_console`.** `okeTables`, `okeAuthTables`, `okeVaultTables` and `okeConsoleTables` declare the schema themselves, so one `schema()` holds all of them: delete any second `schema()` with `namespace: "oke_console"`. Your own SQL that reads an engine table has to name the schema, because `oke` is not on `search_path`.
@@ -82,6 +86,13 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - `oke dev` writes `OKE_CONTEXT_KEY` to `.env.local`; `oke doctor` reports a missing or short key, a key table the app login can reach, and clock skew.
 
 ### ✨ Added
+
+#### Audit log
+
+- **`audit()` from `okengine/audit` records who changed which row, and when.** `audit(session, tables, { keep, reveal })` returns plain OKModel objects for `schema()`: the table `oke.oke_audit`, three statement triggers per table with transition tables, one `security definer` function, and `oke.oke_audit_prune()`. `.hidden()` and `.sensitive()` values are stored as `[redacted]`. The app prunes rows older than `keep` (default 13 months) at boot and hourly. See [Audit log](site/content/docs/elements/store/audit.mdx).
+- **The Console has an Audit page and a History tab on a data browser row,** in English and Arabic.
+- **`oke.oke_audit` is a new optional engine table,** and `OKE1126` is the error for a bad `audit()` call.
+- Known limit, in OKModel: a database it already provisioned needs `--allow-protected` when a migration adds or changes the audit functions, and so does `oke db push`.
 
 #### Row access rules
 
@@ -451,6 +462,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Linting runs on Bun's built-in `bun lint --type-aware` instead of the `oxlint` and `oxlint-tsgolint` packages (`lint:repo`, `lint:fix`). `.oxlintrc.json` stays: Bun reads it, and `bun lint --doctor` reports 204 rules native, none in JavaScript. The effective root config is the same 111 rules at the same levels. The gate (`--quiet`, errors only) gives the same result as before, including on an injected `react/jsx-key` error. Warning counts differ on two rules, because Bun's engine is newer than `oxlint` 1.98: `typescript/no-meaningless-void-operator` 40 → 1 and `jsx-a11y/prefer-tag-over-role` 2 → 10 (827 → 796 warnings in all). The type-aware rules run without the `tsgolint` binary. `oxlint` and `oxlint-tsgolint` leave the root `devDependencies`.
 
 ### 🐛 Fixed
+
+#### Schema facts
+
+- **The schema facts step passes the current environment to its child process,** so a variable set at run time reaches the schema it imports.
 
 #### Engine tables in schema `oke`
 

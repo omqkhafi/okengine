@@ -22,6 +22,7 @@ const FEATURES_ROOT = `${UI_ROOT}/features`;
  */
 export const CONSOLE_UI_FEATURE_DIRS = [
   "access",
+  "audit",
   "auth",
   "flows",
   "not-found",

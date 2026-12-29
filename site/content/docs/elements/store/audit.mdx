@@ -1,0 +1,133 @@
+---
+title: "Audit log"
+description: "Who changed which row and when: audit() declares a log table, one function and three triggers per table, and the Console shows it."
+icon: "History"
+source: "docs/spec/unified-theory.md"
+---
+
+`audit()` records every insert, update and delete of the tables you list, with who made it. PostgreSQL triggers write the log, so a Flow, the Console, `unscoped()` work, `psql` and a migration are all recorded, and no code changes in a Flow.
+
+It is plain OKModel objects, like [`access()`](/docs/elements/gate/rls#access-policies): `okm generate` prints all of it, and nothing is added at run time.
+
+## Quick start
+
+```typescript title="src/db/schema.ts"
+import { audit } from "okengine/audit";
+import { okeSession } from "okengine/session-context";
+import { okeTables } from "okengine/tables";
+import { schema } from "okmodel/pg";
+import { rlsTenancy } from "okmodel/tenancy";
+
+export const session = okeSession({
+  keys: [process.env.OKE_CONTEXT_KEY, process.env.OKE_CONTEXT_KEY_PREVIOUS],
+});
+
+const tables = [invoices, plans, lines];
+const trail = audit(session, tables, {
+  keep: "13 months", // the default
+  reveal: { invoices: ["mail"] }, // show a sensitive column's values
+});
+
+export const appSchema = schema({
+  tables: [...okeTables, ...trail.tables, ...tables],
+  functions: trail.functions,
+  triggers: trail.triggers,
+  tenancy: rlsTenancy({ key: "tenantId", type: "text" }),
+  session,
+});
+```
+
+Then `oke db generate`, review the migration and `oke migrate`.
+
+- `session` is required and must be an [`okeSession()`](/docs/elements/gate/rls#signed-context). The log reads who is working from it, so the app needs `OKE_CONTEXT_KEY`, with column tenancy too.
+- A table is audited because it is in the list. An engine table, or a table without a primary key, is refused by name.
+- `reveal` names tables and field keys. An unknown one, a `.hidden()` column or a bad `keep` span stops the schema from loading with [OKE1126](/docs/reference/errors).
+
+<Callout title="Adding it to a database that already has tables">
+  OKModel revokes `PUBLIC` from the audit functions, and it asks for a flag to do that on a database
+  it has already provisioned: `oke migrate --allow-protected`. A fresh database needs no flag. The
+  same applies to a later migration that changes the audit functions (a new audited table, a new
+  `.sensitive()` or `.hidden()` column, a renamed column), and to `oke db push` at any time.
+</Callout>
+
+## What a row holds
+
+The log is `oke.oke_audit`.
+
+| Column       | Holds                                                                                        |
+| ------------ | -------------------------------------------------------------------------------------------- |
+| `id`         | Identity. Read newest first by it.                                                           |
+| `at`         | When the statement's transaction started.                                                    |
+| `tenant`     | The row's tenant column, else the signed tenant.                                             |
+| `principal`  | The signed principal. Empty when there was no context.                                       |
+| `kind`       | `user`, `system`, `operator`.                                                                |
+| `actor`      | Who acted for the principal: a Console operator.                                             |
+| `surface`    | `http`, `console`, a signal, a clock.                                                        |
+| `request`    | The request or run id.                                                                       |
+| `login`      | The database login. `oke_console` for a Console edit.                                        |
+| `table_name` | SQL table name.                                                                              |
+| `op`         | `insert`, `update` or `delete`.                                                              |
+| `row_key`    | The primary key as text, or a JSON array for a composite key.                                |
+| `changes`    | An insert or delete holds the row. An update holds the changed columns as `[before, after]`. |
+
+An update that changes nothing writes no row. A changed primary key is recorded as a delete and an insert, and `on conflict do update` as an update. A cascade delete is recorded on each audited table it reaches.
+
+| Who wrote                    | What the row says                                          |
+| ---------------------------- | ---------------------------------------------------------- |
+| A signed-in user             | `principal` is the user, `kind` is `user`.                 |
+| A system job                 | `kind` is `system`.                                        |
+| A Console operator           | `actor` is the operator, `login` is `oke_console`.         |
+| Raw SQL, `psql`, a migration | `principal` is empty and `login` names the database login. |
+
+A forged context is refused, and the write fails.
+
+## Redaction
+
+`.hidden()` and `.sensitive()` columns are stored as `"[redacted]"`: the log shows that they changed and never holds the value. List a `.sensitive()` field in `reveal` to store its values. A `.hidden()` column cannot be revealed. On the Console, a column your store classifies as PII stays masked even when `reveal` stored it.
+
+Generated columns, `bytea`, `tsvector` and vector columns are left out. An update that changes only those writes no row.
+
+## What is not recorded
+
+- **Reads.** Nothing records who looked at a row.
+- **`truncate`.** It fires no row or statement trigger here.
+- **Schema changes.** `alter table` and `drop table` leave no entry.
+- **Rolled-back work.** A transaction that rolls back leaves nothing.
+
+## Who can read it
+
+`oke_app` has no grant at all: it cannot read, insert, delete or truncate the log, disable a trigger or call the trigger function. `oke_viewer` may `select`, which is how the Console reads it. The migration role owns it, so it, and a database superuser, can change it: the log is not evidence against whoever owns the database.
+
+## Retention
+
+Rows older than `keep` (default `"13 months"`) are deleted by `oke.oke_audit_prune()`, 10,000 at a time. The app calls it at boot and once an hour until a batch comes back short. Two instances skip each other's locked rows. A failure is a warning, never a stopped app.
+
+The span is inside the function's body, and `oke_app` may only execute it, so the app cannot delete anything newer. Changing `keep` is a migration. `keep: "forever"` declares no prune function.
+
+There are no partitions on purpose: with monthly partitions, a write to any audited table fails when next month's partition is missing, and only the migration role can create it.
+
+## In the Console
+
+- **Audit** lists the log newest first, with filters for table, row key, person, tenant, operation and period. A row opens to a before and after view. The page follows the browser's language, English or Arabic; `?lang=ar` chooses.
+- A row of the data browser has a **History** tab: the same list for its table, key and tenant.
+
+Both only read. There is no edit and no export.
+
+## Cost
+
+Measured on PostgreSQL 16, one client, median:
+
+| Write                | Without audit | With audit |
+| -------------------- | ------------- | ---------- |
+| One insert           | 1.0 ms        | 1.3 ms     |
+| One update           | 1.2 ms        | 1.6 ms     |
+| Insert of 5,000 rows | 32 ms         | 99 ms      |
+
+The triggers are statement triggers with transition tables, so a large statement pays once for the function call and then per row for the log insert. The log grows by one row per changed row: size `keep` with that in mind.
+
+## Next
+
+<Cards>
+  <Card title="Row-level security" href="/docs/elements/gate/rls" />
+  <Card title="Engine tables" href="/docs/reference/engine-tables" />
+</Cards>

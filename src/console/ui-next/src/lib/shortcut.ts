@@ -64,6 +64,7 @@ export type ConsoleShortcutId =
   | "store"
   | "vault"
   | "access"
+  | "audit"
   | "observability";
 
 const MODULE_DIGIT: Readonly<
@@ -75,6 +76,7 @@ const MODULE_DIGIT: Readonly<
   observability: "4",
   vault: "5",
   access: "6",
+  audit: "7",
 };
 
 /**
@@ -97,6 +99,7 @@ export const MODULE_DIGIT_PATH: Readonly<Record<string, ConsoleModulePath>> = {
   "4": "/observability",
   "5": "/vault",
   "6": "/access",
+  "7": "/audit",
 };
 
 /**

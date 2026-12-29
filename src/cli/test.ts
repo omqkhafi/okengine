@@ -21,6 +21,7 @@ Does not start Docker Compose.
 Environment (set if unset):
   NODE_ENV=test
   OKE_PGLITE_URL=memory://
+  OKE_CONTEXT_KEY=<random, this run only>
 `);
       return 0;
     }
@@ -31,6 +32,13 @@ Environment (set if unset):
   }
   if (process.env.OKE_PGLITE_URL === undefined || process.env.OKE_PGLITE_URL === "") {
     process.env.OKE_PGLITE_URL = "memory://";
+  }
+
+  // A schema with `okeSession()` reads the key when it is imported.
+  if (process.env.OKE_CONTEXT_KEY === undefined || process.env.OKE_CONTEXT_KEY === "") {
+    process.env.OKE_CONTEXT_KEY = Buffer.from(crypto.getRandomValues(new Uint8Array(48))).toString(
+      "base64url",
+    );
   }
 
   try {

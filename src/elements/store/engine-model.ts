@@ -44,7 +44,8 @@ export const ENGINE_STATE_TABLES = [
  * tables like {@link ENGINE_STATE_TABLES} (the Manifest keeps them apart from
  * the application's), but a schema carries them only when the app enables the
  * element that uses them: `okeVaultTables` with the built-in vault,
- * `okeAuthTables` with built-in auth, `okeConsoleTables` with the Console.
+ * `okeAuthTables` with built-in auth, `okeConsoleTables` with the Console,
+ * `audit()` (`okengine/audit`) with the audit log.
  */
 export const ENGINE_OPTIONAL_TABLES = {
   vault: [
@@ -55,6 +56,7 @@ export const ENGINE_OPTIONAL_TABLES = {
     "oke_vault_status",
   ],
   auth: ["oke_api_keys", "oke_identities", "oke_credentials"],
+  audit: ["oke_audit"],
   console: [
     "oke_operators",
     "oke_operator_credentials",

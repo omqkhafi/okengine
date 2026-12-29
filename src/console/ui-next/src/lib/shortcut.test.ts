@@ -31,6 +31,7 @@ describe("consoleShortcut", () => {
     expect(MODULE_DIGIT_PATH["4"]).toBe("/observability");
     expect(MODULE_DIGIT_PATH["5"]).toBe("/vault");
     expect(MODULE_DIGIT_PATH["6"]).toBe("/access");
+    expect(MODULE_DIGIT_PATH["7"]).toBe("/audit");
   });
 });
 

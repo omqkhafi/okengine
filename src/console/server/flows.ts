@@ -856,6 +856,10 @@ export function createConsoleBindings(state: ConsoleState): ConsoleBindings {
       }),
       channelSendTest,
     ),
+    ...lazyRequire<typeof import("./audit-flows.ts")>(
+      import.meta.dir,
+      ["audit", "flows"].join("-"),
+    ).auditConsoleBindings(state),
     ...lazyRequire<typeof import("./decisions-flows.ts")>(
       import.meta.dir,
       ["decisions", "flows"].join("-"),

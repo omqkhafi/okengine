@@ -54,6 +54,7 @@ export default schema({
 | `okeAuthTables`    | `oke`         | 3      | API keys, identities, credentials                                                             |
 | `okeVaultTables`   | `oke`         | 5      | Secrets, keys, audit, master, status                                                          |
 | `okeConsoleTables` | `oke_console` | 6      | Console operators and their sessions                                                          |
+| `audit()`          | `oke`         | 1      | The [audit log](/docs/elements/store/audit) (optional, from `okengine/audit`)                 |
 
 Every table is `global("engine state")`, and tenant ids are `text`.
 
@@ -245,6 +246,7 @@ The built-in vault connects as `oke_vault` (`VAULT_DATABASE_URL`), never as the 
 | ------------------- | ------------------------------ | ---------------------------------------------------------------- |
 | `oke_vault_secrets` | select, insert, update, delete | Versions are written, soft-deleted, purged                       |
 | `oke_vault_keys`    | select, insert, update         | Inserted and re-wrapped; they leave with their secret by cascade |
+| `oke_audit`         | none (`oke_viewer`: select)    | Only the triggers write it, only the prune function deletes      |
 | `oke_vault_audit`   | select, insert, delete         | The chain is appended and read; only retention deletes           |
 | `oke_vault_master`  | select, insert, update         | Created and re-keyed; never deleted                              |
 | `oke_vault_status`  | select, insert, update         | The singleton row is created and updated                         |

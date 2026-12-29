@@ -16,6 +16,7 @@ const PAGE_TITLES: Record<string, string> = {
   "/observability": "Observability",
   "/vault": "Vault",
   "/access": "Access",
+  "/audit": "Audit",
   "/monitoring": "Observability",
 };
 

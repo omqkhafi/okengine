@@ -288,6 +288,9 @@ describe("oke build — the app's own apps", () => {
     "Keel builds on the bun target",
     async () => {
       const outdir = await mkdtemp(join(tmpdir(), "oke-build-keel-"));
+      // Keel's schema has an `okeSession()`, so importing it reads the signing key.
+      const before = process.env.OKE_CONTEXT_KEY;
+      process.env.OKE_CONTEXT_KEY = "keel-build-context-key-0123456789abcdefgh";
       try {
         let out = "";
         const code = await runBuild({ rootDir: keel, outdir, write: (t) => (out += t) });
@@ -295,6 +298,8 @@ describe("oke build — the app's own apps", () => {
         expect(out).toContain("oke build: bun → ");
         expect(existsSync(join(outdir, "app.js"))).toBe(true);
       } finally {
+        if (before === undefined) delete process.env.OKE_CONTEXT_KEY;
+        else process.env.OKE_CONTEXT_KEY = before;
         await rm(outdir, { recursive: true, force: true });
       }
     },
