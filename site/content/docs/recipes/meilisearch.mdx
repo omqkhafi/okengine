@@ -11,7 +11,7 @@ you need it (index does **not** auto-promote under Compose).
 
 <Callout title="The one rule">
   Index stays `memory` in every environment until you set the driver map explicitly — there is no
-  silent fallback to Meilisearch or pgvector.
+  silent fallback to Meilisearch.
 </Callout>
 
 ## Quick start
@@ -53,7 +53,7 @@ Recipe injects into the container:
 <Step>
 ### Search from a flow
 
-Use `store.index(…)` without `{ dims }` for full-text (vector dims select pgvector).
+Use `store.index(…)` without `{ dims }` for full-text.
 Writes wait on Meilisearch tasks before returning.
 
 </Step>
@@ -87,8 +87,8 @@ Always set a non-empty `OKE_STORE_INDEX_KEY` when `MEILI_ENV=production` — Mei
 refuses insecure production mode without a master key. Prefer network isolation (compose
 network only) plus the key; do not publish `:7700` on the public internet without auth.
 
-Vector `ai.embed` into a meilisearch index fails loud — embeddings need `pgvector`,
-not FTS. See [Store · Index](/docs/elements/store#index).
+Embeddings belong in a vector column of your own table, not in Meilisearch: see
+[search by meaning](/docs/elements/store/search#search-by-meaning).
 
 ## What the recipe configures
 
@@ -132,7 +132,7 @@ surfaces as `meilisearch index: unreachable at <url> — …`.
   />
   <Card
     title="Postgres"
-    description="pgvector alternative for embeddings."
+    description="Full-text search in the database, and embeddings."
     href="/docs/recipes/postgres"
   />
   <Card title="Store" description="Index facet API." href="/docs/elements/store" />

@@ -13,7 +13,7 @@ For developers wiring OpenRouter or any OpenAI-compatible `/v1` endpoint — bin
 mint a prompt, ask through `fx`.
 
 <Callout title="The one rule">
-  Declare `ai.model` → `model.prompt` (or `ai.agent` / `ai.embed`), then call through `fx.ask` /
+  Declare `ai.model` → `model.prompt` (or `ai.agent`), then call through `fx.ask` /
   `fx.run` / `fx.embed`. There is no top-level `ai.prompt`. Budgets and `maxSteps` are contracts;
   PII to a third-party model needs explicit `allowPii`.
 </Callout>
@@ -172,7 +172,6 @@ return await fx.run(supportAgent, { message: "Help with billing" });
 | `ai.model`     | `ai.model(name, options?)`     | Logical binding (provider / wire model / key) |
 | `model.prompt` | `model.prompt(name, options?)` | Versioned prompt on that binding              |
 | `ai.agent`     | `ai.agent(name, options?)`     | Bounded tool-calling agent                    |
-| `ai.embed`     | `ai.embed(name, options?)`     | Embedding pipeline into `store.index`         |
 | `ai.mcpServer` | `ai.mcpServer(name, options)`  | Outbound MCP client (allowlisted tools)       |
 
 There is **no** `ai.prompt(...)` — mint prompts only via `model.prompt`.
@@ -184,8 +183,7 @@ There is **no** `ai.prompt(...)` — mint prompts only via `model.prompt`.
 | `fx.ask(prompt, input?, opts?)`  | `asks`              | Complete a versioned prompt (optional tool loop) |
 | `fx.run(agent, input?)`          | `asks` (agent name) | Run a declared agent                             |
 | `fx.stream(model, opts?)`        | `asks`              | Token stream from a model binding                |
-| `fx.embed(model, text)`          | `embeds`            | Return a vector (does not write an index)        |
-| `fx.search(embed, query, opts?)` | `reads`             | Similarity search over an embed / index          |
+| `fx.embed(model, text)`          | `embeds`            | Return a vector (store it yourself)              |
 
 ### `fx.ask` options
 

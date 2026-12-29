@@ -119,7 +119,7 @@ Response:
 
 ## Progressive Patterns
 
-Same `fx.store(decl)` from a row insert to cache, blobs, and hybrid search:
+Same `fx.store(decl)` from a row insert to cache, blobs, and search:
 
 <Tabs items={["SQL", "KV", "Files", "Search"]}>
 
@@ -198,13 +198,11 @@ export const create = on(
 
 <Tab value="Search">
 
-Mark text with `.searchable()` for BM25; chain `.embed()` only when you want semantic LSH:
+Add `searchText()` to an OKModel table, then ask for the words:
 
 ```typescript
-const { data, meta } = await fx.store(db).search(articles, {
-  query: "refund policy",
-  limit: 20,
-});
+const { articles } = fx.store(db);
+const rows = await articles.find({ search: searchFor("refund policy"), limit: 20 });
 ```
 
 Full surface: [Search](/docs/elements/store/search).
@@ -217,12 +215,12 @@ Full surface: [Search](/docs/elements/store/search).
 
 | Facet | Declare                    | `fx.store` handle                                        | Resource ref | Default drivers (dev / test / prod)   |
 | ----- | -------------------------- | -------------------------------------------------------- | ------------ | ------------------------------------- |
-| SQL   | `store.sql(name, opts?)`   | select / insert / update / page / search / …             | `sql:name`   | `postgres` / `pglite` / `postgres`    |
+| SQL   | `store.sql(name, opts?)`   | select / insert / update / page / …                      | `sql:name`   | `postgres` / `pglite` / `postgres`    |
 | KV    | `store.kv(name, opts?)`    | `get` · `set` · `delete` · `list` · `ttlMs`              | `kv:name`    | `redis` / `memory` / `redis`          |
 | Files | `store.files(name, opts?)` | `put` · `get` · `delete` · `list` · `image` · `putImage` | `files:name` | `s3` / `memory` / `s3`                |
 | Index | `store.index(name, opts?)` | vector or Meilisearch (by `driverId`)                    | `index:name` | pin explicitly — no three-env default |
 
-Built-in hybrid search (`fx.store(db).search`) lives on the **SQL** handle — see [Search](/docs/elements/store/search). `store.index` is the optional external engine facet.
+Full-text search ([`okengine/search`](/docs/elements/store/search)) is part of an OKModel **SQL** table — see [Search](/docs/elements/store/search). `store.index` is the optional external engine facet.
 
 ## Per-environment drivers
 
@@ -247,10 +245,10 @@ export default defineConfig({
 
 | Facet   | Protocol ids                               | Best for                                   |
 | ------- | ------------------------------------------ | ------------------------------------------ |
-| `sql`   | `postgres` · `pglite` · `memory`           | Domain tables, tenancy, BM25               |
+| `sql`   | `postgres` · `pglite` · `memory`           | Domain tables, tenancy, full-text search   |
 | `kv`    | `redis` · `memory` · `postgres` (`oke_kv`) | Sessions, caches, short-lived locks        |
 | `files` | `s3` · `fs` · `memory`                     | Uploads, exports, image variants           |
-| `index` | `memory` · `pgvector` · `meilisearch`      | Hosted FTS / ANN outside the primary table |
+| `index` | `memory` (tests) · `meilisearch`           | Hosted search outside the primary table    |
 
 ## The Capabilities of Store
 
@@ -272,7 +270,7 @@ export default defineConfig({
   />
   <Card
     title="Search"
-    description="Built-in BM25 ± LSH on SQL columns, plus optional store.index engines."
+    description="Full-text search on your tables, and search by meaning."
     href="/docs/elements/store/search"
   />
 </Cards>

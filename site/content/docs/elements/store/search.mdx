@@ -1,64 +1,66 @@
 ---
 title: "Search"
-description: "Built-in hybrid search on SQL tables — BM25 full-text, LSH vectors, RRF fusion — plus optional external index engines."
+description: "Full-text search on an OKModel store, one index that reads Arabic and English, and a recipe for search by meaning."
 icon: "Search"
 source: "docs/spec/unified-theory.md"
 ---
 
-Built-in hybrid search ranks ordinary SQL rows. Mark text columns with `.searchable()` for BM25, chain `.embed()` when you also want semantic LSH, then call `fx.store(db).search` from a Flow.
-
-It runs on PostgreSQL 15+ (`postgres` / `pglite`) with GIN + B-tree — **no extra extensions**. `store.index` (Meilisearch / pgvector) stays for engines you host separately.
-
-For developers ranking rows on okengine — mark columns, query with `fx.store(db).search`, read `data` + `meta`.
+`okengine/search` adds a search column to an [OKModel](/docs/elements/store/sql#okmodel-schema) table: PostgreSQL full-text search, with one GIN index that reads Arabic and English. It is ordinary OKModel schema, so `oke db generate` writes all of it into your migration, and it works on `postgres` and `pglite` with no extension.
 
 <Callout title="The one rule">
-  `.searchable()` is free BM25 math on the table. `.embed()` is a separate chain that starts an
-  async, costed AI pipeline — never a boolean next to `weight`. Bare `.searchable()` needs no `ai`
-  element.
+  The words live in a generated column of your own table. Writes keep it current; a Flow asks for
+  `search: searchFor(q)` in the same `find` it uses for everything else.
 </Callout>
 
-<Callout type="info" title="Table-map stores only">
-  `.searchable()` / `.embed()` live on `store.schema.table` declarations, which a `store.sql` table
-  map accepts. An [OKModel](/docs/elements/store/sql#okmodel-schema) store carries no search
-  columns, so `fx.store(db).search` does not apply to it. Declare a separate table-map store for
-  searchable tables, or use OKModel's own `matches` and `relevance`.
-</Callout>
+Search by meaning needs vectors, which cost a model call. The engine does not run one for you: [your own table and Flow](#search-by-meaning) do. For typo tolerance or a hosted engine, use [`store.index`](/docs/elements/store#index) with [Meilisearch](/docs/recipes/meilisearch).
 
-## Smallest Example
+## Words
 
 <Steps>
 
 <Step>
-### Mark columns and bind a route
+### Add the column and its index
 
 ```typescript title="src/db/schema.ts"
-import { field, store } from "okengine";
+import { arabicEnglish, searchText } from "okengine/search";
+import { index, schema, table, t } from "okmodel/pg";
 
-export const articles = store.schema.table("articles", {
-  id: field.text().primaryKey(),
-  title: field.text().searchable({ weight: 2 }).notNull(),
-  body: field.text().searchable(),
+export const articles = table(
+  "articles",
+  {
+    id: t.text().primaryKey(),
+    title: t.text(),
+    body: t.text().nullable(),
+    search: searchText({ title: "A", body: "B" }),
+  },
+  { indexes: (c) => [index(c.search).using("gin")] },
+);
+
+export const appSchema = schema({
+  tables: [articles],
+  searchLanguages: [arabicEnglish],
 });
-
-export const db = store.sql("app", { schema: { articles } });
 ```
+
+`searchText()` names the columns to read and weighs them: `"A"` counts most, then `"B"`, `"C"`, `"D"`. The column is a nullable generated `tsvector` and is `.sensitive()`, so the Console masks it. `searchLanguages` declares the configuration `oke_ar_en`, which stems Arabic words with `arabic` and English words with `english`.
+
+</Step>
+
+<Step>
+### Search in a Flow
 
 ```typescript title="src/flows/articles/search.ts"
 import { on, flow, http } from "okengine";
+import { searchFor } from "okengine/search";
 import { z } from "zod";
-import { articles, db } from "@/schema";
+import { db } from "@/core";
 
 export const search = on(
-  http.get({
-    in: z.object({ q: z.string() }),
-  }),
+  http.get({ in: z.object({ q: z.string() }) }),
   flow({
     do: async ({ q }, fx) => {
-      const result = await fx.store(db).search(articles, {
-        query: q,
-        limit: 20,
-      });
-      return fx.json.ok(result.data, { meta: result.meta });
+      const { articles } = fx.store(db);
+      return fx.json.ok(await articles.find({ search: searchFor(q), limit: 20 }));
     },
   }),
 );
@@ -67,779 +69,240 @@ export const search = on(
 </Step>
 
 <Step>
-### Push schema and call
+### Generate and apply
 
 ```bash
-oke db push
-curl -X GET "http://localhost:6530/articles/search?q=refund" \
-  -H "accept: application/json"
-```
-
-Response:
-
-```json
-{
-  "data": [{ "id": "a1", "title": "Refund policy", "body": "…" }],
-  "error": null,
-  "meta": { "engine": ["bm25"], "limit": 20 }
-}
+oke db generate add-search
+oke db migrate
+curl "http://localhost:6530/articles/search?q=refund"
 ```
 
 </Step>
 
 </Steps>
 
-<Callout title="BM25 needs no AI">
-  The smallest loop is full-text only. Chain `.embed()` when you want semantic neighbors — see
-  [Progressive Patterns](#progressive-patterns). `.embed()` without a resolvable `model` + `dims`
-  fails loud (`SearchConfigError`).
-</Callout>
+`searchFor(q)` is the whole `search` option:
 
-## Progressive Patterns
+- A row matches when it holds **any** of the words, and the best match comes first. Requiring every word misses far more than it helps on real queries, above all in Arabic.
+- The text is data. `&`, `|`, `!`, `-` and quotes are not operators.
+- Text over 1,000 characters is cut. Empty or blank text finds nothing.
 
-From BM25-only ranking to hybrid LSH, fusion, and opt-in rerank:
-
-<Tabs items={["BM25", "Hybrid", "Fusion", "Rerank"]}>
-
-<Tab value="BM25">
-
-Title carries twice the BM25F field weight of body. No `ai` element, no `.embed()`:
-
-```typescript title="src/db/schema.ts"
-import { field, store } from "okengine";
-
-export const articles = store.schema.table("articles", {
-  id: field.text().primaryKey(),
-  title: field.text().searchable({ weight: 2 }).notNull(),
-  body: field.text().searchable(),
-});
-```
-
-`weight` must be a finite number **> 0** (default `1`). Only `text` / `varchar` / `char`.
-
-</Tab>
-
-<Tab value="Hybrid">
-
-Set the project default once. Bare `.embed()` inherits; per-field `{ model?, dims? }` overrides:
+`count`, `where` and `orderBy` take it too:
 
 ```typescript
-oke({
-  store: {
-    search: {
-      embed: { model: embedder, dims: 768 },
-    },
+await articles.count({ search: searchFor(q) });
+await articles.find({ search: searchFor(q), where: { authorId: me }, limit: 20, offset: 40 });
+```
+
+### With tenancy
+
+With [tenancy](/docs/elements/store/sql), OKModel wants each index of a tenant table to start with the tenant key, and a GIN index cannot. Say so on the index:
+
+```typescript title="src/db/schema.ts"
+{
+  indexes: (c) => [index(c.search).using("gin").global("search finds words first, then the tenant")],
+}
+```
+
+Rows of another tenant are never returned. Without tenancy, leave `.global()` out: OKModel refuses it there.
+
+### One language
+
+An app with text in one language passes the configuration to both sides, and needs no `searchLanguages`:
+
+```typescript
+search: searchText({ title: "A" }, { language: "english" }),
+// in the Flow
+articles.find({ search: searchFor(q, { language: "english" }), limit: 20 });
+```
+
+### Private columns
+
+A search finds rows by the words of its source columns, so a column marked `.hidden()` cannot be a source: the app refuses to start with [OKE1127](/docs/reference/errors), naming the table and the column. A column name the table does not have stops the schema from loading, in OKModel.
+
+## Search by meaning
+
+Full-text search finds words. To find rows that say the same thing in other words, or in another language, store an embedding of each row and ask for the nearest ones. That is a table and two Flows of your app. The code below is the engine's own test of this recipe.
+
+<Steps>
+
+<Step>
+### A table for the vectors
+
+A separate table, so that storing a vector does not change the article, wake its live readers, or add audit rows. `pgvector` needs the extension on the server; PGlite includes it.
+
+```typescript title="src/db/schema.ts"
+import { pgvector } from "okmodel/pg/pgvector";
+import { watch } from "okmodel/pg/watch";
+import { columnTenancy } from "okmodel/tenancy";
+import { okeSession } from "okengine/session-context";
+import { okeAuthTables, okeTables } from "okengine/tables";
+
+export const vec = pgvector();
+
+export const articles = table(
+  "articles",
+  {
+    id: t.text().primaryKey(),
+    title: t.text(),
+    body: t.text().nullable(),
+    search: searchText({ title: "A", body: "B" }),
   },
-});
-
-export const articles = store.schema.table("articles", {
-  id: field.text().primaryKey(),
-  title: field.text().searchable({ weight: 2 }).notNull(),
-  body: field.text().searchable().embed(),
-  caption: field.text().searchable().embed({ model: captionEmbedder }),
-});
-```
-
-**Consequence:** schema columns with `.embed()` stamp `lsh` on `meta.engine`. Fusion
-runs only when query + stored vectors produce LSH hits (`meta.fusedBy`).
-
-</Tab>
-
-<Tab value="Fusion">
-
-Default fusion is Reciprocal Rank Fusion with **k = 60**. Weighted fusion is opt-in:
-
-```typescript
-const result = await fx.store(db).search(articles, {
-  query: q,
-  fuse: { strategy: "rrf", k: 60 },
-  // fuse: { strategy: "weighted", weights: { bm25: 0.4, vector: 0.6 } },
-  limit: 20,
-});
-```
-
-RRF is the robust default. Weighted scores are min-max normalized per list first.
-
-</Tab>
-
-<Tab value="Rerank">
-
-Rerank is **off** until you pass a prompt. It never silently calls `fx.ask`:
-
-```typescript
-const result = await fx.store(db).search(articles, {
-  query: q,
-  rerank: { model: "search.rerank" },
-  limit: 20,
-});
-```
-
-The prompt receives `{ query, docs }` and should return `{ rankedIds }`. Missing or empty
-`rankedIds` leaves the fused order unchanged.
-
-</Tab>
-
-</Tabs>
-
-## Field Reference
-
-| Chain           | Signature                   | Default                 | AI? | Meaning                                                                    |
-| --------------- | --------------------------- | ----------------------- | --- | -------------------------------------------------------------------------- |
-| `.searchable()` | `.searchable({ weight? })`  | `weight: 1`             | No  | BM25F field weight (applied to term frequency **before** saturation / IDF) |
-| `.embed()`      | `.embed({ model?, dims? })` | inherit project default | Yes | Async embedding + LSH on that searchable column                            |
-
-`.embed()` without a prior `.searchable()` throws:
-
-```text
-.embed() requires a prior .searchable() on the same field — weight is free SQL math; embed is an async AI pipeline
-```
-
-| `oke({ store: { search: { embed } } })` | Type                             | Meaning                            |
-| --------------------------------------- | -------------------------------- | ---------------------------------- |
-| `embed.model`                           | `ai.model` handle or name string | Required when the block is present |
-| `embed.dims`                            | positive integer                 | Required when the block is present |
-
-Per-field values win when set. Bare `.embed()` with neither a field option nor a project
-default throws `SearchConfigError`:
-
-```text
-SearchConfigError: articles.body: .embed() needs model and dims — set oke({ store: { search: { embed: { model, dims } } } }) or pass them on .embed({ model, dims })
-```
-
-## Query Options
-
-`fx.store(db).search(table, options)` takes exactly four options.
-
-| Option   | Type                          | Default      | Meaning                         |
-| -------- | ----------------------------- | ------------ | ------------------------------- |
-| `query`  | `string`                      | _(required)_ | Relevance string (BM25 ± LSH)   |
-| `fuse`   | `{ strategy?, k?, weights? }` | RRF, `k: 60` | Rank fusion when LSH hits exist |
-| `rerank` | `false` \| `{ model }`        | `false`      | Opt-in `fx.ask` after fusion    |
-| `limit`  | `number`                      | `20`         | Rows to return (at most `100`)  |
-
-Result:
-
-| Field          | Meaning                                                                                         |
-| -------------- | ----------------------------------------------------------------------------------------------- |
-| `data`         | Ranked rows (PK + searchable text + stored embeddings when present)                             |
-| `meta.engine`  | `["bm25"]` or `["bm25", "lsh"]` — from schema (`.embed()` columns), not from whether fusion ran |
-| `meta.fusedBy` | `"rrf"` or `"weighted"` — omitted when there are no vector hits                                 |
-| `meta.rrfK`    | RRF damping constant — omitted unless RRF ran                                                   |
-| `meta.limit`   | Effective page size                                                                             |
-
-## Two Surfaces
-
-These share English words and are **not** the same API.
-
-| Surface              | Call                                                     | Physics                                        |
-| -------------------- | -------------------------------------------------------- | ---------------------------------------------- |
-| Hybrid SQL search    | `fx.store(db).search(table, { query })`                  | BM25 (± LSH) relevance ranking                 |
-| Index / embed helper | `fx.search(embed, query)` / `fx.store(indexDecl).search` | External `store.index` engine — not this table |
-
-## Declaring Columns
-
-Each searchable column binds with `field.text().searchable(…)` (optionally `.embed()`):
-
-<Tabs items={["Searchable", "Embed", "Project default", "Weights"]}>
-
-<Tab value="Searchable">
-
-Mark the text fields you want ranked. No AI, no shadow vector columns:
-
-```typescript title="src/db/schema.ts"
-import { field, store } from "okengine";
-
-export const articles = store.schema.table("articles", {
-  id: field.id().primaryKey(),
-  title: field.text().searchable({ weight: 2 }).notNull(),
-  body: field.text().searchable().notNull(),
-  status: field.text().notNull(),
-  createdAt: field.timestamp().notNull().now(),
-});
-
-export const db = store.sql("app", { schema: { articles } });
-```
-
-After `oke db push`, the table gets a generated `tsvector` + GIN index for candidate
-retrieval (`plainto_tsquery('english', …)`).
-
-</Tab>
-
-<Tab value="Embed">
-
-Chain `.embed()` **after** `.searchable()`. Pass `{ model, dims }` on the field, or
-inherit the project default:
-
-```typescript title="src/db/schema.ts"
-import { field, store, ai } from "okengine";
-
-const embedder = ai.model("embedder", {
-  provider: "openai-compatible",
-  model: "nomic-embed-text",
-});
-
-export const articles = store.schema.table("articles", {
-  id: field.id().primaryKey(),
-  title: field.text().searchable({ weight: 2 }).notNull(),
-  body: field.text().searchable().embed({ model: embedder, dims: 768 }),
-});
-```
-
-**Consequence:** writers never call `fx.embed` — a system CDC flow embeds after commit.
-See [Embedding Pipeline](#embedding-pipeline).
-
-</Tab>
-
-<Tab value="Project default">
-
-Stamp `oke({ store: { search: { embed } } })` once so bare `.embed()` inherits:
-
-```typescript title="src/core.ts"
-import { ai, oke } from "okengine";
-
-const embedder = ai.model("embedder", {
-  provider: "openai-compatible",
-  model: "nomic-embed-text",
-});
-
-oke({
-  store: {
-    search: {
-      embed: { model: embedder, dims: 768 },
-    },
+  {
+    watch: watch({ feed: { keep: "7d" } }),
+    indexes: (c) => [index(c.search).using("gin").global("search finds words first, then the tenant")],
   },
+);
+
+export const articleVectors = table(
+  "article_vectors",
+  { articleId: t.text().primaryKey(), text: t.text(), embedding: vec.vector(768) },
+  {
+    // `.global` is optional in `hnsw()`'s type; an index of the pack always has it.
+    indexes: (c) => [
+      vec.hnsw(c.embedding, { metric: "cosine" }).global!("nearest first, then the tenant"),
+    ],
+  },
+);
+
+export const appSchema = schema({
+  tables: [...okeTables, ...okeAuthTables, articles, articleVectors],
+  searchLanguages: [arabicEnglish],
+  extensions: [vec],
+  tenancy: columnTenancy({ key: "tenantId", type: "text" }),
+  session: okeSession({ keys: [process.env.OKE_CONTEXT_KEY] }),
 });
 ```
 
-```typescript title="src/db/schema.ts"
-body: field.text().searchable().embed(), // inherits model + dims
-caption: field.text().searchable().embed({ model: captionEmbedder }), // dims still inherit
-alt: field.text().searchable().embed({ model: captionEmbedder, dims: 384 }),
-```
+`768` is the number of dimensions your embedding model returns.
 
-Project block without `dims` or `model` fails extract:
+</Step>
 
-```text
-extract: oke({ store: { search: { embed } } }) requires dims: positive integer
-extract: oke({ store: { search: { embed } } }) requires model (ai.model handle or name string)
-```
+<Step>
+### Embed when the text changes
 
-</Tab>
+`db.table("articles").changed()` runs the Flow after every write of a row ([the change feed](/docs/elements/flow/consumers#cdc)). It reads the row, stops when the stored text is the same, and only then pays for an embedding.
 
-<Tab value="Weights">
+```typescript title="src/flows/articles/embed.ts"
+import { on, flow, type Fx } from "okengine";
+import { db, embedder } from "@/core";
 
-`weight` multiplies term frequency **before** Robertson–Zaragoza saturation
-(**k1 = 1.2**, **b = 0.75**). A `weight: 2` title is not “twice the final score”:
+export async function embedArticle(
+  fx: Fx,
+  article: { id: string; title: string; body: string | null },
+) {
+  const { article_vectors } = fx.store(db);
+  const text = `${article.title}\n${article.body ?? ""}`;
+  const stored = await article_vectors.one({ where: { articleId: article.id } });
+  if (stored?.text === text) return;
+  const embedding = await fx.embed(embedder, text);
+  await article_vectors.insert(
+    { articleId: article.id, text, embedding: [...embedding] },
+    { onConflict: { on: "articleId", update: ["text", "embedding"] } },
+  );
+}
 
-```typescript
-title: field.text().searchable({ weight: 2 }).notNull(),
-body: field.text().searchable(), // weight: 1
-tags: field.text().searchable({ weight: 0.5 }),
-```
-
-Invalid weights throw at declare time:
-
-```text
-searchable({ weight }) must be a finite number > 0 (got …)
-```
-
-</Tab>
-
-</Tabs>
-
-## Running Search
-
-Bind a Flow, pass `query`, return `data` + `meta`:
-
-<Tabs items={["BM25 route", "Hybrid response"]}>
-
-<Tab value="BM25 route">
-
-Full HTTP loop with envelope `meta` from the search result:
-
-```typescript title="src/flows/articles/search.ts"
-import { on, flow, http } from "okengine";
-import { z } from "zod";
-import { articles, db } from "@/schema";
-
-export const search = on(
-  http.get({
-    in: z.object({ q: z.string().min(1) }),
-  }),
-  flow({
-    do: async ({ q }, fx) => {
-      const result = await fx.store(db).search(articles, {
-        query: q,
-        limit: 20,
-      });
-      return fx.json.ok(result.data, { meta: result.meta });
+export const embed = on(
+  db.table("articles").changed(),
+  flow("articles.embed", {
+    do: async (change: { op: string; key: { id?: string } }, fx) => {
+      const { id } = change.key;
+      if (id === undefined) return;
+      const { articles, article_vectors } = fx.store(db);
+      const article = await articles.one({ where: { id } });
+      if (article === null) {
+        await article_vectors.delete({ where: { articleId: id } });
+        return;
+      }
+      await embedArticle(fx, article);
     },
   }),
 );
 ```
 
-```bash
-curl -X GET "http://localhost:6530/articles/search?q=refund+policy" \
-  -H "accept: application/json"
-```
+`embedder` is an [`ai.model`](/docs/elements/ai) declared in your app.
 
-</Tab>
+</Step>
 
-<Tab value="Hybrid response">
+<Step>
+### Backfill the rows you already have
 
-When `.embed()` columns exist and vectors score, `meta` gains fusion fields:
+The change feed starts from now. Run this once for older rows; it skips any row that has a vector.
 
-```json
-{
-  "data": [{ "id": "a1", "title": "Refund policy", "body": "…" }],
-  "error": null,
-  "meta": {
-    "engine": ["bm25", "lsh"],
-    "fusedBy": "rrf",
-    "rrfK": 60,
-    "limit": 20
-  }
-}
-```
+```typescript title="src/flows/articles/backfill.ts"
+import { gt, inList } from "okmodel/pg";
 
-If query embedding is not wired at boot, ranking stays lexical — `fusedBy` is
-omitted even when `meta.engine` lists `"lsh"` from the schema.
-
-</Tab>
-
-</Tabs>
-
-## Embedding Pipeline
-
-<Callout title="Detailed section">
-  If you only need BM25, skip this. Writer Flows **never** call `fx.embed` — a system-owned durable
-  CDC flow embeds after commit. A just-written row may be missing from semantic results for a short
-  interval.
-</Callout>
-
-`.embed()` starts an async pipeline: after the row commits, the runtime embeds
-changed text, packs an LSH bucket (64 hyperplanes), and stores both beside the row.
-
-```typescript
-body: field.text().searchable().embed(), // inherits oke({ store: { search: { embed } } })
-```
-
-<Accordions>
-
-<Accordion title="What your Flow does not do">
-  App writers insert and update as usual. They do **not** gain `effects.embeds`.
-  The operator-plane flow `_oke_search_embed_<table>` owns `fx.embed` + journaled
-  `fx.step`. Deletes drop the row (and its shadow columns) — nothing extra to run.
-</Accordion>
-
-<Accordion title="Eventual consistency">
-  BM25 candidates update with the generated `tsvector` on write. LSH neighbors
-  wait on the embed step.
-
-**Consequence:** lexical hits can appear before semantic ones. That window is
-intentional. Do not poll `fx.embed` from the writer to “close” it.
-
-</Accordion>
-
-<Accordion title="What push creates">
-  `oke db push` adds search DDL when columns are `.searchable()` / `.embed()`:
-
-| Object                                | Role                                                       |
-| ------------------------------------- | ---------------------------------------------------------- |
-| Generated `tsvector` + GIN            | BM25 candidate retrieval (`plainto_tsquery('english', …)`) |
-| `real[]` embedding column             | Stored vector per `.embed()` field                         |
-| `bigint` LSH column + B-tree          | Stored SimHash pack (query ranks by Hamming, not equality) |
-| Corpus stats / DF / hyperplane tables | IDF, average length, stable LSH planes                     |
-
-Hyperplanes insert once (`ON CONFLICT DO NOTHING`) and are **never** regenerated.
-Changing `dims` on a live column leaves the old planes in place — you will hit a
-length `SearchConfigError` until those rows are rebuilt.
-
-</Accordion>
-
-<Accordion title="Missing AI / missing dims">
-  `.embed()` without a configured `ai` element:
-
-```text
-SearchConfigError: articles.body: .embed() requires a configured ai element (ai.model / ai.embed). Remove .embed() for BM25-only search, or declare an embedding model.
-```
-
-Project default block without `dims` or `model`:
-
-```text
-extract: oke({ store: { search: { embed } } }) requires dims: positive integer
-extract: oke({ store: { search: { embed } } }) requires model (ai.model handle or name string)
-```
-
-</Accordion>
-
-</Accordions>
-
-## Fusion
-
-<Callout title="Detailed section">
-  If you only need BM25, skip this. Fusion runs only when both BM25 and LSH hit lists exist — then
-  ranks are fused and truncated to `limit`.
-</Callout>
-
-Candidates are oversampled (`max(limit × 5, 50)`, capped at 500) before fusion.
-
-| `fuse.strategy`   | Formula                           | Default knobs                                                                |
-| ----------------- | --------------------------------- | ---------------------------------------------------------------------------- |
-| `"rrf"` (default) | Σ `1 / (k + rank)`                | `k: 60` (Cormack, Clarke, Büttcher — SIGIR 2009; MAP flat for k ∈ [20, 100]) |
-| `"weighted"`      | min-max per list, then linear mix | `weights.bm25` / `weights.vector` default `0.5` each                         |
-
-<Accordions>
-
-<Accordion title="RRF (default)">
-  Reciprocal Rank Fusion ignores raw score scales — only ranks matter:
-
-```typescript
-await fx.store(db).search(articles, {
-  query: q,
-  fuse: { strategy: "rrf", k: 60 },
-  limit: 20,
-});
-```
-
-`meta.fusedBy` is `"rrf"` and `meta.rrfK` echoes the damping constant when RRF ran.
-
-</Accordion>
-
-<Accordion title="Weighted">
-  Opt-in linear mix after per-list min-max normalization:
-
-```typescript
-await fx.store(db).search(articles, {
-  query: q,
-  fuse: {
-    strategy: "weighted",
-    weights: { bm25: 0.4, vector: 0.6 },
-  },
-  limit: 20,
-});
-```
-
-`meta.fusedBy` is `"weighted"`; `rrfK` is omitted.
-
-</Accordion>
-
-<Accordion title="BM25F constants">
-  BM25F uses Robertson–Zaragoza saturation: **k1 = 1.2**, **b = 0.75**. Field
-  `weight` multiplies term frequency *before* that saturation.
-
-LSH uses **64** hyperplanes packed into a `bigint`. Query-time retrieval ranks
-rows by Hamming distance (`bit_count` of XOR) and keeps the oversampled nearest
-(`max(limit × 5, 50)`, cap 500), then cosine-reranks in process.
-
-</Accordion>
-
-<Accordion title="No vector hits">
-  When LSH produces no scored neighbors (or query embedding is unwired), order is pure BM25.
-  `fusedBy` / `rrfK` are omitted. `meta.engine` may still list `"lsh"` if the table declared
-  `.embed()` columns.
-</Accordion>
-
-</Accordions>
-
-## Rerank
-
-Rerank is a second, optional pass after fusion. Declare a prompt, then pass its
-name — never enabled by default:
-
-```typescript title="src/ai/search-rerank.ts"
-import { ai } from "okengine";
-import { z } from "zod";
-
-const reranker = ai.model("reranker", {
-  provider: "openai-compatible",
-  model: "llama3.1",
-});
-
-export const searchRerank = reranker.prompt("search.rerank", {
-  in: z.object({
-    query: z.string(),
-    docs: z.array(z.object({ id: z.string(), text: z.string(), score: z.number() })),
+export const backfill = on(
+  http.post("/articles/backfill").gate(member),
+  flow("articles.backfill", {
+    do: async (_input, fx) => {
+      const { articles, article_vectors } = fx.store(db);
+      let after = "";
+      for (;;) {
+        const rows = await articles.find({
+          where: { id: gt(after) },
+          orderBy: { id: "asc" },
+          limit: 100,
+        });
+        if (rows.length === 0) return;
+        const done = await article_vectors.find({
+          select: ["articleId"],
+          where: { articleId: inList(rows.map((row) => row.id)) },
+          limit: rows.length,
+        });
+        const have = new Set(done.map((row) => row.articleId));
+        for (const row of rows) if (!have.has(row.id)) await embedArticle(fx, row);
+        after = rows.at(-1)!.id;
+      }
+    },
   }),
-  out: z.object({ rankedIds: z.array(z.string()) }),
-  budget: { maxCostPerCall: 0.02 },
-});
+);
 ```
+
+</Step>
+
+</Steps>
+
+## Both, fused
+
+`fuse()` merges ranked lists of ids by reciprocal rank fusion: an id scores `1 / (k + rank)` in each list that holds it, so a row both searches find comes first. It needs no scores on a common scale.
 
 ```typescript title="src/flows/articles/search.ts"
-const result = await fx.store(db).search(articles, {
-  query: q,
-  rerank: { model: "search.rerank" },
-  limit: 20,
+import { fuse, searchFor } from "okengine/search";
+import { inList } from "okmodel/pg";
+
+const { articles, article_vectors } = fx.store(db);
+const meaning = await fx.embed(embedder, q);
+const words = await articles.find({ select: ["id"], search: searchFor(q), limit: 50 });
+const near = await article_vectors.find({
+  select: ["articleId"],
+  orderBy: { embedding: vec.nearest([...meaning], "cosine") },
+  limit: 50,
 });
+const ids = fuse([words.map((r) => r.id), near.map((r) => r.articleId)], { limit: 20 });
+const rows = await articles.find({ where: { id: inList(ids) }, limit: 20 });
+return fx.json.ok(ids.flatMap((id) => rows.filter((row) => row.id === id)));
 ```
 
-The runtime calls `fx.ask` with `{ query, docs }` where each doc’s `text` is the
-concatenated searchable fields. Return `{ rankedIds }` in preferred order.
-Missing or empty `rankedIds` keeps the fused order.
+| Option  | Default | Meaning                                             |
+| ------- | ------- | --------------------------------------------------- |
+| `k`     | `60`    | Larger values flatten the difference between ranks. |
+| `limit` | all     | How many ids to return.                             |
 
-**Consequence:** budgets on the prompt (`maxCostPerCall`) are the cost guardrail —
-search itself does not invent a second limit.
+## Limits
 
-## Backfill
+- **Whole words.** `refun` does not find `refund`. For type-ahead use `ilike`, or Meilisearch. Arabic plurals do not always stem to their singular.
+- **No `page()`.** `page()` refuses `search`; use `limit` and `offset`.
+- **A new column or weight rebuilds the stored column** and locks the table while it does. On a large table, plan the migration.
+- **An audited table** needs `oke db migrate -- --allow-protected` for this change, as for any change to it, until OKModel 0.12.5.
+- **`rlsTenancy` and `changed()`.** With OKModel 0.12.4, a `changed()` Flow on a tenant table under `rlsTenancy` never runs (OKM1701), so the recipe above needs `columnTenancy` until OKModel 0.12.5.
 
-`oke db push` applies shadow columns and indexes. It **never** silently backfills
-a large table. Run the rebuild yourself:
+## Coming from `.searchable()`
 
-```bash
-oke db search-backfill <table> [--batch=32]
-```
+The search of table-map stores (`field.searchable()`, `.embed()`, `fx.store(db).search`, `oke db search-backfill`, `oke({ store: { search } })`) is removed, and so is the `pgvector` index driver. Move the table to OKModel and add `searchText()`. The engine tables `oke_search_stats`, `oke_search_df` and `oke_search_planes` are gone: the next migration drops them.
 
-| Flag      | Default      | Meaning                                                                    |
-| --------- | ------------ | -------------------------------------------------------------------------- |
-| `<table>` | _(required)_ | SQL table name in the Manifest                                             |
-| `--batch` | `32`         | Rows per page (embed batches pause between pages for provider rate limits) |
-| `--env`   | config env   | `dev` \| `test` \| `prod`                                                  |
+## Related
 
-Doctor warns when searchable columns land on existing rows:
-
-```text
-table "articles" has searchable/embed columns on existing data — run `oke db search-backfill articles` (never auto on push)
-```
-
-<Accordions>
-
-<Accordion title="Low corpus warning">
-  Corpus stats below **100** rows print:
-
-```text
-[oke db search-backfill] warn: table "articles" has only 12 rows — IDF/BM25 corpus statistics are not meaningful yet (threshold 100)
-```
-
-Ranking still runs; IDF is unstable until the corpus grows past 100 rows.
-
-</Accordion>
-
-<Accordion title="Unknown table">
-  Cause:
-
-```text
-search-backfill: table "articles" not found in Manifest
-```
-
-Use the Manifest SQL table name (the string passed to `store.schema.table`), not
-a Flow name.
-
-</Accordion>
-
-<Accordion title="search-backfill needs a live SQL URL">
-  Cause: `oke db search-backfill: no DATABASE_URL / OKE_STORE_SQL_URL / OKE_PGLITE_URL — cannot open SQL`.
-  Set a connection URL (compose `.env.local` or process env), then:
-
-```bash
-oke db search-backfill articles --batch 500
-```
-
-The CLI opens SQL, extracts the Manifest, and calls `runSearchBackfill`. Never auto-runs on push.
-
-</Accordion>
-
-</Accordions>
-
-## External Indexes
-
-<Callout title="Not this capability">
-  `store.index` is a separate facet with its own drivers. Use it when you need typo-tolerant HTTP
-  search or a hosted vector engine — not as a substitute for `.searchable()` on the primary table.
-</Callout>
-
-<StoreIndexModes />
-
-Index stays `memory` until you set `drivers.store.index` explicitly — there is no
-silent fallback to Meilisearch or pgvector.
-
-<Tabs items={["Meilisearch", "pgvector"]}>
-
-<Tab value="Meilisearch">
-
-Omit `{ dims }` — dimensions select a vector driver. Search takes a **string**:
-
-```typescript title="src/db/indexes.ts"
-import { store } from "okengine";
-
-export const articlesIndex = store.index("articles");
-```
-
-```typescript
-const idx = fx.store(articlesIndex);
-if (idx.driverId === "meilisearch") {
-  const { hits } = await idx.search(q, { topK: 20 });
-  return hits;
-}
-```
-
-See [Meilisearch](/docs/recipes/meilisearch) for `oke.config.ts` pins and keys.
-
-</Tab>
-
-<Tab value="pgvector">
-
-Pass `{ dims }`. Search takes a **vector** (usually from `fx.embed`):
-
-```typescript title="src/db/indexes.ts"
-import { store } from "okengine";
-
-export const articlesIndex = store.index("articles", { dims: 768 });
-```
-
-```typescript
-const idx = fx.store(articlesIndex);
-if (idx.driverId === "pgvector" || idx.driverId === "memory") {
-  const vector = await fx.embed(embedder, q);
-  return await idx.search(vector, 20);
-}
-```
-
-`memory` is the same vector shape (cosine) for tests. Driver ids:
-`memory` · `pgvector` · `meilisearch`.
-
-</Tab>
-
-</Tabs>
-
-## Measured latency & recall (G17)
-
-Headline numbers from the live-Postgres G17 gate (`OKE_TEST_POSTGRES=1`, Bun 1.4.2, Apple M4, Postgres 16). Trend-analysis only — not an SLA. Full tables and EXPLAIN live in the repo load-test report: `src/bench/REPORT.md` (G17).
-
-### When to stay on BM25 vs add LSH vs use an external index
-
-| Corpus size | BM25 (text) p50 | LSH/hybrid p50 | LSH precision@10 vs exact cosine | Guidance                                                                                 |
-| ----------- | --------------- | -------------- | -------------------------------- | ---------------------------------------------------------------------------------------- |
-| ≤10k        | ~1–5 ms         | ~1–9 ms        | 0.10–0.17 vector                 | Built-in hybrid is fine for ranking UX; LSH is not HNSW                                  |
-| ~100k       | ~21 ms          | ~31–34 ms      | 0.017 vector                     | Expect tens of ms; re-`EXPLAIN` after `ANALYZE`                                          |
-| ~1M         | ~0.3 s          | ~0.4 s         | 0.017 vector / 0 hybrid          | Prefer external `store.index` (pgvector / Meilisearch) for semantic recall at this scale |
-
-**Honest LSH note:** after the Hamming-rank fix (2026-09-11), vector precision@10 vs exact cosine is 0.17 at 1k, 0.10 at 10k, ~0.02 at 100k–1M on the G17 hash-bag corpus — a smooth drop, not the v0.19.0 zero collapse. Still **not** HNSW. Prefer BM25-only or `store.index` when semantic recall matters.
-
-**Query plan:** at N=100k, `EXPLAIN (ANALYZE, BUFFERS)` is a UNION of GIN **Bitmap Index Scan** and a **Parallel Seq Scan** + top-N heapsort on Hamming distance (~15 ms). Hamming-rank cannot use the LSH B-tree. Capture your own plan on production data.
-
-**Backfill:** `oke db search-backfill` is interrupt-safe to re-run (G17 killed at 2k/50k embeds, resumed to completion in ~29 s on that table).
-
-## Requirements
-
-Built-in hybrid search is a SQL-facet capability — not a fourth store facet.
-
-| Need       | Requirement                                            |
-| ---------- | ------------------------------------------------------ |
-| Driver     | `postgres` or `pglite` (PostgreSQL 15+)                |
-| Extensions | **None** — GIN + B-tree only                           |
-| BM25       | At least one `.searchable()` text column               |
-| LSH        | `.embed()` + configured `ai` + `model` / `dims`        |
-| Backfill   | Explicit `oke db search-backfill` (never auto on push) |
-
-## Troubleshooting
-
-<Accordions>
-
-<Accordion title="SearchConfigError — .embed() needs model and dims">
-  Cause: `SearchConfigError: {table}.{column}: .embed() needs model and dims — set oke({ store: { search: { embed: { model, dims } } } }) or pass them on .embed({ model, dims })`.
-  Set the project default, or pass `{ model, dims }` on that field.
-</Accordion>
-
-<Accordion title="SearchConfigError — .embed() requires a configured ai element">
-  Cause: `.embed() requires a configured ai element (ai.model / ai.embed). Remove .embed() for
-  BM25-only search, or declare an embedding model.` Drop `.embed()` for BM25-only, or declare
-  `ai.model` / `ai.embed`.
-</Accordion>
-
-<Accordion title=".embed() requires a prior .searchable()">
-  Cause: `.embed() requires a prior .searchable() on the same field — weight is free SQL math; embed
-  is an async AI pipeline`. Chain `.searchable()` first: `field.text().searchable().embed()`.
-</Accordion>
-
-<Accordion title="searchable() is only valid on text / varchar / char">
-  Cause: `field.{type}().searchable() is only valid on text / varchar / char columns`. Hybrid search
-  is a text pipeline — do not mark integers or timestamps.
-</Accordion>
-
-<Accordion title="searchable({ weight }) must be a finite number > 0">
-  Cause: `searchable({ weight }) must be a finite number > 0 (got …)`.
-  Omit `weight` for `1`, or pass a positive finite number.
-</Accordion>
-
-<Accordion title="search(): table must be a store.schema.table()">
-  Cause: `search(): table must be a store.schema.table() declaration with .searchable() columns`.
-  Pass the schema table, not a string name. At least one column needs `.searchable()`.
-</Accordion>
-
-<Accordion title="SearchConfigError — no .searchable() columns">
-  Cause: `SearchConfigError: {table}.*: no .searchable() columns on this table`. Mark the text
-  fields you want ranked before calling `.search()`.
-</Accordion>
-
-<Accordion title="missing hyperplanes">
-  Cause: `missing hyperplanes — run oke db search-backfill or ensure push applied search DDL`. Push
-  (or backfill) must run after `.embed()` is declared so LSH planes exist.
-</Accordion>
-
-<Accordion title="embedding length !== declared dims">
-  Cause: `query embedding length {n} !== declared dims {d}` / `stored embedding length {n} !==
-  declared dims {d}`. Model output, field `dims`, and stored planes must match. Changing `dims` on a
-  live column does not regenerate planes.
-</Accordion>
-
-<Accordion title="Just-written row missing from semantic results">
-  Expected. Writer Flows do not embed. Wait for the CDC embed step, or rank with BM25 (`meta.engine`
-  includes `"bm25"` immediately after the `tsvector` write).
-</Accordion>
-
-<Accordion title="meta.engine lists lsh but fusedBy is missing">
-  Schema has `.embed()` columns, so `meta.engine` includes `"lsh"`. Fusion only runs when query +
-  stored vectors produce scored neighbors. Check that `embedQuery` is wired at boot and that
-  backfill / CDC wrote embeddings.
-</Accordion>
-
-<Accordion title="Doctor says run search-backfill">
-  Cause: `table "{name}" has searchable/embed columns on existing data — run oke db search-backfill{" "}
-  {name} (never auto on push)`. Push created shadow columns; corpus stats / embeddings still need an
-  explicit rebuild.
-</Accordion>
-
-<Accordion title="IDF/BM25 corpus statistics are not meaningful yet">
-  Cause: `[oke db search-backfill] warn: table "{name}" has only {n} rows — IDF/BM25 corpus
-  statistics are not meaningful yet (threshold 100)`. Ranking still runs; IDF is unstable until the
-  corpus grows past 100 rows.
-</Accordion>
-
-<Accordion title="CLI prints programmatic API / live SQL not wired">
-  Cause: `oke db search-backfill: use the programmatic runSearchBackfill(conn, manifest, {table})
-  API, or pass --table via CLI once a live SQL connection is wired for this project.` The subcommand
-  is registered (`--batch` default 32) and never auto-runs on push. Wire a live SQL connection, then
-  rerun.
-</Accordion>
-
-</Accordions>
-
-## Learn more
-
-- [Store](/docs/elements/store) — four facets; `fx.store` handles
-- [SQL](/docs/elements/store/sql) — OKModel schema, session handle, lists
-- [AI](/docs/elements/ai) — `ai.model`, `ai.prompt`, `fx.ask` / `fx.embed`
-- [fx](/docs/reference/fx) — `fx.store(db).search` is a SQL read; `fx.search(embed, query)` is the index helper
-- [Meilisearch](/docs/recipes/meilisearch) — `store.index` full-text driver
-- [Configuration](/docs/reference/configuration) — `drivers.store.index` (`memory` · `pgvector` · `meilisearch`)
-
-## Next
-
-<Cards>
-  <Card
-    title="SQL"
-    description="OKModel schema, table client, and keyset lists."
-    href="/docs/elements/store/sql"
-  />
-  <Card
-    title="AI"
-    description="Embedding models, prompts, and fx.embed."
-    href="/docs/elements/ai"
-  />
-  <Card
-    title="Store Overview"
-    description="SQL · KV · files · index — one handle."
-    href="/docs/elements/store"
-  />
-</Cards>
+- [Store](/docs/elements/store) — the four facets
+- [SQL](/docs/elements/store/sql) — OKModel schemas
+- [Meilisearch](/docs/recipes/meilisearch) — a hosted index

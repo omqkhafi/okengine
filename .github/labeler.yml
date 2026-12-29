@@ -34,7 +34,6 @@
           - "src/drivers/meilisearch.ts"
           - "src/drivers/meilisearch.test.ts"
           - "src/drivers/meilisearch.integration.test.ts"
-          - "src/drivers/pgvector.ts"
           - "src/drivers/pg-extensions.ts"
           - "src/drivers/pg-extensions.test.ts"
           - "src/drivers/pg-rls.ts"
