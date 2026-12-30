@@ -17,6 +17,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import {
+  consoleKernelPort,
   isConsoleFresh,
   isConsoleKernelSkipped,
   shouldPrefillDevOperator,
@@ -38,7 +39,8 @@ export default defineConfig(({ command }) => {
   })
     ? UI_NEXT_DEV_OPERATOR
     : null;
-  const consoleProxy = process.env["OKE_CONSOLE_PROXY"] ?? "http://127.0.0.1:6533";
+  const consoleProxy =
+    process.env["OKE_CONSOLE_PROXY"] ?? `http://127.0.0.1:${consoleKernelPort()}`;
 
   return {
     root: here,

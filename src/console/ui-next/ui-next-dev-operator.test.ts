@@ -7,13 +7,13 @@ import { authenticateOperator } from "../../auth/operator.ts";
 import {
   isConsoleFresh,
   isConsoleKernelSkipped,
-  seedUiNextDevOperator,
   shouldPrefillDevOperator,
   UI_NEXT_DEV_OPERATOR,
   UI_NEXT_DEV_OPERATOR_EMAIL,
   UI_NEXT_DEV_OPERATOR_NAME,
   UI_NEXT_DEV_OPERATOR_PASSWORD,
 } from "./ui-next-dev-operator.ts";
+import { seedUiNextDevOperator } from "./ui-next-seed-operator.ts";
 
 describe("ui-next dev operator", () => {
   test("kernel-skip env flag is explicit", () => {

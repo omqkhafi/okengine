@@ -103,13 +103,6 @@ export function applyUiNextSeedVaultEnv(): void {
 }
 
 /**
- * True when `OKE_CONSOLE_SEEDED=1` (seeded `dev:console:seed` mode).
- */
-export function isConsoleSeeded(): boolean {
-  return process.env["OKE_CONSOLE_SEEDED"] === "1";
-}
-
-/**
  * One-line description of what seeded mode preloads.
  */
 export function uiNextSeededSummary(): string {

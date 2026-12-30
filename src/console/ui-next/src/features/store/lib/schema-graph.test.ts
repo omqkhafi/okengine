@@ -389,7 +389,10 @@ describe("column types", () => {
     [{ type: "timestamp" }, "timestamp"],
     [{ type: "timestamp", withTimezone: true }, "timestamptz"],
     [{ type: "timestamp", withTimezone: true, precision: 3 }, "timestamptz(3)"],
+    [{ type: "timestamp", precision: 0 }, "timestamp(0)"],
     [{ type: "time", withTimezone: true }, "timetz"],
+    [{ type: "time", withTimezone: true, precision: 2 }, "timetz(2)"],
+    [{ type: "time", precision: 2 }, "time(2)"],
     [{ nullable: true }, "unknown"],
   ];
 
@@ -431,5 +434,40 @@ describe("schemaGraphToSql", () => {
     expect(sql).toContain("CREATE TABLE airports");
     expect(sql).toContain("id text PRIMARY KEY");
     expect(sql).toContain("icao text NOT NULL");
+  });
+
+  test("a composite primary key is one line, and foreign keys name their target", () => {
+    const table: SchemaGraphTable = {
+      id: "sql:lines",
+      name: "lines",
+      storeName: "db",
+      storeRef: "sql:db",
+      columns: [
+        { name: "order_id", type: "uuid", primaryKey: true, nullable: false },
+        { name: "line_no", type: "integer", primaryKey: true, nullable: false },
+        { name: "part", type: "text", nullable: true },
+      ],
+      foreignKeys: [
+        {
+          columns: ["order_id"],
+          references: { schema: "public", table: "orders", columns: ["id"] },
+          onDelete: "set null",
+        },
+        {
+          columns: ["part", "order_id"],
+          references: { schema: "shop", table: "odd-name", columns: ["id", "order_id"] },
+        },
+      ],
+    };
+    expect(schemaGraphToSql([table])).toBe(`-- db
+
+CREATE TABLE lines (
+  order_id uuid NOT NULL,
+  line_no integer NOT NULL,
+  part text,
+  PRIMARY KEY (order_id, line_no),
+  FOREIGN KEY (order_id) REFERENCES orders (id) ON DELETE SET NULL,
+  FOREIGN KEY (part, order_id) REFERENCES shop."odd-name" (id, order_id)
+);`);
   });
 });

@@ -59,11 +59,17 @@ function mapType(
   dataType: string,
 ): Pick<DeclaredColumn, "type" | "length" | "withTimezone" | "precision" | "scale"> {
   if (DIRECT_TYPES.has(dataType)) return { type: dataType as DeclaredColumn["type"] };
-  if (dataType === "timestamptz") return { type: "timestamp", withTimezone: true };
-  if (dataType === "timetz") return { type: "time", withTimezone: true };
   if (dataType === "double precision") return { type: "doublePrecision" };
   const sized = /^(varchar|char)\((\d+)\)$/.exec(dataType);
   if (sized) return { type: sized[1] as "varchar" | "char", length: Number(sized[2]) };
+  const time = /^(timestamp|time)(tz)?(?:\((\d)\))?$/.exec(dataType);
+  if (time) {
+    return {
+      type: time[1] as "timestamp" | "time",
+      ...(time[2] !== undefined ? { withTimezone: true } : {}),
+      ...(time[3] !== undefined ? { precision: Number(time[3]) } : {}),
+    };
+  }
   const numeric = /^numeric\((\d+)(?:,\s*(\d+))?\)$/.exec(dataType);
   if (numeric) {
     return {

@@ -14,21 +14,14 @@
 
 import type { Plugin, ViteDevServer } from "vite";
 import { isPortInUse } from "../../cli/ports.ts";
-import { CONSOLE_PORT } from "../../runtime/types.ts";
 import type { ConsoleServerHandle } from "../server/serve.ts";
 import {
+  consoleKernelPort,
   isConsoleFresh,
   isConsoleKernelSkipped,
-  UI_NEXT_DEV_OPERATOR,
-  seedUiNextDevOperator,
-} from "./ui-next-dev-operator.ts";
-import {
-  appendUiNextSeedRun,
   isConsoleSeeded,
-  UI_NEXT_SEEDED_MANIFEST,
-  UI_NEXT_SEED_VAULT_LAYERS,
-  uiNextSeededSummary,
-} from "./ui-next-seed.ts";
+  UI_NEXT_DEV_OPERATOR,
+} from "./ui-next-dev-operator.ts";
 
 /**
  * Load a Console module from its source file.
@@ -36,7 +29,9 @@ import {
  * Vite bundles this plugin into a config chunk. A literal `import()` is
  * inlined there, and Bun `import.meta.dir` then points at that chunk, so
  * `lazyRequire` looks for `aot.js` beside the chunk. A variable specifier
- * stays out of the bundle and keeps the real source directory.
+ * stays out of the bundle and keeps the real source directory. A static value
+ * import is inlined too, so everything that runs the engine comes through here
+ * (`vite-config-graph.test.ts`).
  *
  * @param relativePath - Path relative to this plugin file
  */
@@ -57,12 +52,13 @@ const UI_NEXT_DEV_URL = "http://127.0.0.1:6537";
 function printConsoleNextBanner(
   log: (msg: string) => void,
   options: {
-    readonly seeded: boolean;
+    /** What seeded mode preloaded, `undefined` without a seed. */
+    readonly seedSummary: string | undefined;
     readonly fresh: boolean;
     readonly claimCode: string;
   },
 ): void {
-  const { seeded, fresh, claimCode } = options;
+  const { seedSummary, fresh, claimCode } = options;
   log("");
   log(`[oke] console ready`);
   log(`      URL:   ${UI_NEXT_DEV_URL}`);
@@ -72,8 +68,8 @@ function printConsoleNextBanner(
   } else {
     log(`      Login: ${UI_NEXT_DEV_OPERATOR.email} / ${UI_NEXT_DEV_OPERATOR.password}`);
   }
-  if (seeded) {
-    log(`      Seed:  ${uiNextSeededSummary()}`);
+  if (seedSummary !== undefined) {
+    log(`      Seed:  ${seedSummary}`);
     if (fresh) {
       log(`      Next:  open URL → claim → Overview (graph + Traces row already present)`);
     } else {
@@ -124,7 +120,7 @@ export function okeConsoleKernelPlugin(): Plugin {
         process.exit(1);
       }
 
-      const port = CONSOLE_PORT;
+      const port = consoleKernelPort();
       const hostname = "127.0.0.1";
       const seeded = isConsoleSeeded();
       const fresh = isConsoleFresh();
@@ -149,7 +145,14 @@ export function okeConsoleKernelPlugin(): Plugin {
       // lines are noise here (same latch `oke dev` uses on Backend children).
       process.env["OKE_SUPPRESS_BOOT_WARN"] = "1";
 
-      const operators = fresh ? undefined : (await seedUiNextDevOperator()).store;
+      const operators = fresh
+        ? undefined
+        : await importSource<typeof import("./ui-next-seed-operator.ts")>(
+            "./ui-next-seed-operator.ts",
+          ).then(async (mod) => (await mod.seedUiNextDevOperator()).store);
+      const seed = seeded
+        ? await importSource<typeof import("./ui-next-seed.ts")>("./ui-next-seed.ts")
+        : null;
 
       const parked = seeded
         ? await importSource<typeof import("./seed-parked-approval.ts")>(
@@ -170,8 +173,11 @@ export function okeConsoleKernelPlugin(): Plugin {
         secret: process.env.OKE_CONSOLE_SECRET ?? "oke-console-next-dev-secret",
         ...(operators ? { operators } : {}),
         ...(parked ? { journalStore: parked.store } : {}),
-        ...(seeded
-          ? { manifest: UI_NEXT_SEEDED_MANIFEST, vaultLayerSeed: UI_NEXT_SEED_VAULT_LAYERS }
+        ...(seed
+          ? {
+              manifest: seed.UI_NEXT_SEEDED_MANIFEST,
+              vaultLayerSeed: seed.UI_NEXT_SEED_VAULT_LAYERS,
+            }
           : {}),
       });
       if (parked) {
@@ -185,15 +191,13 @@ export function okeConsoleKernelPlugin(): Plugin {
         }
       }
 
-      if (seeded) {
+      if (seed) {
         const runs = handle.console.app.bootResult?.runs;
         if (!runs) {
           throw new Error("console seeded: Console bootResult.runs missing");
         }
-        await appendUiNextSeedRun(runs);
-        const { createUiNextSeedRuntime } =
-          await importSource<typeof import("./ui-next-seed.ts")>("./ui-next-seed.ts");
-        const storeRuntime = await createUiNextSeedRuntime();
+        await seed.appendUiNextSeedRun(runs);
+        const storeRuntime = await seed.createUiNextSeedRuntime();
         handle.console.state.storeRuntime = storeRuntime;
         // Same thin host substitute as the Playwright fixture — Replay hits
         // real console.traces.replay → runReplay without a project entry.
@@ -204,7 +208,7 @@ export function okeConsoleKernelPlugin(): Plugin {
           await importSource<typeof import("./seed-invoke-host.ts")>("./seed-invoke-host.ts");
         const seedInvoke = await bootUiNextSeedInvoke({
           storeRuntime,
-          manifest: UI_NEXT_SEEDED_MANIFEST,
+          manifest: seed.UI_NEXT_SEEDED_MANIFEST,
         });
         handle.console.state.invokeUserFlow = seedInvoke.invokeUserFlow;
       }
@@ -215,7 +219,7 @@ export function okeConsoleKernelPlugin(): Plugin {
           server.config.logger.info(msg);
         },
         {
-          seeded,
+          seedSummary: seed?.uiNextSeededSummary(),
           fresh,
           claimCode: handle.console.state.claim.code,
         },

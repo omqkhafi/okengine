@@ -4,11 +4,26 @@
  * Cross-plane invocation is a compile error. Principals never mix:
  * `fx.operator` on the Console plane, `fx.auth` on the application plane.
  *
+ * The Console UI runs this module in the browser: it imports nothing.
+ *
  * @see docs/spec/console.md §2.2
  */
 
 /** Auth plane identifiers. */
 export type AuthPlane = "user" | "operator";
+
+/** Reserved first segment of every operator scope (`console:sql`). */
+export const OPERATOR_NS = "console";
+
+/**
+ * Plane of a scope string. Total: a string that is not a valid scope is a
+ * user-plane name unless it starts with the operator namespace.
+ *
+ * @param input - Scope string
+ */
+export function scopePlane(input: string): AuthPlane {
+  return input === OPERATOR_NS || input.startsWith(`${OPERATOR_NS}:`) ? "operator" : "user";
+}
 
 /** Brand so user and operator principals are not assignable. */
 const planeBrand: unique symbol = Symbol("oke.plane");

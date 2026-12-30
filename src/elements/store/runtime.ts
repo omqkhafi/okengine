@@ -306,7 +306,10 @@ export interface StoreRuntime {
    * calls share one start. A database that is behind rejects with OKM1520.
    */
   startModels(): Promise<void>;
-  /** Close the OKModel clients, waiting out a start in flight. */
+  /**
+   * Close the OKModel clients. A start that began before this ends is cancelled: it
+   * resolves, and opens nothing afterwards. A later {@link startModels} opens them again.
+   */
   stopModels(): Promise<void>;
   /**
    * Open OKModel client of a store, once {@link startModels} resolved. It carries
@@ -386,6 +389,9 @@ export interface StoreRuntime {
   openFilesFx(decl: FilesStoreDecl, bridge: GatedFilesFxBridge): FilesStoreFxHandle;
 }
 
+/** Whether a start may still open something: `false` once a stop has cancelled it. */
+type IsLive = () => boolean;
+
 /** One Console client and the lifecycle that closes it. */
 interface ConsoleLogin {
   readonly lifecycle: ModelLifecycle;
@@ -408,9 +414,10 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
   let cacheWatches: Array<{ stop(): Promise<void> }> = [];
   let cacheWatchStart: Promise<void> | undefined;
   /** Subscribe once, after the OKModel clients are open. Loaded on first use. */
-  function startCacheWatches(): Promise<void> {
+  function startCacheWatches(live: IsLive): Promise<void> {
     cacheWatchStart ??= (async () => {
       const { watchCachedTables } = await import("./cache-watch.ts");
+      if (!live()) return;
       const ready: Promise<void>[] = [];
       for (const decl of modelDecls()) {
         const client = runtime.systemModel(decl.name, "oke.cache-watch");
@@ -439,11 +446,12 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
   // The retention of `audit()`: one loop per store whose schema declares the prune function.
   let auditPrunes: Promise<Array<{ stop(): Promise<void> }>> | undefined;
   /** Start the loops once, after the OKModel clients are open. Loaded on first use. */
-  async function startAuditPrunes(): Promise<void> {
+  async function startAuditPrunes(live: IsLive): Promise<void> {
     const stores = modelDecls().filter((decl) => prunesAudit(decl.schema));
     if (stores.length === 0) return;
     auditPrunes ??= import("./audit-prune.ts").then(({ auditPruneBatch, startAuditPrune }) =>
       stores.flatMap((decl) => {
+        if (!live()) return [];
         const client = runtime.systemModel(decl.name, "oke.audit");
         return client === undefined ? [] : [startAuditPrune(auditPruneBatch(client))];
       }),
@@ -545,17 +553,42 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     const adapter =
       options.modelAdapter ?? (options.drivers.sql?.id === "pglite" ? "pglite" : "bun");
     lostCommitPolicy = await module.loadLostCommitPolicy(adapter);
-    if (models === undefined) {
-      const lifecycle = createModelLifecycle(adapter, modelTargets, options.modelConnect);
-      models = {
-        ...lifecycle,
-        async start() {
-          for (const target of modelTargets()) await verifyAppLogin(target.url);
-          return lifecycle.start();
-        },
-      };
-    }
+    models ??= createModelLifecycle(adapter, modelTargets, options.modelConnect);
     return models;
+  }
+
+  // A stop cancels every start that began before it ended: the start opens nothing after
+  // its current wait, and the stop waits for that. A start after the stop is a new one.
+  let stops = 0;
+  let stopping = 0;
+  const starts = new Set<Promise<void>>();
+
+  /**
+   * Run a start that a stop can cancel.
+   *
+   * @param run - Asks `live()` after every wait, before it opens anything
+   */
+  async function cancellable(run: (live: IsLive) => Promise<void>): Promise<void> {
+    const at = stops;
+    const cancelled = stopping > 0;
+    const start = run(() => !cancelled && stops === at);
+    starts.add(start);
+    try {
+      await start;
+    } finally {
+      starts.delete(start);
+    }
+  }
+
+  /** Check each app login, then open the OKModel clients. Concurrent calls share the open. */
+  async function startModelClients(live: IsLive): Promise<void> {
+    const lifecycle = await modelLifecycle();
+    if (!live()) return;
+    for (const target of modelTargets()) {
+      await verifyAppLogin(target.url);
+      if (!live()) return;
+    }
+    await lifecycle.start();
   }
 
   /**
@@ -758,10 +791,19 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
 
   /** Stop the model clients, then the Console's. */
   async function stopModelClients(): Promise<void> {
-    await stopCacheWatches();
-    await stopAuditPrunes();
-    await models?.stop();
-    await Promise.all([...consoleLogins.values()].map((login) => login.close()));
+    stops += 1;
+    stopping += 1;
+    try {
+      const cancelled = [...starts];
+      await stopCacheWatches();
+      await stopAuditPrunes();
+      // Before the wait: closing the clients is what ends a start that is still connecting.
+      await models?.stop();
+      await Promise.allSettled(cancelled);
+      await Promise.all([...consoleLogins.values()].map((login) => login.close()));
+    } finally {
+      stopping -= 1;
+    }
   }
 
   const runtime: StoreRuntime = {
@@ -836,9 +878,11 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
         }
       }
       selectEngineStore(decls);
-      await (await modelLifecycle()).start();
-      await startCacheWatches();
-      await startAuditPrunes();
+      await cancellable(async (live) => {
+        await startModelClients(live);
+        if (live()) await startCacheWatches(live);
+        if (live()) await startAuditPrunes(live);
+      });
     },
     stopModels: stopModelClients,
     model(name) {
@@ -875,7 +919,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     async engineModel() {
       const name = selectEngineStore(modelDecls());
       if (name === undefined) return undefined;
-      await (await modelLifecycle()).start();
+      await cancellable(startModelClients);
       // One per start: the engine-state stores key their handles on the client.
       const root = models?.client(name);
       if (root === undefined) return undefined;
@@ -890,10 +934,10 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
       await stopModelClients();
       await rawSql.close();
       for (const ns of kvNs.values()) await ns.close();
-      // A durable namespace still opening when the clients stopped has started them again.
-      await models?.stop();
       for (const bucket of fileBuckets.values()) await bucket.close();
       for (const index of indexes.values()) await index.close();
+      // A start since the first stop (a durable namespace first opened then) opened them again.
+      await stopModelClients();
     },
     openFilesFx(decl, bridge) {
       const cache: { handle?: FilesStoreFxHandle } = {};

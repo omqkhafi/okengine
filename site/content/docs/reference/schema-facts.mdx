@@ -73,6 +73,7 @@ A store whose schema comes from another module or export gets no tables from the
 - A table is `engine: true` when `okengine/tables` declares it (`okeTables`, `okeVaultTables`, `okeAuthTables`, `okeConsoleTables`).
 - Readers ignore keys they do not know, so later steps can add per-column flags without a new `version`. A file of a newer `version` is an error that names the CLI that wrote it (`generator`); the file is never overwritten. A file of an older version is replaced by the next `oke build`, `oke check` or `oke dev` run.
 - `foreignKeys` lists a table's foreign keys, by SQL name: `columns`, and `references` with the target `table`, its `columns` and its `schema` when that is not `public`. `onDelete` is there when the schema sets it. A table without a foreign key has no `foreignKeys`.
+- `declared` is the name `table()` gave, when `casing` stores the table under another one. `watch` is there when the table declares `watch: watch()`, and `noBaseAccess` when its only policies are `access()` ones, so it shows no rows.
 - `validators` is each of your tables' request-boundary schemas (version 2). Engine tables have none.
 - A column's `name` is its SQL name. When the schema declares it under another field key (`projectId` with `casing: "snake"`, or `.sqlName()`), the column also has `field`. OKModel's route shapes (`key`, `updateBy`, `insertIn`, `scope`) and its `insert`, `update` and `row` schemas name fields, so `validators.pathFields` is keyed by field key, and a route shape's `{ param: "field" }` map names a field key too.
 - `validators.pathErrors` appears only when OKModel failed on a field for a reason other than "not a key or foreign key". It holds OKModel's message by field key, and `oke build` warns with it for a route shape that names that field.
@@ -126,7 +127,7 @@ Hidden and sensitive columns are never in `row`, and guarded columns and the ten
 
 ## Manifest fields
 
-An OKModel store has two more optional fields, `okmodel` and `engineTables`, and a table can have `foreignKeys`.
+An OKModel store has two more optional fields, `okmodel` and `engineTables`, and a table can have `foreignKeys` and `watch`.
 
 ```json
 "main": {
@@ -141,12 +142,13 @@ An OKModel store has two more optional fields, `okmodel` and `engineTables`, and
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `tables`               | Your tables, as for any store: column `type`, `nullable`, `primaryKey`. Console, MCP and doctor read it unchanged. |
 | `tables.*.foreignKeys` | The table's [foreign keys](#foreign-keys), by SQL name. Absent on a table with none.                               |
+| `tables.*.watch`       | `true` when the table declares `watch: watch()`.                                                                   |
 | `engineTables`         | Tables of `okengine/tables` the schema carries, sorted, apart from yours.                                          |
 | `okmodel.catalogHash`  | SHA-256 of the catalog. The catalog itself is not embedded.                                                        |
 | `okmodel.minPostgres`  | Lowest PostgreSQL major that supports every feature the schema uses.                                               |
 | `okmodel.extensions`   | Required extension names, sorted.                                                                                  |
 
-Column `type` uses the Manifest's vocabulary (`timestamptz` is `timestamp` with `withTimezone`, `varchar(80)` is `varchar` with `length: 80`). A type the vocabulary has no word for (arrays, ranges, `citext`, enums) leaves `type` out; the column is still listed.
+Column `type` uses the Manifest's vocabulary (`timestamptz(3)` is `timestamp` with `withTimezone` and `precision: 3`, `varchar(80)` is `varchar` with `length: 80`). A type the vocabulary has no word for (arrays, ranges, `citext`, enums, `interval day`) leaves `type` out; the column is still listed.
 
 ### Foreign keys
 
