@@ -220,7 +220,7 @@ function SqlDemo() {
             animate={
               reduced
                 ? { opacity: i === 0 ? 0.85 : 0.25 }
-                : { opacity: active === i || (op === "select" && active === 0) ? 0.95 : 0.22 }
+                : { opacity: active === i || (op === "find" && active === 0) ? 0.95 : 0.22 }
             }
             transition={{ duration: 0.35 }}
           />

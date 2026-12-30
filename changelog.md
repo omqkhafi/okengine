@@ -538,6 +538,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Saving or deleting a file in the Console no longer writes to an app table named `file_objects`.
 - Tables with a `bigint`, `numeric` or date column that the schema reads as a `number`, `bigint` or `Date` can be browsed, edited and deleted. OKModel refused the form's text, and a `bigint` value stopped the whole list.
 
+#### Store
+
+- **An app on `pglite` starts in a project that has no `.oke/` folder yet.** Boot creates the folders above the data directory, also for a nested `OKE_PGLITE_URL`. Before, the start failed with `ENOENT … mkdir '.oke/pgdata'`.
+
 #### Schema facts
 
 - **The schema facts step passes the current environment to its child process,** so a variable set at run time reaches the schema it imports.

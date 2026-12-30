@@ -3,8 +3,13 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { schema, t, table } from "okmodel/pg";
 import { startupRedisUrl } from "../../test/reset-element-registries.ts";
+import { oke } from "../app.ts";
 import { files, store, type KvStoreFxHandle } from "../../elements/store.ts";
 import {
   bindStore,
@@ -192,6 +197,7 @@ describe("bindStore durable KV routing", () => {
   });
 
   test("redis + cache-shaped KV warns once outside test", () => {
+    process.env.OKE_PGLITE_URL = "memory://";
     process.env.REDIS_URL = "redis://cache";
     const warnings: string[] = [];
     const prevWarn = console.warn;
@@ -302,6 +308,39 @@ describe("bindStore raw SQL driver", () => {
     } as never;
     expect(() => bindStore(options, "test", () => Date.now(), false)).toThrow(message);
   });
+});
+
+describe("bindStore pglite datadir", () => {
+  const prev = process.env.OKE_PGLITE_URL;
+
+  afterEach(() => {
+    if (prev === undefined) delete process.env.OKE_PGLITE_URL;
+    else process.env.OKE_PGLITE_URL = prev;
+  });
+
+  test.each(["", "file://"])(
+    'boot starts on a "%s" datadir whose parent folders do not exist',
+    async (prefix) => {
+      const root = await mkdtemp(join(tmpdir(), "oke-pglite-parent-"));
+      const dataDir = join(root, "nested", ".oke", "pgdata");
+      process.env.OKE_PGLITE_URL = `${prefix}${dataDir}`;
+      const db = store.sql("db", { schema: notesSchema });
+      const app = oke({ name: "pglite-parent", stores: [db] });
+      try {
+        await app.boot({
+          env: "test",
+          startScheduler: false,
+          config: { drivers: { store: { sql: "pglite" } } },
+        });
+        const sql = await app.bootResult?.store?.primarySql();
+        expect(await sql?.query("select 1 as one")).toEqual([{ one: 1 }]);
+        expect(existsSync(join(dataDir, "PG_VERSION"))).toBe(true);
+      } finally {
+        await app.stop();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe("bindStore files fs multi-instance warn", () => {

@@ -2,6 +2,8 @@
  * Lazy store binder — loaded only when Store is declared.
  */
 
+import { mkdirSync } from "node:fs";
+import { dirname } from "node:path";
 import {
   assertSqlDriverPins,
   driverRefId,
@@ -14,7 +16,11 @@ import { STORE_FILES_DEFAULTS, STORE_SQL_DEFAULTS } from "../../config/driver-de
 import { fsDriver } from "../../drivers/fs.ts";
 import { meilisearchDriver } from "../../drivers/meilisearch.ts";
 import { memoryFilesDriver, memoryIndexDriver, memoryKvDriver } from "../../drivers/memory.ts";
-import { pgliteDriver } from "../../drivers/pglite.ts";
+import {
+  PGLITE_DEFAULT_DATADIR,
+  pgliteDriver,
+  resolvePgliteDataDir,
+} from "../../drivers/pglite.ts";
 import { postgresDriver } from "../../drivers/postgres.ts";
 import { redisDriver } from "../../drivers/redis.ts";
 import { s3Driver } from "../../drivers/s3.ts";
@@ -365,9 +371,23 @@ function sqlUrlFor(sqlId: string, docker: boolean, env: ConfigEnv): string {
     return url;
   }
   if (sqlId === "pglite") {
-    return process.env.OKE_PGLITE_URL ?? (env === "test" ? "memory://" : ".oke/pgdata");
+    const url =
+      process.env.OKE_PGLITE_URL ?? (env === "test" ? "memory://" : PGLITE_DEFAULT_DATADIR);
+    ensurePgliteParentDir(url);
+    return url;
   }
   throw new Error(`oke boot: unknown sql driver "${sqlId}"`);
+}
+
+/**
+ * PGlite creates its datadir but not the folders above it, so a project with no
+ * `.oke/` yet could not start.
+ */
+function ensurePgliteParentDir(url: string): void {
+  const dataDir = resolvePgliteDataDir(url);
+  if (dataDir === "memory") return;
+  // PGlite reads `file://<path>` as the path after the prefix.
+  mkdirSync(dirname(dataDir.replace(/^file:\/\//, "")), { recursive: true });
 }
 
 function kvUrlFor(kvId: KvDriverId, docker: boolean): string | undefined {

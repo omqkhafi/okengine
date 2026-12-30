@@ -8,7 +8,7 @@
  * table in a deploy-shaped environment.
  */
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,7 +18,16 @@ import { on, resetBindings } from "./on.ts";
 import { http } from "./triggers.ts";
 import { oke } from "./app.ts";
 
+const prevPglite = process.env.OKE_PGLITE_URL;
+
+// `pglite` outside `env: "test"` is on disk by default: keep it out of the repository.
+beforeEach(() => {
+  process.env.OKE_PGLITE_URL = "memory://";
+});
+
 afterEach(() => {
+  if (prevPglite === undefined) delete process.env.OKE_PGLITE_URL;
+  else process.env.OKE_PGLITE_URL = prevPglite;
   resetBindings();
   resetFlowSeq();
   resetStaleAdoptBarrelWarnForTests();
