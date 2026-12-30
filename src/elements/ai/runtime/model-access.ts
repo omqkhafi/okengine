@@ -6,6 +6,7 @@
 
 import type { AiModelClient, AiToolDef } from "../../../drivers/ai-types.ts";
 import { mcpModelToolName, parseMcpToolRef } from "../../../manifest/mcp-ref.ts";
+import { openOnce, type OpenOnce } from "../../../shared/open-once.ts";
 import type { AiModelDecl } from "../declare.ts";
 import type { McpClient } from "../mcp-client.ts";
 import type { AiModelAccess } from "./context.ts";
@@ -24,10 +25,20 @@ export function createModelAccess(
   mcpClient: McpClient,
 ): AiModelAccess {
   const clients = new Map<string, AiModelClient>(Object.entries(options.clients ?? {}));
+  const opening = new Map<string, OpenOnce<AiModelClient>>();
 
   async function clientFor(name: string): Promise<AiModelClient> {
     const existing = clients.get(name);
     if (existing) return existing;
+    let slot = opening.get(name);
+    if (!slot) {
+      slot = openOnce(() => openClient(name));
+      opening.set(name, slot);
+    }
+    return slot.open();
+  }
+
+  async function openClient(name: string): Promise<AiModelClient> {
     const model = models.get(name);
     const driver =
       (model?.driverId !== undefined ? options.drivers?.[model.driverId] : undefined) ??

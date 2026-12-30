@@ -1,5 +1,5 @@
 /**
- * SQL schema visualizer — table cards + declared / inferred FK edges.
+ * SQL schema visualizer — table cards + one edge per declared foreign key.
  */
 
 import { useCallback, useEffect, useMemo, useState, type JSX, type ReactNode } from "react";
@@ -253,7 +253,6 @@ function Canvas({
               <SchemaRelationIcon kind="self" />
               self
             </span>
-            <span>dashed = inferred</span>
             <span>filled = not null</span>
           </p>
         </div>

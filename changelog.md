@@ -30,7 +30,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - **`drivers.store.sql.replicas` is removed,** and a config that has it fails with a message. An OKModel store always used the primary alone, so the setting did nothing. The replica columns of stored runs stay.
 - **The `oke.user()`, `oke.tenant()`, `oke.gate()` and `oke.has_scope()` SQL functions are no longer installed or set.** Policies read the signed context: `okeSession()`, `rlsTenancy` and `access()`.
 - **OKE1110 is removed** with the automatic creation of app tables. A database that is behind the schema stops the start with OKM1520.
-- **Manifest columns no longer have `unique`, `default`, `enumValues`, `mode`, `fields`, `sqlName`, `description` or `references`,** nor the serial types: only the removed declarations filled them.
+- **Manifest columns no longer have `unique`, `default`, `enumValues`, `mode`, `fields`, `sqlName`, `description` or `references`,** nor the serial types: only the removed declarations filled them. Foreign keys are now on the table, as `foreignKeys`.
 - `revealPii` is gone from `fx` and the app's invoke options. The Console's masking and reveal are unchanged.
 - `oke db seed` prints `<category> <label>` and the keys it set. It no longer counts rows as inserted or already there.
 
@@ -217,6 +217,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - The scope cache lives at most 60 s per session (OAuth token) and is dropped by one signal. `emitAuthChange({ kind })` and `onAuthChange(fn)` from `okengine/auth`; role, grant, API key, and tenant-membership changes (`upsertRole`, `setRoleGrants`, `revokeApiKey`, `updateApiKey`, `addMember`, `removeMember`, `upsertTenantRole`, `deleteTenant`) call it. The signal is in-process: another instance sees a change when its entry expires, so 60 s is the longest a downgrade can last there. A key store with `reload` (a durable table another process writes) is also re-read once a minute, so a key revoked elsewhere stops within 60 s.
 - Removing a member from a tenant (`removeMember`), or deleting the tenant, ends that user's sessions in that tenant (`revokeTenantSessions`) from the next request. Sessions in other tenants are untouched.
 - OAuth access tokens from the Authorization Server (`mcpOauth`) are accepted by the app. New `gate.auth.oauthResource: { stores, resource }`; `Authorization: DPoP <token>` is read next to `Bearer`. A token is verified (signature, expiry, `aud` equal to the resource, the `oke_oauth_access_tokens` row not revoked, the DPoP proof for its key) and becomes the user it was issued for, with the token's granted scopes narrowed to what the user holds now. Tenant-role scopes are added only inside the token's grant. Without `gate.auth.scopes` the user's current scopes are unknown and the token holds none (fail closed).
+
+#### Schema facts
+
+- **The Manifest and the schema facts file list each table's foreign keys** in an optional `foreignKeys`: columns, target table and columns, the target's schema when it is not `public`, and `onDelete` when set. `oke diff` reports a changed key as `no-impact`. An app without foreign keys gets the same Manifest as before.
 
 #### CI
 
@@ -537,9 +541,13 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - The tenant list holds the tenants seen in runs. It read a table `oke_tenants` that nothing creates, and hid the error.
 - Saving or deleting a file in the Console no longer writes to an app table named `file_objects`.
 - Tables with a `bigint`, `numeric` or date column that the schema reads as a `number`, `bigint` or `Date` can be browsed, edited and deleted. OKModel refused the form's text, and a `bigint` value stopped the whole list.
+- **The schema visualizer draws the foreign keys the schema declares,** one line per key. It guessed them from `*_id` names, so `author: t.uuid().references("users")` had no line and a `warehouse_id` without a key could have one. The dashed "inferred" lines are gone.
+- Columns in the visualizer and in the `CREATE TABLE` preview show their declared type, with length, precision, scale and time zone. Every type but `integer` and `text` read `unknown`.
+- Two Console requests that arrive together open the host's engine-table stores once.
 
 #### Store
 
+- **Concurrent first calls to a store open its connection once.** KV, files, index and the engine SQL each opened one per caller, and `close()` closed only the last. On the `memory` KV driver every caller had its own map, so writes made together were lost. A failed open is tried again by the next call, and `close()` waits for an open in flight and closes it. The signal bus and the AI model clients had the same fault.
 - **An app on `pglite` starts in a project that has no `.oke/` folder yet.** Boot creates the folders above the data directory, also for a nested `OKE_PGLITE_URL`. Before, the start failed with `ENOENT … mkdir '.oke/pgdata'`.
 
 #### Schema facts

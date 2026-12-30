@@ -7,11 +7,14 @@ import type { JSX } from "react";
 import { ShieldEnergyIcon, ShieldOff } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { cn } from "@/lib/utils.ts";
+import type { TableForeignKey } from "../../../../../../manifest/types.ts";
 import {
-  schemaRelationLabel,
+  foreignKeyAnchor,
+  schemaForeignKeyLabel,
+  schemaRelationKind,
   type SchemaGraphColumn,
   type SchemaGraphNodeData,
-  type SchemaRelationKind,
+  type SchemaGraphTable,
 } from "../lib/schema-graph.ts";
 import { SchemaColumnMarks } from "./schema-constraint-icon.tsx";
 import { SchemaRelationIcon } from "./schema-relation-icon.tsx";
@@ -89,8 +92,7 @@ export function SchemaTableNode({ data }: NodeProps<SchemaTableNode>): JSX.Eleme
             <ColumnRow
               key={col.name}
               column={col}
-              tableName={table.name}
-              junction={isJunctionCard(table.columns)}
+              table={table}
               tableHex={hex}
               refHex={refHex?.[col.name]}
             />
@@ -103,18 +105,18 @@ export function SchemaTableNode({ data }: NodeProps<SchemaTableNode>): JSX.Eleme
 
 function ColumnRow({
   column,
-  tableName,
-  junction,
+  table,
   tableHex,
   refHex,
 }: {
   readonly column: SchemaGraphColumn;
-  readonly tableName: string;
-  readonly junction: boolean;
+  readonly table: SchemaGraphTable;
   readonly tableHex: string;
   readonly refHex?: string;
 }): JSX.Element {
   const handleHex = refHex ?? tableHex;
+  const [key] = keysAt(column, table);
+  const title = foreignKeyTitle(column, table);
   const typeTone =
     column.type === "integer"
       ? "text-teal-600 dark:text-teal-400"
@@ -141,27 +143,26 @@ function ColumnRow({
       <SchemaColumnMarks
         primaryKey={column.primaryKey}
         foreignKey={column.references !== undefined}
-        inferred={column.inferredRef}
         hex={handleHex}
       />
       <span
         className={cn("min-w-0 truncate font-mono text-[10px]", !refHex && "text-foreground")}
         style={refHex ? { color: refHex } : undefined}
-        title={fkTitle(column)}
+        title={title}
       >
         {column.name}
       </span>
-      {column.references?.table ? (
+      {key ? (
         <span
           className="inline-flex max-w-[6rem] shrink-0 items-center gap-0.5 truncate text-muted-foreground"
-          title={fkTitle(column, tableName, junction)}
+          title={title}
         >
           <SchemaRelationIcon
-            kind={relationKind(column, tableName, junction)}
+            kind={schemaRelationKind(key, table)}
             hex={handleHex}
             className="size-3"
           />
-          <span className="truncate font-mono text-[8px]">{column.references.table}</span>
+          <span className="truncate font-mono text-[8px]">{key.references.table}</span>
         </span>
       ) : null}
       <span className={cn("ml-auto shrink-0 font-mono text-[9px]", typeTone)}>{column.type}</span>
@@ -181,37 +182,18 @@ function ColumnRow({
   );
 }
 
-function isJunctionCard(columns: readonly SchemaGraphColumn[]): boolean {
-  const fks = columns.filter((col) => col.references?.table);
-  if (fks.length < 2) return false;
-  return columns.every((col) => col.primaryKey === true || col.references !== undefined);
+/** Titles of the keys drawn from a column. */
+function foreignKeyTitle(column: SchemaGraphColumn, table: SchemaGraphTable): string | undefined {
+  const titles = keysAt(column, table).map((key) =>
+    schemaForeignKeyLabel(schemaRelationKind(key, table), key),
+  );
+  return titles.length > 0 ? titles.join("\n") : undefined;
 }
 
-function relationKind(
-  column: SchemaGraphColumn,
-  tableName: string,
-  junction: boolean,
-): SchemaRelationKind {
-  if (column.references?.table === tableName) return "self";
-  if (column.primaryKey === true) return "one-to-one";
-  if (junction) return "many-to-many";
-  return "many-to-one";
-}
-
-function fkTitle(
-  column: SchemaGraphColumn,
-  tableName?: string,
-  junction = false,
-): string | undefined {
-  if (!column.references) return undefined;
-  const target = column.references.column
-    ? `${column.references.table}.${column.references.column}`
-    : column.references.table;
-  const kind =
-    tableName !== undefined
-      ? schemaRelationLabel(relationKind(column, tableName, junction), column.name)
-      : "FK";
-  return `${column.inferredRef ? "Inferred" : "Declared"} ${kind} → ${target}`;
+/** The keys drawn from a column. Two keys may start at the same one. */
+function keysAt(column: SchemaGraphColumn, table: SchemaGraphTable): readonly TableForeignKey[] {
+  if (column.references === undefined) return [];
+  return (table.foreignKeys ?? []).filter((key) => foreignKeyAnchor(key).column === column.name);
 }
 
 /** nodeTypes registry for the schema visualizer. */

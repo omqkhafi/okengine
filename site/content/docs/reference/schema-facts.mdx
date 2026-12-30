@@ -72,6 +72,7 @@ A store whose schema comes from another module or export gets no tables from the
 - `catalogHash` is the `catalogHash` of `describe()`: OKModel's own SHA-256 of the catalog document, the hash `connect()` computes from the schema. okengine does not hash the catalog itself.
 - A table is `engine: true` when `okengine/tables` declares it (`okeTables`, `okeVaultTables`, `okeAuthTables`, `okeConsoleTables`).
 - Readers ignore keys they do not know, so later steps can add per-column flags without a new `version`. A file of a newer `version` is an error that names the CLI that wrote it (`generator`); the file is never overwritten. A file of an older version is replaced by the next `oke build`, `oke check` or `oke dev` run.
+- `foreignKeys` lists a table's foreign keys, by SQL name: `columns`, and `references` with the target `table`, its `columns` and its `schema` when that is not `public`. `onDelete` is there when the schema sets it. A table without a foreign key has no `foreignKeys`.
 - `validators` is each of your tables' request-boundary schemas (version 2). Engine tables have none.
 - A column's `name` is its SQL name. When the schema declares it under another field key (`projectId` with `casing: "snake"`, or `.sqlName()`), the column also has `field`. OKModel's route shapes (`key`, `updateBy`, `insertIn`, `scope`) and its `insert`, `update` and `row` schemas name fields, so `validators.pathFields` is keyed by field key, and a route shape's `{ param: "field" }` map names a field key too.
 - `validators.pathErrors` appears only when OKModel failed on a field for a reason other than "not a key or foreign key". It holds OKModel's message by field key, and `oke build` warns with it for a route shape that names that field.
@@ -125,7 +126,7 @@ Hidden and sensitive columns are never in `row`, and guarded columns and the ten
 
 ## Manifest fields
 
-An OKModel store has two more optional fields, `okmodel` and `engineTables`. `tables` keeps its shape.
+An OKModel store has two more optional fields, `okmodel` and `engineTables`, and a table can have `foreignKeys`.
 
 ```json
 "main": {
@@ -136,27 +137,57 @@ An OKModel store has two more optional fields, `okmodel` and `engineTables`. `ta
 }
 ```
 
-| Field                 | Meaning                                                                                                            |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `tables`              | Your tables, as for any store: column `type`, `nullable`, `primaryKey`. Console, MCP and doctor read it unchanged. |
-| `engineTables`        | Tables of `okengine/tables` the schema carries, sorted, apart from yours.                                          |
-| `okmodel.catalogHash` | SHA-256 of the catalog. The catalog itself is not embedded.                                                        |
-| `okmodel.minPostgres` | Lowest PostgreSQL major that supports every feature the schema uses.                                               |
-| `okmodel.extensions`  | Required extension names, sorted.                                                                                  |
+| Field                  | Meaning                                                                                                            |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `tables`               | Your tables, as for any store: column `type`, `nullable`, `primaryKey`. Console, MCP and doctor read it unchanged. |
+| `tables.*.foreignKeys` | The table's [foreign keys](#foreign-keys), by SQL name. Absent on a table with none.                               |
+| `engineTables`         | Tables of `okengine/tables` the schema carries, sorted, apart from yours.                                          |
+| `okmodel.catalogHash`  | SHA-256 of the catalog. The catalog itself is not embedded.                                                        |
+| `okmodel.minPostgres`  | Lowest PostgreSQL major that supports every feature the schema uses.                                               |
+| `okmodel.extensions`   | Required extension names, sorted.                                                                                  |
 
 Column `type` uses the Manifest's vocabulary (`timestamptz` is `timestamp` with `withTimezone`, `varchar(80)` is `varchar` with `length: 80`). A type the vocabulary has no word for (arrays, ranges, `citext`, enums) leaves `type` out; the column is still listed.
 
+### Foreign keys
+
+A table with foreign keys lists them in `foreignKeys`, in a stable order. A key belongs to the table, not to one column: under `columnTenancy` a key between two tenant tables carries the tenant key too.
+
+```ts title="db/schema.ts"
+author: t.uuid().references("users", { onDelete: "cascade" }),
+run: t.text().references("oke_runs"),
+```
+
+```json title="Manifest"
+"posts": {
+  "columns": { "…": {} },
+  "foreignKeys": [
+    {
+      "columns": ["author", "tenant_id"],
+      "references": { "table": "users", "columns": ["id", "tenant_id"] },
+      "onDelete": "cascade"
+    },
+    {
+      "columns": ["run"],
+      "references": { "schema": "oke", "table": "oke_runs", "columns": ["id"] }
+    }
+  ]
+}
+```
+
+The Console's schema visualizer draws one line per key. It does not guess a relation from a column's name, and a key to a table it does not draw, such as an engine table, shows its icon and label with no line.
+
 ## `diff`
 
-| Change                        | Class               |
-| ----------------------------- | ------------------- |
-| `okmodel.catalogHash` changed | `no-impact`         |
-| `okmodel.minPostgres` raised  | `contract-breaking` |
-| `okmodel.minPostgres` lowered | `no-impact`         |
-| An extension added            | `contract-breaking` |
-| An extension removed          | `no-impact`         |
-| `engineTables` entry removed  | `contract-breaking` |
-| `engineTables` entry added    | `no-impact`         |
+| Change                                                 | Class               |
+| ------------------------------------------------------ | ------------------- |
+| `okmodel.catalogHash` changed                          | `no-impact`         |
+| `okmodel.minPostgres` raised                           | `contract-breaking` |
+| `okmodel.minPostgres` lowered                          | `no-impact`         |
+| An extension added                                     | `contract-breaking` |
+| An extension removed                                   | `no-impact`         |
+| `engineTables` entry removed                           | `contract-breaking` |
+| `engineTables` entry added                             | `no-impact`         |
+| A foreign key added, removed or its `onDelete` changed | `no-impact`         |
 
 A flow's `in` and `out` are diffed as any other contract. Raising a limit on `in` (`minLength`, `minimum`, `maxLength` or `maximum` moved inward, a `pattern` or `format` added), a new required field, a field removed from a closed body, or a field dropped from `out` is `contract-breaking`. A column that becomes nullable changes the field's `type` and is `contract-breaking` on `out`. The first run after an app moves from `"…"` to the real schema reports the contract as changed once.
 

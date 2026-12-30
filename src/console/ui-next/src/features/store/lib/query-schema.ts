@@ -17,7 +17,6 @@ export type QuerySchemaColumn = {
   readonly pii?: boolean;
   readonly primaryKey?: boolean;
   readonly references?: { readonly table: string; readonly column?: string };
-  readonly inferredRef?: boolean;
 };
 
 /** One table / namespace in the query-console schema catalog. */
@@ -114,12 +113,7 @@ export function querySchemaTables(
           type: col.type,
           ...(col.pii === true ? { pii: true } : {}),
           ...(col.primaryKey === true || graphCol?.primaryKey === true ? { primaryKey: true } : {}),
-          ...(graphCol?.references
-            ? {
-                references: graphCol.references,
-                ...(graphCol.inferredRef === true ? { inferredRef: true } : {}),
-              }
-            : {}),
+          ...(graphCol?.references ? { references: graphCol.references } : {}),
         };
       }),
     }));

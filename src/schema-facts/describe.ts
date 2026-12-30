@@ -11,6 +11,8 @@ import {
   SCHEMA_FACTS_VERSION,
   type SchemaFacts,
   type SchemaFactsColumn,
+  type SchemaFactsDeleteAction,
+  type SchemaFactsForeignKey,
   type SchemaFactsSource,
   type SchemaFactsTable,
   type SchemaFactsValidators,
@@ -72,12 +74,78 @@ function watchedTables(built: object): ReadonlySet<string> {
 }
 
 /**
- * Table and column facts of a catalog document.
+ * The PostgreSQL schema of each table that declares one, by declared name. The
+ * catalog of an unapplied schema says `public` for these too.
+ *
+ * @param built - A `schema()` result
+ */
+function declaredNamespaces(built: object): ReadonlyMap<string, string> {
+  const out = new Map<string, string>();
+  const tables = (built as { readonly tables?: unknown }).tables;
+  if (!Array.isArray(tables)) return out;
+  for (const entry of tables as ReadonlyArray<{
+    readonly name?: unknown;
+    readonly options?: { readonly namespace?: unknown };
+  } | null>) {
+    const namespace = entry?.options?.namespace;
+    if (typeof entry?.name === "string" && typeof namespace === "string") {
+      out.set(entry.name, namespace);
+    }
+  }
+  return out;
+}
+
+/** `definition.references` of a `foreignKey` constraint. */
+interface CatalogReference {
+  readonly parent: { readonly name: string; readonly namespace?: { readonly name?: unknown } };
+  readonly columns: readonly string[];
+  readonly onDelete?: SchemaFactsDeleteAction;
+}
+
+/**
+ * The foreign keys of each table, in a stable order.
+ *
+ * @param constraints - The catalog's `constraint` objects
+ * @param namespaceOf - The schema a table declares, by SQL name
+ */
+function foreignKeysByTable(
+  constraints: readonly CatalogObject[],
+  namespaceOf: (table: string) => string | undefined,
+): ReadonlyMap<string, SchemaFactsForeignKey[]> {
+  const out = new Map<string, SchemaFactsForeignKey[]>();
+  for (const { identity, definition } of constraints) {
+    if (definition["constraintKind"] !== "foreignKey" || identity.parent === undefined) continue;
+    const target = definition["references"] as CatalogReference;
+    const table = target.parent.name;
+    const schema = namespaceOf(table) ?? target.parent.namespace?.name;
+    const key: SchemaFactsForeignKey = {
+      columns: [...(definition["columns"] as readonly string[])],
+      references: {
+        ...(typeof schema === "string" && schema !== "public" ? { schema } : {}),
+        table,
+        columns: [...target.columns],
+      },
+      ...(target.onDelete !== undefined ? { onDelete: target.onDelete } : {}),
+    };
+    out.set(identity.parent.name, [...(out.get(identity.parent.name) ?? []), key]);
+  }
+  const order = (key: SchemaFactsForeignKey) => JSON.stringify([key.columns, key.references]);
+  for (const keys of out.values()) keys.sort((a, b) => (order(a) < order(b) ? -1 : 1));
+  return out;
+}
+
+/**
+ * Table, column and foreign-key facts of a catalog document.
  *
  * @param catalog - `describe(schema).catalog`
  * @param facts - `schemaTables(schema)`: the field of each column, hidden and sensitive
+ * @param namespaces - PostgreSQL schema by declared table name, where a table declares one
  */
-export function tablesOf(catalog: unknown, facts: TablesByName = {}): SchemaFactsTable[] {
+export function tablesOf(
+  catalog: unknown,
+  facts: TablesByName = {},
+  namespaces: ReadonlyMap<string, string> = new Map(),
+): SchemaFactsTable[] {
   const objects = (catalog as { objects?: unknown }).objects;
   const list = Array.isArray(objects) ? objects.filter(isCatalogObject) : [];
   const primary = new Map<string, Set<string>>();
@@ -97,6 +165,10 @@ export function tablesOf(catalog: unknown, facts: TablesByName = {}): SchemaFact
       declaredNames.set(obj.identity.name, declared);
     }
   }
+  const foreignKeys = foreignKeysByTable(
+    list.filter((obj) => obj.kind === "constraint"),
+    (table) => namespaces.get(declaredNames.get(table) ?? table),
+  );
   const columnsByTable = new Map<string, SchemaFactsColumn[]>();
   for (const obj of list) {
     if (obj.kind !== "column") continue;
@@ -137,6 +209,7 @@ export function tablesOf(catalog: unknown, facts: TablesByName = {}): SchemaFact
     ...(declaredNames.has(name) ? { declared: declaredNames.get(name)! } : {}),
     engine: isEngineTable(name),
     columns: columnsByTable.get(name) ?? [],
+    ...(foreignKeys.has(name) ? { foreignKeys: foreignKeys.get(name)! } : {}),
     ...(access.has(name) && !permissive.has(name) ? { noBaseAccess: true as const } : {}),
   }));
 }
@@ -289,7 +362,7 @@ export async function describeSchemaFacts(
     extensions: description.extensions.map((e) => ({ name: e.name, reason: e.reason })),
     tables: await withValidators(
       schema,
-      tablesOf(description.catalog, facts).map((table) =>
+      tablesOf(description.catalog, facts, declaredNamespaces(schema)).map((table) =>
         watched.has(table.declared ?? table.name) ? { ...table, watch: true as const } : table,
       ),
     ),

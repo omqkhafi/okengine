@@ -10,6 +10,7 @@ import type {
   SignalDriver,
   SignalEmitOptions,
 } from "../../drivers/signal-types.ts";
+import { openOnce } from "../../shared/open-once.ts";
 import type { SignalDecl } from "./declare.ts";
 
 /** Options for {@link createSignalRuntime}. */
@@ -54,7 +55,7 @@ export interface SignalRuntime {
   /** Registered declarations. */
   readonly declarations: ReadonlyMap<string, SignalDecl>;
   /**
-   * Open the driver bus. Idempotent.
+   * Open the driver bus. Idempotent; concurrent first calls share one open.
    */
   start(): Promise<SignalBus>;
   /**
@@ -85,7 +86,7 @@ export interface SignalRuntime {
    * @param afterId - SSE cursor
    */
   checkLiveResume(name: string, afterId: string): Promise<void>;
-  /** Close the bus. */
+  /** Close the bus, waiting for an open in flight. */
   close(): Promise<void>;
 }
 
@@ -96,20 +97,9 @@ export interface SignalRuntime {
  */
 export function createSignalRuntime(options: CreateSignalRuntimeOptions): SignalRuntime {
   const declarations = new Map<string, SignalDecl>();
-  let bus: SignalBus | null = null;
-
-  const runtime: SignalRuntime = {
-    driverId: options.driver.id,
-    get bus() {
-      return bus;
-    },
-    declarations,
-    register(decl) {
-      declarations.set(decl.name, decl);
-    },
-    async start() {
-      if (bus) return bus;
-      bus = await options.driver.open({
+  const bus = openOnce<SignalBus>(
+    async () =>
+      options.driver.open({
         signals: declarations,
         now: options.now,
         leaseMs: options.leaseMs,
@@ -122,8 +112,21 @@ export function createSignalRuntime(options: CreateSignalRuntimeOptions): Signal
         concurrency: options.concurrency,
         shutdownTimeoutMs: options.shutdownTimeoutMs,
         idempotencyTtlMs: options.idempotencyTtlMs,
-      });
-      return bus;
+      }),
+    (opened) => opened.close(),
+  );
+
+  const runtime: SignalRuntime = {
+    driverId: options.driver.id,
+    get bus() {
+      return bus.value ?? null;
+    },
+    declarations,
+    register(decl) {
+      declarations.set(decl.name, decl);
+    },
+    async start() {
+      return bus.value ?? bus.open();
     },
     async emit(name, payload, options) {
       const b = await this.start();
@@ -155,12 +158,7 @@ export function createSignalRuntime(options: CreateSignalRuntimeOptions): Signal
       const b = await runtime.start();
       await b.checkLiveResume(name, afterId);
     },
-    async close() {
-      if (bus) {
-        await bus.close();
-        bus = null;
-      }
-    },
+    close: () => bus.close(),
   };
 
   return runtime;

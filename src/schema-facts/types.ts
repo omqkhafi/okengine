@@ -51,6 +51,33 @@ export interface SchemaFactsColumn {
   readonly sensitive?: true;
 }
 
+/** What the database does to the referencing rows when the target row is deleted. */
+export type SchemaFactsDeleteAction =
+  | "no action"
+  | "restrict"
+  | "cascade"
+  | "set null"
+  | "set default";
+
+/**
+ * One foreign key, from the catalog. It belongs to the table: `columnTenancy`
+ * widens `author -> id` to `(author, tenant_id) -> (id, tenant_id)`.
+ */
+export interface SchemaFactsForeignKey {
+  /** SQL names of this table's columns, in the key's order. */
+  readonly columns: readonly string[];
+  readonly references: {
+    /** PostgreSQL schema of the target. Absent when it is `public`. */
+    readonly schema?: string;
+    /** SQL name of the target table. */
+    readonly table: string;
+    /** SQL names of the target's columns, paired with `columns`. */
+    readonly columns: readonly string[];
+  };
+  /** Absent when the schema sets none. */
+  readonly onDelete?: SchemaFactsDeleteAction;
+}
+
 /** A JSON Schema document, as OKModel's `jsonSchema()` returns it. */
 export type SchemaFactsJsonSchema = Readonly<Record<string, unknown>>;
 
@@ -95,6 +122,8 @@ export interface SchemaFactsTable {
   /** Declared by `okengine/tables`, not by the application. */
   readonly engine: boolean;
   readonly columns: readonly SchemaFactsColumn[];
+  /** Absent when the table has none. Files from an earlier CLI have no key. */
+  readonly foreignKeys?: readonly SchemaFactsForeignKey[];
   /**
    * The table declares `watch: watch()` and OKModel installed its change trigger
    * (not `watch({ notify: false })`). Present only when true. The store cache

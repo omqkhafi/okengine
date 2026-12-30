@@ -136,7 +136,6 @@ function applyNodeSwatch(
 
 function applyEdgeSwatch(edge: SchemaGraphEdge, swatch: SchemaSwatch | undefined): SchemaGraphEdge {
   const hex = swatch?.hex ?? SCHEMA_MONO_HEX;
-  const inferred = edge.data?.inferred === true;
   return {
     ...edge,
     markerEnd: {
@@ -145,16 +144,11 @@ function applyEdgeSwatch(edge: SchemaGraphEdge, swatch: SchemaSwatch | undefined
       height: 16,
       color: hex,
     },
-    style: {
-      stroke: hex,
-      strokeWidth: 1.5,
-      ...(inferred ? { strokeDasharray: "5 4" } : {}),
-    },
+    style: { stroke: hex, strokeWidth: 1.5 },
     data: {
       kind: "references",
-      inferred,
       relation: edge.data?.relation ?? "many-to-one",
-      column: edge.data?.column ?? "",
+      label: edge.data?.label ?? "",
       hex,
     },
   };
@@ -164,15 +158,13 @@ function clusterKey(table: SchemaGraphTable, names: ReadonlySet<string>): string
   const prefix = prefixHub(table.name, names);
   if (prefix) return prefix;
   if (isPrefixHub(table.name, names)) return singularize(table.name);
-  const fks = table.columns.filter(
-    (col) => col.references?.table && col.references.table !== table.name,
+  // A target that is not drawn (an engine table) has no color to share.
+  const targets = table.columns.flatMap(({ references }) =>
+    references && references.table !== table.name && names.has(references.table)
+      ? [references.table]
+      : [],
   );
-  if (fks.length === 1) {
-    const target = fks[0]?.references?.table;
-    if (target) {
-      return prefixHub(target, names) ?? singularize(target);
-    }
-  }
+  if (targets.length === 1) return prefixHub(targets[0]!, names) ?? singularize(targets[0]!);
   return singularize(table.name);
 }
 

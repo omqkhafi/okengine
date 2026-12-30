@@ -15,7 +15,6 @@ export interface SchemaConstraintIconProps {
   readonly kind: SchemaConstraintKind;
   readonly className?: string;
   readonly hex?: string;
-  readonly inferred?: boolean;
 }
 
 /**
@@ -27,7 +26,6 @@ export function SchemaConstraintIcon({
   kind,
   className,
   hex,
-  inferred,
 }: SchemaConstraintIconProps): JSX.Element {
   if (kind === "pk") {
     return (
@@ -61,7 +59,7 @@ export function SchemaConstraintIcon({
       icon={Link02Icon}
       className={cn("size-3 shrink-0", !hex && "text-sky-500", className)}
       style={hex ? { color: hex } : undefined}
-      aria-label={inferred ? "Inferred foreign key" : "Foreign key"}
+      aria-label="Foreign key"
     />
   );
 }
@@ -75,14 +73,12 @@ export function SchemaColumnMarks({
   primaryKey,
   foreignKey,
   unique,
-  inferred,
   hex,
   empty = "spacer",
 }: {
   readonly primaryKey?: boolean;
   readonly foreignKey?: boolean;
   readonly unique?: boolean;
-  readonly inferred?: boolean;
   readonly hex?: string;
   /** When no key applies: align with a spacer, or show the `none` glyph. */
   readonly empty?: "spacer" | "none";
@@ -101,7 +97,7 @@ export function SchemaColumnMarks({
   return (
     <span className="inline-flex shrink-0 items-center gap-px">
       {primaryKey ? <SchemaConstraintIcon kind="pk" /> : null}
-      {foreignKey ? <SchemaConstraintIcon kind="fk" hex={hex} inferred={inferred} /> : null}
+      {foreignKey ? <SchemaConstraintIcon kind="fk" hex={hex} /> : null}
       {showUnique ? <SchemaConstraintIcon kind="unique" /> : null}
     </span>
   );

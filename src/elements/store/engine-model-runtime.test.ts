@@ -14,8 +14,10 @@ import { schema, table, t } from "okmodel/pg";
 import { columnTenancy, global } from "okmodel/tenancy";
 import { memoryDrivers } from "../../drivers/memory.ts";
 import { pgliteDriver } from "../../drivers/pglite.ts";
+import { postgresDriver } from "../../drivers/postgres.ts";
 import type { DbDriverId } from "../../config/index.ts";
 import {
+  OKE_TEST_POSTGRES_URL,
   okeModelVariants,
   okeTestSchema,
   openOkeTestModel,
@@ -37,10 +39,14 @@ const appOnly = schema({
 });
 
 /** The harness client with a close that leaves the pool to the harness. */
-function lend(harness: OkeTestModel, connected?: Promise<void>) {
+function lend(harness: OkeTestModel, connected?: Promise<void>, closed?: { n: number }) {
   return new Proxy(harness.db as object, {
     get(target, key) {
-      if (key === "close") return async () => {};
+      if (key === "close") {
+        return async () => {
+          if (closed) closed.n += 1;
+        };
+      }
       if (key === "connected" && connected) return connected;
       return Reflect.get(target, key);
     },
@@ -54,6 +60,8 @@ function runtimeFor(
   hooks: {
     connected?: Promise<void>;
     opened?: { n: number };
+    /** Counts the closes of those clients. */
+    closed?: { n: number };
     /** Collects the options each client was opened with. */
     options?: Array<Record<string, unknown>>;
     /** `db.driver`; the runtime derives it from the SQL driver otherwise. */
@@ -65,7 +73,7 @@ function runtimeFor(
   const connect: ModelConnect = (_url, options) => {
     if (hooks.opened) hooks.opened.n += 1;
     hooks.options?.push(options);
-    return lend(harness, hooks.connected);
+    return lend(harness, hooks.connected, hooks.closed);
   };
   const runtime = createStoreRuntime({
     drivers: {
@@ -205,6 +213,31 @@ for (const variant of okeModelVariants()) {
       }
     });
 
+    test("concurrent first opens of a durable namespace share one, and close during them leaks no client", async () => {
+      const harness = await variant.open();
+      const opened = { n: 0 };
+      const closed = { n: 0 };
+      try {
+        const main = store.sql("main", { schema: okeTestSchema() });
+        const ledger = store.kv("ledger", { durable: true });
+        const runtime = runtimeFor(harness, [main, ledger], { opened, closed });
+        const spaces = await Promise.all([1, 2, 3].map(() => runtime.kvNamespace("kv:ledger")));
+        expect(new Set(spaces).size).toBe(1);
+        expect(opened.n).toBe(1);
+        await runtime.close();
+        expect(closed.n).toBeGreaterThan(0);
+
+        // The first open of another runtime is still loading its modules when it closes.
+        const early = runtimeFor(harness, [main, ledger]);
+        const opening = early.kvNamespace("kv:ledger").catch(() => undefined);
+        await early.close();
+        await opening;
+        expect(early.model("main") === undefined).toBe(true);
+      } finally {
+        await harness.close();
+      }
+    });
+
     test("without an engine store a durable namespace stops with OKE1115", async () => {
       const harness = await variant.open();
       try {
@@ -257,4 +290,41 @@ describe("engine model — how each client is opened", () => {
       expect(engine?.prepared).toBeUndefined();
     });
   }
+});
+
+describe.skipIf(!OKE_TEST_POSTGRES_URL)("the Console's client", () => {
+  const url = OKE_TEST_POSTGRES_URL!;
+
+  test("concurrent first calls open one client, and a failed one retries", async () => {
+    const seen = { opened: 0, closed: 0 };
+    let fail = true;
+    const runtime = createStoreRuntime({
+      drivers: { sql: postgresDriver },
+      sqlUrl: url,
+      modelConnect: async () => () => {
+        seen.opened += 1;
+        const connected = fail ? Promise.reject(new Error("not reachable")) : Promise.resolve();
+        return { connected, close: async () => void (seen.closed += 1) };
+      },
+    });
+    runtime.register(store.sql("user", { schema: appOnly }));
+    await expect(runtime.consoleClient("user", url, "viewer")).rejects.toThrow("not reachable");
+    expect(seen.opened).toBe(1);
+    fail = false;
+    seen.closed = 0;
+    const [a, b, c] = await Promise.all([
+      runtime.consoleClient("user", url, "viewer"),
+      runtime.consoleClient("user", url, "viewer"),
+      runtime.consoleClient("user", url, "viewer"),
+    ]);
+    expect(b).toBe(a);
+    expect(c).toBe(a);
+    expect(seen.opened).toBe(2);
+    // Closed while the editor's client is still probing its login.
+    const editor = runtime.consoleClient("user", url, "editor");
+    await runtime.close();
+    await editor;
+    expect(seen.opened).toBe(3);
+    expect(seen.closed).toBeGreaterThanOrEqual(2);
+  });
 });

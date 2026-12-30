@@ -5,7 +5,7 @@
  * elements, all five trigger kinds. Not an overlay of the skyport flows fixture.
  */
 
-import type { Manifest } from "../../manifest/types.ts";
+import type { Manifest, TableForeignKey } from "../../manifest/types.ts";
 import { UI_NEXT_SEED_APP_SYSTEM_TABLES } from "./ui-next-seed-app-schema.ts";
 import {
   KEEL_LIST_IN,
@@ -17,6 +17,19 @@ import {
   KEEL_SURFACE_SIGNALS,
   KEEL_SURFACE_VAULT,
 } from "./ui-next-seed-manifest-surface.ts";
+
+/** A one-column key to another table's `id`, as the keel schema declares them. */
+function toId(
+  column: string,
+  table: string,
+  onDelete?: TableForeignKey["onDelete"],
+): TableForeignKey {
+  return {
+    columns: [column],
+    references: { table, columns: ["id"] },
+    ...(onDelete !== undefined ? { onDelete } : {}),
+  };
+}
 
 /**
  * Manifest seeded into the Console — a work-management workspace so the
@@ -300,6 +313,7 @@ export const UI_NEXT_SEEDED_MANIFEST: Manifest = {
             email: { type: "text", pii: true },
             role: { type: "text" },
           },
+          foreignKeys: [toId("space_id", "spaces", "set null")],
         },
         goals: {
           columns: {
@@ -322,6 +336,7 @@ export const UI_NEXT_SEEDED_MANIFEST: Manifest = {
             target_date: { type: "text" },
             color: { type: "text", nullable: true },
           },
+          foreignKeys: [toId("goal_id", "goals", "set null"), toId("space_id", "spaces")],
         },
         sections: {
           columns: {
@@ -330,6 +345,7 @@ export const UI_NEXT_SEEDED_MANIFEST: Manifest = {
             name: { type: "text" },
             sort_order: { type: "integer" },
           },
+          foreignKeys: [toId("project_id", "projects", "cascade")],
         },
         tasks: {
           columns: {
@@ -351,6 +367,12 @@ export const UI_NEXT_SEEDED_MANIFEST: Manifest = {
             creator_email: { type: "text", pii: true },
             role_needed: { type: "text", nullable: true },
           },
+          foreignKeys: [
+            toId("parent_id", "tasks", "cascade"),
+            toId("project_id", "projects", "set null"),
+            toId("section_id", "sections", "set null"),
+            toId("space_id", "spaces"),
+          ],
         },
         task_assignees: {
           columns: {
@@ -358,6 +380,7 @@ export const UI_NEXT_SEEDED_MANIFEST: Manifest = {
             task_id: { type: "text" },
             assignee_email: { type: "text", pii: true },
           },
+          foreignKeys: [toId("task_id", "tasks", "cascade")],
         },
         comments: {
           columns: {
@@ -366,6 +389,7 @@ export const UI_NEXT_SEEDED_MANIFEST: Manifest = {
             author_email: { type: "text", pii: true },
             body: { type: "text" },
           },
+          foreignKeys: [toId("task_id", "tasks", "cascade")],
         },
         forms: {
           columns: {
@@ -374,6 +398,7 @@ export const UI_NEXT_SEEDED_MANIFEST: Manifest = {
             name: { type: "text" },
             schema_json: { type: "text" },
           },
+          foreignKeys: [toId("project_id", "projects", "cascade")],
         },
         form_submissions: {
           columns: {
@@ -383,6 +408,7 @@ export const UI_NEXT_SEEDED_MANIFEST: Manifest = {
             payload_json: { type: "text" },
             customer_name: { type: "text" },
           },
+          foreignKeys: [toId("form_id", "forms", "cascade"), toId("task_id", "tasks", "set null")],
         },
         inbox: {
           columns: {
@@ -403,6 +429,7 @@ export const UI_NEXT_SEEDED_MANIFEST: Manifest = {
             filters_json: { type: "text" },
             owner_email: { type: "text", pii: true },
           },
+          foreignKeys: [toId("project_id", "projects", "cascade")],
         },
         tags: {
           columns: {
@@ -438,6 +465,7 @@ export const UI_NEXT_SEEDED_MANIFEST: Manifest = {
             body: { type: "text" },
             author_email: { type: "text", pii: true },
           },
+          foreignKeys: [toId("project_id", "projects", "cascade")],
         },
         ...UI_NEXT_SEED_APP_SYSTEM_TABLES,
       },

@@ -147,4 +147,30 @@ describe("manifest schema — OKModel store fields", () => {
       parseManifest(bad({ catalogHash: "abc", minPostgres: 15, extensions: [], extra: 1 })),
     ).rejects.toThrow();
   });
+
+  test("a table's foreignKeys are accepted whole and rejected damaged", async () => {
+    const withKeys = (foreignKeys: unknown) =>
+      JSON.stringify({
+        oke: "1.0",
+        app: "a",
+        stores: { main: { facet: "sql", tables: { posts: { foreignKeys } } } },
+      });
+    const references = { schema: "oke", table: "oke_runs", columns: ["id"] };
+    const parsed = await parseManifest(
+      withKeys([{ columns: ["run"], references, onDelete: "set null" }]),
+    );
+    expect(parsed.stores?.["main"]?.tables?.["posts"]?.foreignKeys?.[0]?.references).toEqual(
+      references,
+    );
+    for (const bad of [
+      [],
+      [{ columns: ["run"] }],
+      [{ columns: [], references }],
+      [{ columns: ["run"], references: { table: "oke_runs" } }],
+      [{ columns: ["run"], references, onDelete: "drop" }],
+      [{ columns: ["run"], references, name: "posts_run_fkey" }],
+    ]) {
+      await expect(parseManifest(withKeys(bad))).rejects.toThrow();
+    }
+  });
 });

@@ -7,8 +7,13 @@
  * fills `Store.tables` in the existing shape, so Console, MCP and doctor read
  * it unchanged.
  */
-import type { DeclaredColumn, Store, Table } from "../manifest/types.ts";
-import type { SchemaFacts, SchemaFactsColumn, SchemaFactsInput } from "../schema-facts/types.ts";
+import type { DeclaredColumn, Store, Table, TableForeignKey } from "../manifest/types.ts";
+import type {
+  SchemaFacts,
+  SchemaFactsColumn,
+  SchemaFactsForeignKey,
+  SchemaFactsInput,
+} from "../schema-facts/types.ts";
 
 /** A `store.sql(name, { schema: <identifier> })` the compiler saw. */
 export interface ModelSchemaRef {
@@ -81,6 +86,14 @@ function columnOf(column: SchemaFactsColumn): DeclaredColumn {
   };
 }
 
+function foreignKeyOf({ columns, references, onDelete }: SchemaFactsForeignKey): TableForeignKey {
+  return {
+    columns: [...columns],
+    references: { ...references, columns: [...references.columns] },
+    ...(onDelete !== undefined ? { onDelete } : {}),
+  };
+}
+
 /** Write one store's facts into the Manifest store. */
 function fillStore(store: Store, facts: SchemaFacts): void {
   const tables: Record<string, Table> = {};
@@ -92,6 +105,9 @@ function fillStore(store: Store, facts: SchemaFacts): void {
     }
     tables[table.name] = {
       columns: Object.fromEntries(table.columns.map((c) => [c.name, columnOf(c)])),
+      ...(table.foreignKeys !== undefined
+        ? { foreignKeys: table.foreignKeys.map(foreignKeyOf) }
+        : {}),
       ...(table.watch === true ? { watch: true as const } : {}),
     };
   }

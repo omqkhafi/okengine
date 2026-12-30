@@ -504,6 +504,43 @@
         "retain": { "type": "string", "minLength": 1 }
       }
     },
+    "TableForeignKey": {
+      "description": "One foreign key of a table, by SQL name.",
+      "type": "object",
+      "required": ["columns", "references"],
+      "additionalProperties": false,
+      "properties": {
+        "columns": {
+          "description": "Columns of this table, in the key's order.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "references": {
+          "type": "object",
+          "required": ["table", "columns"],
+          "additionalProperties": false,
+          "properties": {
+            "schema": {
+              "description": "PostgreSQL schema of the target. Absent when it is public.",
+              "type": "string",
+              "minLength": 1
+            },
+            "table": { "type": "string", "minLength": 1 },
+            "columns": {
+              "description": "Columns of the target, paired with the key's columns.",
+              "type": "array",
+              "minItems": 1,
+              "items": { "type": "string", "minLength": 1 }
+            }
+          }
+        },
+        "onDelete": {
+          "description": "Absent when the schema sets none.",
+          "enum": ["no action", "restrict", "cascade", "set null", "set default"]
+        }
+      }
+    },
     "Table": {
       "type": "object",
       "additionalProperties": false,
@@ -521,6 +558,12 @@
               { "$ref": "#/$defs/ColumnClassification" }
             ]
           }
+        },
+        "foreignKeys": {
+          "description": "OKModel only: the declared foreign keys, in a stable order. Absent when there are none.",
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/TableForeignKey" }
         },
         "classifications": {
           "description": "Field → classification tags (pii, sensitive, retain duration).",

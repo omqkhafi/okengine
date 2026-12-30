@@ -10,7 +10,9 @@ import {
   SCHEMA_FACTS_VERSION,
   type SchemaFacts,
   type SchemaFactsColumn,
+  type SchemaFactsDeleteAction,
   type SchemaFactsExtension,
+  type SchemaFactsForeignKey,
   type SchemaFactsJsonSchema,
   type SchemaFactsTable,
   type SchemaFactsValidators,
@@ -94,6 +96,48 @@ function readColumn(value: unknown, file: string): SchemaFactsColumn {
   };
 }
 
+const DELETE_ACTIONS: ReadonlySet<unknown> = new Set<SchemaFactsDeleteAction>([
+  "no action",
+  "restrict",
+  "cascade",
+  "set null",
+  "set default",
+]);
+
+function isNames(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length > 0 && value.every((v) => typeof v === "string");
+}
+
+function readForeignKey(value: unknown, file: string, table: string): SchemaFactsForeignKey {
+  const target = isRecord(value) ? value["references"] : undefined;
+  if (
+    !isRecord(value) ||
+    !isRecord(target) ||
+    typeof target["table"] !== "string" ||
+    !isNames(value["columns"]) ||
+    !isNames(target["columns"]) ||
+    value["columns"].length !== target["columns"].length
+  ) {
+    return fail(
+      file,
+      `a foreign key of table "${table}" needs columns and the ones they reference`,
+    );
+  }
+  const { onDelete } = value;
+  if (onDelete !== undefined && !DELETE_ACTIONS.has(onDelete)) {
+    return fail(file, `a foreign key of table "${table}" has an unknown onDelete`);
+  }
+  return {
+    columns: value["columns"],
+    references: {
+      ...(typeof target["schema"] === "string" ? { schema: target["schema"] } : {}),
+      table: target["table"],
+      columns: target["columns"],
+    },
+    ...(onDelete !== undefined ? { onDelete: onDelete as SchemaFactsDeleteAction } : {}),
+  };
+}
+
 function readSchemaObject(value: unknown, file: string, what: string): SchemaFactsJsonSchema {
   if (!isRecord(value)) return fail(file, `${what} is not a JSON Schema object`);
   return value;
@@ -139,14 +183,20 @@ function readValidators(value: unknown, file: string, table: string): SchemaFact
 function readTable(value: unknown, file: string): SchemaFactsTable {
   if (!isRecord(value) || typeof value["name"] !== "string")
     return fail(file, "a table has no name");
-  const { name, engine, columns } = value;
+  const { name, engine, columns, foreignKeys } = value;
   if (typeof engine !== "boolean" || !Array.isArray(columns)) {
     return fail(file, `table "${String(name)}" needs engine (boolean) and columns (array)`);
+  }
+  if (foreignKeys !== undefined && !Array.isArray(foreignKeys)) {
+    return fail(file, `foreignKeys of table "${String(name)}" is not an array`);
   }
   return {
     name: name as string,
     engine,
     columns: columns.map((c) => readColumn(c, file)),
+    ...(foreignKeys !== undefined && foreignKeys.length > 0
+      ? { foreignKeys: foreignKeys.map((k) => readForeignKey(k, file, name as string)) }
+      : {}),
     ...(value["validators"] !== undefined
       ? { validators: readValidators(value["validators"], file, name as string) }
       : {}),
