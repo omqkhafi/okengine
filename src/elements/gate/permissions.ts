@@ -8,7 +8,7 @@
  */
 
 import type { Manifest } from "../../manifest/types.ts";
-import { scopePlane } from "../../auth/scopes.ts";
+import { scopePlane } from "../../auth/planes.ts";
 
 /** Built-in pairs that are not flow-derived. */
 const BUILTIN_PAIRS: readonly string[] = [

@@ -295,13 +295,16 @@ export function schemaGraphToSql(tables: readonly SchemaGraphTable[]): string {
       blocks.push(`-- ${table.storeName}`);
       lastStore = table.storeName;
     }
-    const cols = table.columns.map((col) => {
-      const bits = [`  ${quoteIdent(col.name)}`, col.type];
-      if (col.primaryKey) bits.push("PRIMARY KEY");
+    const primary = table.columns.filter((col) => col.primaryKey === true);
+    const lines = table.columns.map((col) => {
+      const bits = [quoteIdent(col.name), col.type];
+      if (col.primaryKey && primary.length === 1) bits.push("PRIMARY KEY");
       else if (col.nullable === false) bits.push("NOT NULL");
       return bits.join(" ");
     });
-    const body = cols.length > 0 ? `\n${cols.join(",\n")}\n` : "\n";
+    if (primary.length > 1) lines.push(`PRIMARY KEY ${identList(primary.map((col) => col.name))}`);
+    lines.push(...(table.foreignKeys ?? []).map(foreignKeySql));
+    const body = lines.length > 0 ? `\n${lines.map((line) => `  ${line}`).join(",\n")}\n` : "\n";
     blocks.push(`CREATE TABLE ${quoteIdent(table.name)} (${body});`);
   }
   return blocks.join("\n\n");
@@ -469,6 +472,21 @@ function isTenantColumn(column: string, table: SchemaGraphTable): boolean {
     (column === "tenant_id" || column === "tenantId") &&
     !(table.foreignKeys ?? []).some((key) => foreignKeyAnchor(key).column === column)
   );
+}
+
+/** `FOREIGN KEY (author) REFERENCES users (id) ON DELETE CASCADE`. */
+function foreignKeySql({ columns, references, onDelete }: TableForeignKey): string {
+  const { schema, table } = references;
+  const target =
+    schema === undefined || schema === "public"
+      ? quoteIdent(table)
+      : `${quoteIdent(schema)}.${quoteIdent(table)}`;
+  const action = onDelete === undefined ? "" : ` ON DELETE ${onDelete.toUpperCase()}`;
+  return `FOREIGN KEY ${identList(columns)} REFERENCES ${target} ${identList(references.columns)}${action}`;
+}
+
+function identList(names: readonly string[]): string {
+  return `(${names.map(quoteIdent).join(", ")})`;
 }
 
 function quoteIdent(name: string): string {

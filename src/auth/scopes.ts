@@ -19,7 +19,9 @@
 
 import type { Manifest } from "../manifest/types.ts";
 import { throwOke } from "../kernel/errors.ts";
-import type { AuthPlane } from "./planes.ts";
+import { OPERATOR_NS, scopePlane, type AuthPlane } from "./planes.ts";
+
+export { scopePlane };
 
 /** Plane a scope belongs to — the same two planes as {@link AuthPlane}. */
 export type ScopePlane = AuthPlane;
@@ -41,9 +43,6 @@ export const OPERATOR_SCOPES = [
   "console:vault",
   "console:team",
 ] as const;
-
-/** Reserved first segment of every operator scope. */
-const OPERATOR_NS = "console";
 
 /** A scope string as written in code: `res:act`, `console:sql`, … */
 export type ScopeString = `${string}:${string}`;
@@ -164,16 +163,6 @@ export function formatScope(scope: Scope): string {
   }
   const head = scope.field !== undefined ? `${scope.resource}.${scope.field}` : scope.resource;
   return `${head}:${scope.action}${scope.condition !== undefined ? `:${scope.condition}` : ""}`;
-}
-
-/**
- * Plane of a scope string. Total: a string that is not a valid scope is a
- * user-plane name unless it starts with the operator namespace.
- *
- * @param input - Scope string
- */
-export function scopePlane(input: string): ScopePlane {
-  return input === OPERATOR_NS || input.startsWith(`${OPERATOR_NS}:`) ? "operator" : "user";
 }
 
 /**

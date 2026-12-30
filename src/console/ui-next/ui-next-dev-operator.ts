@@ -3,10 +3,12 @@
  * `dev:console` / `:seed` boot unless `OKE_CONSOLE_FRESH=1`.
  *
  * Credentials are intentional and public for local/dev only; never use in prod.
+ *
+ * `vite.config.ts` bundles this file, so it imports no engine code
+ * (`vite-config-graph.test.ts`). `ui-next-seed-operator.ts` creates the operator.
  */
 
-import { createOperator, createOperatorStore, type OperatorStore } from "../../auth/operator.ts";
-import { CONSOLE_PASSWORD_POLICY } from "../password-policy.ts";
+import { CONSOLE_PORT } from "../../runtime/types.ts";
 
 /** Stable email for the console-next dev operator. */
 export const UI_NEXT_DEV_OPERATOR_EMAIL = "dev@oke.dev";
@@ -39,6 +41,22 @@ export function isConsoleFresh(): boolean {
 }
 
 /**
+ * True when `OKE_CONSOLE_SEEDED=1` (seeded `dev:console:seed` mode).
+ */
+export function isConsoleSeeded(): boolean {
+  return process.env["OKE_CONSOLE_SEEDED"] === "1";
+}
+
+/**
+ * Port of the Console kernel that `dev:console` boots, and that Vite proxies to.
+ *
+ * @returns `OKE_CONSOLE_KERNEL_PORT`, else 6533
+ */
+export function consoleKernelPort(): number {
+  return Number(process.env["OKE_CONSOLE_KERNEL_PORT"] ?? CONSOLE_PORT);
+}
+
+/**
  * True when `OKE_CONSOLE_KERNEL=0` — Vite is SPA-only because `oke dev`
  * already owns the Console kernel on :6533.
  */
@@ -60,22 +78,4 @@ export function shouldPrefillDevOperator(options: {
   readonly kernelSkipped: boolean;
 }): boolean {
   return options.serve && !options.fresh && !options.kernelSkipped;
-}
-
-/**
- * Create an {@link OperatorStore} with the fixed Console dev operator.
- * Closing setup (`setupClosed`) follows from `operators.size > 0`.
- *
- * @param store - Optional existing store (defaults to a new empty store)
- */
-export async function seedUiNextDevOperator(
-  store: OperatorStore = createOperatorStore(),
-): Promise<{ readonly store: OperatorStore; readonly operatorId: string }> {
-  const op = await createOperator(store, {
-    email: UI_NEXT_DEV_OPERATOR_EMAIL,
-    name: UI_NEXT_DEV_OPERATOR_NAME,
-    password: UI_NEXT_DEV_OPERATOR_PASSWORD,
-    passwordPolicy: CONSOLE_PASSWORD_POLICY,
-  });
-  return { store, operatorId: op.id };
 }

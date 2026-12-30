@@ -544,15 +544,20 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - **The schema visualizer draws the foreign keys the schema declares,** one line per key. It guessed them from `*_id` names, so `author: t.uuid().references("users")` had no line and a `warehouse_id` without a key could have one. The dashed "inferred" lines are gone.
 - Columns in the visualizer and in the `CREATE TABLE` preview show their declared type, with length, precision, scale and time zone. Every type but `integer` and `text` read `unknown`.
 - Two Console requests that arrive together open the host's engine-table stores once.
+- **`bun run dev:console` and `dev:console:seed` start again,** and the Store page opens in them. The start stopped with `Cannot find module 'node_modules/.vite-temp/ids.js'`, and the page crashed on `node:async_hooks`. `OKE_CONSOLE_KERNEL_PORT` moves their kernel off 6533.
+- The `CREATE TABLE` preview prints a composite key as one `PRIMARY KEY (a, b)` line, where every column of it said `PRIMARY KEY`, and prints the foreign keys with `ON DELETE`.
+- `timestamp(3)`, `timestamptz(3)`, `time(3)` and `timetz(3)` columns have their type and `precision` in the Manifest and the visualizer. They read `unknown`.
 
 #### Store
 
 - **Concurrent first calls to a store open its connection once.** KV, files, index and the engine SQL each opened one per caller, and `close()` closed only the last. On the `memory` KV driver every caller had its own map, so writes made together were lost. A failed open is tried again by the next call, and `close()` waits for an open in flight and closes it. The signal bus and the AI model clients had the same fault.
 - **An app on `pglite` starts in a project that has no `.oke/` folder yet.** Boot creates the folders above the data directory, also for a nested `OKE_PGLITE_URL`. Before, the start failed with `ENOENT … mkdir '.oke/pgdata'`.
+- **`close()` during `startModels()` leaves no connection open.** A close in the first moments of a start had nothing to stop yet, and the start then opened a client that nobody closed. A close now cancels the start and waits for it. A start after such a close also gets its cache watches and audit prunes again.
 
 #### Schema facts
 
 - **The schema facts step passes the current environment to its child process,** so a variable set at run time reaches the schema it imports.
+- **The facts file keeps `watch`, `declared` and `noBaseAccess` when it is read.** The Manifest of `oke build` and `oke dev` had no `watch`, so `oke doctor` asked you to add `watch()` to a table that has it (`cache_ttl_only`).
 
 #### Engine tables in schema `oke`
 

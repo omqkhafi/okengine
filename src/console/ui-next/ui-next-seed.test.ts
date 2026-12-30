@@ -9,7 +9,6 @@ import {
   createUiNextSeedRun,
   createUiNextSeedRuns,
   createUiNextSeedRuntime,
-  isConsoleSeeded,
   UI_NEXT_SEED_DIGEST_RUN_ID,
   UI_NEXT_SEED_DRAFTS_RUN_ID,
   UI_NEXT_SEED_FAIL_RUN_ID,
@@ -27,6 +26,7 @@ import {
   UI_NEXT_SEEDED_MANIFEST,
   uiNextSeededSummary,
 } from "./ui-next-seed.ts";
+import { isConsoleSeeded } from "./ui-next-dev-operator.ts";
 import { KEEL_SURFACE_FLOWS } from "./ui-next-seed-manifest-surface.ts";
 
 describe("ui-next seed", () => {

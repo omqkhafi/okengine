@@ -183,7 +183,7 @@ function readValidators(value: unknown, file: string, table: string): SchemaFact
 function readTable(value: unknown, file: string): SchemaFactsTable {
   if (!isRecord(value) || typeof value["name"] !== "string")
     return fail(file, "a table has no name");
-  const { name, engine, columns, foreignKeys } = value;
+  const { name, declared, engine, columns, foreignKeys } = value;
   if (typeof engine !== "boolean" || !Array.isArray(columns)) {
     return fail(file, `table "${String(name)}" needs engine (boolean) and columns (array)`);
   }
@@ -192,11 +192,14 @@ function readTable(value: unknown, file: string): SchemaFactsTable {
   }
   return {
     name: name as string,
+    ...(typeof declared === "string" ? { declared } : {}),
     engine,
     columns: columns.map((c) => readColumn(c, file)),
     ...(foreignKeys !== undefined && foreignKeys.length > 0
       ? { foreignKeys: foreignKeys.map((k) => readForeignKey(k, file, name as string)) }
       : {}),
+    ...(value["noBaseAccess"] === true ? { noBaseAccess: true as const } : {}),
+    ...(value["watch"] === true ? { watch: true as const } : {}),
     ...(value["validators"] !== undefined
       ? { validators: readValidators(value["validators"], file, name as string) }
       : {}),

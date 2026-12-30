@@ -65,6 +65,40 @@ describe("OKModel store — Manifest from real describe()", () => {
     expect(notes.columns!["id"]).toMatchObject({ type: "bigint", primaryKey: true });
   });
 
+  test("date and time types keep their precision and time zone", async () => {
+    const built = schema({
+      tables: [
+        table("times", {
+          id: t.text().primaryKey(),
+          ts: t.timestamp({ precision: 3 }),
+          ts0: t.timestamp({ precision: 0 }),
+          tstz: t.timestamptz({ precision: 6 }),
+          clock: t.time({ precision: 2 }),
+          clocktz: t.timetz({ precision: 1 }),
+          plain: t.timetz(),
+          span: t.interval(),
+        }),
+      ],
+    });
+    const manifest = await extractManifest({
+      rootDir: fixtureRoot,
+      schemaFacts: { stores: { main: await describeSchemaFacts(built) } },
+    });
+    expect(manifest.stores!["main"]!.tables!["times"]!.columns).toMatchObject({
+      ts: { type: "timestamp", precision: 3 },
+      ts0: { type: "timestamp", precision: 0 },
+      tstz: { type: "timestamp", withTimezone: true, precision: 6 },
+      clock: { type: "time", precision: 2 },
+      clocktz: { type: "time", withTimezone: true, precision: 1 },
+      plain: { type: "time", withTimezone: true },
+      span: { type: "interval" },
+    });
+    expect(manifest.stores!["main"]!.tables!["times"]!.columns!["ts"]).not.toHaveProperty(
+      "withTimezone",
+    );
+    expect((await validateManifest(manifest)).ok).toBe(true);
+  });
+
   test("foreign keys are on the table, by SQL name, and absent where there are none", async () => {
     const built = schema({
       casing: "snake",
