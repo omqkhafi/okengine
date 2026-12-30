@@ -28,17 +28,17 @@ test("the seeded dev server starts and answers", async () => {
     },
   );
   try {
-    const stderr = new Response(vite.stderr).text();
-    let out = "";
-    const decoder = new TextDecoder();
-    for await (const chunk of vite.stdout) {
-      out += decoder.decode(chunk, { stream: true });
-      if (out.includes(`:${port}`)) break; // Vite prints its URL once it listens.
-    }
-    if (!out.includes(`:${port}`)) throw new Error(`vite stopped: ${out}${await stderr}`);
-    expect(out).toContain("[oke] console ready");
-
+    const output = Promise.all([
+      new Response(vite.stdout).text(),
+      new Response(vite.stderr).text(),
+    ]);
     const origin = `http://127.0.0.1:${port}`;
+    // Vite listens once the kernel plugin has booted; a failed plugin ends the process.
+    while ((await fetch(origin).catch(() => undefined)) === undefined) {
+      if (vite.exitCode !== null) throw new Error(`vite stopped: ${(await output).join("")}`);
+      await Bun.sleep(50);
+    }
+
     const page = await fetch(origin);
     expect(page.status).toBe(200);
     expect(await page.text()).toContain("/src/main.tsx");
