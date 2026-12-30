@@ -41,7 +41,7 @@ maintainer inbox used while the project is small / solo-maintained.
 Security-relevant defects in okengine’s shipped boundaries, including:
 
 - **Store RLS / tenant isolation** — cross-tenant reads or writes,
-  `oke.tenant()` / RLS helper bypass
+  bypass of a row policy or of the signed database context
 - **Vault** — secret encryption, master-key rotation, ciphertext or plaintext
   leakage across tenants or planes
 - **API keys** — HMAC verification failures, scope attenuation bypass,

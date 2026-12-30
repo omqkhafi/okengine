@@ -206,9 +206,7 @@ test("cold cache GET /:code is 302 after the row exists", async () => {
 
   const store = app.bootResult?.store;
   if (!store) throw new Error("store runtime missing");
-  const handle = await store.open(redirects, {
-    effects: { reads: ["kv:redirects"], writes: ["kv:redirects"] },
-  });
+  const handle = await store.open(redirects);
   if (!("ttlMs" in handle)) throw new Error("expected the redirects kv handle");
   expect(await handle.delete("cold")).toBe(true);
 

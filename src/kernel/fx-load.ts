@@ -26,11 +26,6 @@ export function loadRunsWindow(): typeof import("../runs/window.ts") {
   }
 }
 
-/** Driver-backed SQL query builder — off the edge profile until `fx.store` opens SQL. */
-export function loadFxSql(): typeof import("./fx-sql-handle.ts") {
-  return lazyRequire(import.meta.dir, ["fx", "sql", "handle"].join("-"));
-}
-
 /** Guard and `tx` wrapper of the OKModel client — off the edge profile until `fx.store` opens one. */
 export function loadFxModelClient(): typeof import("./fx-model-client.ts") {
   return lazyRequire(import.meta.dir, ["fx", "model", "client"].join("-"));

@@ -61,12 +61,6 @@ export { isRtlLocale, parseAcceptLanguage, resolveLocale } from "./elements/chan
 export {
   store,
   classify,
-  id,
-  now,
-  nowIso,
-  nowDate,
-  defineTable,
-  field,
   defineSeed,
   normalizeSeedFns,
   resolveSeedCategory,
@@ -75,18 +69,11 @@ export {
   createStoreRuntime,
   type StoreDecl,
   type StoreRuntime,
-  type SqlStoreHandle,
-  type InferSelectRow,
-  type TableHandle,
-  type SchemaTableDecl,
-  type SchemaColumnDecl,
   type SeedDef,
   type SeedFn,
   type SeedFns,
   type SeedIdentity,
   type SeedCategory,
-  type UpsertResult,
-  type UpsertStatus,
 } from "./elements/store.ts";
 
 export {

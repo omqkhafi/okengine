@@ -376,13 +376,6 @@ export interface OkeApp<D extends Record<string, unknown> = {}, R extends AppRou
        */
       readonly bypassGates?: boolean;
       /**
-       * Console Call API — open store handles with cleartext PII.
-       * Takes effect only with {@link trustedInvoke}.
-       */
-      readonly revealPii?: boolean;
-      /** Forced RLS bag (Console / Call API). Operator omit = no stamp. */
-      readonly rls?: import("../../drivers/pg-rls.ts").RlsIdentity;
-      /**
        * Console invoke-as: who looked as whom. Stamped on the run's dimensions
        * (`view_as_operator`, `view_as_user`, `view_as_gate`, `view_as_access`, `view_as_scope`).
        * Takes effect only with {@link trustedInvoke}.
@@ -489,10 +482,6 @@ export type ExecuteExtras = {
   readonly trustedInvoke?: boolean;
   /** Console Operator invoke — skip gates. Requires {@link trustedInvoke}. */
   readonly bypassGates?: boolean;
-  /** Console Call API — cleartext store PII. Requires {@link trustedInvoke}. */
-  readonly revealPii?: boolean;
-  /** Forced RLS bag (Console / Call API). Operator omit = no stamp. */
-  readonly rls?: import("../../drivers/pg-rls.ts").RlsIdentity;
   /** Console invoke-as: who looked as whom. Requires {@link trustedInvoke}. */
   readonly viewAs?: {
     readonly operator: string;

@@ -1,10 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  isPgExtensionVersion,
-  PG_ALL_EXTENSIONS,
-  pgExtensionUrl,
-  pgExtensionVersionNewer,
-} from "./pg-extensions.ts";
+import { PG_ALL_EXTENSIONS, pgExtensionUrl, pgExtensionVersionNewer } from "./pg-extensions.ts";
 
 describe("pgExtensionVersionNewer", () => {
   test("detects a newer dotted version", () => {
@@ -32,19 +27,5 @@ describe("pgExtensionUrl", () => {
     for (const ext of PG_ALL_EXTENSIONS) {
       expect(pgExtensionUrl(ext.name), ext.name).toBeTruthy();
     }
-  });
-});
-
-describe("isPgExtensionVersion", () => {
-  test("accepts dotted numeric versions", () => {
-    expect(isPgExtensionVersion("1")).toBe(true);
-    expect(isPgExtensionVersion("1.4")).toBe(true);
-    expect(isPgExtensionVersion("1.10")).toBe(true);
-  });
-
-  test("rejects other tokens", () => {
-    expect(isPgExtensionVersion("")).toBe(false);
-    expect(isPgExtensionVersion("latest")).toBe(false);
-    expect(isPgExtensionVersion("1.4; drop")).toBe(false);
   });
 });

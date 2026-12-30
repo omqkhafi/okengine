@@ -6,14 +6,13 @@ import { describe, expect, test } from "bun:test";
 import { OkmError } from "okmodel";
 import { pgliteDriver } from "../drivers/pglite.ts";
 import { memoryDrivers } from "../drivers/memory.ts";
+import type { SqlDriver } from "../drivers/types.ts";
 import { createEngineState } from "./index.ts";
 import type { SqlKvNamespace } from "./kv.ts";
 import { okeModelVariants } from "../tables/test-helpers.ts";
 import { store } from "../elements/store/declare.ts";
 import { sqlErrorToFailure } from "../elements/store/sql-errors.ts";
 import { createStoreRuntime, type KvStoreFxHandle } from "../elements/store/runtime.ts";
-
-const ctx = { effects: {} };
 
 interface KvImpl {
   readonly name: string;
@@ -308,9 +307,9 @@ describe("oke_kv — OKModel error mapping", () => {
 
 describe("oke_kv durable namespace — runtime", () => {
   const ledger = store.kv("ledger", { durable: true });
-  const runtimeOn = (sql: (typeof memoryDrivers)["sql"]) => {
+  const runtimeOn = (sql?: SqlDriver) => {
     const runtime = createStoreRuntime({
-      drivers: { ...memoryDrivers, sql },
+      drivers: { ...memoryDrivers, ...(sql === undefined ? {} : { sql }) },
       now: () => 1_000_000,
     });
     runtime.register(ledger);
@@ -319,14 +318,14 @@ describe("oke_kv durable namespace — runtime", () => {
 
   test("without engine tables a database driver stops with OKE1115", async () => {
     const runtime = runtimeOn(pgliteDriver);
-    const error = await runtime.open(ledger, ctx).catch((caught: unknown) => caught);
+    const error = await runtime.open(ledger).catch((caught: unknown) => caught);
     expect((error as { code?: unknown }).code).toBe(1115);
     await runtime.close();
   });
 
-  test("on the memory sql driver it is a process-local namespace on the runtime clock", async () => {
-    const runtime = runtimeOn(memoryDrivers.sql);
-    const durable = (await runtime.open(ledger, ctx)) as KvStoreFxHandle;
+  test("with no SQL driver it is a process-local namespace on the runtime clock", async () => {
+    const runtime = runtimeOn();
+    const durable = (await runtime.open(ledger)) as KvStoreFxHandle;
     expect(durable.driverId).toBe("memory");
     await durable.set("idemp", { orderId: "o1" }, "1m");
     expect(await durable.get("idemp")).toEqual({ orderId: "o1" });

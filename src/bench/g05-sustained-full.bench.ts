@@ -26,7 +26,7 @@ const DURATION_S = CAL ? 20 : Math.max(60, Number(process.env.OKE_BENCH_DURATION
 const EXTEND_S = CAL ? 0 : 300;
 const CONCURRENCY = 50;
 const PING_WORKERS = 30;
-const MIXED = ["/_/bench/vault-read", "/_/bench/stream", "/rate", "/_/bench/rls"] as const;
+const MIXED = ["/_/bench/vault-read", "/_/bench/stream", "/rate", "/_/bench/write"] as const;
 
 interface Sample {
   tMs: number;

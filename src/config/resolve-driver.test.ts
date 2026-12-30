@@ -3,15 +3,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { resolveDomainDdlMode, resolveDriverId } from "./index.ts";
-
-describe("resolveDomainDdlMode", () => {
-  test("test and dev create missing tables; prod never does", () => {
-    expect(resolveDomainDdlMode("test")).toBe("ensure");
-    expect(resolveDomainDdlMode("dev")).toBe("ensure");
-    expect(resolveDomainDdlMode("prod")).toBe("off");
-  });
-});
+import { resolveDriverId } from "./index.ts";
 
 describe("resolveDriverId", () => {
   test("reads the named env key", () => {

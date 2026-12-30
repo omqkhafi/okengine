@@ -335,12 +335,6 @@ These lists are view only, because the Console never logs in as the owner of you
 
 On PGlite the lists show what the schema declares.
 
-## Table-map stores
-
-A `store.sql` declared with `store.schema.table` still stamps the Gate identity into the session for
-`store.schema.policy.*`. No command creates those policies, so create the table and its policies with
-SQL. Automatic table creation refuses a missing table that declares row-level security.
-
 ## Troubleshooting
 
 <Accordions>

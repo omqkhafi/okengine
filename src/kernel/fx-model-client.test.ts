@@ -486,16 +486,6 @@ describe("transactions keep today's emit behaviour", () => {
   });
 });
 
-describe("old-form stores keep SqlStoreHandle", () => {
-  test("a store.sql without an OKModel schema is not the client", () => {
-    const legacy = store.sql("legacy", {});
-    runtime.register(legacy);
-    const handle = fxFor(ALL).store(legacy);
-    expect(typeof handle.select).toBe("function");
-    expect(typeof handle.transaction).toBe("function");
-  });
-});
-
 describe("unscoped(reason) at run time", () => {
   /** A worker or Clock job: Principal kind `system`, no tenant of its own. */
   function jobContext(surface: "worker" | "clock", tenant: string | null = null) {

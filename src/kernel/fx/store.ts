@@ -8,7 +8,6 @@ import type { CreateFxOptions } from "./options.ts";
 import type { EffectLedger, EffectExternal } from "../effects.ts";
 import type { CapabilityToken } from "../capability.ts";
 import type { Principal } from "../principal.ts";
-import type { RlsIdentity } from "../../drivers/pg-rls.ts";
 import type { FxGated } from "./gate.ts";
 import type { Fx } from "./interface.ts";
 import type { ResourceRef } from "../../manifest/types.ts";
@@ -18,7 +17,6 @@ import { newId } from "../new-id.ts";
 import type {
   StoreRuntime,
   SqlStoreDecl,
-  SqlStoreHandle,
   KvStoreDecl,
   KvStoreFxHandle,
   FilesStoreDecl,
@@ -28,9 +26,9 @@ import type {
   StoreDecl,
   StoreHandle,
 } from "../../elements/store.ts";
-import { loadFxModelClient, loadPrincipalTenant, loadFxSql } from "../fx-load.ts";
+import { loadFxModelClient, loadPrincipalTenant } from "../fx-load.ts";
 import { throwOke } from "../errors.ts";
-import { isOkModelSchema, type OkModelSchemaLike } from "../../elements/store/okmodel-schema.ts";
+import type { OkModelSchemaLike } from "../../elements/store/okmodel-schema.ts";
 import type { ModelFxClient } from "../../elements/store/okmodel-client.ts";
 import { resolveStoreRef, type NamedRef } from "./refs.ts";
 
@@ -47,7 +45,6 @@ export function createStoreSurface(
   now: () => number,
   tenant: { id: string | null },
   identity: () => Principal,
-  rlsInvokeContext: () => { rls?: RlsIdentity },
   gated: FxGated,
   stores: Map<string, Map<string, unknown>>,
 ): Fx["store"] {
@@ -118,7 +115,7 @@ export function createStoreSurface(
     const principal: Principal = { ...identity(), tenant: tenantNow };
     // A signed client says who it runs as, so a change of any of that derives again.
     const who =
-      isOkModelSchema(decl.schema) && decl.schema.session !== undefined
+      decl.schema.session !== undefined
         ? JSON.stringify([
             tenantNow,
             principal.kind,
@@ -147,7 +144,6 @@ export function createStoreSurface(
       lostCommit: runtime.lostCommit(),
     };
     const client = runtime.modelClient(decl, principal, guard);
-    if (client === undefined) throw new Error(`fx.store("${decl.ref}"): not an OKModel store`);
     chunk.wrapModelTx(client, txOptions);
     // `unscoped(reason)`: the explicit way across tenants. One call, a reason, the Principal
     // checked here and again on every call the returned client makes (the guard).
@@ -157,7 +153,6 @@ export function createStoreSurface(
       value: (reason: unknown): object => {
         const why = chunk.assertUnscopedAllowed(options.flow, identity(), reason);
         const across = runtime.modelClient(decl, principal, guard, why);
-        if (across === undefined) throw new Error(`fx.store("${decl.ref}"): not an OKModel store`);
         chunk.wrapModelTx(across, txOptions);
         return across;
       },
@@ -208,10 +203,7 @@ export function createStoreSurface(
     };
   }
 
-  function storeHandle<S extends OkModelSchemaLike>(
-    ref: SqlStoreDecl<S> & { readonly schema: S },
-  ): ModelFxClient<S>;
-  function storeHandle(ref: SqlStoreDecl): SqlStoreHandle;
+  function storeHandle<S extends OkModelSchemaLike>(ref: SqlStoreDecl<S>): ModelFxClient<S>;
   function storeHandle(ref: KvStoreDecl): KvStoreFxHandle;
   function storeHandle(ref: FilesStoreDecl): FilesStoreFxHandle;
   function storeHandle(ref: IndexStoreDecl): IndexStoreFxHandle;
@@ -222,67 +214,38 @@ export function createStoreSurface(
     const runtime = options.storeRuntime;
     if (typeof ref === "object" && ref !== null && "facet" in ref) {
       const decl = ref;
-      // SQL physics cannot run on the in-memory stub (insert(table).values ≠ stub insert(row)).
-      // Without a runtime, fail loudly — never return a stub missing upsert/select/….
+      // An OKModel client cannot run on the in-memory stub: without a runtime, fail loudly.
       if (!runtime) {
         if (decl.facet === "sql") {
           throw new Error(
-            `fx.store("${decl.ref}"): no store runtime — boot the app (stores / flow effects) before using SQL handles`,
+            `fx.store("${decl.ref}"): no store runtime — boot the app (stores / flow effects) before using a SQL store`,
           );
         }
         return stubStoreHandle(decl.ref);
       }
-      if (decl.facet === "sql" && isOkModelSchema(decl.schema)) {
+      if (decl.facet === "sql") {
         return modelClientFor(runtime, decl) as unknown as FxStoreHandle;
       }
       const cache: { handle?: StoreHandle } = {};
       const open = async () => {
         if (!cache.handle) {
-          cache.handle = await runtime.open(decl, {
-            effects: options.effects ?? {},
-            revealPii: options.revealPii,
-            ...rlsInvokeContext(),
-          });
+          cache.handle = await runtime.open(decl);
         }
         return cache.handle;
       };
 
-      if (decl.facet === "sql") {
-        const refuse = tenantTableRefuser(decl);
-        return loadFxSql().createGatedSqlHandle({
-          decl,
-          open: async () => (await open()) as SqlStoreHandle,
-          gated,
-          capability,
-          ...(refuse !== undefined ? { refuseTenantTable: refuse } : {}),
-          beginSignal: async () => {
-            const bus = options.signalRuntime?.bus;
-            if (!bus) return undefined;
-            return bus.begin();
-          },
-        });
-      }
-
       if (decl.facet === "files") {
         const ref = decl.ref;
-        return runtime.openFilesFx(
-          decl as Extract<StoreDecl, { facet: "files" }>,
-          {
-            effects: options.effects ?? {},
-            revealPii: options.revealPii,
-            ...rlsInvokeContext(),
+        return runtime.openFilesFx(decl, {
+          gate: gated,
+          refuseDryRunWrite: () => {
+            if (isDryRun()) {
+              throw new DryRunWriteIsolationError(
+                `Driver-backed store "${ref}" cannot isolate writes during dry-run; dry-run refused rather than risk a double-write.`,
+              );
+            }
           },
-          {
-            gate: gated,
-            refuseDryRunWrite: () => {
-              if (isDryRun()) {
-                throw new DryRunWriteIsolationError(
-                  `Driver-backed store "${ref}" cannot isolate writes during dry-run; dry-run refused rather than risk a double-write.`,
-                );
-              }
-            },
-          },
-        );
+        });
       }
 
       // KV / index — thin gated wrappers preserving driver methods.

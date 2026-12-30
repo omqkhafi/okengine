@@ -43,7 +43,7 @@ describe.skipIf(!process.env.OKE_BENCH || !LIVE_PG)("G8b — durable KV (openDur
     });
     runtime.register(ns);
     // Durable decl → openDurableKv → sharedSqlConn → oke_kv table.
-    handle = (await runtime.open(ns, { effects: {} })) as KvStoreFxHandle;
+    handle = (await runtime.open(ns)) as KvStoreFxHandle;
     expect(handle.driverId).toBe("postgres");
   }, 20_000);
 

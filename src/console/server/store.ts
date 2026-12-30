@@ -17,10 +17,10 @@ import {
   isInvalidatedByWrite,
   kv as declareKv,
   projectFileKeys,
-  sql as declareSql,
   type FilesStoreFxHandle,
   type IndexStoreFxHandle,
   type KvStoreFxHandle,
+  type SqlStoreDecl,
   type StoreRuntime,
 } from "../../elements/store.ts";
 import { DryRunWriteIsolationError, withDryRun } from "../../kernel/dry-run.ts";
@@ -39,7 +39,7 @@ import {
 } from "./model-data.ts";
 import { isOkModelSchema, type OkModelSchemaLike } from "../../elements/store/okmodel-schema.ts";
 import { engineTableSchema, isEngineTable } from "../../elements/store/engine-model.ts";
-import type { Effects, Manifest, ResourceRef, StoreFacet } from "../../manifest/types.ts";
+import type { Manifest, ResourceRef, StoreFacet } from "../../manifest/types.ts";
 import type { WideEvent } from "../../runs/types.ts";
 import { consoleAuthStoreEnabled, projectConsoleAuthStore } from "./auth-store.ts";
 import {
@@ -219,9 +219,7 @@ export async function projectStoresList(options: ProjectStoresOptions): Promise<
     let filesDriverId: FilesStoreFxHandle["driverId"] | undefined;
     if (facet === "files" && options.runtime) {
       try {
-        const handle = (await options.runtime.openRef(ref, {
-          effects: { reads: [ref] },
-        })) as FilesStoreFxHandle;
+        const handle = (await options.runtime.openRef(ref)) as FilesStoreFxHandle;
         filesDriverId = handle.driverId;
         const keys = await handle.list();
         warnings = projectFileKeys(keys.filter((k) => !isFilesCatalogKey(k))).flatMap(
@@ -317,7 +315,7 @@ function childrenOf(
       },
       willNotFire,
       piiColumns,
-      columnDescriptions: columnDescriptionsFor(store, childName),
+      columnDescriptions: {},
       ...(facet === "sql"
         ? {
             kind: "table" as const,
@@ -342,19 +340,16 @@ function modelSchemaOf(runtime: StoreRuntime, ref: ResourceRef): OkModelSchemaLi
 /**
  * The OKModel store behind a `sql:` ref.
  *
- * @throws When there is none, naming what is missing
+ * @throws {StoreRefusal} When the store comes from a Manifest, with no app behind it
  */
-async function modelStore(runtime: StoreRuntime, ref: ResourceRef): Promise<ModelTable["decl"]> {
+function modelStore(runtime: StoreRuntime, ref: ResourceRef): ModelTable["decl"] {
   const decl = runtime.declarations?.get(ref);
   if (decl?.facet !== "sql") throw new Error(`unknown SQL store "${ref}"`);
   if (isOkModelSchema(decl.schema)) return decl as ModelTable["decl"];
-  if ((await runtime.primarySql()) === undefined) {
-    throw new StoreRefusal(
-      "noDatabase",
-      `no database is connected to store "${decl.name}": the Console has the app's Manifest, not a running app`,
-    );
-  }
-  throw new Error(`store "${decl.name}" has no OKModel schema: the Console reads rows through one`);
+  throw new StoreRefusal(
+    "noDatabase",
+    `no database is connected to store "${decl.name}": the Console has the app's Manifest, not a running app`,
+  );
 }
 
 /** The table a data call names. A name outside the store's schema is an error, not no rows. */
@@ -363,7 +358,7 @@ async function modelChild(
   ref: ResourceRef,
   table: string,
 ): Promise<ModelTable> {
-  const decl = await modelStore(runtime, ref);
+  const decl = modelStore(runtime, ref);
   const found = await modelTable(runtime, ref, table);
   if (found === undefined) {
     throw new Error(`table "${table}" is not in the schema of store "${decl.name}"`);
@@ -400,22 +395,6 @@ function refuseEngineTable(ref: ResourceRef, child: string | undefined): void {
   if (ref.startsWith("sql:") && child !== undefined && isEngineTable(child)) {
     throw new Error(`"${child}" is an engine table: the Console only reads it`);
   }
-}
-
-function columnDescriptionsFor(
-  store: NonNullable<Manifest["stores"]>[string],
-  tableName: string,
-): Readonly<Record<string, string>> {
-  const cols = store.tables?.[tableName]?.columns;
-  if (!cols) return {};
-  const out: Record<string, string> = {};
-  for (const [key, col] of Object.entries(cols)) {
-    if (col && typeof col === "object" && "description" in col) {
-      const d = (col as { description?: string }).description;
-      if (typeof d === "string" && d.length > 0) out[key] = d;
-    }
-  }
-  return out;
 }
 
 function flowsTouching(manifest: Manifest, ref: ResourceRef, kind: "reads" | "writes"): string[] {
@@ -457,11 +436,6 @@ function piiColumnsFor(store: NonNullable<Manifest["stores"]>[string], table: st
   for (const [col, tags] of Object.entries(tableMeta?.columns ?? {})) {
     if (!tags?.pii) continue;
     addPiiFieldName(cols, col);
-    const sqlName =
-      "sqlName" in tags && typeof (tags as { sqlName?: unknown }).sqlName === "string"
-        ? (tags as { sqlName: string }).sqlName
-        : undefined;
-    if (sqlName) addPiiFieldName(cols, sqlName);
   }
   for (const [key, tags] of Object.entries(store.classifications ?? {})) {
     if (
@@ -681,8 +655,7 @@ export async function queryStore(
 ): Promise<StoreQueryResult> {
   const [facet] = input.ref.split(":") as [StoreFacet, string];
   if (facet === "sql") return querySql(runtime, manifest, input);
-  const effects: Effects = { reads: [input.ref] };
-  const handle = await runtime.openRef(input.ref, { effects });
+  const handle = await runtime.openRef(input.ref);
 
   if (facet === "kv") {
     const kv = handle as KvStoreFxHandle;
@@ -774,7 +747,7 @@ async function querySql(
     const schema = modelSchemaOf(runtime, input.ref);
     // Nothing declares a catalog and no database holds one: the refusal says which is missing.
     if (schema === undefined && (await catalogConnection(runtime, store)) === undefined) {
-      await modelStore(runtime, input.ref);
+      modelStore(runtime, input.ref);
     }
     const rows = await listSqlCatalog(runtime, store, schema, catalog, input.limit ?? 200);
     return { ...result, rows, masked: false };
@@ -838,9 +811,7 @@ export async function getStoreFile(
   if (facet !== "files") {
     throw new Error(`store object get requires a files ref, got ${input.ref}`);
   }
-  const handle = (await runtime.openRef(input.ref, {
-    effects: { reads: [input.ref] },
-  })) as FilesStoreFxHandle;
+  const handle = (await runtime.openRef(input.ref)) as FilesStoreFxHandle;
   const data = await handle.get(input.key);
   if (!data) {
     throw new StoreFileNotFoundError(input.ref, input.key);
@@ -1073,9 +1044,7 @@ async function snapshotEditTarget(
 ): Promise<EditSnapshot> {
   const [facet] = input.ref.split(":") as [StoreFacet, string];
   if (facet === "files" && input.key) {
-    const filesHandle = (await runtime.openRef(input.ref, {
-      effects: { reads: [input.ref] },
-    })) as FilesStoreFxHandle;
+    const filesHandle = (await runtime.openRef(input.ref)) as FilesStoreFxHandle;
     const writtenKey = coerceSafeFileObjectKey(input.key);
     const data = await filesHandle.get(input.key);
     return {
@@ -1088,9 +1057,7 @@ async function snapshotEditTarget(
     };
   }
   if (facet === "kv" && input.key) {
-    const kv = (await runtime.openRef(input.ref, {
-      effects: { reads: [input.ref] },
-    })) as KvStoreFxHandle;
+    const kv = (await runtime.openRef(input.ref)) as KvStoreFxHandle;
     return {
       kind: "kv",
       ref: input.ref,
@@ -1104,9 +1071,7 @@ async function snapshotEditTarget(
 
 async function restoreEditTarget(runtime: StoreRuntime, snapshot: EditSnapshot): Promise<void> {
   if (snapshot.kind === "files") {
-    const filesHandle = (await runtime.openRef(snapshot.ref, {
-      effects: { writes: [snapshot.ref] },
-    })) as FilesStoreFxHandle;
+    const filesHandle = (await runtime.openRef(snapshot.ref)) as FilesStoreFxHandle;
     if (snapshot.writtenKey !== snapshot.key) {
       if (snapshot.writtenData === null) {
         await filesHandle.delete(snapshot.writtenKey);
@@ -1122,9 +1087,7 @@ async function restoreEditTarget(runtime: StoreRuntime, snapshot: EditSnapshot):
     return;
   }
   if (snapshot.kind === "kv") {
-    const kv = (await runtime.openRef(snapshot.ref, {
-      effects: { writes: [snapshot.ref] },
-    })) as KvStoreFxHandle;
+    const kv = (await runtime.openRef(snapshot.ref)) as KvStoreFxHandle;
     if (snapshot.value === undefined) {
       await kv.delete(snapshot.key);
     } else {
@@ -1144,7 +1107,7 @@ async function applyEdit(
   ctx: { readonly persistMeta: boolean },
 ): Promise<void> {
   const [facet] = input.ref.split(":") as [StoreFacet, string];
-  const handle = await runtime.openRef(input.ref, { effects: { writes: [input.ref] } });
+  const handle = await runtime.openRef(input.ref);
 
   if (facet === "files") {
     const filesHandle = handle as FilesStoreFxHandle;
@@ -1228,9 +1191,7 @@ export async function deleteStore(
     runtime.onWriteEffects({ writes: [`sql:${input.child}` as ResourceRef] });
     return { deleted };
   }
-  const handle = await runtime.openRef(input.ref, {
-    effects: { writes: [input.ref] },
-  });
+  const handle = await runtime.openRef(input.ref);
   if (facet === "kv") {
     const kv = handle as KvStoreFxHandle;
     for (const key of input.keys ?? []) {
@@ -1390,7 +1351,7 @@ export async function runStoreSql(
     refuseSqlWrite();
   }
   const rls = options.rls;
-  const model = await modelStore(runtime, ref);
+  const model = modelStore(runtime, ref);
   if (runtime.modelUrl(model.name) === undefined) {
     throw new StoreRefusal(
       "sqlPglite",
@@ -1461,7 +1422,8 @@ export async function createManifestStoreRuntime(
   for (const [name, store] of Object.entries(manifest?.stores ?? {})) {
     switch (store.facet) {
       case "sql":
-        runtime.register(declareSql(name));
+        // No schema to read rows through: `modelStore` refuses a data call on it.
+        runtime.register({ facet: "sql", name, ref: `sql:${name}` } as SqlStoreDecl);
         break;
       case "kv":
         runtime.register(declareKv(name));

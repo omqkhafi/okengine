@@ -18,8 +18,6 @@ import {
 } from "../fx-load.ts";
 import type { FxAuth, FxOperator, FxPrincipal } from "./principal.ts";
 import { identityOf, type Principal } from "../principal.ts";
-import type { RlsIdentity } from "../../drivers/pg-rls.ts";
-import { dbContextOf } from "../principal-context.ts";
 import { currentAbortSignal, abortError } from "../abort-scope.ts";
 import { createStoreSurface } from "./store.ts";
 import { createLocalSurfaces } from "./local.ts";
@@ -110,17 +108,6 @@ export function createFxContext(options: CreateFxOptions): FxContext {
     );
   }
 
-  function rlsInvokeContext(): { rls?: RlsIdentity } {
-    if (options.rlsBypass === true) return {};
-    if (options.rls) return { rls: options.rls };
-    const stamp = dbContextOf(
-      identity(),
-      options.rlsGateNames ?? [],
-      options.tenantEnabled === true,
-    );
-    return stamp ? { rls: stamp } : {};
-  }
-
   async function gated<T>(
     kind: Parameters<CapabilityToken["assert"]>[0],
     resource: string,
@@ -148,7 +135,6 @@ export function createFxContext(options: CreateFxOptions): FxContext {
     now,
     tenant,
     identity,
-    rlsInvokeContext,
     gated,
     stores,
   );
@@ -216,9 +202,6 @@ export function createFxContext(options: CreateFxOptions): FxContext {
     },
     get signal(): AbortSignal {
       return currentAbortSignal();
-    },
-    get rlsIdentity() {
-      return rlsInvokeContext().rls;
     },
     all(thunks) {
       return loadConcurrency().fxAll(thunks);

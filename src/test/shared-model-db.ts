@@ -65,6 +65,8 @@ export interface SharedModelLease {
 }
 
 let pool: Promise<DriverPool> | undefined;
+/** Extensions of the schemas the pool was started for: PGlite loads them only at start. */
+let poolExtensions: ReadonlySet<string> = new Set();
 let resident: Resident | undefined;
 let holder: { readonly released: Promise<void>; readonly release: () => void } | undefined;
 let exitHooked = false;
@@ -176,6 +178,31 @@ function closeAtExit(): void {
   });
 }
 
+/** Names of the PostgreSQL extensions the schemas create. */
+function extensionsOf(schemas: readonly OkModelSchemaLike[]): string[] {
+  return schemas.flatMap((schema) =>
+    ((schema.catalog as { readonly objects?: readonly CatalogObject[] }).objects ?? []).flatMap(
+      (object) => (object.kind === "extension" ? [object.identity?.name ?? object.name ?? ""] : []),
+    ),
+  );
+}
+
+/**
+ * Close the shared pool when `schemas` need an extension it was started without.
+ * The next {@link sharedPool} starts one that has it.
+ */
+async function restartForExtensions(schemas: readonly OkModelSchemaLike[]): Promise<void> {
+  const needed = extensionsOf(schemas);
+  if (pool !== undefined && needed.some((name) => !poolExtensions.has(name))) {
+    const [open, kept] = [pool, resident];
+    pool = undefined;
+    resident = undefined;
+    await Promise.allSettled((kept?.applied ?? []).map((applied) => applied.close()));
+    await (await open).close();
+  }
+  if (pool === undefined) poolExtensions = new Set(needed);
+}
+
 /** The shared pool, started on first use. */
 async function sharedPool(): Promise<DriverPool> {
   pool ??= import("okmodel/pg/pglite").then((adapter) => adapter.open() as Promise<DriverPool>);
@@ -228,6 +255,7 @@ export async function leaseSharedModelDb(
   holder = claim;
 
   try {
+    await restartForExtensions(schemas);
     const shared = await sharedPool();
     if (resident !== undefined && sameSchemas(resident.schemas, schemas) && resident.reset) {
       for (const statement of resident.reset) await shared.execute(statement);

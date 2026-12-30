@@ -1,6 +1,6 @@
 /**
  * Bench load app — one real app process exposing every bench route needed
- * by G1–G15. Modeled on `src/kernel/horizontal-child.ts`.
+ * by G2–G14. Modeled on `src/kernel/horizontal-child.ts`.
  *
  * Env (resolved at runtime, never printed):
  *   DATABASE_URL / OKE_STORE_SQL_URL — live Postgres via pgdog
@@ -12,7 +12,7 @@
  *   GET  /_/stats              uptime, rss, counters
  *   GET  /ping                 plain public flow
  *   GET  /rate                 gate.rate-limited (keyBy ip)
- *   POST /_/bench/rls          mixed-identity store writes through shared conn
+ *   POST /_/bench/write        store writes, one row per tenant id
  *   POST /_/bench/rate         gate.rate-limited POST variant
  *   POST /_/bench/emit         signal once emit
  *   POST /_/bench/drain        signal bus drain
@@ -23,11 +23,12 @@
  *   POST /_/bench/channel-bulk channel RetryTransport bulk send → Mailpit
  */
 
+import { schema, t, table } from "okmodel/pg";
+
 import { openSmtpChannel } from "../drivers/channel-smtp.ts";
 import { createPostgresCronStore } from "../drivers/clock-postgres.ts";
 import { createPostgresJournalStore } from "../drivers/journal-postgres.ts";
 import { memorySignalDriver } from "../drivers/signal-memory.ts";
-import { postgresDriver } from "../drivers/postgres.ts";
 import { redisDriver } from "../drivers/redis.ts";
 import { channel } from "../elements/channel.ts";
 import { createChannelRuntime, type TemplateCatalog } from "../elements/channel/runtime.ts";
@@ -39,7 +40,6 @@ import { signal } from "../elements/signal/declare.ts";
 import { createSignalRuntime } from "../elements/signal/runtime.ts";
 import { sql } from "../elements/store/declare.ts";
 import { createStoreRuntime } from "../elements/store/runtime.ts";
-import { defineTable } from "../elements/store/table.ts";
 import { vault } from "../elements/vault/declare.ts";
 import { createVaultRuntime } from "../elements/vault/runtime.ts";
 import { GATE_KV_NAMESPACE } from "../kernel/boot-bind/gate.ts";
@@ -68,7 +68,15 @@ if (!pgUrl || !redisUrl) {
 }
 
 const t0 = Date.now();
-const counters = { rls: 0, emits: 0, drains: 0, durable: 0, vaultReads: 0, streams: 0, mails: 0 };
+const counters = {
+  writes: 0,
+  emits: 0,
+  drains: 0,
+  durable: 0,
+  vaultReads: 0,
+  streams: 0,
+  mails: 0,
+};
 
 // --- Clock (perTenant cron declared for G2/G6) ------------------------------
 const cronStore = await createPostgresCronStore({ url: pgUrl });
@@ -107,13 +115,14 @@ const gateRt = createGateRuntime({
 });
 
 // --- Store -------------------------------------------------------------------
-const db = sql("db");
-const benchTable = defineTable("oke_bench_rows", {
-  id: true,
-  tenant_id: true,
-  instance_id: true,
-  at: true,
+const benchRows = table("oke_bench_rows", {
+  id: t.text().primaryKey(),
+  tenantId: t.text(),
+  instanceId: t.text(),
+  at: t.bigint({ as: "number" }),
 });
+const benchSchema = schema({ tables: [benchRows], casing: "snake" });
+const db = sql("db", { schema: benchSchema });
 const journalStore = await createPostgresJournalStore({ url: pgUrl });
 await journalStore.sql.exec(`
   CREATE TABLE IF NOT EXISTS oke_bench_rows (
@@ -124,8 +133,9 @@ await journalStore.sql.exec(`
   )
 `);
 const storeRt = createStoreRuntime({
-  drivers: { sql: postgresDriver },
-  sql: { db: { name: "db", primary: { url: pgUrl } } },
+  drivers: {},
+  modelAdapter: "bun",
+  sqlUrl: pgUrl,
   now: () => Date.now(),
 });
 storeRt.register(db);
@@ -167,23 +177,19 @@ const liveFirehose = flow("bench.live-firehose", {
   do: (_input, fx) => fx.live(BENCH_LIVE),
 });
 
-const rlsWrite = flow("bench.rls", {
+const storeWrite = flow("bench.write", {
   do: async (input, fx) => {
     const body = input as { tenantId?: string; n?: number };
     const n = Math.max(1, Math.min(64, Number(body.n ?? 1)));
     for (let i = 0; i < n; i++) {
-      await fx
-        .store(db)
-        .insert(benchTable)
-        .values({
-          id: newId(),
-          tenant_id: body.tenantId ?? `tenant-${i}`,
-          instance_id: instanceId,
-          at: Date.now(),
-        })
-        .execute();
+      await fx.store(db).oke_bench_rows.insert({
+        id: newId(),
+        tenantId: body.tenantId ?? `tenant-${i}`,
+        instanceId,
+        at: Date.now(),
+      });
     }
-    counters.rls += n;
+    counters.writes += n;
     return { written: n };
   },
 });
@@ -266,7 +272,7 @@ const bindings: Binding[] = [
   { trigger: http.get("/_/stats").public(), flow: statsFlow as AnyFlowDef },
   { trigger: http.get("/rate").gate(rateGate), flow: rateFlow as AnyFlowDef },
   { trigger: http.post("/_/bench/rate").gate(rateGate), flow: rateFlow as AnyFlowDef },
-  { trigger: http.post("/_/bench/rls").public(), flow: rlsWrite as AnyFlowDef },
+  { trigger: http.post("/_/bench/write").public(), flow: storeWrite as AnyFlowDef },
   { trigger: http.post("/_/bench/emit").public(), flow: emit as AnyFlowDef },
   { trigger: http.post("/_/bench/emit-live").public(), flow: emitLive as AnyFlowDef },
   { trigger: http.post("/_/bench/drain").public(), flow: drainFlow as AnyFlowDef },

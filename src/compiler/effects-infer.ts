@@ -20,7 +20,6 @@ import type {
   TemplateRef,
   FlowRef,
 } from "../manifest/types.ts";
-import { sqlTableRef } from "../manifest/sql-resource.ts";
 import {
   scanModelStores,
   type ModelScanWarning,
@@ -62,7 +61,6 @@ export interface InferBinding {
     | "embed"
     | "decision"
     | "decider"
-    | "table"
     | "mcp-server"
     | "mcp-tool"
     | "unknown";
@@ -72,12 +70,6 @@ export interface InferBinding {
   readonly facet?: "sql" | "kv" | "files" | "index";
   /** Prompt version when kind is `prompt`. */
   readonly version?: number;
-  /**
-   * Store only: the `schema` option is not an inline table record, so
-   * `fx.store(db)` may be the OKModel client. Inference follows it by value
-   * (see `effects-infer-model.ts`); the old handle's chains are read as before.
-   */
-  readonly model?: true;
   /** Nested agent tools when kind is `agent`. */
   readonly agentCalls?: readonly string[];
 }
@@ -85,7 +77,6 @@ export interface InferBinding {
 /** What a callee that is passed `fx` resolves to. */
 export type FxCalleeResolution =
   | { readonly kind: "function"; readonly fn: AstNode; readonly file?: string }
-  | { readonly kind: "intrinsic"; readonly name: "applySearchEmbedCdc" }
   | { readonly kind: "unresolved"; readonly label: string };
 
 /** Options for {@link inferEffects}. */
@@ -155,58 +146,14 @@ export interface InferredEffects {
   readonly trusted: readonly TrustedUse[];
 }
 
-const READ_METHODS = new Set([
-  "select",
-  "get",
-  "findById",
-  "exists",
-  "findMany",
-  "findFirst",
-  "find",
-  "list",
-  "ttlMs",
-  "count",
-  "page",
-  "search",
-  "raw",
-  "innerJoin",
-  "leftJoin",
-  "rightJoin",
-  "fullJoin",
-]);
+/** Reads of the KV, files and index handles. */
+const READ_METHODS = new Set(["get", "list", "ttlMs", "search"]);
 
-const WRITE_METHODS = new Set([
-  "insert",
-  "set",
-  "delete",
-  "increment",
-  "update",
-  "upsert",
-  "log",
-  "put",
-  "putImage",
-]);
+/** Writes of the KV, files and index handles. */
+const WRITE_METHODS = new Set(["set", "delete", "upsert", "put", "putImage"]);
 
 /** `fx.vault.*` methods whose first argument is a secret path. */
 const VAULT_PATH_METHODS = new Set(["get", "set", "rotate", "delete"]);
-
-/** Methods whose first argument is a table / collection identifier. */
-const TABLE_ARG_METHODS = new Set([
-  "insert",
-  "from",
-  "findById",
-  "exists",
-  "update",
-  "upsert",
-  "increment",
-  "delete",
-  "count",
-  "page",
-  "innerJoin",
-  "leftJoin",
-  "rightJoin",
-  "fullJoin",
-]);
 
 /**
  * Infer effects for a flow `do` body by walking `fx.*` call sites.
@@ -231,12 +178,8 @@ export function inferEffects(options: InferEffectsOptions): InferredEffects {
 
   const opaque: string[] = [];
   const userIdRoots: AstNode[] = [options.doNode];
-  const intrinsics: Array<{
-    name: "applySearchEmbedCdc";
-    call: CallExpression;
-  }> = [];
   const bareIrreversible = new Set<"fetch" | "send">();
-  const chains = collectFxChains(options, opaque, userIdRoots, intrinsics, bareIrreversible);
+  const chains = collectFxChains(options, opaque, userIdRoots, bareIrreversible);
 
   for (const { call, chain } of chains) {
     if (chain.rootMethod === "raw") {
@@ -384,38 +327,12 @@ export function inferEffects(options: InferEffectsOptions): InferredEffects {
     }
 
     if (chain.rootMethod === "store") {
-      // `fx.store(db).table("t").find()` and `.tx(…)` are the OKModel client's
-      // own members: the value pass places them on a table.
-      if (isModelClientChain(chain, options.bindings)) continue;
-      const resolved = storeResourceFromCall(call, options.bindings, chain);
+      const resolved = storeResourceFromChain(chain, options.bindings);
       if (!resolved) continue;
       const op = classifyStoreMethods(resolved.methods);
       if (op === "none") continue;
-      // Skip incomplete chains (`select` before `.from`, `insert` before table) —
-      // the sibling call that carries the table arg records the real resource.
-      const leaf = resolved.methods[resolved.methods.length - 1]!;
-      const tables = tablesFromStoreChain(call, options.bindings, chain);
-      const hasTable = tables.length > 0;
-      if (!hasTable && (leaf === "select" || leaf === "insert" || leaf === "update")) {
-        continue;
-      }
-      // Intermediate chain links that only forward (where/values/returning)
-      // still carry read/write from earlier methods — record once we have a table
-      // or a terminal key-based op.
-      if (
-        !hasTable &&
-        (leaf === "where" || leaf === "values" || leaf === "returning" || leaf === "groupBy")
-      ) {
-        continue;
-      }
-      const resources =
-        tables.length > 0
-          ? tables.map((table) => sqlTableRef(table) as ResourceRef)
-          : [resolved.resource];
-      for (const resource of resources) {
-        if (op === "read" || op === "both") reads.add(resource);
-        if (op === "write" || op === "both") writes.add(resource);
-      }
+      if (op === "read" || op === "both") reads.add(resolved.resource);
+      if (op === "write" || op === "both") writes.add(resolved.resource);
     }
   }
 
@@ -428,12 +345,6 @@ export function inferEffects(options: InferEffectsOptions): InferredEffects {
   for (const ref of model.reads) reads.add(ref as ResourceRef);
   for (const ref of model.writes) writes.add(ref as ResourceRef);
   if (model.usesRaw) usesRaw = true;
-
-  for (const item of intrinsics) {
-    noteIntrinsic(item.call, reads, writes, embeds, (detail) => {
-      opaque.push(detail);
-    });
-  }
 
   if (opaque.length > 0 && !options.hasExplicitEffects) {
     const flow = options.flowName ?? "flow";
@@ -602,162 +513,35 @@ export function fxMemberChain(call: CallExpression): FxChain | null {
   return { rootMethod, methods, rootCall };
 }
 
-/**
- * Resolve the store resource for a call that is `fx.store(…).method(table?)`.
- *
- * @param call - Any call in an fx.store chain
- * @param bindings - Scope bindings
- */
-export function storeResourceFromCall(
-  call: CallExpression,
-  bindings: ReadonlyMap<string, InferBinding>,
-  known?: FxChain,
-): { resource: ResourceRef; methods: string[] } | undefined {
-  const chain = known ?? fxMemberChain(call);
-  if (!chain || chain.rootMethod !== "store") return undefined;
-
-  const storeArg = chain.rootCall.arguments[0];
-  const storeBinding = resolveBinding(storeArg, bindings);
-  const facet = storeBinding?.facet ?? "sql";
-
-  const table = tableFromStoreChain(call, bindings, chain);
-
-  if (table) {
-    return {
-      // sql:<table> is the shared naming convention with the kernel's
-      // runtime capability gate (see ../manifest/sql-resource.ts) — table
-      // args only ever occur on sql-facet methods in practice.
-      resource: (facet === "sql" ? sqlTableRef(table) : `${facet}:${table}`) as ResourceRef,
-      methods: chain.methods,
-    };
-  }
-
-  if (storeBinding?.kind === "store") {
-    return {
-      resource: storeBinding.ref as ResourceRef,
-      methods: chain.methods,
-    };
-  }
-
-  const literal = stringArg(storeArg);
-  if (literal) {
-    return {
-      resource: (literal.includes(":") ? literal : `${facet}:${literal}`) as ResourceRef,
-      methods: chain.methods,
-    };
-  }
-
-  const id = identifierName(storeArg);
-  if (id) {
-    return {
-      resource: `${facet}:${id}` as ResourceRef,
-      methods: chain.methods,
-    };
-  }
-
-  return undefined;
-}
-
-/**
- * Walk an `fx.store(…).a().b(table)` chain and return the declared table
- * name — resolved through a registered `table` binding (the real string
- * passed to `store.schema.table(name, …)`) when the argument is one, so a
- * JS binding named differently from its declared table (`const notesTable
- * = store.schema.table("notes", …)`) still resolves to `"notes"`, matching
- * what the kernel reads off the live table object at call time. Falls back
- * to the raw identifier text otherwise.
- *
- * @param call - Any call in the chain
- * @param bindings - Scope bindings
- */
-function tableFromStoreChain(
-  call: CallExpression,
-  bindings: ReadonlyMap<string, InferBinding>,
-  chain?: FxChain,
-): string | undefined {
-  return tablesFromStoreChain(call, bindings, chain)[0];
-}
-
-/**
- * Every table argument on a store chain, including joins.
- *
- * @param call - Any call in the chain
- * @param bindings - Scope bindings
- * @param chain - Precomputed chain when already known
- */
-function tablesFromStoreChain(
-  call: CallExpression,
-  bindings: ReadonlyMap<string, InferBinding>,
-  chain?: FxChain,
-): string[] {
-  const found = tableFromStoreWalk(call, bindings, chain);
-  if (found.length > 0) return found;
-  if (chain?.aliasLeaf && chain.aliasLeaf !== call) {
-    return tableFromStoreWalk(chain.aliasLeaf, bindings);
-  }
-  return [];
-}
-
-function tableFromStoreWalk(
-  call: CallExpression,
-  bindings: ReadonlyMap<string, InferBinding>,
-  chain?: FxChain,
-): string[] {
-  let current: AstNode | undefined = call;
-  const seen = new Set<AstNode>();
-  const names: string[] = [];
-  while (current && current.type === "CallExpression" && !seen.has(current)) {
-    seen.add(current);
-    const c = current as CallExpression;
-    const link = chain ? undefined : fxMemberChain(c);
-    if (!chain && (!link || link.rootMethod !== "store")) break;
-    const leaf = chain ? methodNameOfCall(c) : link?.methods[link.methods.length - 1];
-    if (!leaf) break;
-    if (TABLE_ARG_METHODS.has(leaf)) {
-      // KV / files / index take a key, not a table. Treating `delete(key)` as
-      // `delete(table)` stamps `kv:key` instead of `kv:drafts` and the runtime
-      // then throws OKE1002 on the real namespace.
-      const storeArg = chain?.rootCall.arguments[0] ?? link?.rootCall.arguments[0];
-      const storeBinding = resolveBinding(storeArg, bindings);
-      if (storeBinding?.facet !== undefined && storeBinding.facet !== "sql") {
-        // keep walking — no table on this link
-      } else {
-        const id = identifierName(c.arguments[0]);
-        if (id) {
-          const binding = bindings.get(id);
-          const tableName = binding?.kind === "table" ? binding.ref : id;
-          if (!names.includes(tableName)) names.push(tableName);
-        }
-      }
-    }
-    const callee = c.callee;
-    if (callee.type === "MemberExpression") {
-      const obj = (callee as AstNode & { object: AstNode }).object;
-      if (obj.type === "CallExpression") {
-        current = obj;
-        continue;
-      }
-    }
-    break;
-  }
-  return names;
-}
-
-/** Members only the OKModel client has; the old handle has none of them. */
-const MODEL_CLIENT_MEMBERS = new Set(["table", "tx", "batch", "with", "for", "unscoped", "use"]);
-
-function isModelClientChain(chain: FxChain, bindings: ReadonlyMap<string, InferBinding>): boolean {
-  const member = chain.methods[1];
-  if (member === undefined || !MODEL_CLIENT_MEMBERS.has(member)) return false;
+/** True for the client of a `store.sql`: `effects-infer-model.ts` follows it by value. */
+function isSqlClient(chain: FxChain, bindings: ReadonlyMap<string, InferBinding>): boolean {
+  if (chain.rootMethod !== "store") return false;
   const binding = resolveBinding(chain.rootCall.arguments[0], bindings);
-  return binding?.kind === "store" && binding.facet === "sql" && binding.model === true;
+  return binding?.kind === "store" && binding.facet === "sql";
 }
 
-function methodNameOfCall(call: CallExpression): string | undefined {
-  const callee = call.callee;
-  if (callee.type !== "MemberExpression") return undefined;
-  const property = (callee as AstNode & { property?: AstNode }).property;
-  return identifierName(property);
+/**
+ * The store a `fx.store(…).method(…)` chain works on: a KV, files or index store.
+ *
+ * @param chain - Chain rooted at `fx.store`
+ * @param bindings - Scope bindings
+ */
+function storeResourceFromChain(
+  chain: FxChain,
+  bindings: ReadonlyMap<string, InferBinding>,
+): { resource: ResourceRef; methods: string[] } | undefined {
+  if (isSqlClient(chain, bindings)) return undefined;
+  const storeArg = chain.rootCall.arguments[0];
+  const binding = resolveBinding(storeArg, bindings);
+  if (binding?.kind === "store") {
+    return { resource: binding.ref as ResourceRef, methods: chain.methods };
+  }
+  const name = stringArg(storeArg) ?? identifierName(storeArg);
+  if (name === undefined) return undefined;
+  return {
+    resource: (name.includes(":") ? name : `${binding?.facet ?? "sql"}:${name}`) as ResourceRef,
+    methods: chain.methods,
+  };
 }
 
 function classifyStoreMethods(methods: string[]): "read" | "write" | "both" | "none" {
@@ -969,13 +753,8 @@ function collectFxChains(
   options: InferEffectsOptions,
   opaque: string[],
   userIdRoots: AstNode[],
-  intrinsics: Array<{ name: "applySearchEmbedCdc"; call: CallExpression }>,
   bareIrreversible: Set<"fetch" | "send">,
 ): ChainHit[] {
-  const isModelStoreCall = (rootCall: CallExpression): boolean => {
-    const binding = resolveBinding(rootCall.arguments[0], options.bindings);
-    return binding?.kind === "store" && binding.facet === "sql" && binding.model === true;
-  };
   const stepBodies = new Set<AstNode>();
   const hits: ChainHit[] = [];
   const seen = new Set<AstNode>();
@@ -1015,14 +794,8 @@ function collectFxChains(
   ): void => {
     const aliases = new Map(outerAliases);
     const locals = new Map(outerLocals);
-    collectDirect(body, aliases, locals);
-    // An alias of an OKModel store's client is followed by value (see
-    // effects-infer-model.ts), which says what it cannot place; the chain
-    // walk's escape rules would refuse a client that is destructured or handed on.
-    const checked = new Set(
-      [...aliases].filter(([, alias]) => !isModelStoreCall(alias.rootCall)).map(([name]) => name),
-    );
-    checkEscapes(body, door, checked, (detail) => {
+    collectDirect(body, aliases, locals, options.bindings);
+    checkEscapes(body, door, new Set(aliases.keys()), (detail) => {
       opaque.push(detail);
     });
     for (const call of callsSkippingNested(body)) {
@@ -1045,7 +818,7 @@ function collectFxChains(
         hits.push({ call, chain });
         continue;
       }
-      noteFxPass(call, door, aliases, locals, file, opaque, intrinsics, follow);
+      noteFxPass(call, door, aliases, locals, file, opaque, follow);
     }
     for (const nested of nestedFunctions(body)) {
       if (seen.has(nested)) continue;
@@ -1076,10 +849,6 @@ function collectFxChains(
     locals: ReadonlyMap<string, AstNode>,
     file: string,
     reasons: string[],
-    foundIntrinsics: Array<{
-      name: "applySearchEmbedCdc";
-      call: CallExpression;
-    }>,
     enter: (
       fn: AstNode,
       file: string,
@@ -1094,10 +863,7 @@ function collectFxChains(
       const name = identifierName(arg);
       if (!name) continue;
       if (aliases.has(name)) {
-        const alias = aliases.get(name)!;
-        if (!isModelStoreCall(alias.rootCall)) {
-          reasons.push(`passes chain alias "${name}" to a call`);
-        }
+        reasons.push(`passes chain alias "${name}" to a call`);
         continue;
       }
       if (name !== door) continue;
@@ -1115,14 +881,6 @@ function collectFxChains(
           local ? aliases : new Map(),
           local ? locals : new Map(),
         );
-        continue;
-      }
-      if (resolved.kind === "intrinsic") {
-        if (index !== 0) {
-          reasons.push(`passes fx to ${resolved.name} in a position inference cannot read`);
-          continue;
-        }
-        foundIntrinsics.push({ name: resolved.name, call });
         continue;
       }
       reasons.push(`passes fx to "${resolved.label}", which inference cannot resolve`);
@@ -1152,75 +910,11 @@ function resolveCallee(
   return { kind: "unresolved", label };
 }
 
-function noteIntrinsic(
-  call: CallExpression,
-  reads: Set<ResourceRef | SignalResourceRef | AuthApiKeysResourceRef | AuthTenantsResourceRef>,
-  writes: Set<ResourceRef | AuthApiKeysResourceRef | AuthTenantsResourceRef>,
-  embeds: Set<EmbedRef>,
-  opaque: (detail: string) => void,
-): void {
-  const sqlRef = stringArg(unwrapValueNode(call.arguments[5]));
-  if (!sqlRef) {
-    opaque("calls applySearchEmbedCdc with a sqlRef inference cannot resolve");
-    return;
-  }
-  const ref = (sqlRef.includes(":") ? sqlRef : `sql:${sqlRef}`) as ResourceRef;
-  reads.add(ref);
-  writes.add(ref);
-  const models = embedModelsFromColumns(call.arguments[3]);
-  if (!models) {
-    opaque("calls applySearchEmbedCdc with embed columns inference cannot resolve");
-    return;
-  }
-  for (const model of models) embeds.add(model);
-}
-
-function embedModelsFromColumns(arg: AstNode | undefined): string[] | null {
-  if (!arg) return null;
-  const node = unwrapValue(arg);
-  if (!node || node.type !== "ArrayExpression") return null;
-  const elements = (node as AstNode & { elements?: readonly (AstNode | null)[] }).elements ?? [];
-  const models: string[] = [];
-  for (const element of elements) {
-    if (!element || element.type !== "ObjectExpression") return null;
-    const model = objectStringProp(element, "model");
-    if (model === undefined) {
-      if (objectHasProp(element, "model")) return null;
-      models.push("default");
-      continue;
-    }
-    models.push(model);
-  }
-  return models;
-}
-
-function objectStringProp(obj: AstNode, key: string): string | undefined {
-  for (const prop of objectProps(obj)) {
-    if (propKeyName(prop) !== key) continue;
-    return stringArg(unwrapValue((prop as AstNode & { value?: AstNode }).value));
-  }
-  return undefined;
-}
-
-function objectHasProp(obj: AstNode, key: string): boolean {
-  return objectProps(obj).some((prop) => propKeyName(prop) === key);
-}
-
-function objectProps(obj: AstNode): AstNode[] {
-  return ((obj as AstNode & { properties?: AstNode[] }).properties ?? []).filter(
-    (prop) => prop.type === "Property" || prop.type === "ObjectProperty",
-  );
-}
-
-function propKeyName(prop: AstNode): string | undefined {
-  const key = (prop as AstNode & { key?: AstNode }).key;
-  return identifierName(key) ?? stringArg(key);
-}
-
 function collectDirect(
   body: AstNode,
   aliases: Map<string, ChainAlias>,
   locals: Map<string, AstNode>,
+  bindings: ReadonlyMap<string, InferBinding>,
 ): void {
   walkStatements(body, (node) => {
     if (node.type === "FunctionDeclaration") {
@@ -1237,18 +931,27 @@ function collectDirect(
       locals.set(name, value);
       return;
     }
-    const alias = aliasFromInit(init, aliases);
+    const alias = aliasFromInit(init, aliases, bindings);
     if (alias) aliases.set(name, alias);
   });
 }
 
-function aliasFromInit(init: AstNode, aliases: ReadonlyMap<string, ChainAlias>): ChainAlias | null {
+/**
+ * A name bound to a KV, files or index handle. The client of a `store.sql` is
+ * not one: it is followed by value, which says what it cannot place, while the
+ * escape rules here would refuse a client that is destructured or handed on.
+ */
+function aliasFromInit(
+  init: AstNode,
+  aliases: ReadonlyMap<string, ChainAlias>,
+  bindings: ReadonlyMap<string, InferBinding>,
+): ChainAlias | null {
   const node = unwrapValue(init);
   if (!node || node.type !== "CallExpression") return null;
   const chain = chainFromCall(node as CallExpression, aliases);
-  if (!chain || chain.rootMethod !== "store") return null;
-  // `const rows = await fx.store(db).select().from(table)` is the query
-  // result. `const q = await fx.store(db)` is still the handle.
+  if (!chain || chain.rootMethod !== "store" || isSqlClient(chain, bindings)) return null;
+  // `const row = await fx.store(kv).get(key)` is the result.
+  // `const cache = await fx.store(kv)` is still the handle.
   if (expressionIsAwaited(init) && !isStoreHandle(chain)) return null;
   return {
     methods: chain.methods,

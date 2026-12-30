@@ -187,9 +187,9 @@ describe("index driver resolution", () => {
     const runtime = await createManifestStoreRuntime(MANIFEST);
     const decl = runtime.declarations.get("index:docs");
     expect(decl).toBeDefined();
-    const handle = (await runtime.open(decl!, {
-      effects: { reads: ["index:docs"], writes: ["index:docs"] },
-    })) as import("../../elements/store.ts").VectorIndexStoreFxHandle;
+    const handle = (await runtime.openRef(
+      "index:docs",
+    )) as import("../../elements/store.ts").VectorIndexStoreFxHandle;
     expect(handle.driverId).toBe("memory");
     await handle.upsert("d1", [1, 0, 0], { t: 1 });
     const hits = await handle.search([1, 0, 0], 1);
@@ -202,9 +202,9 @@ describe("index driver resolution", () => {
 describe("queryStore index", () => {
   test("lists documents and ranks a human query", async () => {
     const runtime = await createManifestStoreRuntime(MANIFEST);
-    const handle = (await runtime.openRef("index:docs", {
-      effects: { writes: ["index:docs"] },
-    })) as import("../../elements/store.ts").VectorIndexStoreFxHandle;
+    const handle = (await runtime.openRef(
+      "index:docs",
+    )) as import("../../elements/store.ts").VectorIndexStoreFxHandle;
     await handle.upsert("iss_eng_184", [1, 0, 0], {
       identifier: "ENG-184",
       title: "Pulse graph on selected trace",
@@ -404,9 +404,9 @@ describe("queryStore KV metadata", () => {
     const runtime = await createManifestStoreRuntime(MANIFEST);
     const { kv: declareKv } = await import("../../elements/store.ts");
     runtime.register(declareKv("sessions"));
-    const kv = (await runtime.openRef("kv:sessions", {
-      effects: { writes: ["kv:sessions"] },
-    })) as import("../../elements/store.ts").KvStoreFxHandle;
+    const kv = (await runtime.openRef(
+      "kv:sessions",
+    )) as import("../../elements/store.ts").KvStoreFxHandle;
     await kv.set("drafts:a", { n: 1 }, "1h");
     await kv.set("drafts:b", { n: 2 });
 
@@ -430,9 +430,9 @@ describe("queryStore KV metadata", () => {
     });
     const { kv: declareKv } = await import("../../elements/store.ts");
     runtime.register(declareKv("drafts"));
-    const kv = (await runtime.openRef("kv:drafts", {
-      effects: { writes: ["kv:drafts"] },
-    })) as import("../../elements/store.ts").KvStoreFxHandle;
+    const kv = (await runtime.openRef(
+      "kv:drafts",
+    )) as import("../../elements/store.ts").KvStoreFxHandle;
     await kv.set("ENG-184", { title: "Pulse graph" }, "2h");
 
     const result = await queryStore(
@@ -451,9 +451,9 @@ describe("queryStore KV metadata", () => {
     const runtime = await createManifestStoreRuntime(MANIFEST);
     const { kv: declareKv } = await import("../../elements/store.ts");
     runtime.register(declareKv("sessions"));
-    const kv = (await runtime.openRef("kv:sessions", {
-      effects: { writes: ["kv:sessions"] },
-    })) as import("../../elements/store.ts").KvStoreFxHandle;
+    const kv = (await runtime.openRef(
+      "kv:sessions",
+    )) as import("../../elements/store.ts").KvStoreFxHandle;
     await kv.set("drafts:a", { n: 1 }, "1h");
 
     await editStore(
@@ -499,9 +499,9 @@ describe("queryStore files + object get/put", () => {
     const runtime = await createManifestStoreRuntime(MANIFEST);
     const { files: declareFiles } = await import("../../elements/store.ts");
     runtime.register(declareFiles("uploads"));
-    const files = (await runtime.openRef("files:uploads", {
-      effects: { writes: ["files:uploads"] },
-    })) as import("../../elements/store.ts").FilesStoreFxHandle;
+    const files = (await runtime.openRef(
+      "files:uploads",
+    )) as import("../../elements/store.ts").FilesStoreFxHandle;
     await files.put("docs/readme.txt", "hello files");
 
     const listed = await queryStore(runtime, MANIFEST, { ref: "files:uploads" });
@@ -615,9 +615,9 @@ describe("preview dual test (withDryRun)", () => {
     const runtime = await createManifestStoreRuntime(MANIFEST);
     const { kv: declareKv } = await import("../../elements/store.ts");
     runtime.register(declareKv("sessions"));
-    const kv = (await runtime.openRef("kv:sessions", {
-      effects: { writes: ["kv:sessions"] },
-    })) as import("../../elements/store.ts").KvStoreFxHandle;
+    const kv = (await runtime.openRef(
+      "kv:sessions",
+    )) as import("../../elements/store.ts").KvStoreFxHandle;
     await kv.set("qty", { n: 100 });
 
     // Mechanism: withDryRun stubs send/ask; editStore dry-run also snapshots

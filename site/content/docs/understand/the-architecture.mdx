@@ -187,7 +187,7 @@ do: async (input, fx) => {
 
 ```typescript
 do: async (input, fx) => {
-  const user = await fx.store(db).insert(users).values(input); // the database, through fx
+  const user = await fx.store(db).users.insert(input); // the database, through fx
   await fx.send(welcomeEmail, { to: user.email }); // another system, through fx
   return user;
 };
@@ -208,7 +208,7 @@ export const signup = on(
     // ↑ flow: what (stamped users.signup)
     do: async (input, fx) => {
       // ← do: how
-      const user = await fx.store(db).insert(users).values(input); // ← fx: the only way out
+      const user = await fx.store(db).users.insert(input); // ← fx: the only way out
       await fx.send(welcomeEmail, { to: user.email, data: { name: user.name } });
       return user;
     },

@@ -10,9 +10,9 @@ OKE has two error families: **failures are values** a Flow returns
 for invariant violations (permanent numeric code + cause + fix).
 
 ```text
-OKE1110  domain table not found — migrations have not been applied.
-         → run `oke db migrate` against this environment.
-         https://oke.omqkhafi.dev/e/1110
+OKE1240  Flow "orders.create" emits signal "orderPlaced" with no subscriber.
+         → Add `on(orderPlaced, …)` or mark the signal `{ optional: true }`.
+         https://oke.omqkhafi.dev/e/1240
 ```
 
 Codes are stable after the domain-range renumber — match them safely across upgrades
@@ -37,9 +37,9 @@ on(
   }),
   flow({
     do: async ({ id }, fx) => {
-      const [row] = await fx.store(db).select().from(notes).where(eq(notes.id, id));
-      if (!row) return fx.fail.notFound({ id });
-      return row;
+      const note = await fx.store(db).notes.one({ where: { id } });
+      if (!note) return fx.fail.notFound({ id });
+      return note;
     },
   }),
 );
@@ -201,7 +201,6 @@ Prefer `error.message` in UI code.
 | Postgres `22003` / `22008`                                            | `DatabaseError` `out_of_range` **422**                                            |
 | Postgres `40001` / `40P01` / `55P03` · SQLite BUSY                    | left thrown so `flow.retry` can run; after exhaust → `ServiceUnavailable` **503** |
 | `08xxx` / `53xxx` / `57P0x` / `57014` / `25P03` / connection / paused | `ServiceUnavailable` **503**                                                      |
-| `42P01` / `42703` with `domainDdl: "off"`                             | **OKE1110** (unchanged)                                                           |
 | other SQLSTATE                                                        | `DatabaseError` `unknown` **500**                                                 |
 
 The default `flow.retry` and `fx.retry` filter stops at once on the constraint and input rows, so
@@ -267,7 +266,6 @@ string. Custom app codes stay message-less until registered. Full catalogs:
 | `1070` | flow name duplicate    | Two Flows share the same Manifest / `fx.call` name                                                                                                                            | Give at least one an explicit `flow("…")` or tree export                                                                                                                |
 | `1071` | once-signal multi-flow | Two different Flows bound to the same `signal.once`                                                                                                                           | Use `signal.broadcast`, or bind only one Flow                                                                                                                           |
 | `1072` | flow unnamed           | Signal / Clock consumer still has no `unit.export`                                                                                                                            | Export from `flows/<unit>/` or pass a named `flow`                                                                                                                      |
-| `1110` | schema missing         | Domain table absent in `prod` — no auto-DDL                                                                                                                                   | Run `oke db migrate` against this environment                                                                                                                           |
 | `1111` | store client refused   | `fx.store(db)` refused an engine table, a foreign tenant, or a durable call outside `fx.step`                                                                                 | The message names the fix; declaring an effect does not lift it                                                                                                         |
 | `1112` | outcome unknown, keyed | A write's result is unknown (OKM1401 / 1402 / 1403) and the request carried an `Idempotency-Key`                                                                              | Retry with the same key: the claim was released, nothing was cached                                                                                                     |
 | `1113` | outcome unknown        | A write's result is unknown and the request carried no key                                                                                                                    | Check the data first; a retry may run the write twice                                                                                                                   |
@@ -435,11 +433,6 @@ package the message names, or select another `db.driver`. The default `bun` adap
   Cause: `Once signal "{signal}" is bound to more than one Flow ({flows}).` Use `signal.broadcast`
   if each Flow should get a copy, or bind only one Flow. See [Once · Competing
   consumers](/docs/elements/signal/once#competing-consumers-once-vs-broadcast).
-</Accordion>
-
-<Accordion title="OKE1110 in production">
-  Domain tables missing — prod has no auto-DDL. Run `oke db migrate` against that environment
-  ([CLI](/docs/reference/cli)).
 </Accordion>
 
 <Accordion title="OKE1112 / OKE1113 — the result of a write is unknown">

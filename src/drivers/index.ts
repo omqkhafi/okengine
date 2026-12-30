@@ -8,7 +8,6 @@
 export type {
   StoreDriverId,
   DriverFacet,
-  SqlRole,
   SqlRow,
   SqlConnectOptions,
   SqlConnection,
@@ -60,13 +59,7 @@ export type {
 
 export { SIGNAL_DEFAULT_LEASE_MS } from "./signal-types.ts";
 
-export {
-  memorySqlDriver,
-  memoryKvDriver,
-  memoryFilesDriver,
-  memoryIndexDriver,
-  memoryDrivers,
-} from "./memory.ts";
+export { memoryKvDriver, memoryFilesDriver, memoryIndexDriver, memoryDrivers } from "./memory.ts";
 
 export {
   postgresDriver,

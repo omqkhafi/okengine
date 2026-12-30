@@ -8,7 +8,6 @@ import type { JournalStepOptions } from "../journal.ts";
 import type { OkModelSchemaLike } from "../../elements/store/okmodel-schema.ts";
 import type {
   SqlStoreDecl,
-  SqlStoreHandle,
   KvStoreDecl,
   KvStoreFxHandle,
   FilesStoreDecl,
@@ -60,17 +59,14 @@ export interface Fx {
    * facet declaration, returns the driver-backed handle for that facet.
    * String / `{ ref }` forms return the in-memory stub (tests).
    *
-   * A `store.sql` whose `schema` is an OKModel schema returns the OKModel
-   * client itself (`fx.store(db).tasks.find(…)`, `.tx`, `.page`, `.aggregate`):
+   * A `store.sql` returns its OKModel
+   * client (`fx.store(db).tasks.find(…)`, `.tx`, `.page`, `.aggregate`):
    * inside the caller's tenant, guarded by the flow's effects, derived once per
    * run. Take the handles once with `const { tasks } = fx.store(db)`.
    *
    * @param ref - Store resource ref, named handle, or store declaration
    */
-  store<S extends OkModelSchemaLike>(
-    ref: SqlStoreDecl<S> & { readonly schema: S },
-  ): ModelFxClient<S>;
-  store(ref: SqlStoreDecl): SqlStoreHandle;
+  store<S extends OkModelSchemaLike>(ref: SqlStoreDecl<S>): ModelFxClient<S>;
   store(ref: KvStoreDecl): KvStoreFxHandle;
   store(ref: FilesStoreDecl): FilesStoreFxHandle;
   store(ref: IndexStoreDecl): IndexStoreFxHandle;
@@ -327,14 +323,6 @@ export interface Fx {
    * Outside `all` / `race`, a never-aborted signal.
    */
   readonly signal: AbortSignal;
-  /**
-   * Resolved RLS identity for this invocation (`undefined` when bypassed,
-   * operator-plane, or unauthenticated on an un-gated trigger). The live
-   * query stack subscribes SSE streams under this exact stamp so per-event
-   * visibility re-checks are Postgres-authoritative — identical to what a
-   * read through {@link Fx.store} would see.
-   */
-  readonly rlsIdentity: import("../../drivers/pg-rls.ts").RlsIdentity | undefined;
   /**
    * Run thunks in parallel. On first rejection, abort sibling branches and
    * rethrow. Pass thunks (not started Promises) so abort scopes exist first.

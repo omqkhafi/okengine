@@ -45,27 +45,10 @@ describe("sql catalog children", () => {
     expect(storeChildShowsRls(child("policies", "policy"))).toBe(false);
   });
 
-  test("RLS policy count prefers the store list", () => {
+  test("RLS policy count comes from the store list", () => {
     const stamped = { ...child("bookings", "table"), rls: true, rlsPolicyCount: 2 };
-    expect(storeChildRlsPolicyCount(stamped, null, "db")).toBe(2);
-    expect(
-      storeChildRlsPolicyCount(
-        child("bookings", "table"),
-        {
-          oke: "1.0",
-          app: "t",
-          stores: {
-            db: {
-              facet: "sql",
-              tables: {
-                bookings: { policies: { mine: { using: "true" }, team: { using: "true" } } },
-              },
-            },
-          },
-        },
-        "db",
-      ),
-    ).toBe(2);
+    expect(storeChildRlsPolicyCount(stamped)).toBe(2);
+    expect(storeChildRlsPolicyCount(child("bookings", "table"))).toBe(0);
   });
 
   test("splits tables from catalog folders", () => {

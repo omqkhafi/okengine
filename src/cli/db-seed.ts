@@ -1,6 +1,6 @@
 /**
  * `oke db seed` — load `defineSeed`, boot the app store, run essential +
- * env-selected category (`dev` | `prod`). Tallies SQL upserts and `kv.set`.
+ * env-selected category (`dev` | `prod`). Counts `kv.set`.
  */
 
 import { resolve } from "node:path";
@@ -12,7 +12,6 @@ import {
   resolveSeedIdentity,
   type SeedDef,
   type SeedFn,
-  type UpsertStatus,
 } from "../elements/store.ts";
 import { findAppWithPlugins, resolveAppEntry } from "./app-entry.ts";
 import { createFx, type Fx } from "../kernel/fx.ts";
@@ -22,11 +21,8 @@ import { EXIT_OK, EXIT_RUNTIME, EXIT_USAGE } from "./exit.ts";
 import { loadOkeConfig } from "./load-config.ts";
 import { resolveDevSqlEnv } from "./resolve-dev-sql-env.ts";
 
-/** Per-function upsert / KV-set outcome counts. */
+/** What one seed function did. */
 export interface SeedTally {
-  upserted: number;
-  changed: number;
-  alreadyExisted: number;
   /** `fx.store(kv).set` calls (cache or durable). */
   keys: number;
 }
@@ -127,14 +123,12 @@ export async function runSeedFns(
 ): Promise<void> {
   for (let i = 0; i < fns.length; i++) {
     const fn = fns[i]!;
-    const tally: SeedTally = { upserted: 0, changed: 0, alreadyExisted: 0, keys: 0 };
-    const instrumented = instrumentFxUpserts(fx, tally);
+    const tally: SeedTally = { keys: 0 };
+    const instrumented = instrumentFx(fx, tally);
     await fn(instrumented);
     const label = fn.name.length > 0 ? fn.name : String(i);
     const kv = tally.keys > 0 ? ` · keys ${tally.keys}` : "";
-    write(
-      `oke db seed: ${category} ${label} — upserted ${tally.upserted} · changed ${tally.changed} · already-existed ${tally.alreadyExisted}${kv}\n`,
-    );
+    write(`oke db seed: ${category} ${label}${kv}\n`);
   }
 }
 
@@ -250,7 +244,6 @@ export async function bootSeedFx(
   const fx = createFx({
     flow: "oke.db.seed",
     storeRuntime,
-    rlsBypass: true,
   });
   return {
     fx,
@@ -374,14 +367,14 @@ function isBootableApp(value: unknown): value is OkeApp {
   return typeof o.boot === "function" && typeof o.stop === "function";
 }
 
-function instrumentFxUpserts(fx: Fx, tally: SeedTally): Fx {
+function instrumentFx(fx: Fx, tally: SeedTally): Fx {
   const originalStore = fx.store.bind(fx);
   return new Proxy(fx, {
     get(target, prop, receiver) {
       if (prop === "store") {
         return (ref: Parameters<Fx["store"]>[0]) => {
           const handle = originalStore(ref);
-          return instrumentUpsertHandle(handle, tally);
+          return countKeys(handle, tally);
         };
       }
       return Reflect.get(target, prop, receiver);
@@ -389,38 +382,18 @@ function instrumentFxUpserts(fx: Fx, tally: SeedTally): Fx {
   });
 }
 
-function instrumentUpsertHandle<T>(handle: T, tally: SeedTally): T {
+function countKeys<T>(handle: T, tally: SeedTally): T {
   if (!handle || typeof handle !== "object") return handle;
-  const h = handle as {
-    upsert?: (...args: unknown[]) => Promise<{ status: UpsertStatus }>;
-    set?: (...args: unknown[]) => Promise<unknown>;
-  };
-  const origUpsert = typeof h.upsert === "function" ? h.upsert.bind(h) : undefined;
-  const origSet = typeof h.set === "function" ? h.set.bind(h) : undefined;
-  if (!origUpsert && !origSet) return handle;
+  const { set } = handle as { set?: unknown };
+  if (typeof set !== "function") return handle;
   return new Proxy(handle as object, {
     get(target, prop, receiver) {
-      if (prop === "upsert" && origUpsert) {
-        return async (...args: unknown[]) => {
-          const result = await origUpsert(...args);
-          const status =
-            result && typeof result === "object" && "status" in result
-              ? (result as { status: UpsertStatus }).status
-              : undefined;
-          if (status === "upserted") tally.upserted += 1;
-          else if (status === "changed") tally.changed += 1;
-          else if (status === "already-existed") tally.alreadyExisted += 1;
-          return result;
-        };
-      }
-      if (prop === "set" && origSet) {
-        return async (...args: unknown[]) => {
-          const result = await origSet(...args);
-          tally.keys += 1;
-          return result;
-        };
-      }
-      return Reflect.get(target, prop, receiver);
+      if (prop !== "set") return Reflect.get(target, prop, receiver);
+      return async (...args: unknown[]) => {
+        const result: unknown = await Reflect.apply(set, target, args);
+        tally.keys += 1;
+        return result;
+      };
     },
   }) as T;
 }

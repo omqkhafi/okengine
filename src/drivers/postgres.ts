@@ -6,7 +6,7 @@
 
 import { affectedRows } from "./affected-rows.ts";
 import { toPostgresParams } from "./postgres-params.ts";
-import type { SqlConnectOptions, SqlConnection, SqlDriver, SqlRole, SqlRow } from "./types.ts";
+import type { SqlConnectOptions, SqlConnection, SqlDriver, SqlRow } from "./types.ts";
 import { hostFromUrl } from "./external.ts";
 import { abortError, currentAbortSignal } from "../kernel/abort-scope.ts";
 
@@ -426,10 +426,9 @@ export async function withPinnedPostgres<T>(
 /**
  * Open a Postgres connection via Bun.SQL.
  *
- * @param options - URL / role / injected client
+ * @param options - URL / injected client
  */
 export async function connectPostgres(options: SqlConnectOptions = {}): Promise<SqlConnection> {
-  const role = options.role ?? "primary";
   const injected = options.client as PostgresClientLike | undefined;
   // Dedicated single-connection client (pool.max === 1): workloads that hold
   // manual transaction state across many statements (e.g. vault rotateMaster)
@@ -443,7 +442,7 @@ export async function connectPostgres(options: SqlConnectOptions = {}): Promise<
     (dedicated
       ? dedicatedPostgresClient(resolvePostgresUrl(options.url))
       : sharedPostgresClient(options.url, requestedMax));
-  return wrapPostgresClient(client, role, {
+  return wrapPostgresClient(client, {
     shared: injected === undefined && !dedicated,
     ...(options.url !== undefined ? { url: options.url } : {}),
   });
@@ -458,12 +457,10 @@ function dedicatedPostgresClient(url: string): PostgresClientLike {
  * Bind a Bun.SQL-compatible client as {@link SqlConnection}.
  *
  * @param client - Pool or reserved transaction client
- * @param role - Primary vs replica
  * @param opts - Shared-pool / already-pinned flags
  */
 function wrapPostgresClient(
   client: PostgresClientLike,
-  role: SqlRole,
   opts: {
     readonly shared?: boolean;
     readonly pinned?: boolean;
@@ -473,7 +470,6 @@ function wrapPostgresClient(
   const host = opts.url ? hostFromUrl(opts.url) : undefined;
   const connection: SqlConnection = {
     driverId: "postgres",
-    role,
     ...(host !== undefined
       ? { external: { host, provider: "postgres", kind: "infrastructure" as const } }
       : {}),
@@ -494,7 +490,7 @@ function wrapPostgresClient(
     async transaction(fn) {
       if (opts.shared) assertSharedPostgresReady();
       if (opts.pinned) return fn(connection);
-      return withPinnedPostgres(client, (tx) => fn(wrapPostgresClient(tx, role, { pinned: true })));
+      return withPinnedPostgres(client, (tx) => fn(wrapPostgresClient(tx, { pinned: true })));
     },
     async close() {
       if (!opts.shared) await client.close?.();
@@ -576,17 +572,6 @@ export function createPostgresFakeClient(): PostgresClientLike & {
         return rows.map((r) => ({ ...r }));
       }
 
-      const exists =
-        /^SELECT\s+1\s+AS\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+FROM\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+WHERE\s+(.+?)\s+LIMIT\s+1\s*$/i.exec(
-          normalised,
-        );
-      if (exists) {
-        const rows = tables.get(parseIdent(exists[2]!)) ?? [];
-        const preds = parseEqualityWhere(exists[3]!);
-        const hit = rows.some((r) => preds.every((p, i) => r[p] === values[i]));
-        return hit ? [{ [parseIdent(exists[1]!)]: 1 }] : [];
-      }
-
       const updateReturning =
         /^UPDATE\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s+SET\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*=\s*("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*\+\s*\?\s+WHERE\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*=\s*\?\s+RETURNING\s+("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*$/i.exec(
           normalised,
@@ -606,32 +591,6 @@ export function createPostgresFakeClient(): PostgresClientLike & {
         const next = Number(row[setCol] ?? 0) + Number(values[0]);
         row[setCol] = next;
         return counted([{ [retCol]: next }], 1);
-      }
-
-      // CTE-shaped atomic increment with jsonb image capture:
-      // WITH __oke_old AS (SELECT "pk" FROM t WHERE "pk" = ? FOR UPDATE)
-      //   UPDATE t SET "col" = "col" + ? FROM __oke_old
-      //   WHERE t."pk" = __oke_old."pk"
-      //   RETURNING row_to_json(t) AS __oke_after_data, "col"
-      const cteIncrement =
-        /^WITH\s+__oke_old\s+AS\s+\(SELECT\s+("?[\w]+"?)\s+FROM\s+("?[\w]+"?)\s+WHERE\s+"?[\w]+"?\s*=\s*\?\s+FOR\s+UPDATE\)\s+UPDATE\s+("?[\w]+"?)\s+SET\s+("?[\w]+"?)\s*=\s*("?[\w]+"?)\s*\+\s*\?\s+FROM\s+__oke_old\s+WHERE\s+("?[\w]+")\."?[\w]+"?\s*=\s*__oke_old\."?[\w]+"?\s+RETURNING\s+row_to_json\(("?[\w]+")\)\s+AS\s+__oke_after_data,\s*("?[\w]+"?)\s*$/i.exec(
-          normalised,
-        );
-      if (cteIncrement) {
-        const whereTable = parseIdent(cteIncrement[2]!);
-        const updateTable = parseIdent(cteIncrement[3]!);
-        const setCol = parseIdent(cteIncrement[4]!);
-        const addCol = parseIdent(cteIncrement[5]!);
-        const retCol = parseIdent(cteIncrement[8]!);
-        if (whereTable !== updateTable || setCol !== addCol || setCol !== retCol) {
-          throw new Error(`postgres fake: unsupported SQL: ${sql}`);
-        }
-        const list = tables.get(updateTable) ?? [];
-        const row = list.find((r) => r[parseIdent(cteIncrement[1]!)] === values[0]);
-        if (!row) return counted([], 0);
-        const next = Number(row[setCol] ?? 0) + Number(values[1]);
-        row[setCol] = next;
-        return counted([{ __oke_after_data: { ...row }, [retCol]: next }], 1);
       }
 
       const insertReturning =
@@ -688,15 +647,6 @@ export function createPostgresFakeClient(): PostgresClientLike & {
       tables.clear();
     },
   };
-}
-
-/** Parse `col = ? AND col2 = ?` into ordered column names. */
-function parseEqualityWhere(clause: string): string[] {
-  return clause.split(/\s+AND\s+/i).map((part) => {
-    const m = /^("?[a-zA-Z_][a-zA-Z0-9_]*"?)\s*=\s*\?$/.exec(part.trim());
-    if (!m) throw new Error(`postgres fake: unsupported WHERE: ${clause}`);
-    return m[1]!.replaceAll('"', "").trim();
-  });
 }
 
 /** Protocol-named postgres driver. */

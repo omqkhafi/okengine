@@ -160,8 +160,6 @@ const manifest = {
   stores: { db: { facet: "sql" } },
 } as unknown as Manifest;
 
-const { sql: _sql, ...memoryOthers } = memoryDrivers;
-
 /** A browse or edit as a user of `tenant`. */
 const as = (userId: string, tenantId: string, scopes: readonly string[] = []) => ({
   rls: { gate: "member", userId, scopes: [...scopes], tenantId },
@@ -179,7 +177,7 @@ interface Case {
 async function pgliteCase(): Promise<Case> {
   const lease = await leaseSharedModelDb([columnSchema]);
   const runtime = createStoreRuntime({
-    drivers: { sql: pgliteDriver, ...memoryOthers },
+    drivers: { sql: pgliteDriver, ...memoryDrivers },
     sqlUrl: "memory://",
     // The Console's store handle opens PGlite beside the model client; keep it in memory.
     sql: { db: { name: "db", primary: { url: "memory://console-model-data" } } },
@@ -208,7 +206,7 @@ async function postgresCase(
   process.env.CONSOLE_DATABASE_URL = database.urls.console;
   process.env.VIEWER_DATABASE_URL = database.urls.viewer;
   const runtime = createStoreRuntime({
-    drivers: { sql: postgresDriver, ...memoryOthers },
+    drivers: { sql: postgresDriver, ...memoryDrivers },
     sql: { db: { name: "db", primary: { url: database.urls.app } } },
     modelAdapter: "bun",
     // The app's `.okm` folder is under the throwaway project, not the cwd.
@@ -783,7 +781,7 @@ describe("Console data browser, column types", () => {
     const itemsSchema = schema({ tables: [items] });
     const lease = await leaseSharedModelDb([itemsSchema]);
     const runtime = createStoreRuntime({
-      drivers: { sql: pgliteDriver, ...memoryOthers },
+      drivers: { sql: pgliteDriver, ...memoryDrivers },
       sqlUrl: "memory://items",
       modelConnect: async () => lease.connect,
     });

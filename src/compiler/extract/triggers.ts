@@ -22,7 +22,7 @@ import {
   gateNamesFromArg,
   stringArrayProp,
 } from "./ast.ts";
-import { isBoundaryContractObject } from "./flow-options.ts";
+import { isBoundaryContractObject, resolveConst } from "./flow-options.ts";
 
 interface ParsedTrigger {
   trigger: Trigger;
@@ -171,7 +171,7 @@ export function parseTrigger(
     if (http) return http;
 
     // db.table(orders).changed(...) / <storeName>.table(orders).changed(...)
-    const cdc = parseCdcTrigger(call, scope);
+    const cdc = parseCdcTrigger(call, scope, filePath);
     if (cdc) return { trigger: { cdc } };
 
     const inline = parseInlineSignalOrClockTrigger(call, scope);
@@ -317,7 +317,20 @@ export function parseHttpTrigger(
   };
 }
 
-function parseCdcTrigger(call: CallExpression, scope?: ProjectScope): Trigger["cdc"] | undefined {
+/** The name a table was declared with: `const appUser = table("users", …)` is `users`. */
+function declaredTableName(name: string, scope: ProjectScope | undefined, filePath = ""): string {
+  const init = scope === undefined ? undefined : resolveConst(scope, name, filePath)?.node;
+  if (init?.type !== "CallExpression") return name;
+  const call = init as CallExpression;
+  if (identifierName(call.callee) !== "table") return name;
+  return stringArg(call.arguments[0]) ?? name;
+}
+
+function parseCdcTrigger(
+  call: CallExpression,
+  scope?: ProjectScope,
+  filePath?: string,
+): Trigger["cdc"] | undefined {
   // *.changed() or *.changed({ grants })
   const callee = call.callee;
   if (callee.type !== "MemberExpression") return undefined;
@@ -336,12 +349,9 @@ function parseCdcTrigger(call: CallExpression, scope?: ProjectScope): Trigger["c
       identifierName((innerCallee as AstNode & { property: AstNode }).property) === "table"
     ) {
       const argId = identifierName(inner.arguments[0]);
-      const resolvedName = argId
-        ? scope?.bindings.get(argId)?.kind === "table"
-          ? scope.bindings.get(argId)?.ref
-          : argId
-        : undefined;
-      const tableName = stringArg(inner.arguments[0]) ?? resolvedName;
+      const tableName =
+        stringArg(inner.arguments[0]) ??
+        (argId ? declaredTableName(argId, scope, filePath) : undefined);
       if (!tableName) return undefined;
       return {
         table: tableName,

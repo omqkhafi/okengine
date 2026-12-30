@@ -9,50 +9,59 @@
  * docs, publish), never the live boot path. Confirmed via real `oke()` boot
  * + `app.fetch()`, not assumption.
  *
- * Also documents the sql:<table> (compiler inference) vs sql:<store-name>
- * (kernel `gatedSqlHandle`) naming mismatch this stamping bridge surfaces:
- * once inference actually reaches the runtime, a flow relying on it for a
- * real `fx.store(db).insert(table)` write must not throw `UNDECLARED_WRITE`
- * for touching the exact table it declared.
+ * The compiler infers `sql:<table>` and a hand-written declaration may name
+ * `sql:<store>`: either one must cover a real `fx.store(db).<table>` write.
  */
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { schema, t, table } from "okmodel/pg";
 import { z } from "zod";
 import { gate } from "../elements/gate.ts";
-import { field, id, now, store } from "../elements/store.ts";
+import { store } from "../elements/store.ts";
 import { passkey } from "../plugins/passkey.ts";
 import { oke } from "./app.ts";
 import { resetNoEffectsWarnForTests } from "./boot.ts";
 import { flow, resetFlowSeq } from "./flow.ts";
 import { on, resetBindings } from "./on.ts";
-import { createTestApp } from "../test/create-test-app.ts";
+import { createTestApp, type TestApp } from "../test/create-test-app.ts";
 import { http } from "./triggers.ts";
 
-afterEach(() => {
+let harness: TestApp | undefined;
+
+const prevPglite = process.env.OKE_PGLITE_URL;
+
+// `pglite` outside `env: "test"` is on disk by default: keep it out of the repository.
+beforeEach(() => {
+  process.env.OKE_PGLITE_URL = "memory://";
+});
+
+afterEach(async () => {
+  if (prevPglite === undefined) delete process.env.OKE_PGLITE_URL;
+  else process.env.OKE_PGLITE_URL = prevPglite;
+  await harness?.close();
+  harness = undefined;
   resetBindings();
   resetFlowSeq();
   resetNoEffectsWarnForTests();
 });
 
-const notes = store.schema.table("notes", {
-  id: field.text().primaryKey().defaultFn(id),
-  title: field.text().notNull(),
-  createdAt: field.integer().notNull().defaultFn(now),
-});
+const notes = table("notes", { id: t.text().primaryKey(), title: t.text() });
+const notesSchema = schema({ tables: [notes] });
+const declareDb = () => store.sql("app", { schema: notesSchema });
 
 const CreateIn = z.object({ id: z.string(), title: z.string() });
 const CreateOut = z.object({ ok: z.boolean() });
 
-function buildUnannotatedCreateFlow(db: ReturnType<typeof store.sql>) {
+function buildUnannotatedCreateFlow(db: ReturnType<typeof declareDb>) {
   return on(
     http.post("/notes", { in: CreateIn, out: CreateOut }).public(),
     flow("notes.create", {
       // Deliberately no `effects` — the "let the compiler infer it" case.
       do: async (input, fx) => {
-        await fx.store(db).insert(notes).values({ id: input.id, title: input.title, createdAt: 1 });
+        await fx.store(db).notes.insert({ id: input.id, title: input.title });
         return { ok: true };
       },
     }),
@@ -63,7 +72,7 @@ describe("boot-level: undeclared-effects flow, no manifest / rootDir", () => {
   test("local / test: open token — real insert succeeds (documented dev-loop fallback)", async () => {
     resetBindings();
     resetFlowSeq();
-    const db = store.sql("app", { schema: { notes } });
+    const db = declareDb();
     // `on(...)` (inside buildUnannotatedCreateFlow) must run BEFORE `oke(...)`
     // is constructed — oke() synchronously drains the global on() registry
     // at construction time; a binding created only as .adopt()'s argument
@@ -71,7 +80,7 @@ describe("boot-level: undeclared-effects flow, no manifest / rootDir", () => {
     const create = buildUnannotatedCreateFlow(db);
     const app = oke({ name: "stamp-open", gate: { policies: [gate.public] } }).adopt({ create });
     Object.assign(app.$options, { stores: [db] });
-    await createTestApp(app, { capability: "open" });
+    harness = await createTestApp(app, { capability: "open" });
 
     const res = await app.fetch(
       new Request("http://localhost/notes", {
@@ -86,13 +95,13 @@ describe("boot-level: undeclared-effects flow, no manifest / rootDir", () => {
   test("docker: hard fail at boot — OKE1020, never an open token in a deploy-shaped env", async () => {
     resetBindings();
     resetFlowSeq();
-    const db = store.sql("app", { schema: { notes } });
+    const db = declareDb();
     const create = buildUnannotatedCreateFlow(db);
     const app = oke({ name: "stamp-docker", gate: { policies: [gate.public] } }).adopt({ create });
 
     const memoryDrivers = {
       store: {
-        sql: { dev: "memory", prod: "memory" },
+        sql: "pglite",
         kv: { dev: "memory", prod: "memory" },
       },
       channel: { email: { dev: "console", prod: "console" } },
@@ -112,7 +121,7 @@ describe("boot-level: undeclared-effects flow, no manifest / rootDir", () => {
   test("prod: hard fail at boot — same posture as docker", async () => {
     resetBindings();
     resetFlowSeq();
-    const db = store.sql("app", { schema: { notes } });
+    const db = declareDb();
     const create = buildUnannotatedCreateFlow(db);
     const app = oke({ name: "stamp-prod", gate: { policies: [gate.public] } }).adopt({ create });
 
@@ -124,7 +133,7 @@ describe("boot-level: undeclared-effects flow, no manifest / rootDir", () => {
         startScheduler: false,
         config: {
           drivers: {
-            store: { sql: { prod: "memory" }, kv: { prod: "memory" } },
+            store: { sql: "pglite", kv: { prod: "memory" } },
             channel: { email: { prod: "console" } },
           },
         },
@@ -134,21 +143,16 @@ describe("boot-level: undeclared-effects flow, no manifest / rootDir", () => {
 });
 
 describe("boot-level: table-ref resolution stays backward compatible", () => {
-  test("older store-level effects (sql:<store>) still cover a schema-table op — every existing template's convention", async () => {
+  test("older store-level effects (sql:<store>) cover an op on any table of the store", async () => {
     resetBindings();
     resetFlowSeq();
-    const db = store.sql("app", { schema: { notes } });
+    const db = declareDb();
     const create = on(
       http.post("/notes", { in: CreateIn, out: CreateOut }).public(),
       flow("notes.create", {
-        // The convention every template/test predates Direction B with —
-        // store-level, not table-level. Must keep working unchanged.
         effects: { writes: ["sql:app"] },
         do: async (input, fx) => {
-          await fx
-            .store(db)
-            .insert(notes)
-            .values({ id: input.id, title: input.title, createdAt: 1 });
+          await fx.store(db).notes.insert({ id: input.id, title: input.title });
           return { ok: true };
         },
       }),
@@ -157,7 +161,7 @@ describe("boot-level: table-ref resolution stays backward compatible", () => {
       create,
     });
     Object.assign(app.$options, { stores: [db] });
-    await createTestApp(app, { capability: "open" });
+    harness = await createTestApp(app, { capability: "open" });
 
     const res = await app.fetch(
       new Request("http://localhost/notes", {
@@ -171,29 +175,28 @@ describe("boot-level: table-ref resolution stays backward compatible", () => {
 });
 
 describe("boot-level: undeclared-effects flow, rootDir stamping from a real source tree", () => {
-  test("real fx.store(db).insert(table) write succeeds once inference is stamped onto the capability token", async () => {
+  test("real fx.store(db).<table> write succeeds once inference is stamped onto the capability token", async () => {
     resetBindings();
     resetFlowSeq();
     const dir = await mkdtemp(join(tmpdir(), "oke-stamp-"));
     try {
       await mkdir(join(dir, "flows", "notes"), { recursive: true });
       // A real source file with NO manual `effects:` — extractManifest infers
-      // `writes: ["sql:notes"]` for this from the real `fx.store(db).insert`
+      // `writes: ["sql:notes"]` for this from the real `fx.store(db).notes.insert`
       // call, exactly like the kernel test flow above.
       await writeFile(
         join(dir, "flows", "notes", "index.ts"),
         `
-import { on, flow, http, gate } from "okengine";
-// Unresolved bindings are fine — extraction is AST-only, never executed.
-// What matters is the literal shape: fx.store(db).insert(notes) so the
-// same table-name inference that produced "sql:notes" earlier fires here.
-const db = {} as any;
-const notes = {} as any;
+import { on, flow, http, store } from "okengine";
+import { schema, t, table } from "okmodel/pg";
+// Extraction reads the source and never runs it.
+const notes = table("notes", { id: t.text().primaryKey(), title: t.text() });
+const db = store.sql("app", { schema: schema({ tables: [notes] }) });
 export const create = on(
   http.post("/notes").public(),
   flow("notes.create", {
     do: async (input, fx) => {
-      await fx.store(db).insert(notes).values({ id: input.id, title: input.title, createdAt: 1 });
+      await fx.store(db).notes.insert({ id: input.id, title: input.title });
       return { ok: true };
     },
   }),
@@ -201,13 +204,13 @@ export const create = on(
 `,
       );
 
-      const db = store.sql("app", { schema: { notes } });
+      const db = declareDb();
       const create = buildUnannotatedCreateFlow(db);
       const app = oke({ name: "stamp-rootdir", gate: { policies: [gate.public] } }).adopt({
         create,
       });
       Object.assign(app.$options, { stores: [db] });
-      await createTestApp(app, { boot: { rootDir: dir } });
+      harness = await createTestApp(app, { boot: { rootDir: dir } });
 
       const res = await app.fetch(
         new Request("http://localhost/notes", {
@@ -231,7 +234,7 @@ describe("boot-level: built-in auth flows under docker", () => {
     resetFlowSeq();
     const memoryDrivers = {
       store: {
-        sql: { dev: "memory", prod: "memory" },
+        sql: "pglite",
         kv: { dev: "memory", prod: "memory" },
       },
       channel: { email: { dev: "console", prod: "console" } },
@@ -284,7 +287,7 @@ export const inbound = on(signal.once("x"), flow({ do: () => ({}) }));
       });
       const memoryDrivers = {
         store: {
-          sql: { dev: "memory", prod: "memory" },
+          sql: "pglite",
           kv: { dev: "memory", prod: "memory" },
         },
         channel: { email: { dev: "console", prod: "console" } },

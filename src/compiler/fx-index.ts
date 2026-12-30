@@ -68,12 +68,7 @@ interface NamespaceImport {
   readonly from: string;
 }
 
-interface IntrinsicImport {
-  readonly kind: "intrinsic";
-  readonly name: "applySearchEmbedCdc";
-}
-
-type ImportBinding = NamedImport | NamespaceImport | IntrinsicImport;
+type ImportBinding = NamedImport | NamespaceImport;
 
 interface LocalExport {
   readonly kind: "local";
@@ -95,11 +90,6 @@ interface FileFx {
   /** Sources of `export * from "…"`. */
   readonly stars: string[];
 }
-
-const INTRINSIC_SOURCES: Readonly<Record<string, Readonly<Record<string, "applySearchEmbedCdc">>>> =
-  {
-    "okengine/store": { applySearchEmbedCdc: "applySearchEmbedCdc" },
-  };
 
 /** An import the index could not follow, reported once per file and specifier. */
 export interface UnresolvedImport {
@@ -180,7 +170,6 @@ export function buildFxIndex(
     if (fn) return { kind: "function", fn, file };
     const imported = indexed.imports.get(name);
     if (!imported) return { kind: "unresolved", label: name };
-    if (imported.kind === "intrinsic") return { kind: "intrinsic", name: imported.name };
     if (imported.kind === "namespace") return { kind: "unresolved", label: name };
     const target = resolveModule(file, imported.from);
     if (!target) return { kind: "unresolved", label: name };
@@ -239,7 +228,7 @@ export function buildFxIndex(
     },
     importOf(file, localName) {
       const imported = byFile.get(normalizePosix(file))?.imports.get(localName);
-      if (!imported || imported.kind === "intrinsic") return undefined;
+      if (!imported) return undefined;
       return imported.kind === "named"
         ? { from: imported.from, imported: imported.imported }
         : { from: imported.from };
@@ -351,7 +340,6 @@ function indexImport(stmt: AstNode, imports: Map<string, ImportBinding>): void {
   const source = stringArg((stmt as AstNode & { source?: AstNode }).source);
   if (!source) return;
   const specifiers = (stmt as AstNode & { specifiers?: AstNode[] }).specifiers ?? [];
-  const intrinsics = INTRINSIC_SOURCES[source];
   for (const spec of specifiers) {
     if (spec.type === "ImportNamespaceSpecifier") {
       const local = identifierName((spec as AstNode & { local?: AstNode }).local);
@@ -370,11 +358,6 @@ function indexImport(stmt: AstNode, imports: Map<string, ImportBinding>): void {
       stringArg((spec as AstNode & { imported?: AstNode }).imported) ??
       local;
     if (!local || !imported) continue;
-    const intrinsic = intrinsics?.[imported];
-    if (intrinsic) {
-      imports.set(local, { kind: "intrinsic", name: intrinsic });
-      continue;
-    }
     imports.set(local, { kind: "named", from: source, imported });
   }
 }

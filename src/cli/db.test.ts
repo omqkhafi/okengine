@@ -176,34 +176,6 @@ describe("oke db seed", () => {
     expect(out.join("")).toContain("oke db seed:");
   });
 
-  test("runSeedFns ignores void index upserts when tallying", async () => {
-    const out: string[] = [];
-    const fx = {
-      store: (ref: unknown) =>
-        ref === "sql"
-          ? { upsert: async () => ({ status: "changed" as const }) }
-          : { upsert: async () => undefined },
-    } as unknown as ReturnType<typeof createFx>;
-    await runSeedFns(
-      "dev",
-      [
-        async function volume(seedFx) {
-          const sql = seedFx.store("sql" as never) as unknown as {
-            upsert: () => Promise<unknown>;
-          };
-          const index = seedFx.store("index" as never) as unknown as {
-            upsert: () => Promise<unknown>;
-          };
-          await sql.upsert();
-          await index.upsert();
-        },
-      ],
-      fx,
-      (t) => out.push(t),
-    );
-    expect(out.join("")).toContain("dev volume — upserted 0 · changed 1 · already-existed 0");
-  });
-
   test("runSeedFns tallies kv.set as keys", async () => {
     const out: string[] = [];
     const fx = {
@@ -225,9 +197,7 @@ describe("oke db seed", () => {
       fx,
       (t) => out.push(t),
     );
-    expect(out.join("")).toContain(
-      "dev volume — upserted 0 · changed 0 · already-existed 0 · keys 2",
-    );
+    expect(out.join("")).toContain("oke db seed: dev volume · keys 2");
   });
 
   test("executeSeedDef is the category source of truth", async () => {

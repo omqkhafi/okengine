@@ -11,12 +11,11 @@ import {
   type CallExpression,
   type Identifier,
 } from "../effects-infer.ts";
-import type { ProjectScope, DeclaredSchemaTable } from "./types.ts";
+import type { ProjectScope } from "./types.ts";
 import { visitDeclarationCall } from "./declarations.ts";
 import { objectArg, stringProp, unwrapTsExpr, arrayMemberNames, expandGateNames } from "./ast.ts";
 import { applyOkeTenantConfig } from "./project-config.ts";
 import { recordConstInit } from "./flow-options.ts";
-import { tableFromDeclared } from "./schema-tables.ts";
 
 export function collectDeclarations(filePath: string, program: AstNode, scope: ProjectScope): void {
   walk(program, (node) => {
@@ -106,42 +105,5 @@ export function finalizeRefs(scope: ProjectScope): void {
     journey.flows = journey.flows.map(
       (id) => scope.flowExports.get(id) ?? scope.bindings.get(id)?.ref ?? id,
     );
-  }
-
-  // Merge declared columns into store.tables (handles declare-after-sql order).
-  for (const store of Object.values(scope.stores)) {
-    if (!store.tables) continue;
-    for (const [name, table] of Object.entries(store.tables)) {
-      const declared = [...scope.schemaTables.values()].find((t) => t.name === name);
-      if (!declared) continue;
-      const existing = table.columns ?? {};
-      if (Object.keys(existing).length === 0) {
-        store.tables[name] = { ...table, ...tableFromDeclared(declared) };
-      }
-    }
-  }
-
-  // Orphan abstract tables (declared but not wired via store.sql schema):
-  // attach under the first sql store, or create a synthetic "app" sql store.
-  const attachedNames = new Set<string>();
-  for (const store of Object.values(scope.stores)) {
-    if (!store.tables) continue;
-    for (const name of Object.keys(store.tables)) attachedNames.add(name);
-  }
-  const orphanByName = new Map<string, DeclaredSchemaTable>();
-  for (const t of scope.schemaTables.values()) {
-    if (!attachedNames.has(t.name)) orphanByName.set(t.name, t);
-  }
-  if (orphanByName.size > 0) {
-    let target = Object.entries(scope.stores).find(([, s]) => s.facet === "sql")?.[1];
-    if (!target) {
-      scope.stores.app = scope.stores.app ?? { facet: "sql" };
-      target = scope.stores.app!;
-    }
-    target.tables = target.tables ?? {};
-    for (const t of orphanByName.values()) {
-      if (target.tables[t.name]) continue;
-      target.tables[t.name] = tableFromDeclared(t);
-    }
   }
 }

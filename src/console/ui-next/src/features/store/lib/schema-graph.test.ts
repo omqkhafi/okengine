@@ -96,18 +96,14 @@ const MANIFEST = {
         airports: {
           columns: {
             id: { type: "text", primaryKey: true },
-            icao: { type: "text", unique: true, nullable: false },
+            icao: { type: "text", nullable: false },
             name: { type: "text", nullable: false },
           },
         },
         flights: {
           columns: {
             id: { type: "text", primaryKey: true },
-            airport_id: {
-              type: "text",
-              nullable: false,
-              references: { table: "airports", column: "id" },
-            },
+            airport_id: { type: "text", nullable: false },
             passenger_email: { type: "text", pii: true },
           },
         },
@@ -126,12 +122,12 @@ describe("schemaGraphTables", () => {
       table: "airports",
       column: "id",
     });
-    expect(tables[1]?.columns.find((c) => c.name === "airport_id")?.inferredRef).toBeUndefined();
+    expect(tables[1]?.columns.find((c) => c.name === "airport_id")?.inferredRef).toBe(true);
   });
 });
 
 describe("buildSchemaGraph", () => {
-  test("lays out FK edges between declared references", () => {
+  test("lays out an edge per relation", () => {
     const tables = schemaGraphTables(STORES, MANIFEST);
     const graph = buildSchemaGraph(tables);
     expect(graph.nodes).toHaveLength(2);
@@ -387,11 +383,11 @@ describe("schemaRelationKind", () => {
       storeName: "db",
       storeRef: "sql:db",
       columns: [
-        { name: "id", type: "text", primaryKey: true },
+        { name: "bio", type: "text" },
         {
           name: "user_id",
           type: "text",
-          unique: true,
+          primaryKey: true,
           references: { table: "users", column: "id" },
         },
       ],
@@ -424,12 +420,11 @@ describe("schemaRelationKind", () => {
 });
 
 describe("schemaGraphToSql", () => {
-  test("emits CREATE TABLE with PK / NOT NULL / REFERENCES", () => {
+  test("emits CREATE TABLE with PK / NOT NULL", () => {
     const sql = schemaGraphToSql(schemaGraphTables(STORES, MANIFEST));
     expect(sql).toContain("-- db");
     expect(sql).toContain("CREATE TABLE airports");
     expect(sql).toContain("id text PRIMARY KEY");
-    expect(sql).toContain("icao text NOT NULL UNIQUE");
-    expect(sql).toContain("REFERENCES airports (id)");
+    expect(sql).toContain("icao text NOT NULL");
   });
 });

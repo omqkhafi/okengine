@@ -32,7 +32,7 @@ import {
   objectProp,
   arrayProp,
 } from "./ast.ts";
-import { attachSchemaOption, isModelSchemaOption, collectSchemaTable } from "./schema-tables.ts";
+import { noteSchemaRef } from "./schema-tables.ts";
 import {
   recordClockDecl,
   clockHelperOptsFromAst,
@@ -76,7 +76,7 @@ export function visitDeclarationCall(
           storeEntry.description = description;
         }
         if (facet === "sql") {
-          attachSchemaOption(call.arguments[1], storeEntry, scope, storeName, filePath);
+          noteSchemaRef(call.arguments[1], scope, storeName, filePath);
         } else if (facet === "kv") {
           const namespaces = new Set(storeEntry.namespaces ?? []);
           namespaces.add(storeName);
@@ -98,22 +98,8 @@ export function visitDeclarationCall(
             kind: "store",
             ref,
             facet,
-            ...(facet === "sql" && isModelSchemaOption(call.arguments[1])
-              ? { model: true as const }
-              : {}),
           });
         }
-      }
-    }
-
-    // store.schema.table("notes", { … })
-    if (prop === "table" && member.object.type === "MemberExpression") {
-      const inner = member.object as AstNode & {
-        object: AstNode;
-        property: AstNode;
-      };
-      if (identifierName(inner.object) === "store" && identifierName(inner.property) === "schema") {
-        collectSchemaTable(call, program, scope);
       }
     }
 

@@ -16,25 +16,6 @@ import { join } from "node:path";
 
 const ROOT = join(import.meta.dir, "..");
 
-/**
- * The table-map store and its tests. PR 8 (search on OKModel) deletes them,
- * empties this list and drops the root `drizzle-orm` devDependency. The list
- * only shrinks: a path that is gone, or no longer names Drizzle, fails the
- * check. Never add a file here.
- */
-export const TABLE_MAP_FILES: readonly string[] = [
-  "src/elements/store/declare.ts",
-  "src/elements/store/prepare-row.test.ts",
-  "src/elements/store/schema-decl.test.ts",
-  "src/elements/store/schema-decl.ts",
-  "src/elements/store/sql-condition.test.ts",
-  "src/elements/store/sql-condition.ts",
-  "src/elements/store/sql-errors.test.ts",
-  "src/elements/store/sql-session.test.ts",
-  "src/elements/store/sql-session.ts",
-  "src/elements/store/table.ts",
-];
-
 /** Tests that name the packages to assert a generated app does not have them. */
 export const ABSENCE_GUARDS: readonly string[] = [
   "packages/create-oke/src/cli.test.ts",
@@ -48,17 +29,15 @@ const SCANNED_ROOTS = ["src/", "packages/", "examples/", "site/"];
  *
  * @param files - Repository-relative paths
  * @param read - File text, or `undefined` when the path does not exist
- * @param tableMapFiles - Table-map exceptions
  * @param absenceGuards - Guard-test exceptions
  */
 export function findDrizzle(
   files: readonly string[],
   read: (path: string) => string | undefined,
-  tableMapFiles: readonly string[] = TABLE_MAP_FILES,
   absenceGuards: readonly string[] = ABSENCE_GUARDS,
 ): string[] {
   const out: string[] = [];
-  const exceptions = new Set([...tableMapFiles, ...absenceGuards]);
+  const exceptions = new Set(absenceGuards);
   for (const path of exceptions) {
     const text = read(path);
     if (text === undefined) out.push(`${path}: listed as an exception but does not exist`);
@@ -74,10 +53,7 @@ export function findDrizzle(
     const text = read(path);
     if (text === undefined) continue;
     if (!scanned) {
-      // The table-map store's tests still need the ORM from the root manifest.
-      const ormAllowed = path === "package.json" && tableMapFiles.length > 0;
-      const banned = ormAllowed ? /drizzle-kit/i : /drizzle-(orm|kit)/i;
-      const hit = banned.exec(text);
+      const hit = /drizzle-(orm|kit)/i.exec(text);
       if (hit) out.push(`${path}: names ${hit[0]}`);
       continue;
     }

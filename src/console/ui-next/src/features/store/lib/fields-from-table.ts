@@ -33,7 +33,7 @@ export function fieldsFromTable(
  * Map a table column map to form fields.
  *
  * @param columns - Manifest table.columns
- * @param columnDescriptions - Optional overrides from list projection
+ * @param columnDescriptions - Optional descriptions from the store list child
  */
 export function fieldsFromTableColumns(
   columns: NonNullable<Table["columns"]>,
@@ -47,38 +47,20 @@ export function fieldsFromTableColumns(
 function fieldFromColumn(
   name: string,
   col: DeclaredColumn | ColumnClassification,
-  descriptionOverride?: string,
+  description?: string,
 ): FormField {
   const declared = isDeclaredColumn(col) ? col : null;
   const type = formFieldType(declared);
   const required = declared?.nullable === false || declared?.primaryKey === true;
-  const description =
-    descriptionOverride ??
-    (typeof declared?.description === "string" ? declared.description : undefined);
   return {
     path: `/${name}`,
     name,
     type,
     required,
-    ...(declared?.enumValues !== undefined && declared.enumValues.length > 0
-      ? { enumValues: [...declared.enumValues] }
-      : {}),
     ...(description !== undefined ? { description } : {}),
     ...(col.pii === true ? { pii: true } : {}),
     ...(col.sensitive === true ? { sensitive: true } : {}),
     ...(declared?.primaryKey === true ? { primaryKey: true } : {}),
-    ...(declared?.unique === true && declared.primaryKey !== true ? { unique: true } : {}),
-    ...(declared?.references?.table
-      ? {
-          foreignKey: true,
-          references: {
-            table: declared.references.table,
-            ...(declared.references.column !== undefined
-              ? { column: declared.references.column }
-              : {}),
-          },
-        }
-      : {}),
   };
 }
 
@@ -86,9 +68,6 @@ const NUMERIC_COLUMN_TYPES: ReadonlySet<NonNullable<DeclaredColumn["type"]>> = n
   "smallint",
   "integer",
   "bigint",
-  "serial",
-  "smallserial",
-  "bigserial",
   "real",
   "doublePrecision",
 ]);
@@ -115,14 +94,5 @@ function formFieldType(declared: DeclaredColumn | null): FormField["type"] {
 }
 
 function isDeclaredColumn(col: DeclaredColumn | ColumnClassification): col is DeclaredColumn {
-  return (
-    "type" in col ||
-    "nullable" in col ||
-    "primaryKey" in col ||
-    "unique" in col ||
-    "sqlName" in col ||
-    "description" in col ||
-    "references" in col ||
-    "default" in col
-  );
+  return "type" in col || "nullable" in col || "primaryKey" in col;
 }

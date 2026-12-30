@@ -11,6 +11,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { schema, t, table } from "okmodel/pg";
 import { AUTH_TABLES } from "../auth/tables.ts";
 import { engineRef } from "../drivers/engine-schema.ts";
 import { gate } from "../elements/gate.ts";
@@ -21,6 +22,7 @@ import { resetFlowSeq } from "./flow.ts";
 import { resetBindings } from "./on.ts";
 
 const PEPPER = "oke-host-identity-persist-pepper";
+const appSchema = schema({ tables: [table("notes", { id: t.text().primaryKey() })] });
 const member = gate.policy("member", ({ auth }) => !!auth.verified);
 
 function resetIsolated(): void {
@@ -45,7 +47,7 @@ describe("host identity persist via store.sql()", () => {
 
     try {
       resetIsolated();
-      const db1 = store.sql("app", { schema: {} });
+      const db1 = store.sql("app", { schema: appSchema });
       const first = oke({
         name: "host-identity-first",
         stores: [db1],
@@ -76,7 +78,7 @@ describe("host identity persist via store.sql()", () => {
       await firstStore?.close();
 
       resetIsolated();
-      const db2 = store.sql("app", { schema: {} });
+      const db2 = store.sql("app", { schema: appSchema });
       const second = oke({
         name: "host-identity-second",
         stores: [db2],

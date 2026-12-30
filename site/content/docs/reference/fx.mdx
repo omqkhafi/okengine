@@ -53,7 +53,7 @@ async function loadNote(id: string, fx: Fx) {
 
 Name that parameter `fx`. A narrower structural type will not match `store()` overloads. See [Flow](/docs/elements/flow).
 
-Inference follows `fx` in five shapes: a direct `fx.*` call, a chain alias kept in the same function (`const q = fx.store(db)` then `q.select()`), a project helper whose parameter is named `fx`, the OKModel client (`const { tasks } = fx.store(db)` then `tasks.find()`, also through `tx` callbacks and local helpers; a call it cannot place on a table becomes a read and write of `sql:<store>` with an OKE1902 warning), and a package intrinsic — `applySearchEmbedCdc` records the static `sqlRef` plus each column's embed model.
+Inference follows `fx` in four shapes: a direct `fx.*` call, a chain alias kept in the same function (`const kv = fx.store(cache)` then `kv.get()`), a project helper whose parameter is named `fx`, and the OKModel client (`const { tasks } = fx.store(db)` then `tasks.find()`, also through `tx` callbacks and local helpers; a call it cannot place on a table becomes a read and write of `sql:<store>` with an OKE1902 warning).
 
 </Step>
 
@@ -71,13 +71,12 @@ Inference follows `fx` in five shapes: a direct `fx.*` call, a chain alias kept 
 
 ## Stores
 
-| Signature                                 | Records                    | Returns                                                                                                     |
-| ----------------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `fx.store(modelDecl).<table>.<method>(…)` | `read` / `write` per table | the OKModel client, typed from the schema — see [SQL](/docs/elements/store/sql#fxstore-on-an-okmodel-store) |
-| `fx.store(sqlDecl)` (table-map `schema`)  | `read` / `write` per call  | `select` · `insert` · `update` · `delete` · `findById` handle — see [SQL](/docs/elements/store/sql)         |
-| `fx.live(table, { query })`               | `read` `sql:<table>`       | SSE of whole-result snapshots `{ rows }` — see [Live reads](/docs/elements/store/sql#live-reads)            |
+| Signature                          | Records                    | Returns                                                                                                     |
+| ---------------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `fx.store(db).<table>.<method>(…)` | `read` / `write` per table | the OKModel client, typed from the schema — see [SQL](/docs/elements/store/sql#fxstore-on-an-okmodel-store) |
+| `fx.live(table, { query })`        | `read` `sql:<table>`       | SSE of whole-result snapshots `{ rows }` — see [Live reads](/docs/elements/store/sql#live-reads)            |
 
-See [Store](/docs/elements/store) for the query-builder surface.
+See [Store](/docs/elements/store) for each facet's methods.
 
 ## Signals
 
@@ -151,9 +150,8 @@ Read `fx.principal` for audit — it does not copy into `fx.auth`. Passing a Flo
 `input` and the result. A string name stays `Promise<unknown>`.
 
 <Callout>
-  A transaction pins one SQL connection: `fx.store(db).tx(…)` on an OKModel store, `.transaction(…)`
-  on a table-map store. `fx.emit` inside the callback stages on the signal outbox and publishes
-  after commit. A throw rolls that batch back.
+  A transaction, `fx.store(db).tx(…)`, pins one SQL connection. `fx.emit` inside the callback stages
+  on the signal outbox and publishes after commit. A throw rolls that batch back.
 </Callout>
 
 <Callout>

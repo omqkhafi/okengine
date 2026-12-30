@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { schema, t, table } from "okmodel/pg";
+import { store } from "../elements/store/declare.ts";
 import { createCapabilityToken } from "./capability.ts";
 import { createEffectLedger, reversibilityOf } from "./effects.ts";
 import { fail, formatOkeMessage, lookupOkeError, OKE_ERRORS, OkeError } from "./errors.ts";
@@ -40,27 +42,11 @@ describe("fx — capability enforcement", () => {
     expect(oke.message).toBe(formatOkeMessage(1001, oke.causeText, oke.fix, oke.docsUrl));
   });
 
-  test("SQL table with a name column gates as sql:<table>, not sql:<store>", async () => {
-    const { createStoreRuntime, field, store } = await import("../elements/store.ts");
-    const { memorySqlDriver } = await import("../drivers/index.ts");
-    const teams = store.schema.table("teams", {
-      id: field.text().primaryKey(),
-      name: field.text().notNull(),
+  test("fx.store of a declaration with no store runtime fails loudly", () => {
+    const decl = store.sql("db", {
+      schema: schema({ tables: [table("teams", { id: t.text() })] }),
     });
-    const decl = store.sql("db", { schema: { teams } });
-    const rt = createStoreRuntime({
-      drivers: { sql: memorySqlDriver },
-      sql: { db: { name: "db", primary: {} } },
-    });
-    rt.register(decl);
-    const fx = createFx({
-      flow: "teams.list",
-      effects: { reads: ["sql:teams"], writes: ["sql:teams"] },
-      storeRuntime: rt,
-    });
-    await fx.store(decl).insert(teams).values({ id: "t1", name: "Eng" });
-    const rows = await fx.store(decl).select().from(teams);
-    expect(rows).toEqual([{ id: "t1", name: "Eng" }]);
+    expect(() => createFx({ flow: "orphan" }).store(decl)).toThrow(/no store runtime/);
   });
 
   test("kv ttlMs is a read of kv:<namespace>", async () => {
@@ -588,7 +574,6 @@ describe("fx — wholesale swap", () => {
       get signal() {
         return new AbortController().signal;
       },
-      rlsIdentity: undefined,
       all(thunks) {
         return Promise.all(thunks.map((t) => t())) as never;
       },

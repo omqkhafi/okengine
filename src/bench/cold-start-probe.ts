@@ -1,12 +1,11 @@
 /**
  * One fresh-process boot of a bench app, for `g20-cold-start-store.bench.ts`.
  *
- * usage: bun run src/bench/cold-start-probe.ts <none|legacy|okmodel>
+ * usage: bun run src/bench/cold-start-probe.ts <none|okmodel>
  *   none     no store — the app of the existing cold-start row (`g11`, `src/release/measure.ts`)
- *   legacy   a 0.24 `store.sql` (a few tables) with the journal and runs on PostgreSQL
  *   okmodel  an OKModel `store.sql` carrying the engine tables (about 30 tables) with the
  *            engine state on it: journal, runs, channel ledger, KV
- * `legacy` and `okmodel` read the database from DATABASE_URL.
+ * `okmodel` reads the database from DATABASE_URL.
  *
  * Prints one JSON line: milliseconds since the script's first line to server
  * listening (`serveMs`, what the existing row measures), the boot of the app
@@ -14,19 +13,19 @@
  * (`readyMs`), RSS after boot and after the first request, and whether the engine
  * state runs on an OKModel client (`engineOnModel`). The `okmodel` arm also times
  * its first write on that client (`firstWriteMs`), the call where OKModel loads what a
- * write needs on first use (the boot no longer preloads its validation engine); the
- * other arms report 0.
+ * write needs on first use (the boot no longer preloads its validation engine); `none`
+ * reports 0.
  */
 
 const t0 = performance.now();
 const arm = process.argv[2];
-if (arm !== "none" && arm !== "legacy" && arm !== "okmodel") {
-  console.error("usage: cold-start-probe.ts <none|legacy|okmodel>");
+if (arm !== "none" && arm !== "okmodel") {
+  console.error("usage: cold-start-probe.ts <none|okmodel>");
   process.exit(2);
 }
 
 const { oke, on, flow, http, gate, createBunRuntime } = await import("../http.ts");
-// Gate state in memory and email to the console, so no arm needs Redis or SMTP.
+// Gate state in memory and email to the console, so neither arm needs Redis or SMTP.
 const bootOptions: Record<string, unknown> = {
   env: "dev",
   docker: false,
@@ -38,17 +37,9 @@ const bootOptions: Record<string, unknown> = {
 const stores: unknown[] = [];
 
 if (arm !== "none") {
-  const { store, field, id } = await import("../elements/store.ts");
-  if (arm === "okmodel") {
-    const { benchAppSchema } = await import("./lib/app-schema.ts");
-    stores.push(store.sql("main", { schema: benchAppSchema() }));
-  } else {
-    const notes = store.schema.table("notes", {
-      id: field.text().primaryKey().defaultFn(id),
-      title: field.text().notNull(),
-    });
-    stores.push(store.sql("main", { schema: { notes } }));
-  }
+  const { store } = await import("../elements/store.ts");
+  const { benchAppSchema } = await import("./lib/app-schema.ts");
+  stores.push(store.sql("main", { schema: benchAppSchema() }));
   Object.assign(bootOptions, {
     runs: { driver: "postgres" },
     channel: {},

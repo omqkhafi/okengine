@@ -188,7 +188,6 @@ function SchemaChild({
                 <SchemaColumnMarks
                   primaryKey={col.primaryKey}
                   foreignKey={"references" in col && col.references !== undefined}
-                  unique={"unique" in col ? col.unique : undefined}
                   inferred={"inferredRef" in col ? col.inferredRef : undefined}
                 />
                 <span className="min-w-0 truncate font-mono text-[10px] text-muted-foreground">

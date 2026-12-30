@@ -20,9 +20,6 @@ export type StoreDriverId =
 /** Facets a driver may serve. */
 export type DriverFacet = StoreFacet;
 
-/** Connection role for SQL routing. */
-export type SqlRole = "primary" | "replica";
-
 /** A SQL row as a plain object. */
 export type SqlRow = Record<string, unknown>;
 
@@ -30,9 +27,7 @@ export type SqlRow = Record<string, unknown>;
 export interface SqlConnectOptions {
   /** Connection URL or path (`memory://`, `.oke/pgdata`, `postgres://…`). */
   readonly url?: string;
-  /** Explicit role (defaults to primary). */
-  readonly role?: SqlRole;
-  /** Pool / open hint — ignored by memory drivers. */
+  /** Pool / open hint — ignored by `pglite`. */
   readonly pool?: { readonly max?: number };
   /**
    * Injected client for tests (Bun.SQL-compatible query fn).
@@ -44,12 +39,10 @@ export interface SqlConnectOptions {
 /** Low-level SQL connection used by every sql driver. */
 export interface SqlConnection {
   /** Protocol driver id. */
-  readonly driverId: "postgres" | "pglite" | "memory";
-  /** Primary vs replica. */
-  readonly role: SqlRole;
+  readonly driverId: "postgres" | "pglite";
   /**
    * Egress identity when queries leave the process (remote Postgres).
-   * Omitted for in-process drivers (`pglite`, `memory`).
+   * Omitted for the in-process `pglite`.
    */
   readonly external?: import("./external.ts").DriverExternal;
   /**
@@ -71,8 +64,7 @@ export interface SqlConnection {
   /**
    * Pin `fn` to one backend connection for a single transaction.
    *
-   * Required for `SET LOCAL` RLS stamps on pooled `postgres` (Bun.SQL /
-   * PgDog transaction mode). A standalone `BEGIN` via {@link exec} returns
+   * Required on pooled `postgres` (Bun.SQL / PgDog transaction mode). A standalone `BEGIN` via {@link exec} returns
    * the connection to the pool still in a transaction and exhausts checkout.
    *
    * @param fn - Work that must share the reserved connection
@@ -85,13 +77,13 @@ export interface SqlConnection {
 /** SQL driver factory. */
 export interface SqlDriver {
   /** Protocol id. */
-  readonly id: "postgres" | "pglite" | "memory";
+  readonly id: "postgres" | "pglite";
   /** Facet this driver serves. */
   readonly facet: "sql";
   /**
    * Open a connection.
    *
-   * @param options - URL / role / injected client
+   * @param options - URL / injected client
    */
   connect(options?: SqlConnectOptions): Promise<SqlConnection>;
 }

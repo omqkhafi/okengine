@@ -179,11 +179,11 @@ Foreign keys go in the table's options. A `find` can `include` a declared relati
 
 Bind the schema once with `store.sql(name, options)`. The name becomes the resource suffix (`sql:app`).
 
-| Option        | Type                    | Default    | Meaning                                                               |
-| ------------- | ----------------------- | ---------- | --------------------------------------------------------------------- |
-| `schema`      | OKModel `schema()`      | _(omit)_   | The tables. An OKModel schema opens one client for the store at start |
-| `classify`    | `table → column → tags` | `{}`       | Explicit tags; wins over schema-derived on conflict                   |
-| `description` | `string`                | store name | Console / docs label                                                  |
+| Option        | Type                    | Default    | Meaning                                                  |
+| ------------- | ----------------------- | ---------- | -------------------------------------------------------- |
+| `schema`      | OKModel `schema()`      | _required_ | The tables. The store opens one client for them at start |
+| `classify`    | `table → column → tags` | `{}`       | Explicit tags; wins over schema-derived on conflict      |
+| `description` | `string`                | store name | Console / docs label                                     |
 
 `okmodel.config.ts` points `okm` (and `oke db`) at your schema module. Keep the table definitions in one file per table under `src/db/tables/`, and compose them in `src/db/schema.ts`.
 
@@ -347,13 +347,12 @@ export const list = on(
 
 ## OKModel schema
 
-`store.sql` takes the result of OKModel's `schema()`. The runtime opens one OKModel client for that store at start and closes it at stop. The adapter is `db.driver` in `oke.config.ts` (`bun` by default; `pglite` when the SQL driver is `pglite`).
+`store.sql` takes the result of OKModel's `schema()`, and nothing else: a missing or other value throws where the store is declared. The runtime opens one OKModel client for that store at start and closes it at stop. The adapter is `db.driver` in `oke.config.ts` (`bun` by default; `pglite` when the SQL driver is `pglite`).
 
-| Behavior                      | Result                                                                                                |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------- |
-| Database behind the app       | Start fails with OKM1520 naming the migration; no client stays open                                   |
-| `memory` SQL driver           | Start fails: `declares an OKModel schema and needs a postgres or pglite database (drivers.store.sql)` |
-| Stop while a start is pending | The pending client is closed; no connection stays open                                                |
+| Behavior                      | Result                                                              |
+| ----------------------------- | ------------------------------------------------------------------- |
+| Database behind the app       | Start fails with OKM1520 naming the migration; no client stays open |
+| Stop while a start is pending | The pending client is closed; no connection stays open              |
 
 With `pglite`, the OKModel client is a second in-process PGlite, so an in-memory URL gives it a separate database. Use PostgreSQL for production.
 
@@ -469,11 +468,6 @@ SQL text given to `SqlConnection.query` / `exec` (`okengine/drivers`) on `postgr
 | Any other `?`, with no values                                 | Left as written                                                    |
 
 A statement whose placeholder count is not the number of values, or that mixes `?` with `$n`, throws OKE1120 before it is sent. A statement written only with `$n` is not checked.
-
-`fx.store(db).run(builder)` passes the SQL from `toSQL()` on with its `$n` placeholders, so a `$1`
-inside a string or comment stays text, and `$n` may be reused or out of order. PostgreSQL rejects a
-`$n` that has no value. The `memory` driver, which binds only `?`, converts `$n` itself and throws
-OKE1120 for that.
 
 ## Live reads
 
@@ -674,11 +668,10 @@ export const notes = table(
 
 ## Drivers
 
-| Driver     | Runs as                   | Best for               |
-| ---------- | ------------------------- | ---------------------- |
-| `postgres` | Docker / managed Postgres | Dev + prod default     |
-| `pglite`   | In-process WASM           | Test default           |
-| `memory`   | Process map               | Not for OKModel stores |
+| Driver     | Runs as                   | Best for           |
+| ---------- | ------------------------- | ------------------ |
+| `postgres` | Docker / managed Postgres | Dev + prod default |
+| `pglite`   | In-process WASM           | Test default       |
 
 Standard starters inherit `DRIVER_DEFAULTS` (`postgres` / `pglite` /
 `postgres`). Pin only when you diverge; vendor choice lives under `images`, not
@@ -703,9 +696,13 @@ export default defineConfig({
 
 <Accordions>
 
-<Accordion title="OKE1110 — domain table not found">
-  Cause: `domain table not found — migrations have not been applied.` Run `oke db push` locally or
-  `oke db migrate` in that environment.
+<Accordion title="oke store: store.sql(…) needs an OKModel schema">
+  `store.sql` was called with no `schema`, or with a value that is not one. Pass the result of
+  `schema({ … })` from `okmodel/pg`.
+</Accordion>
+
+<Accordion title="OKM1520 at start, or a table that does not exist">
+  The database is behind the schema. Run `oke db push` locally or `oke migrate` in that environment.
 </Accordion>
 
 <Accordion title="Unique insert is 500 InternalError">
@@ -748,7 +745,7 @@ export default defineConfig({
 - [HTTP](/docs/elements/flow/http) — routes and contracts
 - [Consumers · CDC](/docs/elements/flow/consumers#cdc) — `db.table(...).changed()`
 - [fx](/docs/reference/fx) — `fx.store` session
-- [Errors](/docs/reference/errors) — OKE1110 and the SQL auto-map
+- [Errors](/docs/reference/errors) — the SQL auto-map
 
 ## Next
 

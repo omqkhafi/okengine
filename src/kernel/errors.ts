@@ -309,8 +309,6 @@ const OKE_ERROR_ROWS = {
   ORPHAN_EMIT: { code: 1240, domain: "signal" },
   /** Emit payload failed the signal's declared Standard Schema. */
   SIGNAL_SCHEMA: { code: 1250, domain: "signal" },
-  /** Domain table/column missing under docker/prod (migrations not applied). */
-  DOMAIN_SCHEMA_MISSING: { code: 1110, domain: "store" },
   /**
    * The OKModel client `fx.store(db)` hands a flow refused a call that
    * declaring an effect would not allow: an engine table, a tenant other than

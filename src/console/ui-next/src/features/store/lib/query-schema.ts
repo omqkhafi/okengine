@@ -16,7 +16,6 @@ export type QuerySchemaColumn = {
   readonly type: string;
   readonly pii?: boolean;
   readonly primaryKey?: boolean;
-  readonly unique?: boolean;
   readonly references?: { readonly table: string; readonly column?: string };
   readonly inferredRef?: boolean;
 };
@@ -115,7 +114,6 @@ export function querySchemaTables(
           type: col.type,
           ...(col.pii === true ? { pii: true } : {}),
           ...(col.primaryKey === true || graphCol?.primaryKey === true ? { primaryKey: true } : {}),
-          ...(graphCol?.unique === true ? { unique: true } : {}),
           ...(graphCol?.references
             ? {
                 references: graphCol.references,

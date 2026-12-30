@@ -228,7 +228,6 @@
     "d3-array": "^3.2.5",
     "d3-shape": "^3.2.1",
     "date-fns": "^4.4.0",
-    "drizzle-orm": "1.0.0-rc.5-5935859",
     "gflows": "^1.2.1",
     "happy-dom": "^21.0.4",
     "hast-util-to-jsx-runtime": "^2.3.7",

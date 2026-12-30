@@ -1,6 +1,6 @@
 /**
- * SQL placeholders: `?` to Postgres `$1…$n` and `$n` back to `?`, over one
- * lexer that skips strings, quoted identifiers and comments.
+ * SQL placeholders: `?` to Postgres `$1…$n`, over a lexer that skips strings,
+ * quoted identifiers and comments.
  */
 
 import { OKE_ERRORS, OkeError } from "../kernel/errors.ts";
@@ -136,56 +136,4 @@ export function toPostgresParams(sql: string, values: readonly unknown[] = []): 
     });
   }
   return out + sql.slice(copied);
-}
-
-/** The digits of a `$n` placeholder, from the character after the `$`. */
-const PARAM_NUMBER = /\d+/y;
-
-/**
- * Convert Postgres `$n` placeholders to `?`, with the values in the order the
- * `?` read them: a reused `$1` repeats its value, `$2, $1` swaps them. For a
- * connection that only binds `?` (the `memory` driver). A `$n` in a string,
- * quoted identifier or comment is left alone; SQL with no `$n` is returned as
- * written.
- *
- * @param sql - SQL with `$n` placeholders
- * @param values - Bound values, `$1` first
- * @throws OkeError `STORE_SQL_PLACEHOLDERS` (OKE1120) when a `$n` has no value,
- * or `?` and `$n` are mixed
- */
-export function fromPostgresParams(
-  sql: string,
-  values: readonly unknown[] = [],
-): { readonly sql: string; readonly params: readonly unknown[] } {
-  if (!sql.includes("$")) return { sql, params: values };
-
-  const params: unknown[] = [];
-  let out = "";
-  let copied = 0;
-  let question = false;
-  for (let i = nextMark(sql, 0); i !== -1; i = nextMark(sql, i + 1)) {
-    if (sql[i] === "?") {
-      question = true;
-      continue;
-    }
-    PARAM_NUMBER.lastIndex = i + 1;
-    const digits = PARAM_NUMBER.exec(sql)![0];
-    const n = Number(digits);
-    if (n < 1 || n > values.length) {
-      throw new OkeError(OKE_ERRORS.STORE_SQL_PLACEHOLDERS, {
-        problem: `it uses $${digits} and has ${values.length} bound value(s)`,
-      });
-    }
-    params.push(values[n - 1]);
-    out += `${sql.slice(copied, i)}?`;
-    copied = i + 1 + digits.length;
-  }
-
-  if (params.length === 0) return { sql, params: values };
-  if (question) {
-    throw new OkeError(OKE_ERRORS.STORE_SQL_PLACEHOLDERS, {
-      problem: "it mixes `?` and `$n` placeholders",
-    });
-  }
-  return { sql: out + sql.slice(copied), params };
 }

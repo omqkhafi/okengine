@@ -151,14 +151,8 @@ export interface CreateFxOptions {
   readonly watchPrincipal?: (end: () => void) => () => void;
   /** HTTP `Last-Event-ID` for {@link Fx.live} resume (tests may pass `opts.afterId`). */
   readonly lastEventId?: string;
-  /** Reveal PII through the store runtime (requires `pii:reveal` upstream). */
-  readonly revealPii?: boolean;
-  /** Trigger gate names for RLS (`oke.gate` = first policy/public). */
-  readonly rlsGateNames?: readonly string[];
-  /** Skip RLS stamp (Operator / `bypassGates` / operator-plane flows). */
-  readonly rlsBypass?: boolean;
-  /** Forced bag (Console / Call API). Wins over {@link rlsGateNames}. */
-  readonly rls?: import("../../drivers/pg-rls.ts").RlsIdentity;
+  /** Gate names of the trigger. An agent run is held to the same Gates. */
+  readonly gateNames?: readonly string[];
   /**
    * Active journal session when the flow is durable. Every `fx` call is
    * recorded; `step` / `sleep` replay from the journal on resume.

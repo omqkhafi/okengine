@@ -232,8 +232,6 @@ export function createFlowsInvoke(state: ConsoleState) {
         operatorId: fx.operator.id,
         ...(assumed.bypassGates ? { bypassGates: true } : {}),
         ...(input.reason !== undefined ? { reason: input.reason } : {}),
-        ...(input.revealPii === true ? { revealPii: true } : {}),
-        ...(assumed.rls ? { rls: assumed.rls } : {}),
         ...(assumed.tenantId !== undefined ? { tenantId: assumed.tenantId } : {}),
         ...(assumed.viewAs !== undefined
           ? { viewAs: { operator: fx.operator.id, ...assumed.viewAs } }

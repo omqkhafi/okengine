@@ -15,7 +15,6 @@ import { flow, resetFlowSeq } from "./flow.ts";
 import { on, resetBindings } from "./on.ts";
 import { identityOf, surfaceOf } from "./principal.ts";
 import { holds } from "./principal-authorize.ts";
-import { dbContextOf } from "./principal-context.ts";
 
 beforeEach(() => {
   resetBindings();
@@ -112,31 +111,6 @@ describe("Principal — authorization and context parts", () => {
     const p = identityOf("http", "r", null, { ...none, userId: "u", scopes: ["a", "b"] });
     expect(holds(p, ["a", "b"])).toBe(true);
     expect(holds(p, ["a", "c"])).toBe(false);
-  });
-
-  test("context keeps today's database stamp", () => {
-    const p = identityOf("http", "r", "t1", { ...none, userId: "u1", scopes: ["a"] });
-    expect(dbContextOf(p, ["member"], true)).toEqual({
-      gate: "member",
-      userId: "u1",
-      scopes: ["a"],
-      tenantId: "t1",
-    });
-    expect(dbContextOf(p, ["member"], false)).toEqual({
-      gate: "member",
-      userId: "u1",
-      scopes: ["a"],
-    });
-    const anon = identityOf("http", "r", null, none);
-    expect(dbContextOf(anon, ["public"], true)).toEqual({
-      gate: "public",
-      userId: "",
-      scopes: [],
-      tenantId: "",
-    });
-    // A worker has no gates and is not stamped, as before.
-    const job = identityOf("worker", "r", "t1", none, { handler: "h", grants: [] });
-    expect(dbContextOf(job, [], true)).toBeNull();
   });
 });
 

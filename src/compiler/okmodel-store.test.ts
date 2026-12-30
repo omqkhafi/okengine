@@ -165,78 +165,31 @@ describe("OKModel store — Manifest from real describe()", () => {
   });
 });
 
-describe("OKModel store — an app without one is unchanged", () => {
-  const legacy = [
-    {
-      path: "src/app.ts",
-      source: `import { store } from "okengine";
-import * as tables from "./tables.ts";
-store.sql("main", { schema: tables });
-const notes = store.schema.table("notes", { id: field.text().primaryKey() });
-store.sql("other", { schema: { notes } });`,
-    },
-  ];
-
-  test("byte-identical Manifest, with or without facts", async () => {
-    const facts = await fixtureFacts();
-    const plain = await extractManifest({ files: legacy });
-    const withFacts = await extractManifest({ files: legacy, schemaFacts: { file: facts } });
-    expect(JSON.stringify(withFacts)).toBe(JSON.stringify(plain));
-    expect(JSON.stringify(plain)).not.toContain("okmodel");
-  });
-
-  test("a stale facts file on disk does not touch a table-record app", async () => {
-    const root = await mkdtemp(join(tmpdir(), "oke-legacy-"));
-    try {
-      await mkdir(join(root, "src"), { recursive: true });
-      await mkdir(join(root, ".oke"), { recursive: true });
-      await Bun.write(join(root, "src/app.ts"), legacy[0]!.source);
-      await Bun.write(join(root, ".oke/schema-facts.json"), JSON.stringify(await fixtureFacts()));
-      const on = await extractManifest({ rootDir: root });
-      const off = await extractManifest({ files: legacy });
-      expect(JSON.stringify(on)).toBe(JSON.stringify(off));
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
-  });
-});
-
 describe("OKModel store — checks that read store.tables", () => {
-  const tenantApp = (extra: string) => [
+  const tenantApp = [
     {
       path: "src/app.ts",
       source: `import { oke, store } from "okengine";
 import { appSchema } from "../db/schema.ts";
 store.sql("main", { schema: appSchema });
-${extra}
 oke({ name: "x", gate: { auth: { tenant: true } } });`,
     },
     { path: "db/schema.ts", source: "export const appSchema = 1;" },
   ];
 
-  test("tenant-safe: skipped on purpose — tenancy lives on the schema, no RLS policies to read", async () => {
+  test("an app with tenancy on needs nothing more: the tenant key lives on the schema", async () => {
     const facts = await fixtureFacts();
     const manifest = await extractManifest({
-      files: tenantApp(""),
+      files: tenantApp,
       schemaFacts: { file: facts },
     });
     expect(manifest.tenancy?.enabled).toBe(true);
     expect(manifest.stores!["main"]!.tables!["notes"]).toBeDefined();
   });
 
-  test("tenant-safe still refuses a table-record store beside it", async () => {
-    const facts = await fixtureFacts();
-    const files = tenantApp(
-      'const t1 = store.schema.table("things", { id: field.text().primaryKey() }); store.sql("legacy", { schema: { t1 } });',
-    );
-    await expect(extractManifest({ files, schemaFacts: { file: facts } })).rejects.toThrow(
-      /needs store.schema.policy.tenant/,
-    );
-  });
-
   test("search: skipped on purpose — facts carry no searchable or embed declarations", async () => {
     const facts = await fixtureFacts();
-    const manifest = await extractManifest({ files: tenantApp(""), schemaFacts: { file: facts } });
+    const manifest = await extractManifest({ files: tenantApp, schemaFacts: { file: facts } });
     for (const table of Object.values(manifest.stores!["main"]!.tables!)) {
       for (const column of Object.values(table.columns!)) {
         expect(column).not.toHaveProperty("searchable");

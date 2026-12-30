@@ -84,7 +84,7 @@ describe("openKv maps Redis throws", () => {
       kv: { sessions: { client: fake } },
     });
     runtime.register(sessions);
-    const handle = (await runtime.open(sessions, { effects: {} })) as KvStoreFxHandle;
+    const handle = (await runtime.open(sessions)) as KvStoreFxHandle;
     try {
       await handle.get("sid");
       throw new Error("expected mapped failure");

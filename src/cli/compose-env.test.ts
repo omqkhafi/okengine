@@ -62,7 +62,7 @@ describe("resolveSqlEnv", () => {
 
   test("unsupported driver id errors clearly", async () => {
     const dir = await tempDir();
-    const bad = { drivers: { store: { sql: { test: "memory" } } } } as unknown as OkeConfig;
+    const bad = { drivers: { store: { sql: { test: "sqlite" } } } } as unknown as OkeConfig;
     await expect(resolveSqlEnv(dir, bad, "test")).rejects.toThrow(/not supported/);
   });
 });

@@ -1,6 +1,6 @@
 /**
  * Postgres extension catalogs — built-in contrib vs external library.
- * Live engines use `pg_available_extensions`; memory starts with built-in only.
+ * Live engines use `pg_available_extensions`.
  */
 
 /** Where an extension comes from. */
@@ -663,30 +663,11 @@ export const PG_LIBRARY_EXTENSIONS: readonly PgExtensionInfo[] = [
   ]),
 ];
 
-/** Built-in catalog — memory / fallback default. */
-export const PG_AVAILABLE_EXTENSIONS: readonly PgExtensionInfo[] = PG_BUILTIN_EXTENSIONS;
-
 /** Built-in + library — names the Console may add or enable. */
 export const PG_ALL_EXTENSIONS: readonly PgExtensionInfo[] = [
   ...PG_BUILTIN_EXTENSIONS,
   ...PG_LIBRARY_EXTENSIONS,
 ];
-
-/** Extensions enabled on a fresh memory / fallback catalog. */
-export const PG_DEFAULT_ENABLED_EXTENSIONS: readonly string[] = ["plpgsql"];
-
-/**
- * Memory first-enable pins these at an older version so Upgrade is visible.
- * Live engines use `installed_version` vs `default_version`.
- */
-export const PG_MEMORY_STALE_VERSIONS: Readonly<Record<string, string>> = {
-  pgcrypto: "1.2",
-  amcheck: "1.3",
-  btree_gin: "1.2",
-  pg_stat_statements: "1.10",
-  pg_trgm: "1.5",
-  vector: "0.8.0",
-};
 
 /**
  * True when `available` is a newer dotted version than `installed`.
@@ -707,15 +688,6 @@ export function pgExtensionVersionNewer(available: string, installed: string): b
     if (av < iv) return false;
   }
   return false;
-}
-
-/**
- * True when `version` is a dotted numeric extension version.
- *
- * @param version - Candidate version
- */
-export function isPgExtensionVersion(version: string): boolean {
-  return /^[0-9]+(\.[0-9]+)*$/.test(version);
 }
 
 const PG_EXTENSION_TITLES: Record<string, string> = {
@@ -1033,15 +1005,6 @@ export function findPgExtension(name: string): PgExtensionInfo | undefined {
  */
 export function pgExtensionSource(name: string): PgExtensionSource {
   return findPgExtension(name)?.source ?? "builtin";
-}
-
-/**
- * True when `name` is a safe extension identifier (`uuid-ossp` allowed).
- *
- * @param name - Extension name
- */
-export function isPgExtensionName(name: string): boolean {
-  return /^[A-Za-z][A-Za-z0-9_-]*$/.test(name);
 }
 
 /**

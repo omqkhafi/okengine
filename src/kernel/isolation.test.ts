@@ -22,7 +22,6 @@ import { testing } from "okmodel/testing";
 
 import { memoryDrivers } from "../drivers/memory.ts";
 import { urlAs } from "../drivers/pg-roles.ts";
-import { pgliteDriver } from "../drivers/pglite.ts";
 import { assertAppLogin } from "../elements/store/app-role.ts";
 import { queryStore } from "../console/server/store.ts";
 import { clock, resetClocks } from "../elements/clock/declare.ts";
@@ -770,14 +769,12 @@ for (const variant of variants) {
       beforeAll(async () => {
         runtime = createStoreRuntime({
           drivers: {
-            sql: pgliteDriver,
             kv: memoryDrivers.kv,
             files: memoryDrivers.files,
             index: memoryDrivers.index,
           },
+          modelAdapter: "pglite",
           sqlUrl: "memory://",
-          // The Console's store handle opens PGlite beside the model client; keep it in memory.
-          sql: { iso: { name: "iso", primary: { url: "memory://isolation-console" } } },
           modelConnect: async () => db.connect,
         });
         runtime.register(iso);
@@ -796,7 +793,6 @@ for (const variant of variants) {
           startScheduler: false,
           stores: [flowStore],
           unguardedHttp: "allow" as const,
-          config: { drivers: { store: { sql: { test: "memory" as const } } } },
         };
         const element = bindStore(options as never, "test", () => Date.now(), false, {
           modelConnect: async () => db.connect,

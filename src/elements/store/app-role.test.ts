@@ -9,7 +9,6 @@ import type { LoginRole } from "../../drivers/pg-roles.ts";
 import type { SqlConnection, SqlDriver } from "../../drivers/types.ts";
 import { assertAppLogin, createAppLoginGuard } from "./app-role.ts";
 import { createStoreRuntime } from "./runtime.ts";
-import { sql as declareSql } from "./declare.ts";
 
 const login = (over: Partial<LoginRole> = {}): LoginRole => ({
   name: "oke_app",
@@ -88,7 +87,6 @@ describe("createAppLoginGuard", () => {
 function fakeDriver(opened: string[]): SqlDriver {
   const conn: SqlConnection = {
     driverId: "postgres",
-    role: "primary",
     async query() {
       return [];
     },
@@ -113,8 +111,7 @@ describe("store runtime with appRole", () => {
       sql: { main: { name: "main", primary: { url: URL } } },
       appRole: { probe },
     });
-    runtime.register(declareSql("main"));
-    return runtime.openRef("sql:main", { effects: { reads: ["sql:main"] } });
+    return runtime.primarySql();
   };
 
   test("refuses a superuser DATABASE_URL before any connection serves a flow", async () => {
@@ -137,8 +134,7 @@ describe("store runtime with appRole", () => {
       drivers: { sql: fakeDriver(opened) },
       sql: { main: { name: "main", primary: { url: URL } } },
     });
-    runtime.register(declareSql("main"));
-    await runtime.openRef("sql:main", { effects: { reads: ["sql:main"] } });
+    await runtime.primarySql();
     expect(opened).toEqual([URL]);
   });
 });

@@ -215,7 +215,7 @@ Full surface: [Search](/docs/elements/store/search).
 
 | Facet | Declare                    | `fx.store` handle                                        | Resource ref | Default drivers (dev / test / prod)   |
 | ----- | -------------------------- | -------------------------------------------------------- | ------------ | ------------------------------------- |
-| SQL   | `store.sql(name, opts?)`   | select / insert / update / page / …                      | `sql:name`   | `postgres` / `pglite` / `postgres`    |
+| SQL   | `store.sql(name, opts)`    | the OKModel client: find / insert / update / page / …    | `sql:name`   | `postgres` / `pglite` / `postgres`    |
 | KV    | `store.kv(name, opts?)`    | `get` · `set` · `delete` · `list` · `ttlMs`              | `kv:name`    | `redis` / `memory` / `redis`          |
 | Files | `store.files(name, opts?)` | `put` · `get` · `delete` · `list` · `image` · `putImage` | `files:name` | `s3` / `memory` / `s3`                |
 | Index | `store.index(name, opts?)` | vector or Meilisearch (by `driverId`)                    | `index:name` | pin explicitly — no three-env default |
@@ -245,7 +245,7 @@ export default defineConfig({
 
 | Facet   | Protocol ids                               | Best for                                 |
 | ------- | ------------------------------------------ | ---------------------------------------- |
-| `sql`   | `postgres` · `pglite` · `memory`           | Domain tables, tenancy, full-text search |
+| `sql`   | `postgres` · `pglite`                      | Domain tables, tenancy, full-text search |
 | `kv`    | `redis` · `memory` · `postgres` (`oke_kv`) | Sessions, caches, short-lived locks      |
 | `files` | `s3` · `fs` · `memory`                     | Uploads, exports, image variants         |
 | `index` | `memory` (tests) · `meilisearch`           | Hosted search outside the primary table  |
@@ -294,9 +294,9 @@ export default defineConfig({
   `fx.store` outside a Flow invoke.
 </Accordion>
 
-<Accordion title="OKE1110 — domain table not found">
-  Cause: `domain table not found — migrations have not been applied.` Run `oke db push` (dev) or
-  `oke db migrate` against that environment.
+<Accordion title="OKM1520 at start, or a table that does not exist">
+  The database is behind the schema. Run `oke db push` (dev) or `oke migrate` against that
+  environment.
 </Accordion>
 
 </Accordions>
@@ -306,7 +306,7 @@ export default defineConfig({
 - [SQL](/docs/elements/store/sql) — OKModel schema, session handle, lists
 - [fx](/docs/reference/fx) — `fx.store`, `fx.json.*`
 - [Configuration](/docs/reference/configuration) — `drivers.store.*`
-- [Errors](/docs/reference/errors) — OKE1110 and friends
+- [Errors](/docs/reference/errors) — built-in failures and OKE codes
 
 ## Next
 

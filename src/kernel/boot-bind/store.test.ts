@@ -3,8 +3,14 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { schema, t, table } from "okmodel/pg";
 import { startupRedisUrl } from "../../test/reset-element-registries.ts";
-import { files, store } from "../../elements/store.ts";
+import { oke } from "../app.ts";
+import { files, store, type KvStoreFxHandle } from "../../elements/store.ts";
 import {
   bindStore,
   indexDriverFor,
@@ -16,6 +22,8 @@ import {
   resolveSqlDriverId,
   sqlBindingForDecl,
 } from "./store.ts";
+
+const notesSchema = schema({ tables: [table("notes", { id: t.text().primaryKey() })] });
 
 describe("bindStore driver resolution", () => {
   const prev = {
@@ -102,24 +110,19 @@ describe("bindStore driver resolution", () => {
 });
 
 describe("sqlBindingForDecl", () => {
-  test("pool.max and replica URLs land on the binding; min is ignored", () => {
+  test("pool.max lands on the binding; min is ignored", () => {
     const binding = sqlBindingForDecl("db", "postgres://primary/db", {
       driver: "postgres",
       pool: { max: 20, min: 2 },
-      replicas: ["postgres://ro-1/db", "postgres://ro-2/db"],
     });
     expect(binding).toEqual({
       name: "db",
       primary: { url: "postgres://primary/db", pool: { max: 20 } },
-      replicas: [
-        { url: "postgres://ro-1/db", pool: { max: 20 } },
-        { url: "postgres://ro-2/db", pool: { max: 20 } },
-      ],
     });
   });
 
-  test("a string pin keeps the URL and omits pool and replicas", () => {
-    expect(sqlBindingForDecl("db", "memory://", "memory")).toEqual({
+  test("a string pin keeps the URL and omits pool", () => {
+    expect(sqlBindingForDecl("db", "memory://", "pglite")).toEqual({
       name: "db",
       primary: { url: "memory://" },
     });
@@ -194,6 +197,7 @@ describe("bindStore durable KV routing", () => {
   });
 
   test("redis + cache-shaped KV warns once outside test", () => {
+    process.env.OKE_PGLITE_URL = "memory://";
     process.env.REDIS_URL = "redis://cache";
     const warnings: string[] = [];
     const prevWarn = console.warn;
@@ -206,7 +210,7 @@ describe("bindStore durable KV routing", () => {
         config: {
           drivers: {
             store: {
-              sql: { dev: "memory", test: "memory", prod: "memory" },
+              sql: "pglite",
               kv: { dev: "redis", test: "memory", prod: "redis" },
             },
           },
@@ -226,57 +230,117 @@ describe("bindStore durable KV routing", () => {
     const ledger = store.kv("ledger", { durable: true });
     const runtime = bindStore(
       {
-        stores: [sessions, ledger],
-        config: {
-          drivers: {
-            store: {
-              sql: { test: "pglite" },
-              kv: { test: "memory" },
-            },
-          },
-        },
+        stores: [sessions, ledger, store.sql("db", { schema: notesSchema })],
+        config: { drivers: { store: { sql: { test: "pglite" }, kv: { test: "memory" } } } },
       },
       "test",
       () => Date.now(),
       false,
     );
-    const ctx = { effects: {} };
-    const cache = await runtime.open(sessions, ctx);
+    const cache = await runtime.open(sessions);
     expect(cache.driverId).toBe("memory");
     // Durable KV needs the engine tables on an OKModel store; it never takes REDIS_URL.
-    const durable = await runtime.open(ledger, ctx).catch((caught: unknown) => caught);
+    const durable = await runtime.open(ledger).catch((caught: unknown) => caught);
     expect((durable as { code?: unknown }).code).toBe(1115);
     await runtime.close();
   });
 
-  test("memory SQL + durable in dev warns that memory cannot honor durability", () => {
-    const warnings: string[] = [];
-    const prevWarn = console.warn;
-    console.warn = (...args: unknown[]) => {
-      warnings.push(args.map(String).join(" "));
-    };
-    try {
-      bindStore(
-        {
-          stores: [store.kv("ledger", { durable: true })],
-          config: {
-            drivers: {
-              store: {
-                sql: { dev: "memory", test: "memory", prod: "memory" },
-                kv: { dev: "memory", test: "memory", prod: "redis" },
-              },
-            },
-          },
-        },
-        "dev",
-        () => Date.now(),
-        false,
-      );
-      expect(warnings.some((w) => w.includes("memory") && w.includes("durable"))).toBe(true);
-    } finally {
-      console.warn = prevWarn;
-    }
+  test("durable KV in test with no store.sql is the process-local map", async () => {
+    const ledger = store.kv("ledger", { durable: true });
+    const runtime = bindStore({ stores: [ledger] }, "test", () => Date.now(), false);
+    expect(await runtime.primarySql()).toBeUndefined();
+    const handle = (await runtime.open(ledger)) as KvStoreFxHandle;
+    expect(handle.driverId).toBe("memory");
+    await handle.set("a", { n: 1 });
+    expect(await handle.get("a")).toEqual({ n: 1 });
+    await runtime.close();
   });
+
+  test('drivers.store.kv "postgres" with no engine tables is OKE1115, also in test', async () => {
+    const ledger = store.kv("ledger");
+    const runtime = bindStore(
+      { stores: [ledger], config: { drivers: { store: { kv: { test: "postgres" } } } } },
+      "test",
+      () => Date.now(),
+      false,
+    );
+    const failure = await runtime.open(ledger).catch((caught: unknown) => caught);
+    expect((failure as { code?: unknown }).code).toBe(1115);
+    await runtime.close();
+  });
+});
+
+describe("bindStore raw SQL driver", () => {
+  test("a test app that declares no store.sql has none", async () => {
+    const runtime = bindStore({ stores: [store.kv("c")] }, "test", () => Date.now(), false);
+    expect(await runtime.primarySql()).toBeUndefined();
+    await runtime.close();
+  });
+
+  test("a lent client opens no second database beside it", async () => {
+    const connect = (() => {
+      throw new Error("not opened here");
+    }) as never;
+    const runtime = bindStore(
+      { stores: [store.sql("db", { schema: notesSchema })] },
+      "test",
+      () => Date.now(),
+      false,
+      { modelConnect: async () => connect },
+    );
+    expect(await runtime.primarySql()).toBeUndefined();
+    await runtime.close();
+  });
+
+  test.each([
+    [
+      "memory",
+      /drivers\.store\.sql "memory" was removed — use "postgres" \(dev, prod\) or "pglite"/,
+    ],
+    [
+      { driver: "postgres", replicas: ["postgres://ro-1/db"] },
+      /drivers\.store\.sql\.replicas was removed/,
+    ],
+  ])("refuses the removed setting %j", (pin, message) => {
+    const options = {
+      stores: [store.sql("db", { schema: notesSchema })],
+      config: { drivers: { store: { sql: { test: pin } } } },
+    } as never;
+    expect(() => bindStore(options, "test", () => Date.now(), false)).toThrow(message);
+  });
+});
+
+describe("bindStore pglite datadir", () => {
+  const prev = process.env.OKE_PGLITE_URL;
+
+  afterEach(() => {
+    if (prev === undefined) delete process.env.OKE_PGLITE_URL;
+    else process.env.OKE_PGLITE_URL = prev;
+  });
+
+  test.each(["", "file://"])(
+    'boot starts on a "%s" datadir whose parent folders do not exist',
+    async (prefix) => {
+      const root = await mkdtemp(join(tmpdir(), "oke-pglite-parent-"));
+      const dataDir = join(root, "nested", ".oke", "pgdata");
+      process.env.OKE_PGLITE_URL = `${prefix}${dataDir}`;
+      const db = store.sql("db", { schema: notesSchema });
+      const app = oke({ name: "pglite-parent", stores: [db] });
+      try {
+        await app.boot({
+          env: "test",
+          startScheduler: false,
+          config: { drivers: { store: { sql: "pglite" } } },
+        });
+        const sql = await app.bootResult?.store?.primarySql();
+        expect(await sql?.query("select 1 as one")).toEqual([{ one: 1 }]);
+        expect(existsSync(join(dataDir, "PG_VERSION"))).toBe(true);
+      } finally {
+        await app.stop();
+        await rm(root, { recursive: true, force: true });
+      }
+    },
+  );
 });
 
 describe("bindStore files fs multi-instance warn", () => {

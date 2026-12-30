@@ -4,7 +4,7 @@
  * Facets: `sql` · `kv` · `files` · `index`.
  * Drivers are protocol-named and live under `src/drivers/*`.
  * All world access still goes through `fx`; this module only declares
- * resources and provides runtime helpers (cache, replica routing, PII).
+ * resources and provides runtime helpers (cache, PII).
  * @module
  */
 
@@ -12,6 +12,7 @@ export { store, sql, kv, files, index } from "./store/declare.ts";
 export type {
   StoreDecl,
   SqlStoreDecl,
+  StoreTableCdc,
   KvStoreDecl,
   FilesStoreDecl,
   IndexStoreDecl,
@@ -20,40 +21,6 @@ export type {
   FilesStoreOptions,
   IndexStoreOptions,
 } from "./store/declare.ts";
-
-export {
-  field,
-  schema,
-  schemaTable,
-  schemaRls,
-  schemaPolicy,
-  schemaPolicyGate,
-  schemaPolicyOwner,
-  schemaPolicyScope,
-  schemaPolicyTenant,
-  schemaUnscoped,
-  isSchemaTableDecl,
-  isSchemaColumnDecl,
-  isFieldBuilder,
-  finalizeColumnMap,
-  tablesFromExports,
-} from "./store/schema-decl.ts";
-export type {
-  FieldBuilder,
-  FieldSqlType,
-  DefaultFnKind,
-  SchemaColumnDecl,
-  SchemaColumnInput,
-  SchemaTableDecl,
-  SchemaTableWithColumns,
-  InferColumnJs,
-  FinalizeColumn,
-  SchemaPolicyDecl,
-  SchemaTableExtra,
-  ReferenceAction,
-  ReferenceActions,
-  ColumnReference,
-} from "./store/schema-decl.ts";
 
 export {
   classify,
@@ -82,20 +49,6 @@ export {
 } from "./store/cache.ts";
 export type { CacheTier, CacheEntry, InvalidationEvent, StoreCache } from "./store/cache.ts";
 
-export { isReadOnlyStoreFlow, sqlRoleForEffects, resolveSqlTarget } from "./store/replica.ts";
-export type { SqlBindingConfig } from "./store/replica.ts";
-
-export {
-  defineTable,
-  resolveTableName,
-  classificationsFromTable,
-  id,
-  now,
-  nowIso,
-  nowDate,
-} from "./store/table.ts";
-export type { ColumnDef, TableHandle } from "./store/table.ts";
-
 export {
   defineSeed,
   normalizeSeedFns,
@@ -105,37 +58,11 @@ export {
 } from "./store/seed.ts";
 export type { SeedCategory, SeedDef, SeedFn, SeedFns, SeedIdentity } from "./store/seed.ts";
 
-export { createSqlStoreHandle, resolvePkColumn } from "./store/sql-session.ts";
-export type {
-  SqlStoreHandle,
-  SelectBuilder,
-  SelectFromBuilder,
-  SelectWhereBuilder,
-  SelectOrderBuilder,
-  InferSelectRow,
-  SqlPredicate,
-  InsertBuilder,
-  InsertValuesBuilder,
-  SqlSessionOptions,
-  SqlPageOptions,
-  UpsertResult,
-  UpsertStatus,
-  WhereMap,
-} from "./store/sql-session.ts";
-
-export {
-  resolveRlsIdentity,
-  rlsIdentityFromAuth,
-  firstPolicyOrPublic,
-  policyGateForScopes,
-} from "./store/rls-identity.ts";
-export type { RlsIdentityRow, ResolveRlsIdentityInput } from "./store/rls-identity.ts";
 export { createStoreRuntime, putTier2 } from "./store/runtime.ts";
 export type {
   StoreRuntime,
   StoreDriverBundle,
   StoreHandle,
-  StoreInvokeContext,
   CreateStoreRuntimeOptions,
   SqlRuntimeBinding,
   KvStoreFxHandle,

@@ -20,19 +20,8 @@ import { loadStoreCache, loadFx } from "../app-load.ts";
  * @param input - Validated input
  */
 export async function invokeCached(rc: RunContext, input: unknown): Promise<unknown> {
-  const {
-    state,
-    flowDef,
-    extras,
-    booted,
-    fx,
-    ledger,
-    telemetry,
-    now,
-    capability,
-    effects,
-    principals,
-  } = rc;
+  const { state, flowDef, booted, fx, ledger, telemetry, now, capability, effects, principals } =
+    rc;
   const { options } = state;
   const storeRt = booted?.store;
   const cache = storeRt ? loadStoreCache() : undefined;
@@ -42,8 +31,6 @@ export async function invokeCached(rc: RunContext, input: unknown): Promise<unkn
   const cacheEffects = cache
     ? cache.resolveCacheEffects(declaredForCache, state.learnedTier1Reads.get(flowDef.name))
     : undefined;
-  // Revealed PII must not hit a prior masked entry or land in cache.
-  const reveal = extras?.trustedInvoke === true && extras.revealPii === true;
   const cacheAuto = options.cache?.auto !== false;
   const cacheCaller = {
     userId: fx.auth.userId,
@@ -58,7 +45,6 @@ export async function invokeCached(rc: RunContext, input: unknown): Promise<unkn
     cache !== undefined &&
     storeRt !== undefined &&
     cacheEffects !== undefined &&
-    !reveal &&
     cache.autoCacheEligible({
       cache: flowDef.cache,
       auto: cacheAuto,
@@ -146,14 +132,12 @@ export async function invokeCached(rc: RunContext, input: unknown): Promise<unkn
     } else {
       state.learnedTier1Reads.delete(flowDef.name);
     }
-    const storeAfter =
-      !reveal &&
-      cache.autoCacheEligible({
-        cache: flowDef.cache,
-        auto: cacheAuto,
-        durable: flowDef.durable,
-        effects: observed,
-      });
+    const storeAfter = cache.autoCacheEligible({
+      cache: flowDef.cache,
+      auto: cacheAuto,
+      durable: flowDef.durable,
+      effects: observed,
+    });
     if (cacheable && storeAfter && output !== undefined && !loadFx().isJsonStreamResult(output)) {
       const ttlMs = typeof flowDef.cache === "string" ? cache.parseTtlMs(flowDef.cache) : undefined;
       const putEffects: Effects = { reads: storeReads };

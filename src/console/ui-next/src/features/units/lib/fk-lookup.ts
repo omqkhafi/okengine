@@ -158,7 +158,7 @@ function labelColumn(table: Table, valueColumn: string): string | undefined {
 }
 
 function isDeclared(col: DeclaredColumn | { pii?: boolean }): col is DeclaredColumn {
-  return "type" in col || "primaryKey" in col || "references" in col;
+  return "type" in col || "primaryKey" in col;
 }
 
 function pluralizeSqlName(stem: string): string {

@@ -6,7 +6,6 @@
 
 import type { Manifest } from "../../manifest/types.ts";
 import { type AstNode, type Literal } from "../effects-infer.ts";
-import { isModelStore } from "../okmodel-store.ts";
 import type { ProjectScope } from "./types.ts";
 import { objectProp, boolProp } from "./ast.ts";
 
@@ -68,29 +67,6 @@ export function applyHandlerGrants(manifest: Manifest): void {
       if (all.length > 0) grants = all;
     }
     if (grants !== undefined) flow.grants = [...grants];
-  }
-}
-
-export function assertTenantSafeSchema(manifest: Manifest): void {
-  if (manifest.tenancy?.enabled !== true) return;
-  for (const [storeName, store] of Object.entries(manifest.stores ?? {})) {
-    // OKModel stores are skipped on purpose: tenancy is declared on the schema and
-    // enforced when it is built, so the Manifest holds no RLS policies to read.
-    if (store.facet !== "sql" || !store.tables || isModelStore(store)) continue;
-    for (const [tableName, table] of Object.entries(store.tables)) {
-      if (table.tenantScoped === false) continue;
-      const policies = Object.values(table.policies ?? {});
-      const hasTenant = policies.some(
-        (p) =>
-          (typeof p.using === "string" && p.using.includes("oke.tenant()")) ||
-          (typeof p.withCheck === "string" && p.withCheck.includes("oke.tenant()")),
-      );
-      if (!hasTenant) {
-        throw new Error(
-          `extract: table "${storeName}.${tableName}" needs store.schema.policy.tenant(...) or store.schema.unscoped() when gate.auth.tenant is on`,
-        );
-      }
-    }
   }
 }
 

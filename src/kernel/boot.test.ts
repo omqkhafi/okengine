@@ -70,7 +70,7 @@ describe("boot — vault gaps", () => {
 describe("boot — lazy element needs", () => {
   test("Store-only declarations do not require AI/channel/vault", () => {
     const needs = resolveElementNeeds({
-      stores: [store.sql("notes", { schema: {} as never })],
+      stores: [store.kv("notes")],
     });
     expect(needs.store).toBe(true);
     expect(needs.ai).toBe(false);

@@ -87,7 +87,7 @@ export function ResourcePanel({
   const files = store.facet === "files";
   const showsRls = storeChildShowsRls(child);
   const rlsOn = child.rls === true;
-  const rlsCount = storeChildRlsPolicyCount(child, manifest, store.name);
+  const rlsCount = storeChildRlsPolicyCount(child);
   const showStatus = Boolean(
     drift || lagMs !== null || store.contentAddressed || piiCount > 0 || showsRls,
   );

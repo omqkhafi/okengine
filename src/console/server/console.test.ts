@@ -7,7 +7,7 @@
  * - structural changes land as diffs, never applied silently
  */
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -488,7 +488,7 @@ describe("console boot under oke dev compose env", () => {
   const isolatedDevConfig = {
     drivers: {
       store: {
-        sql: { dev: "memory" },
+        sql: "pglite",
         kv: { dev: "memory" },
         files: { dev: "memory" },
         index: { dev: "memory" },
@@ -501,6 +501,18 @@ describe("console boot under oke dev compose env", () => {
       ai: { dev: "mock" },
     },
   } as const;
+
+  const prevPglite = process.env.OKE_PGLITE_URL;
+
+  // `pglite` outside `env: "test"` is on disk by default: keep it out of the repository.
+  beforeEach(() => {
+    process.env.OKE_PGLITE_URL = "memory://";
+  });
+
+  afterEach(() => {
+    if (prevPglite === undefined) delete process.env.OKE_PGLITE_URL;
+    else process.env.OKE_PGLITE_URL = prevPglite;
+  });
 
   test("docker:true + env:dev hard-fails OKE1020 on undeclared console flows", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "oke-console-docker-strict-"));

@@ -447,7 +447,7 @@
       }
     },
     "DeclaredColumn": {
-      "description": "Abstract schema column (DDL shape + optional classification). Bare ColumnClassification remains valid.",
+      "description": "Column of a store table: its type and its classification. A bare ColumnClassification is valid too.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -461,9 +461,6 @@
             "smallint",
             "integer",
             "bigint",
-            "serial",
-            "smallserial",
-            "bigserial",
             "numeric",
             "real",
             "doublePrecision",
@@ -485,21 +482,6 @@
         },
         "nullable": { "type": "boolean" },
         "primaryKey": { "type": "boolean" },
-        "unique": { "type": "boolean" },
-        "default": {
-          "anyOf": [
-            { "type": "string" },
-            { "type": "number" },
-            { "type": "boolean" },
-            { "type": "null" }
-          ]
-        },
-        "enumValues": {
-          "description": "Allowed string values for enum columns (text/varchar/char).",
-          "type": "array",
-          "items": { "type": "string" },
-          "minItems": 1
-        },
         "length": {
           "description": "varchar/char max length.",
           "type": "integer",
@@ -517,31 +499,9 @@
           "description": "time/timestamp timezone flavor.",
           "type": "boolean"
         },
-        "mode": {
-          "description": "JS mapping selector for temporal/numeric/point/line/bigint columns.",
-          "type": "string"
-        },
-        "fields": {
-          "description": "interval field qualifier.",
-          "type": "string"
-        },
-        "sqlName": { "type": "string", "minLength": 1 },
-        "description": {
-          "description": "Optional human description; consumers fall back to the column map key.",
-          "type": "string"
-        },
         "pii": { "type": "boolean" },
         "sensitive": { "type": "boolean" },
-        "retain": { "type": "string", "minLength": 1 },
-        "references": {
-          "description": "Foreign key target from field.*.references().",
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "table": { "type": "string", "minLength": 1 },
-            "column": { "type": "string", "minLength": 1 }
-          }
-        }
+        "retain": { "type": "string", "minLength": 1 }
       }
     },
     "Table": {

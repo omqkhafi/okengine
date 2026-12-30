@@ -1,6 +1,7 @@
 import { describe, expect, test, beforeEach } from "bun:test";
+import { schema, t, table } from "okmodel/pg";
 import { clock } from "../elements/clock/declare.ts";
-import { field, store } from "../elements/store.ts";
+import { store } from "../elements/store.ts";
 import { oke } from "./app.ts";
 import { flow, isFlow, resetFlowSeq } from "./flow.ts";
 import { on, resetBindings } from "./on.ts";
@@ -91,11 +92,8 @@ describe("five trigger kinds", () => {
       }),
     );
 
-    const db = store.sql("main");
-    const orders = store.schema.table("orders", {
-      id: field.text().primaryKey(),
-      status: field.text(),
-    });
+    const orders = table("orders", { id: t.text().primaryKey(), status: t.text() });
+    const db = store.sql("main", { schema: schema({ tables: [orders] }) });
 
     on(
       db.table(orders).changed(),

@@ -86,7 +86,7 @@ describe("defaultImagesFromConfig", () => {
     expect(defaultImagesFromConfig({})).toEqual({});
     expect(
       defaultImagesFromConfig({
-        drivers: { store: { sql: { prod: "memory" } } },
+        drivers: { store: { sql: { prod: "pglite" } } },
       }),
     ).toEqual({});
   });

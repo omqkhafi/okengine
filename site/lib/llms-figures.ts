@@ -29,7 +29,7 @@ export const TEACHING_FIGURE_FALLBACKS: Readonly<Record<string, string>> = {
   StoreIndexModes:
     "Index modes: vector drivers take embedding vectors and return cosine scores; meilisearch takes a text query and returns relevance scores. TypeScript keeps the two apart.",
   StoreSeeding:
-    "oke db seed: essential always runs; dev lights the dev block; prod lights prod; test runs essential only. Upsert inserts once, then already-existed unless onExisting update.",
+    "oke db seed: essential always runs; dev lights the dev block; prod lights prod; test runs essential only. A second run inserts nothing twice: onConflict updates the row that is there.",
   ClockSchedules:
     "Two schedule kinds — clock.every is a fixed interval, clock.daily / cron helpers are wall-clock (timezone from oke({ clock })) — both bind with on(trigger, flow) to the same Flow species.",
   ClockCatchUp:

@@ -121,15 +121,16 @@ describe("extractManifest — fx.raw", () => {
     );
 
     const badTtl = `
-      import { on, flow, http, store, field } from "okengine";
-      export const db = store.sql("db");
-      export const payments = store.schema.table("payments", { id: field.text().primaryKey() });
+      import { on, flow, http, store } from "okengine";
+      import { schema, t, table } from "okmodel/pg";
+      export const payments = table("payments", { id: t.text().primaryKey() });
+      export const db = store.sql("db", { schema: schema({ tables: [payments] }) });
       export const charge = on(
         http.post("/charge"),
         flow("pay.charge", {
           idempotency: { ttl: "nope" },
           do: async (input, fx) => {
-            await fx.store(db).insert(payments).values(input);
+            await fx.store(db).payments.insert(input);
             return { ok: true };
           },
         }),
@@ -148,8 +149,9 @@ describe("extractManifest — performance", () => {
       const sources: Record<string, string> = {};
       const parts: string[] = [
         `import { on, flow, http, store } from "okengine";`,
-        `export const db = store.sql("db");`,
-        `export const items = { name: "items" };`,
+        `import { schema, t, table } from "okmodel/pg";`,
+        `export const items = table("items", { id: t.text().primaryKey() });`,
+        `export const db = store.sql("db", { schema: schema({ tables: [items] }) });`,
         `export const app = { name: "synth" };`,
       ];
       // Declare oke name via a tiny app file pattern
@@ -164,8 +166,8 @@ export const flow_${i} = on(
   http.get("/f/${i}"),
   flow("synth.flow_${i}", {
     do: async (input, fx) => {
-      await fx.store(db).insert(items).values(input);
-      const rows = await fx.store(db).select().from(items);
+      await fx.store(db).items.insert(input);
+      const rows = await fx.store(db).items.find({ limit: 50 });
       return { n: rows.length, i: ${i} };
     },
   }),
@@ -199,257 +201,17 @@ describe("serializeManifest stability", () => {
   });
 });
 
-describe("extractManifest — relational with: is never expanded (path b)", () => {
-  test("findMany({ with: { daily: true } }) records no related-table effects", async () => {
-    const source = `
-import { on, flow, http, store } from "okengine";
-
-export const db = store.sql("db");
-export const links = { name: "links" };
-export const daily = { name: "daily" };
-
-export const listLinks = on(
-  http.get("/links"),
-  flow("rel.root", {
-    do: async (_input, fx) => {
-      return fx.store(db).select().from(links);
-    },
-  }),
-);
-
-// Hypothetical RQB-shaped call. inferEffects never consults schema
-// relations, so the related table must NOT appear in effects.
-export const withDaily = on(
-  http.get("/links/with-daily"),
-  flow("rel.with", {
-    do: async (_input, fx) => {
-      return fx.store(db).findMany({ with: { daily: true } });
-    },
-  }),
-);
-`;
-    const manifest = await extractFromSources({ "src/flows/rel.ts": source });
-
-    // Root-table read stays exact.
-    expect(manifest.flows?.["rel.root"]?.effects?.reads).toEqual(["sql:links"]);
-
-    // The with: argument is not walked — falls back to the store-level
-    // resource, never the relation target.
-    expect(manifest.flows?.["rel.with"]?.effects?.reads).toEqual(["sql:db"]);
-
-    const allEffects = Object.values(manifest.flows ?? {}).flatMap((f) => [
-      ...(f.effects?.reads ?? []),
-      ...(f.effects?.writes ?? []),
-    ]);
-    expect(allEffects).not.toContain("sql:daily");
-  });
-});
-
-describe("extractManifest — store.schema.table", () => {
-  test("extracts DeclaredColumn with PII into manifest stores", async () => {
-    const source = `
-import { store, field, id, now } from "okengine";
-
-export const notes = store.schema.table("notes", {
-  id: field.text().primaryKey().defaultFn(id),
-  title: field.text().notNull(),
-  body: field.text().notNull().pii(),
-  createdAt: field.integer().notNull().defaultFn(now),
-});
-
-export const db = store.sql("app", { schema: { notes } });
-`;
-    const manifest = await extractFromSources({
-      "src/schema.decl.ts": source,
-    });
-
-    expect(manifest.stores?.app?.facet).toBe("sql");
-    const cols = manifest.stores?.app?.tables?.notes?.columns;
-    expect(cols?.body).toMatchObject({
-      type: "text",
-      pii: true,
-      nullable: false,
-      sqlName: "body",
-    });
-    expect(cols?.createdAt).toMatchObject({
-      type: "integer",
-      sqlName: "created_at",
-      nullable: false,
-    });
-    expect(cols?.id).toMatchObject({
-      type: "text",
-      primaryKey: true,
-      sqlName: "id",
-    });
-  });
-
-  test("extracts RLS helpers onto store.tables", async () => {
-    const source = `
-import { store, field } from "okengine";
-
-export const bookings = store.schema.table("bookings", {
-  id: field.text().primaryKey(),
-  owner: field.text().notNull(),
-}, [
-  store.schema.policy.gate("member", { for: "select" }),
-  store.schema.policy.owner("owner"),
-]);
-
-export const db = store.sql("app", { schema: { bookings } });
-`;
-    const manifest = await extractFromSources({
-      "src/schema.decl.ts": source,
-    });
-    const table = manifest.stores?.app?.tables?.bookings;
-    expect(table?.rls).toBe(true);
-    expect(table?.policies?.gate_member_select).toMatchObject({
-      for: "select",
-      using: "oke.gate() = 'member'",
-    });
-    expect(table?.policies?.owner_owner_all?.using).toContain("oke.user()");
-  });
-
-  test("extracts widened field heads and option bags into manifest columns", async () => {
-    const source = `
-import { store, field, id } from "okengine";
-
-export const events = store.schema.table("events", {
-  id: field.uuid().primaryKey().defaultFn(id),
-  status: field.varchar({ length: 64, enum: ["new", "archived"] }),
-  doc: field.jsonb(),
-  at: field.timestamp({ mode: "date", precision: 6, withTimezone: true }).notNull(),
-  day: field.date(),
-  amount: field.numeric({ precision: 12, scale: 2 }).notNull(),
-  ratio: field.numeric({ mode: "number" }),
-  span: field.interval({ fields: "day to second" }),
-  loc: field.point({ mode: "xy" }),
-  ip: field.inet(),
-  bin: field.bytea(),
-  big: field.bigserial({ mode: "bigint" }),
-  flag: field.boolean(),
-});
-
-export const db = store.sql("app", { schema: { events } });
-`;
-    const manifest = await extractFromSources({
-      "src/schema.decl.ts": source,
-    });
-    const cols = manifest.stores?.app?.tables?.events?.columns;
-
-    expect(cols?.id).toMatchObject({ type: "uuid", primaryKey: true });
-    expect(cols?.status).toMatchObject({
-      type: "varchar",
-      length: 64,
-      enumValues: ["new", "archived"],
-    });
-    expect(cols?.doc).toMatchObject({ type: "jsonb", nullable: true });
-    expect(cols?.at).toMatchObject({
-      type: "timestamp",
-      mode: "date",
-      precision: 6,
-      withTimezone: true,
-      nullable: false,
-    });
-    expect(cols?.day).toMatchObject({ type: "date", nullable: true });
-    expect(cols?.amount).toMatchObject({
-      type: "numeric",
-      precision: 12,
-      scale: 2,
-      nullable: false,
-    });
-    expect(cols?.ratio).toMatchObject({ type: "numeric", mode: "number" });
-    expect(cols?.span).toMatchObject({ type: "interval", fields: "day to second" });
-    expect(cols?.loc).toMatchObject({ type: "point", mode: "xy" });
-    expect(cols?.ip).toMatchObject({ type: "inet" });
-    expect(cols?.bin).toMatchObject({ type: "bytea" });
-    expect(cols?.big).toMatchObject({ type: "bigserial", mode: "bigint" });
-    expect(cols?.flag).toMatchObject({ type: "boolean" });
-  });
-
-  test("prepared .okid()/.now() defaults mark the column dynamic like defaultFn", async () => {
-    const source = `
-import { store, field } from "okengine";
-
-export const assets = store.schema.table("assets", {
-  id: field.text().primaryKey().okid(),
-  createdAt: field.integer().notNull().now(),
-  updatedAt: field.timestamp({ mode: "date" }),
-});
-
-export const db = store.sql("app", { schema: { assets } });
-`;
-    const manifest = await extractFromSources({
-      "src/schema.decl.ts": source,
-    });
-    const cols = manifest.stores?.app?.tables?.assets?.columns;
-    expect(cols?.id).toMatchObject({ type: "text", primaryKey: true, default: null });
-    expect(cols?.createdAt).toMatchObject({ type: "integer", nullable: false, default: null });
-  });
-
-  test("field.id() / field.okid() heads extract as text PK with dynamic default", async () => {
-    const source = `
-import { store, field } from "okengine";
-
-export const tasks = store.schema.table("tasks", {
-  id: field.id().primaryKey(),
-  title: field.text().notNull(),
-  updatedAt: field.timestamp().notNull().now(),
-});
-
-export const assets = store.schema.table("assets", {
-  id: field.okid().primaryKey(),
-  name: field.text().notNull(),
-});
-
-export const db = store.sql("app", { schema: { tasks, assets } });
-`;
-    const manifest = await extractFromSources({
-      "src/schema.decl.ts": source,
-    });
-    expect(manifest.stores?.app?.tables?.tasks?.columns?.id).toMatchObject({
-      type: "text",
-      primaryKey: true,
-      default: null,
-      sqlName: "id",
-    });
-    expect(manifest.stores?.app?.tables?.assets?.columns?.id).toMatchObject({
-      type: "text",
-      primaryKey: true,
-      default: null,
-    });
-  });
-
-  test("decimal head collapses to numeric in the manifest", async () => {
-    const source = `
-import { store, field } from "okengine";
-
-export const rates = store.schema.table("rates", {
-  rate: field.decimal({ precision: 6, scale: 3 }),
-});
-
-export const db = store.sql("app", { schema: { rates } });
-`;
-    const manifest = await extractFromSources({
-      "src/schema.decl.ts": source,
-    });
-    expect(manifest.stores?.app?.tables?.rates?.columns?.rate).toMatchObject({
-      type: "numeric",
-      precision: 6,
-      scale: 3,
-    });
-  });
-
+describe("extractManifest — descriptions", () => {
   test("extracts optional description fields additively", async () => {
     const source = `
-import { store, field, signal, channel, clock, gate, vault } from "okengine";
+import { store, signal, channel, clock, gate, vault } from "okengine";
+import { schema, t, table } from "okmodel/pg";
 
-export const notes = store.schema.table("notes", {
-  title: field.text().notNull().describe("Note title"),
-});
+const notes = table("notes", { id: t.text().primaryKey(), title: t.text() });
 
 export const db = store.sql("app", {
   description: "Primary app database",
-  schema: { notes },
+  schema: schema({ tables: [notes] }),
 });
 
 export const embeddings = store.index("embeddings", {
@@ -485,9 +247,6 @@ export const stripeKey = vault.secret("STRIPE_KEY", {
     });
 
     expect(manifest.stores?.app?.description).toBe("Primary app database");
-    expect(manifest.stores?.app?.tables?.notes?.columns?.title).toMatchObject({
-      description: "Note title",
-    });
     expect(manifest.stores?.embeddings?.description).toBe("Document embeddings");
     expect(manifest.stores?.sessions?.description).toBe("Session cache");
     expect(manifest.stores?.sessions?.namespaces).toEqual(["sessions"]);
@@ -1048,15 +807,16 @@ export const submit = on(
 
   test("effects are identical for the same do body in a tree file vs a barrel", async () => {
     const doBody = `
-      const rows = await fx.store(db).select().from(notes);
+      const rows = await fx.store(db).notes.find({ limit: 50 });
       await fx.emit(noteCreated, { id: "1" });
       await fx.call("notes.ping");
       return rows;
     `;
     const barrel = `
 import { on, flow, http, store, signal } from "okengine";
-export const db = store.sql("db");
-export const notes = { name: "notes" };
+import { schema, t, table } from "okmodel/pg";
+export const notes = table("notes", { id: t.text().primaryKey() });
+export const db = store.sql("db", { schema: schema({ tables: [notes] }) });
 export const noteCreated = signal.once("note-created");
 export const get = on(
   http.get("/notes/:id").public(),
@@ -1067,8 +827,9 @@ export const get = on(
 `;
     const tree = `
 import { on, flow, http, store, signal } from "okengine";
-export const db = store.sql("db");
-export const notes = { name: "notes" };
+import { schema, t, table } from "okmodel/pg";
+export const notes = table("notes", { id: t.text().primaryKey() });
+export const db = store.sql("db", { schema: schema({ tables: [notes] }) });
 export const noteCreated = signal.once("note-created");
 export const get = on(
   http.get().public(),
@@ -1173,16 +934,7 @@ export const create = call("views.create", {
 describe("extractManifest — tenancy", () => {
   test("oke({ gate: { auth: { tenant: true }}}) stamps tenancy.enabled", async () => {
     const source = `
-import { oke, on, flow, http, store, field } from "okengine";
-
-export const bookings = store.schema.table("bookings", {
-  id: field.text().primaryKey(),
-  tenantId: field.text().notNull(),
-}, [
-  store.schema.policy.tenant("tenant_id"),
-]);
-
-export const db = store.sql("app", { schema: { bookings } });
+import { oke, on, flow, http } from "okengine";
 
 export const ping = on(
   http.get("/ping").public(),
@@ -1201,29 +953,6 @@ export const app = oke({
       membershipRequired: false,
     });
     expect(manifest.flows?.["health.ping"]?.tenantScoped).toBe(true);
-    expect(manifest.stores?.app?.tables?.bookings?.policies?.tenant_tenant_id_all?.using).toContain(
-      "oke.tenant()",
-    );
-  });
-
-  test("SQL table without tenant policy or unscoped() fails loud", async () => {
-    const source = `
-import { oke, store, field } from "okengine";
-
-export const notes = store.schema.table("notes", {
-  id: field.text().primaryKey(),
-});
-
-export const db = store.sql("app", { schema: { notes } });
-
-export const app = oke({
-  name: "shop",
-  gate: { auth: { tenant: true } },
-});
-`;
-    await expect(extractFromSources({ "src/app.ts": source })).rejects.toThrow(
-      /needs store.schema.policy.tenant/,
-    );
   });
 });
 

@@ -56,9 +56,8 @@ export async function bookingsRuntime(
   rows: readonly BookingRow[] = [],
 ): Promise<{ readonly runtime: StoreRuntime; close(): Promise<void> }> {
   const lease = await leaseSharedModelDb([bookingsSchema]);
-  const { sql: _sql, ...drivers } = memoryDrivers;
   const runtime = createStoreRuntime({
-    drivers,
+    drivers: memoryDrivers,
     modelAdapter: "pglite",
     modelConnect: async () => lease.connect,
     sqlUrl: "memory://bookings",

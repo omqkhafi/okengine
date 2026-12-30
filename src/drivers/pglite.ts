@@ -72,10 +72,9 @@ export function resolvePgliteDataDir(url: string | undefined): string | "memory"
  * The pgvector extension is loaded at `PGlite.create` so `CREATE EXTENSION
  * vector` succeeds, as it does on a PostgreSQL with pgvector installed.
  *
- * @param options - URL (`memory://` or a datadir path; default `.oke/pgdata`) / role
+ * @param options - URL (`memory://` or a datadir path; default `.oke/pgdata`)
  */
 export async function connectPglite(options: SqlConnectOptions = {}): Promise<SqlConnection> {
-  const role = options.role ?? "primary";
   const { PGlite, types } = await loadPglite();
   const { vector } = await loadPgliteVector();
   const parsers = { [types.TIMESTAMP]: parseTimestampUtc };
@@ -89,7 +88,6 @@ export async function connectPglite(options: SqlConnectOptions = {}): Promise<Sq
       : await PGlite.create(resolved, { extensions: { vector }, parsers });
   const connection: SqlConnection = {
     driverId: "pglite",
-    role,
     async query(sql, params = []) {
       const rs = await db.query<SqlRow>(toPostgresParams(sql, params), [...params]);
       return rs.rows;

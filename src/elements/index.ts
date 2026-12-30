@@ -9,16 +9,9 @@ export {
   files,
   index,
   classify,
-  id,
-  now,
-  defineTable,
-  field,
-  schemaTable,
   createStoreRuntime,
   createStoreCache,
   computedCacheKey,
-  isReadOnlyStoreFlow,
-  sqlRoleForEffects,
   maskRows,
   PII_MASK,
 } from "./store.ts";
@@ -31,11 +24,6 @@ export type {
   IndexStoreDecl,
   StoreRuntime,
   StoreHandle,
-  SqlStoreHandle,
-  TableHandle,
-  ColumnDef,
-  SchemaTableDecl,
-  SchemaColumnDecl,
 } from "./store.ts";
 
 export { signal, createSignalRuntime } from "./signal.ts";
