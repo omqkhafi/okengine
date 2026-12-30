@@ -911,3 +911,60 @@ describe("diffManifest — OKModel store facts", () => {
     ]);
   });
 });
+
+describe("diffManifest — foreign keys", () => {
+  type Keys = NonNullable<
+    NonNullable<NonNullable<Manifest["stores"]>[string]["tables"]>[string]["foreignKeys"]
+  >;
+  const withKeys = (foreignKeys?: Keys): Manifest => ({
+    oke: "1.0",
+    app: "a",
+    stores: {
+      main: { facet: "sql", tables: { posts: { ...(foreignKeys ? { foreignKeys } : {}) } } },
+    },
+  });
+  const author: Keys[number] = {
+    columns: ["author", "tenant_id"],
+    references: { table: "users", columns: ["id", "tenant_id"] },
+  };
+  const at = "/stores/main/tables/posts/foreignKeys/author,tenant_id";
+
+  test("the same keys → no changes", () => {
+    expect(diffManifest(withKeys([author]), withKeys([{ ...author }])).changes).toEqual([]);
+  });
+
+  test("an added, a removed and a changed key are one no-impact change each", () => {
+    const added = diffManifest(withKeys(), withKeys([author])).changes;
+    expect(added).toEqual([
+      expect.objectContaining({
+        path: at,
+        category: "no-impact",
+        kind: "added",
+        after: author,
+        summary: "foreign key (author, tenant_id) → users (id, tenant_id) added",
+      }),
+    ]);
+    expect(diffManifest(withKeys([author]), withKeys()).changes).toEqual([
+      expect.objectContaining({ path: at, category: "no-impact", kind: "removed" }),
+    ]);
+    const cascade: Keys[number] = { ...author, onDelete: "cascade" };
+    expect(diffManifest(withKeys([author]), withKeys([cascade])).changes).toEqual([
+      expect.objectContaining({
+        path: at,
+        category: "no-impact",
+        kind: "changed",
+        summary:
+          "foreign key (author, tenant_id) → users (id, tenant_id) on delete unset → cascade",
+      }),
+    ]);
+  });
+
+  test("another target is one key removed and one added", () => {
+    const moved: Keys[number] = {
+      columns: ["author", "tenant_id"],
+      references: { schema: "hr", table: "people", columns: ["id", "tenant_id"] },
+    };
+    const kinds = diffManifest(withKeys([author]), withKeys([moved])).changes.map((c) => c.kind);
+    expect(kinds.sort()).toEqual(["added", "removed"]);
+  });
+});

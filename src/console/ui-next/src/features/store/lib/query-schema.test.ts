@@ -72,7 +72,7 @@ describe("querySchemaTables", () => {
     expect(tables[0]?.columns.find((c) => c.name === "author_email")?.pii).toBe(true);
   });
 
-  test("overlays inferred FK from schema graph", () => {
+  test("marks the column a declared foreign key is drawn from", () => {
     const store: StoreListStore = {
       ...STORE,
       children: [
@@ -103,6 +103,9 @@ describe("querySchemaTables", () => {
                 author_email: { type: "text", pii: true },
                 body: { type: "text" },
               },
+              foreignKeys: [
+                { columns: ["issue_id"], references: { table: "issues", columns: ["id"] } },
+              ],
             },
           },
         },
@@ -113,7 +116,6 @@ describe("querySchemaTables", () => {
       table: "issues",
       column: "id",
     });
-    expect(comments?.columns.find((c) => c.name === "issue_id")?.inferredRef).toBe(true);
   });
 
   test("fieldsFromKvValues unions object keys and types", () => {

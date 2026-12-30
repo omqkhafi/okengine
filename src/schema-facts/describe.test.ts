@@ -8,9 +8,11 @@ import { schema, table, t } from "okmodel/pg";
 import { watch } from "okmodel/pg/watch";
 import { columnTenancy, global } from "okmodel/tenancy";
 
+import { okeTables } from "../tables/index.ts";
 import { okeTestSchema } from "../tables/test-helpers.ts";
 import { SCHEMA_FACTS_VERSION } from "./types.ts";
 import { describeSchemaFacts } from "./describe.ts";
+import { parseSchemaFacts } from "./read.ts";
 
 /** What 0.25 builds before this change computed itself: SHA-256 of `JSON.stringify(catalog)`. */
 const sha256OfJson = (value: unknown): string =>
@@ -118,5 +120,106 @@ describe("schema facts — watch", () => {
     expect(watched("a")).toBe(true);
     expect(watched("b")).toBeUndefined();
     expect(watched("c")).toBeUndefined();
+  });
+});
+
+describe("schema facts — foreign keys", () => {
+  const tenancy = columnTenancy({ key: "tenantId", type: "text" });
+  const plain = { tenancy: global("test") };
+  const keysOf = async (built: object, name: string) =>
+    (await describeSchemaFacts(built)).tables.find((x) => x.name === name)?.foreignKeys;
+
+  const users = table(
+    "users",
+    { id: t.uuid().primaryKey(), bossId: t.uuid().references("users").nullable() },
+    plain,
+  );
+  const posts = table(
+    "posts",
+    {
+      id: t.uuid().primaryKey(),
+      reviewedBy: t.uuid().references("users", { onDelete: "set null" }).nullable(),
+      author: t.uuid().references("users", { onDelete: "cascade" }),
+      run: t.text().references("oke_runs"),
+      warehouseId: t.uuid(),
+    },
+    plain,
+  );
+  const app = schema({ casing: "snake", tables: [posts, users, ...okeTables], tenancy });
+
+  test("a self key, two keys to one table and a key to an engine table, by SQL name", async () => {
+    expect(await keysOf(app, "users")).toEqual([
+      { columns: ["boss_id"], references: { table: "users", columns: ["id"] } },
+    ]);
+    // `run` names schema `oke`: the engine table is not in `public`. `warehouse_id` is no key.
+    expect(await keysOf(app, "posts")).toEqual([
+      { columns: ["author"], references: { table: "users", columns: ["id"] }, onDelete: "cascade" },
+      {
+        columns: ["reviewed_by"],
+        references: { table: "users", columns: ["id"] },
+        onDelete: "set null",
+      },
+      { columns: ["run"], references: { schema: "oke", table: "oke_runs", columns: ["id"] } },
+    ]);
+  });
+
+  test("a key between tenant tables carries the tenant key", async () => {
+    const built = schema({
+      casing: "snake",
+      tables: [
+        table("users", { id: t.uuid().primaryKey() }),
+        table("posts", { id: t.uuid().primaryKey(), author: t.uuid().references("users") }),
+      ],
+      tenancy,
+    });
+    expect(await keysOf(built, "posts")).toEqual([
+      {
+        columns: ["author", "tenant_id"],
+        references: { table: "users", columns: ["id", "tenant_id"] },
+      },
+    ]);
+  });
+
+  test("the target's own schema is named, under casing too", async () => {
+    const built = schema({
+      casing: "snake",
+      tables: [
+        table("stockItems", { id: t.uuid().primaryKey() }, { ...plain, namespace: "shop" }),
+        table(
+          "orders",
+          { id: t.uuid().primaryKey(), item: t.uuid().references("stockItems") },
+          plain,
+        ),
+      ],
+      tenancy,
+    });
+    expect(await keysOf(built, "orders")).toEqual([
+      { columns: ["item"], references: { schema: "shop", table: "stock_items", columns: ["id"] } },
+    ]);
+  });
+
+  test("a table without one has no `foreignKeys`, and the file reads back the same keys", async () => {
+    const facts = await describeSchemaFacts(app);
+    expect(facts.tables.find((x) => x.name === "oke_kv")).not.toHaveProperty("foreignKeys");
+    const read = parseSchemaFacts(JSON.parse(JSON.stringify(facts)));
+    expect(read.tables.map((x) => x.foreignKeys)).toEqual(facts.tables.map((x) => x.foreignKeys));
+  });
+
+  test("a damaged key in the file is an error that names the table", () => {
+    const file = (key: unknown) => ({
+      version: SCHEMA_FACTS_VERSION,
+      catalogHash: "x",
+      minPostgres: 15,
+      extensions: [],
+      tables: [{ name: "posts", engine: false, columns: [], foreignKeys: [key] }],
+    });
+    const references = { table: "users", columns: ["id"] };
+    expect(() => parseSchemaFacts(file({ columns: ["a", "b"], references }))).toThrow(/"posts"/);
+    expect(() => parseSchemaFacts(file({ columns: ["a"], references, onDelete: "drop" }))).toThrow(
+      /unknown onDelete/,
+    );
+    expect(parseSchemaFacts(file({ columns: ["a"], references })).tables[0]?.foreignKeys).toEqual([
+      { columns: ["a"], references },
+    ]);
   });
 });

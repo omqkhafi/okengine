@@ -9,6 +9,7 @@ import type {
   DeclaredColumn,
   Manifest,
   Table,
+  TableForeignKey,
 } from "../../../../../../manifest/types.ts";
 import type { StoreListStore } from "@/client.ts";
 import { expandPiiNames } from "../../../../../../elements/store/classify.ts";
@@ -22,9 +23,8 @@ export type SchemaGraphColumn = {
   readonly pii?: boolean;
   readonly primaryKey?: boolean;
   readonly nullable?: boolean;
+  /** Set on the column a foreign key is drawn from ({@link foreignKeyAnchor}). */
   readonly references?: { readonly table: string; readonly column?: string };
-  /** True when {@link references} was inferred from an `*_id` column name. */
-  readonly inferredRef?: boolean;
 };
 
 /** One SQL table in the schema visualizer. */
@@ -36,6 +36,8 @@ export type SchemaGraphTable = {
   readonly storeName: string;
   readonly storeRef: string;
   readonly columns: readonly SchemaGraphColumn[];
+  /** Declared foreign keys. A key can reference a table the canvas does not draw. */
+  readonly foreignKeys?: readonly TableForeignKey[];
   /** Row security, as the database reports it for the table. */
   readonly rls?: boolean;
 };
@@ -57,13 +59,13 @@ export type SchemaGraphNode = Node<SchemaGraphNodeData, "table">;
 /** Cardinality drawn on a schema-visualizer edge. */
 export type SchemaRelationKind = "one-to-one" | "many-to-one" | "many-to-many" | "self";
 
-/** React Flow edge for a declared or inferred foreign key. */
+/** React Flow edge for one foreign key. */
 export type SchemaGraphEdge = Edge<
   {
     readonly kind: "references";
-    readonly inferred: boolean;
     readonly relation: SchemaRelationKind;
-    readonly column: string;
+    /** Cardinality, every column of the key, and the target. */
+    readonly label: string;
     readonly hex?: string;
   },
   "relation"
@@ -91,39 +93,62 @@ export function schemaNodeHeight(columnCount: number): number {
 }
 
 /**
- * Cardinality for an FK column from `from` → `target`.
+ * The column a key is drawn from, and the one it points at: the first whose name
+ * differs from the one it references, else the first. Under column tenancy that is
+ * `author` of `(author, tenant_id)`.
  *
- * @param column - FK column
- * @param from - Source table
- * @param target - Referenced table
+ * @param key - Foreign key
  */
-export function schemaRelationKind(
-  column: SchemaGraphColumn,
-  from: SchemaGraphTable,
-  target: SchemaGraphTable,
-): SchemaRelationKind {
-  if (from.id === target.id) return "self";
-  if (column.primaryKey === true) return "one-to-one";
-  if (isJunctionTable(from)) return "many-to-many";
-  return "many-to-one";
+export function foreignKeyAnchor(key: TableForeignKey): {
+  readonly column: string;
+  readonly references: string;
+} {
+  const target = key.references.columns;
+  const at = Math.max(
+    key.columns.findIndex((column, i) => column !== target[i]),
+    0,
+  );
+  return { column: key.columns[at] ?? "", references: target[at] ?? "" };
 }
 
 /**
- * Accessible title for a relation glyph (`Many-to-one issue_id`).
+ * Cardinality of a foreign key.
+ *
+ * @param key - Foreign key
+ * @param from - Table that declares it
+ */
+export function schemaRelationKind(
+  key: TableForeignKey,
+  from: SchemaGraphTable,
+): SchemaRelationKind {
+  if (key.references.table === from.name) return "self";
+  const primary = from.columns.filter(
+    (col) => col.primaryKey === true && !isTenantColumn(col.name, from),
+  );
+  if (primary.length > 0 && primary.every((col) => key.columns.includes(col.name))) {
+    return "one-to-one";
+  }
+  return isJunctionTable(from) ? "many-to-many" : "many-to-one";
+}
+
+const RELATION_TEXT: Readonly<Record<SchemaRelationKind, string>> = {
+  "one-to-one": "One-to-one",
+  "many-to-one": "Many-to-one",
+  "many-to-many": "Many-to-many",
+  self: "Self",
+};
+
+/**
+ * What a relation glyph says: `Many-to-one: author, tenant_id → users (id, tenant_id)`.
  *
  * @param kind - Cardinality
- * @param column - FK column name
+ * @param key - Foreign key
  */
-export function schemaRelationLabel(kind: SchemaRelationKind, column: string): string {
-  const mark =
-    kind === "one-to-one"
-      ? "One-to-one"
-      : kind === "many-to-many"
-        ? "Many-to-many"
-        : kind === "self"
-          ? "Self"
-          : "Many-to-one";
-  return column.length > 0 ? `${mark} ${column}` : mark;
+export function schemaForeignKeyLabel(kind: SchemaRelationKind, key: TableForeignKey): string {
+  const { schema, table, columns } = key.references;
+  const target = schema === undefined ? table : `${schema}.${table}`;
+  const onDelete = key.onDelete === undefined ? "" : `, on delete ${key.onDelete}`;
+  return `${RELATION_TEXT[kind]}: ${key.columns.join(", ")} → ${target} (${columns.join(", ")})${onDelete}`;
 }
 
 /**
@@ -142,6 +167,7 @@ export function schemaGraphTables(
     for (const child of store.children) {
       // The visualizer draws the app's model; the engine's tables are grouped in the tree.
       if (isSqlCatalogChild(child) || child.engine === true) continue;
+      const declared = manifest?.stores?.[store.name]?.tables?.[child.name];
       out.push({
         id: child.effectRef,
         name: child.name,
@@ -149,17 +175,12 @@ export function schemaGraphTables(
         storeName: store.name,
         storeRef: store.ref,
         rls: child.rls === true,
-        columns: columnsForChild(
-          store,
-          child.name,
-          child.columnDescriptions,
-          child.piiColumns,
-          manifest,
-        ),
+        columns: columnsForChild(declared, child.columnDescriptions, child.piiColumns),
+        ...(declared?.foreignKeys !== undefined ? { foreignKeys: declared.foreignKeys } : {}),
       });
     }
   }
-  return inferSchemaReferences(out);
+  return out;
 }
 
 /**
@@ -169,8 +190,7 @@ export function schemaGraphTables(
  */
 export function buildSchemaGraph(tables: readonly SchemaGraphTable[]): SchemaGraph {
   const showStore = new Set(tables.map((t) => t.storeRef)).size > 1;
-  const byName = indexTablesByName(tables);
-  const edges = schemaGraphEdges(tables, byName);
+  const edges = schemaGraphEdges(tables);
   const nodes = layoutSchemaNodes(tables, edges, showStore);
   return { tables, nodes, edges };
 }
@@ -288,14 +308,11 @@ export function schemaGraphToSql(tables: readonly SchemaGraphTable[]): string {
 }
 
 function columnsForChild(
-  store: StoreListStore,
-  tableName: string,
+  table: Table | undefined,
   descriptions: Readonly<Record<string, string>>,
   piiColumns: readonly string[],
-  manifest: Manifest | null,
 ): SchemaGraphColumn[] {
-  const table = manifest?.stores?.[store.name]?.tables?.[tableName];
-  if (table?.columns) return columnsFromManifest(table.columns, piiColumns);
+  if (table?.columns) return columnsFromManifest(table, piiColumns);
   const pii = expandPiiNames(piiColumns);
   const names = [...new Set([...Object.keys(descriptions), ...piiColumns])];
   return names.map((name) => ({
@@ -305,188 +322,81 @@ function columnsForChild(
   }));
 }
 
-function columnsFromManifest(
-  columns: NonNullable<Table["columns"]>,
-  piiColumns: readonly string[],
-): SchemaGraphColumn[] {
+function columnsFromManifest(table: Table, piiColumns: readonly string[]): SchemaGraphColumn[] {
   const piiSet = expandPiiNames(piiColumns);
-  return Object.entries(columns).map(([name, col]) => {
+  const references = new Map<string, NonNullable<SchemaGraphColumn["references"]>>();
+  for (const key of table.foreignKeys ?? []) {
+    const anchor = foreignKeyAnchor(key);
+    if (references.has(anchor.column)) continue;
+    references.set(anchor.column, { table: key.references.table, column: anchor.references });
+  }
+  return Object.entries(table.columns ?? {}).map(([name, col]) => {
     const declared = isDeclaredColumn(col) ? col : null;
-    const type =
-      declared?.type === "integer" ? "integer" : declared?.type === "text" ? "text" : "unknown";
     const pii = col.pii === true || piiSet.has(name);
+    const target = references.get(name);
     return {
       name,
-      type,
+      type: sqlTypeText(declared),
       ...(pii ? { pii: true } : {}),
       ...(declared?.primaryKey === true ? { primaryKey: true } : {}),
       ...(declared?.nullable === false || declared?.primaryKey === true
         ? { nullable: false }
         : { nullable: true }),
+      ...(target !== undefined ? { references: target } : {}),
     };
   });
+}
+
+/** The declared type as PostgreSQL writes it: `varchar(80)`, `numeric(10,2)`, `timestamptz(3)`. */
+function sqlTypeText(declared: DeclaredColumn | null): string {
+  if (declared?.type === undefined) return "unknown";
+  const { type, length, precision, scale, withTimezone } = declared;
+  const name =
+    type === "doublePrecision"
+      ? "double precision"
+      : withTimezone === true && (type === "timestamp" || type === "time")
+        ? `${type}tz`
+        : type;
+  const size = length ?? precision;
+  if (size === undefined) return name;
+  return `${name}(${scale === undefined ? size : `${size},${scale}`})`;
 }
 
 function isDeclaredColumn(col: DeclaredColumn | ColumnClassification): col is DeclaredColumn {
   return "type" in col || "nullable" in col || "primaryKey" in col;
 }
 
-/**
- * Fill missing FKs from `*_id` column names (the Manifest has none).
- *
- * @param tables - Visualizer tables
- */
-export function inferSchemaReferences(
-  tables: readonly SchemaGraphTable[],
-): readonly SchemaGraphTable[] {
-  return tables.map((table) => ({
-    ...table,
-    columns: table.columns.map((col) => {
-      if (col.references?.table) return col;
-      const inferred = inferColumnReference(table, col.name, tables);
-      if (!inferred) return col;
-      return { ...col, references: inferred, inferredRef: true };
+/** One edge per foreign key whose target is on the canvas. */
+function schemaGraphEdges(tables: readonly SchemaGraphTable[]): SchemaGraphEdge[] {
+  const drawn = new Map(tables.map((table) => [`${table.storeRef}\n${table.name}`, table]));
+  return tables.flatMap((table) =>
+    (table.foreignKeys ?? []).flatMap((key): SchemaGraphEdge[] => {
+      const target = drawn.get(`${table.storeRef}\n${key.references.table}`);
+      if (target === undefined) return [];
+      const anchor = foreignKeyAnchor(key);
+      const relation = schemaRelationKind(key, table);
+      const hasTargetColumn = target.columns.some((col) => col.name === anchor.references);
+      return [
+        {
+          id: `${table.id}.${key.columns.join(",")}->${target.id}.${key.references.columns.join(",")}`,
+          source: table.id,
+          target: target.id,
+          sourceHandle: `out:${anchor.column}`,
+          ...(hasTargetColumn ? { targetHandle: `in:${anchor.references}` } : {}),
+          type: "relation",
+          animated: false,
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            width: 16,
+            height: 16,
+            color: "#38BDF8",
+          },
+          style: { stroke: "#38BDF8", strokeWidth: 1.5 },
+          data: { kind: "references", relation, label: schemaForeignKeyLabel(relation, key) },
+        },
+      ];
     }),
-  }));
-}
-
-function inferColumnReference(
-  from: SchemaGraphTable,
-  column: string,
-  tables: readonly SchemaGraphTable[],
-): { readonly table: string; readonly column: string } | null {
-  const peers = tables.filter((t) => t.storeRef === from.storeRef);
-  const pkOf = (table: SchemaGraphTable): string =>
-    table.columns.find((c) => c.primaryKey)?.name ?? "id";
-
-  if (column === "parent_id" || column === "parentId") {
-    if (from.columns.some((c) => c.name === "parent_kind" || c.name === "parentKind")) return null;
-    return { table: from.name, column: pkOf(from) };
-  }
-  const stem = fkColumnStem(column);
-  if (!stem) return null;
-  const target = matchTableForStem(stem, from, peers);
-  if (!target) return null;
-  return { table: target.name, column: pkOf(target) };
-}
-
-/**
- * Stem of a conventional FK column (`team_id` / `teamId` → `team`).
- *
- * @param column - Column name
- */
-export function fkColumnStem(column: string): string | null {
-  if (column === "id" || column === "Id") return null;
-  if (column.endsWith("_id") && column.length > 3) return column.slice(0, -3);
-  if (column.endsWith("Id") && column.length > 2) return column.slice(0, -2);
-  return null;
-}
-
-function matchTableForStem(
-  stem: string,
-  from: SchemaGraphTable,
-  tables: readonly SchemaGraphTable[],
-): SchemaGraphTable | null {
-  const snake = camelToSnake(stem);
-  const candidates = [stem, snake, pluralizeSqlName(stem), pluralizeSqlName(snake)];
-  for (const name of candidates) {
-    const hit = tables.find((t) => t.name === name);
-    if (!hit) continue;
-    if (hit.id === from.id) return null;
-    return hit;
-  }
-  const suffixes = [
-    `_${pluralizeSqlName(snake)}`,
-    `_${snake}`,
-    `_${pluralizeSqlName(stem)}`,
-    `_${stem}`,
-  ];
-  const suffixHits = tables.filter(
-    (t) => t.id !== from.id && suffixes.some((suffix) => t.name.endsWith(suffix)),
   );
-  return suffixHits.length === 1 ? (suffixHits[0] ?? null) : null;
-}
-
-function pluralizeSqlName(stem: string): string {
-  if (stem.endsWith("y") && !/[aeiou]y$/i.test(stem)) return `${stem.slice(0, -1)}ies`;
-  if (/(?:s|x|z|ch|sh)$/i.test(stem)) return `${stem}es`;
-  return `${stem}s`;
-}
-
-function camelToSnake(value: string): string {
-  return value
-    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
-    .replace(/([A-Z])([A-Z][a-z])/g, "$1_$2")
-    .toLowerCase();
-}
-
-function indexTablesByName(
-  tables: readonly SchemaGraphTable[],
-): ReadonlyMap<string, readonly SchemaGraphTable[]> {
-  const map = new Map<string, SchemaGraphTable[]>();
-  for (const table of tables) {
-    const keys = [table.name.toLowerCase(), table.id.toLowerCase()];
-    for (const key of keys) {
-      const list = map.get(key) ?? [];
-      list.push(table);
-      map.set(key, list);
-    }
-  }
-  return map;
-}
-
-function resolveRefTable(
-  from: SchemaGraphTable,
-  refName: string,
-  byName: ReadonlyMap<string, readonly SchemaGraphTable[]>,
-): SchemaGraphTable | null {
-  const hits = byName.get(refName.toLowerCase()) ?? [];
-  if (hits.length === 0) return null;
-  return hits.find((t) => t.storeRef === from.storeRef) ?? hits[0] ?? null;
-}
-
-function schemaGraphEdges(
-  tables: readonly SchemaGraphTable[],
-  byName: ReadonlyMap<string, readonly SchemaGraphTable[]>,
-): SchemaGraphEdge[] {
-  const edges: SchemaGraphEdge[] = [];
-  const seen = new Set<string>();
-  for (const table of tables) {
-    for (const col of table.columns) {
-      const ref = col.references;
-      if (!ref?.table) continue;
-      const target = resolveRefTable(table, ref.table, byName);
-      if (!target) continue;
-      const targetCol = ref.column ?? target.columns.find((c) => c.primaryKey)?.name;
-      const id = `${table.id}.${col.name}->${target.id}.${targetCol ?? "*"}`;
-      if (seen.has(id)) continue;
-      seen.add(id);
-      const inferred = col.inferredRef === true;
-      const relation = schemaRelationKind(col, table, target);
-      edges.push({
-        id,
-        source: table.id,
-        target: target.id,
-        sourceHandle: `out:${col.name}`,
-        ...(targetCol ? { targetHandle: `in:${targetCol}` } : {}),
-        type: "relation",
-        animated: false,
-        markerEnd: {
-          type: MarkerType.ArrowClosed,
-          width: 16,
-          height: 16,
-          color: "#38BDF8",
-        },
-        style: {
-          stroke: "#38BDF8",
-          strokeWidth: 1.5,
-          ...(inferred ? { strokeDasharray: "5 4" } : {}),
-        },
-        data: { kind: "references", inferred, relation, column: col.name },
-      });
-    }
-  }
-  return edges;
 }
 
 function layoutSchemaNodes(
@@ -538,12 +448,27 @@ function layoutSchemaNodes(
   });
 }
 
+/** A table that only joins others: two keys out, and no column of its own. */
 function isJunctionTable(table: SchemaGraphTable): boolean {
-  const fks = table.columns.filter(
-    (col) => col.references?.table && col.references.table !== table.name,
+  const keys = table.foreignKeys ?? [];
+  if (keys.filter((key) => key.references.table !== table.name).length < 2) return false;
+  return table.columns.every(
+    (col) =>
+      col.primaryKey === true ||
+      isTenantColumn(col.name, table) ||
+      keys.some((key) => key.columns.includes(col.name)),
   );
-  if (fks.length < 2) return false;
-  return table.columns.every((col) => col.primaryKey === true || col.references !== undefined);
+}
+
+/**
+ * The tenant key column tenancy adds to a table and its primary key. A `tenant_id`
+ * that is a key of its own (`tenant_id -> tenants.id`) is the app's column.
+ */
+function isTenantColumn(column: string, table: SchemaGraphTable): boolean {
+  return (
+    (column === "tenant_id" || column === "tenantId") &&
+    !(table.foreignKeys ?? []).some((key) => foreignKeyAnchor(key).column === column)
+  );
 }
 
 function quoteIdent(name: string): string {

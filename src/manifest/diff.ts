@@ -31,6 +31,7 @@ import type {
   Store,
   StoreOkModel,
   Table,
+  TableForeignKey,
   Tenancy,
   Trigger,
 } from "./types.ts";
@@ -925,6 +926,7 @@ function diffTable(before: Table, after: Table, path: string, out: ManifestChang
       ),
     );
   }
+  diffForeignKeys(before.foreignKeys, after.foreignKeys, `${path}/foreignKeys`, out);
   if (!deepEqual(before.classifications, after.classifications)) {
     out.push(
       change(
@@ -939,6 +941,48 @@ function diffTable(before: Table, after: Table, path: string, out: ManifestChang
       ),
     );
   }
+}
+
+/**
+ * Foreign keys, one change per key. A key is its columns and what they reference,
+ * so another target is one key removed and one added. Like a column's type, a key
+ * is not part of a flow's contract: `no-impact`.
+ */
+function diffForeignKeys(
+  before: readonly TableForeignKey[] | undefined,
+  after: readonly TableForeignKey[] | undefined,
+  path: string,
+  out: ManifestChange[],
+): void {
+  const named = (keys: readonly TableForeignKey[] | undefined) =>
+    new Map((keys ?? []).map((key) => [foreignKeyText(key), key]));
+  const b = named(before);
+  const a = named(after);
+  for (const name of sorted(new Set([...b.keys(), ...a.keys()]))) {
+    const was = b.get(name);
+    const is = a.get(name);
+    if (deepEqual(was, is)) continue;
+    const at = `${path}/${escape((was ?? is)!.columns.join(","))}`;
+    const kind = kindOf(was, is);
+    out.push(
+      change(
+        at,
+        "no-impact",
+        kind,
+        was,
+        is,
+        kind === "changed"
+          ? `foreign key ${name} on delete ${was?.onDelete ?? "unset"} → ${is?.onDelete ?? "unset"}`
+          : `foreign key ${name} ${kind}`,
+      ),
+    );
+  }
+}
+
+/** `(author, tenant_id) → users (id, tenant_id)` */
+function foreignKeyText({ columns, references }: TableForeignKey): string {
+  const target = references.schema ? `${references.schema}.${references.table}` : references.table;
+  return `(${columns.join(", ")}) → ${target} (${references.columns.join(", ")})`;
 }
 
 function diffClock(before: Clock, after: Clock, path: string, out: ManifestChange[]): void {

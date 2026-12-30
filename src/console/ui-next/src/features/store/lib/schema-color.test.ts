@@ -23,9 +23,12 @@ function table(
         name: ref.column,
         type: "text",
         references: { table: ref.table, column: "id" },
-        inferredRef: true,
       })),
     ],
+    foreignKeys: refs.map((ref) => ({
+      columns: [ref.column],
+      references: { table: ref.table, columns: ["id"] },
+    })),
   };
 }
 
@@ -81,6 +84,13 @@ describe("colorizeSchemaGraph", () => {
     const edge = graph.edges.find((e) => e.id.includes("comments.issue_id"));
     expect(edge?.data?.hex).toBe(issues?.data.color?.hex);
     expect(comments?.data.refHex?.issue_id).toBe(issues?.data.color?.hex);
+  });
+
+  test("a key to a table that is not drawn shares no color with it", () => {
+    const seed = [table("audits", [{ column: "run_id", table: "oke_runs" }])];
+    expect(schemaTableClusters(seed).get("audits")).toBe("audit");
+    const [node] = colorizeSchemaGraph(buildSchemaGraph(seed), true).nodes;
+    expect(node?.data.refHex).toBeUndefined();
   });
 
   test("mono flattens every swatch", () => {

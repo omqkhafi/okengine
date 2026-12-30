@@ -1,16 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import type { Manifest } from "../../../../../../manifest/types.ts";
+import type {
+  DeclaredColumn,
+  Manifest,
+  TableForeignKey,
+} from "../../../../../../manifest/types.ts";
 import type { StoreListStore } from "@/client.ts";
 import {
   buildSchemaGraph,
   emphasizeSchemaEdges,
   emphasizeSchemaNodes,
+  foreignKeyAnchor,
+  schemaForeignKeyLabel,
   schemaGraphTables,
   schemaGraphToSql,
   schemaNeighborIds,
   schemaNodeHeight,
   schemaRelationKind,
-  schemaRelationLabel,
+  type SchemaGraphTable,
 } from "./schema-graph.ts";
 
 const emptyWillNot = { writerFlowIds: [], signals: [], channels: [] };
@@ -106,6 +112,9 @@ const MANIFEST = {
             airport_id: { type: "text", nullable: false },
             passenger_email: { type: "text", pii: true },
           },
+          foreignKeys: [
+            { columns: ["airport_id"], references: { table: "airports", columns: ["id"] } },
+          ],
         },
       },
     },
@@ -122,7 +131,6 @@ describe("schemaGraphTables", () => {
       table: "airports",
       column: "id",
     });
-    expect(tables[1]?.columns.find((c) => c.name === "airport_id")?.inferredRef).toBe(true);
   });
 });
 
@@ -138,7 +146,8 @@ describe("buildSchemaGraph", () => {
     expect(graph.edges[0]?.sourceHandle).toBe("out:airport_id");
     expect(graph.edges[0]?.targetHandle).toBe("in:id");
     expect(graph.edges[0]?.data?.relation).toBe("many-to-one");
-    expect(graph.edges[0]?.data?.column).toBe("airport_id");
+    expect(graph.edges[0]?.data?.label).toBe("Many-to-one: airport_id → airports (id)");
+    expect(graph.edges[0]?.style?.strokeDasharray).toBeUndefined();
     expect(graph.edges[0]?.type).toBe("relation");
     expect(graph.edges[0]?.label).toBeUndefined();
     expect(schemaNodeHeight(3)).toBeGreaterThan(schemaNodeHeight(1));
@@ -164,164 +173,236 @@ describe("buildSchemaGraph", () => {
   });
 });
 
-describe("inferred *_id relations", () => {
-  const seed = seedStores([
-    "teams",
-    "workflow_states",
-    "project_milestones",
-    "cycles",
-    "issues",
-    "comments",
-    "documents",
-  ]);
-  const manifest = seedManifest({
-    teams: ["id", "parent_id", "name"],
-    workflow_states: ["id", "team_id", "name"],
-    project_milestones: ["id", "project_id", "name"],
-    cycles: ["id", "team_id", "name"],
-    issues: ["id", "team_id", "state_id", "milestone_id", "parent_id", "title"],
-    comments: ["id", "issue_id", "body"],
-    documents: ["id", "parent_kind", "parent_id", "title"],
-  });
+describe("declared foreign keys", () => {
+  const uuid: DeclaredColumn = { type: "uuid", nullable: false };
+  const pk: DeclaredColumn = { ...uuid, primaryKey: true };
+  const key = (
+    columns: string[],
+    table: string,
+    references: string[],
+    extra: Partial<TableForeignKey> = {},
+  ): TableForeignKey => ({ columns, references: { table, columns: references }, ...extra });
 
-  test("infers conventional FKs and suffix tables", () => {
-    const tables = schemaGraphTables(seed, manifest);
-    const comments = tables.find((t) => t.name === "comments");
-    const cycles = tables.find((t) => t.name === "cycles");
-    const issues = tables.find((t) => t.name === "issues");
-    const documents = tables.find((t) => t.name === "documents");
-    const teams = tables.find((t) => t.name === "teams");
-    expect(comments?.columns.find((c) => c.name === "issue_id")).toMatchObject({
-      references: { table: "issues", column: "id" },
-      inferredRef: true,
-    });
-    expect(cycles?.columns.find((c) => c.name === "team_id")).toMatchObject({
-      references: { table: "teams", column: "id" },
-      inferredRef: true,
-    });
-    expect(issues?.columns.find((c) => c.name === "state_id")?.references).toEqual({
-      table: "workflow_states",
-      column: "id",
-    });
-    expect(issues?.columns.find((c) => c.name === "milestone_id")?.references).toEqual({
-      table: "project_milestones",
-      column: "id",
-    });
-    expect(issues?.columns.find((c) => c.name === "parent_id")?.references).toEqual({
-      table: "issues",
-      column: "id",
-    });
-    expect(teams?.columns.find((c) => c.name === "parent_id")?.references).toEqual({
-      table: "teams",
-      column: "id",
-    });
-    expect(documents?.columns.find((c) => c.name === "parent_id")?.references).toBeUndefined();
-  });
-
-  test("draws inferred edges including self parent_id", () => {
-    const graph = buildSchemaGraph(schemaGraphTables(seed, manifest));
-    const ids = graph.edges.map((e) => e.id).sort();
-    expect(ids).toContain("sql:comments.issue_id->sql:issues.id");
-    expect(ids).toContain("sql:cycles.team_id->sql:teams.id");
-    expect(ids).toContain("sql:issues.state_id->sql:workflow_states.id");
-    expect(ids).toContain("sql:issues.parent_id->sql:issues.id");
-    expect(graph.edges.find((e) => e.id.includes("comments.issue_id"))?.data?.inferred).toBe(true);
-    expect(graph.edges.find((e) => e.id.includes("comments.issue_id"))?.data?.relation).toBe(
-      "many-to-one",
+  type Tables = NonNullable<NonNullable<Manifest["stores"]>[string]["tables"]>;
+  const graphOf = (tables: Tables) =>
+    buildSchemaGraph(
+      schemaGraphTables(seedStores(Object.keys(tables)), {
+        oke: "1.0",
+        app: "t",
+        stores: { db: { facet: "sql", tables } },
+      } as Manifest),
     );
-    expect(graph.edges.find((e) => e.id.includes("issues.parent_id"))?.data?.relation).toBe("self");
-    expect(graph.edges.find((e) => e.id.includes("issues.parent_id"))?.data?.column).toBe(
-      "parent_id",
+  const relationOf = (graph: ReturnType<typeof graphOf>, from: string, to: string) =>
+    graph.edges.find((e) => e.source === `sql:${from}` && e.target === `sql:${to}`)?.data?.relation;
+
+  test("author -> users draws a line, whatever the column is called", () => {
+    const graph = graphOf({
+      users: { columns: { id: pk } },
+      posts: {
+        columns: { id: pk, author: uuid, title: { type: "text" } },
+        foreignKeys: [key(["author"], "users", ["id"], { onDelete: "cascade" })],
+      },
+    });
+    expect(graph.edges.map((e) => e.id)).toEqual(["sql:posts.author->sql:users.id"]);
+    expect(graph.edges[0]?.data?.label).toBe("Many-to-one: author → users (id), on delete cascade");
+    expect(graph.tables[1]?.columns[1]?.references).toEqual({ table: "users", column: "id" });
+  });
+
+  test("a warehouse_id without a key draws nothing, with a warehouses table beside it", () => {
+    const graph = graphOf({
+      warehouses: { columns: { id: pk } },
+      bins: { columns: { id: pk, warehouse_id: uuid, parent_id: uuid } },
+    });
+    expect(graph.edges).toEqual([]);
+    expect(graph.tables[1]?.columns.every((c) => c.references === undefined)).toBe(true);
+  });
+
+  test("a composite key is one edge, drawn from the column that is not carried along", () => {
+    const composite = key(["tenant_id", "author"], "users", ["tenant_id", "id"]);
+    const graph = graphOf({
+      users: { columns: { id: pk, tenant_id: pk } },
+      posts: {
+        columns: { id: pk, author: uuid, tenant_id: pk, title: { type: "text" } },
+        foreignKeys: [composite],
+      },
+    });
+    expect(graph.edges).toHaveLength(1);
+    expect(graph.edges[0]).toMatchObject({ sourceHandle: "out:author", targetHandle: "in:id" });
+    expect(graph.edges[0]?.data).toMatchObject({
+      relation: "many-to-one",
+      label: "Many-to-one: tenant_id, author → users (tenant_id, id)",
+    });
+    const marked = graph.tables[1]?.columns.filter((c) => c.references).map((c) => c.name);
+    expect(marked).toEqual(["author"]);
+    expect(foreignKeyAnchor(key(["id", "tenant_id"], "users", ["id", "tenant_id"]))).toEqual({
+      column: "id",
+      references: "id",
+    });
+  });
+
+  test("two keys to one table are two edges, and a self key stays on its table", () => {
+    const graph = graphOf({
+      users: {
+        columns: { id: pk, boss: uuid },
+        foreignKeys: [key(["boss"], "users", ["id"])],
+      },
+      posts: {
+        columns: { id: pk, author: uuid, editor: uuid, title: { type: "text" } },
+        foreignKeys: [key(["author"], "users", ["id"]), key(["editor"], "users", ["id"])],
+      },
+    });
+    expect(graph.edges.map((e) => [e.sourceHandle, e.data?.relation])).toEqual([
+      ["out:boss", "self"],
+      ["out:author", "many-to-one"],
+      ["out:editor", "many-to-one"],
+    ]);
+  });
+
+  test("a key to a table that is not drawn keeps its column mark and has no line", () => {
+    const graph = graphOf({
+      audits: {
+        columns: { id: pk, run: { type: "text" } },
+        foreignKeys: [
+          { columns: ["run"], references: { schema: "oke", table: "oke_runs", columns: ["id"] } },
+        ],
+      },
+    });
+    expect(graph.edges).toEqual([]);
+    const [audits] = graph.tables;
+    expect(audits?.columns[1]?.references).toEqual({ table: "oke_runs", column: "id" });
+    expect(schemaForeignKeyLabel("many-to-one", audits!.foreignKeys![0]!)).toBe(
+      "Many-to-one: run → oke.oke_runs (id)",
     );
   });
 
-  test("focusing issues dims unrelated tables and their edges", () => {
-    const graph = buildSchemaGraph(schemaGraphTables(seed, manifest));
-    const neighbors = schemaNeighborIds(graph.edges, "sql:issues");
-    expect(neighbors?.has("sql:comments")).toBe(true);
-    expect(neighbors?.has("sql:documents")).toBe(false);
+  test("tenancy does not change the kind of a relation", () => {
+    const note: DeclaredColumn = { type: "text" };
+    const plain = graphOf({
+      users: { columns: { id: pk } },
+      tags: { columns: { id: pk } },
+      countries: { columns: { code: pk } },
+      profiles: {
+        columns: { user_id: pk, note },
+        foreignKeys: [key(["user_id"], "users", ["id"])],
+      },
+      flags: {
+        columns: { country: pk, note },
+        foreignKeys: [key(["country"], "countries", ["code"])],
+      },
+      user_tags: {
+        columns: { user_id: pk, tag_id: pk },
+        foreignKeys: [key(["tag_id"], "tags", ["id"]), key(["user_id"], "users", ["id"])],
+      },
+      lines: {
+        columns: { user_id: pk, line: pk, note },
+        foreignKeys: [key(["user_id"], "users", ["id"])],
+      },
+    });
+    const at = (column: string, table: string) =>
+      key([column, "tenant_id"], table, ["id", "tenant_id"]);
+    const tenant = graphOf({
+      users: { columns: { id: pk, tenant_id: pk } },
+      tags: { columns: { id: pk, tenant_id: pk } },
+      countries: { columns: { code: pk } },
+      profiles: {
+        columns: { user_id: pk, tenant_id: pk, note },
+        foreignKeys: [at("user_id", "users")],
+      },
+      flags: {
+        columns: { country: pk, tenant_id: pk, note },
+        foreignKeys: [key(["country"], "countries", ["code"])],
+      },
+      user_tags: {
+        columns: { user_id: pk, tag_id: pk, tenant_id: pk },
+        foreignKeys: [at("tag_id", "tags"), at("user_id", "users")],
+      },
+      lines: {
+        columns: { user_id: pk, line: pk, tenant_id: pk, note },
+        foreignKeys: [at("user_id", "users")],
+      },
+    });
+    for (const graph of [plain, tenant]) {
+      expect(relationOf(graph, "profiles", "users")).toBe("one-to-one");
+      expect(relationOf(graph, "flags", "countries")).toBe("one-to-one");
+      expect(relationOf(graph, "user_tags", "users")).toBe("many-to-many");
+      expect(relationOf(graph, "lines", "users")).toBe("many-to-one");
+    }
+  });
+
+  test("a tenant_id that is the app's own key counts as one", () => {
+    const from: SchemaGraphTable = {
+      id: "sql:memberships",
+      name: "memberships",
+      storeName: "db",
+      storeRef: "sql:db",
+      columns: [
+        { name: "tenant_id", type: "uuid", primaryKey: true },
+        { name: "user_id", type: "uuid", primaryKey: true },
+      ],
+      foreignKeys: [key(["tenant_id"], "tenants", ["id"]), key(["user_id"], "users", ["id"])],
+    };
+    expect(schemaRelationKind(from.foreignKeys![1]!, from)).toBe("many-to-many");
+  });
+
+  test("focusing a table dims the tables no key joins to it", () => {
+    const graph = graphOf({
+      teams: { columns: { id: pk } },
+      cycles: {
+        columns: { id: pk, team_id: uuid, n: { type: "integer" } },
+        foreignKeys: [key(["team_id"], "teams", ["id"])],
+      },
+      issues: { columns: { id: pk } },
+      comments: {
+        columns: { id: pk, issue_id: uuid, body: { type: "text" } },
+        foreignKeys: [key(["issue_id"], "issues", ["id"])],
+      },
+    });
+    expect(schemaNeighborIds(graph.edges, "sql:issues")).toEqual(
+      new Set(["sql:issues", "sql:comments"]),
+    );
     const nodes = emphasizeSchemaNodes(graph.nodes, "", "sql:issues", graph.edges);
-    expect(nodes.find((n) => n.id === "sql:comments")?.data.dimmed).toBe(false);
-    expect(nodes.find((n) => n.id === "sql:documents")?.data.dimmed).toBe(true);
-    expect(nodes.find((n) => n.id === "sql:cycles")?.data.dimmed).toBe(true);
+    expect(nodes.filter((n) => n.data.dimmed).map((n) => n.id)).toEqual([
+      "sql:teams",
+      "sql:cycles",
+    ]);
     const edges = emphasizeSchemaEdges(graph.edges, "sql:issues");
-    const commentEdge = edges.find((e) => e.id.includes("comments.issue_id"));
-    const cycleEdge = edges.find((e) => e.id.includes("cycles.team_id"));
-    expect(commentEdge?.style?.opacity).toBe(1);
-    expect(commentEdge?.animated).toBe(true);
-    expect(cycleEdge?.style?.opacity).toBe(0.14);
-    expect(cycleEdge?.animated).toBe(false);
+    const [cycleEdge, commentEdge] = edges;
+    expect(commentEdge).toMatchObject({ animated: true, style: { opacity: 1 } });
+    expect(cycleEdge).toMatchObject({ animated: false, style: { opacity: 0.14 } });
     const all = emphasizeSchemaNodes(graph.nodes, "", "sql:issues", graph.edges, false);
     expect(all.every((n) => n.data.dimmed !== true)).toBe(true);
   });
-
-  test("Copy as SQL omits inferred REFERENCES", () => {
-    const sql = schemaGraphToSql(schemaGraphTables(seed, manifest));
-    expect(sql).toContain("issue_id text");
-    expect(sql).not.toContain("REFERENCES issues");
-  });
 });
 
-describe("inferred camelCase *Id relations", () => {
-  const seed = seedStores([
-    "teams",
-    "workflow_states",
-    "project_milestones",
-    "cycles",
-    "issues",
-    "comments",
-    "documents",
-  ]);
-  const manifest = seedManifest({
-    teams: ["id", "parentId", "name"],
-    workflow_states: ["id", "teamId", "name"],
-    project_milestones: ["id", "projectId", "name"],
-    cycles: ["id", "teamId", "name"],
-    issues: ["id", "teamId", "stateId", "milestoneId", "parentId", "title"],
-    comments: ["id", "issueId", "body"],
-    documents: ["id", "parentKind", "parentId", "title"],
-  });
+describe("column types", () => {
+  const TYPES: ReadonlyArray<readonly [DeclaredColumn, string]> = [
+    [{ type: "integer" }, "integer"],
+    [{ type: "bigint" }, "bigint"],
+    [{ type: "uuid" }, "uuid"],
+    [{ type: "jsonb" }, "jsonb"],
+    [{ type: "doublePrecision" }, "double precision"],
+    [{ type: "varchar", length: 80 }, "varchar(80)"],
+    [{ type: "char", length: 2 }, "char(2)"],
+    [{ type: "numeric" }, "numeric"],
+    [{ type: "numeric", precision: 10 }, "numeric(10)"],
+    [{ type: "numeric", precision: 10, scale: 2 }, "numeric(10,2)"],
+    [{ type: "timestamp" }, "timestamp"],
+    [{ type: "timestamp", withTimezone: true }, "timestamptz"],
+    [{ type: "timestamp", withTimezone: true, precision: 3 }, "timestamptz(3)"],
+    [{ type: "time", withTimezone: true }, "timetz"],
+    [{ nullable: true }, "unknown"],
+  ];
 
-  test("infers teamId / issueId / parentId the same as snake_case", () => {
-    const tables = schemaGraphTables(seed, manifest);
-    expect(
-      tables.find((t) => t.name === "comments")?.columns.find((c) => c.name === "issueId"),
-    ).toMatchObject({
-      references: { table: "issues", column: "id" },
-      inferredRef: true,
-    });
-    expect(
-      tables.find((t) => t.name === "cycles")?.columns.find((c) => c.name === "teamId"),
-    ).toMatchObject({
-      references: { table: "teams", column: "id" },
-      inferredRef: true,
-    });
-    expect(
-      tables.find((t) => t.name === "issues")?.columns.find((c) => c.name === "stateId")
-        ?.references,
-    ).toEqual({
-      table: "workflow_states",
-      column: "id",
-    });
-    expect(
-      tables.find((t) => t.name === "issues")?.columns.find((c) => c.name === "parentId")
-        ?.references,
-    ).toEqual({
-      table: "issues",
-      column: "id",
-    });
-    expect(
-      tables.find((t) => t.name === "documents")?.columns.find((c) => c.name === "parentId")
-        ?.references,
-    ).toBeUndefined();
-  });
-
-  test("draws inferred edges for camelCase FKs", () => {
-    const graph = buildSchemaGraph(schemaGraphTables(seed, manifest));
-    const ids = graph.edges.map((e) => e.id).sort();
-    expect(ids).toContain("sql:comments.issueId->sql:issues.id");
-    expect(ids).toContain("sql:cycles.teamId->sql:teams.id");
-    expect(ids).toContain("sql:issues.parentId->sql:issues.id");
+  test("the card and the CREATE TABLE preview print the declared type", () => {
+    const columns = Object.fromEntries(TYPES.map(([column], i) => [`c${i}`, column]));
+    const tables = schemaGraphTables(seedStores(["things"]), {
+      oke: "1.0",
+      app: "t",
+      stores: { db: { facet: "sql", tables: { things: { columns } } } },
+    } as Manifest);
+    expect(tables[0]?.columns.map((c) => c.type)).toEqual(TYPES.map(([, text]) => text));
+    const sql = schemaGraphToSql(tables);
+    for (const [i, [, text]] of TYPES.entries()) expect(sql).toContain(`  c${i} ${text}`);
   });
 });
 
@@ -342,82 +423,6 @@ function seedStores(names: readonly string[]): readonly StoreListStore[] {
     },
   ];
 }
-
-function seedManifest(tables: Readonly<Record<string, readonly string[]>>): Manifest {
-  return {
-    oke: "1.0",
-    app: "t",
-    stores: {
-      db: {
-        facet: "sql",
-        tables: Object.fromEntries(
-          Object.entries(tables).map(([name, cols]) => [
-            name,
-            {
-              columns: Object.fromEntries(
-                cols.map((col) => [
-                  col,
-                  col === "id" ? { type: "text", primaryKey: true } : { type: "text" },
-                ]),
-              ),
-            },
-          ]),
-        ),
-      },
-    },
-  } as Manifest;
-}
-
-describe("schemaRelationKind", () => {
-  test("classifies 1:1, N:N junction, and N:1", () => {
-    const users = {
-      id: "sql:users",
-      name: "users",
-      storeName: "db",
-      storeRef: "sql:db",
-      columns: [{ name: "id", type: "text", primaryKey: true }],
-    };
-    const profiles = {
-      id: "sql:profiles",
-      name: "profiles",
-      storeName: "db",
-      storeRef: "sql:db",
-      columns: [
-        { name: "bio", type: "text" },
-        {
-          name: "user_id",
-          type: "text",
-          primaryKey: true,
-          references: { table: "users", column: "id" },
-        },
-      ],
-    };
-    const labels = {
-      id: "sql:issue_labels",
-      name: "issue_labels",
-      storeName: "db",
-      storeRef: "sql:db",
-      columns: [
-        { name: "id", type: "text", primaryKey: true },
-        { name: "issue_id", type: "text", references: { table: "issues", column: "id" } },
-        { name: "label_id", type: "text", references: { table: "labels", column: "id" } },
-      ],
-    };
-    const issues = {
-      id: "sql:issues",
-      name: "issues",
-      storeName: "db",
-      storeRef: "sql:db",
-      columns: [{ name: "id", type: "text", primaryKey: true }],
-    };
-    expect(schemaRelationKind(profiles.columns[1]!, profiles, users)).toBe("one-to-one");
-    expect(schemaRelationKind(labels.columns[1]!, labels, issues)).toBe("many-to-many");
-    expect(schemaRelationLabel("many-to-one", "team_id")).toBe("Many-to-one team_id");
-    expect(schemaRelationLabel("one-to-one", "user_id")).toBe("One-to-one user_id");
-    expect(schemaRelationLabel("many-to-many", "issue_id")).toBe("Many-to-many issue_id");
-    expect(schemaRelationLabel("self", "parent_id")).toBe("Self parent_id");
-  });
-});
 
 describe("schemaGraphToSql", () => {
   test("emits CREATE TABLE with PK / NOT NULL", () => {

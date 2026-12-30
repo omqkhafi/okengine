@@ -341,9 +341,29 @@ export interface DeclaredColumn extends ColumnClassification {
 /** Field classification value forms. */
 export type ClassificationValue = string | string[] | ColumnClassification;
 
+/**
+ * One foreign key of a table, by SQL name. It is on the table and not on a
+ * column, because a key can span several (`columnTenancy` adds the tenant key).
+ */
+export interface TableForeignKey {
+  /** Columns of this table, in the key's order. */
+  columns: string[];
+  references: {
+    /** PostgreSQL schema of the target. Absent when it is `public`. */
+    schema?: string;
+    table: string;
+    /** Columns of the target, paired with {@link TableForeignKey.columns}. */
+    columns: string[];
+  };
+  /** Absent when the schema sets none. */
+  onDelete?: "no action" | "restrict" | "cascade" | "set null" | "set default";
+}
+
 /** SQL table metadata. */
 export interface Table {
   columns?: Record<string, DeclaredColumn | ColumnClassification>;
+  /** OKModel only: the declared foreign keys, in a stable order. Absent when there are none. */
+  foreignKeys?: TableForeignKey[];
   classifications?: Record<string, ClassificationValue>;
   /**
    * OKModel only — the table declares `watch: watch()`, so the store cache

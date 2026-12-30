@@ -5,7 +5,7 @@
 import { BaseEdge, EdgeLabelRenderer, getSmoothStepPath, type EdgeProps } from "@xyflow/react";
 import type { JSX } from "react";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { schemaRelationLabel, type SchemaGraphEdge } from "../lib/schema-graph.ts";
+import type { SchemaGraphEdge } from "../lib/schema-graph.ts";
 import { SchemaRelationIcon } from "./schema-relation-icon.tsx";
 
 /**
@@ -34,9 +34,7 @@ export function SchemaRelationEdge({
     targetPosition,
   });
   const relation = data?.relation ?? "many-to-one";
-  const column = data?.column ?? "";
-  const inferred = data?.inferred === true;
-  const label = `${inferred ? "Inferred" : "Declared"} ${schemaRelationLabel(relation, column)}`;
+  const label = data?.label ?? "";
   return (
     <>
       <BaseEdge id={id} path={edgePath} markerEnd={markerEnd} style={style} />

@@ -11,6 +11,7 @@ import { validateManifest } from "../manifest/validate.ts";
 import { describeSchemaFacts } from "../schema-facts/describe.ts";
 import type { SchemaFacts } from "../schema-facts/types.ts";
 import { extractManifest } from "./extract.ts";
+import { okeTables } from "../tables/index.ts";
 import { appSchema } from "./fixtures/okmodel-app/db/schema.ts";
 
 const fixtureRoot = new URL("./fixtures/okmodel-app", import.meta.url).pathname;
@@ -62,6 +63,40 @@ describe("OKModel store — Manifest from real describe()", () => {
       nullable: false,
     });
     expect(notes.columns!["id"]).toMatchObject({ type: "bigint", primaryKey: true });
+  });
+
+  test("foreign keys are on the table, by SQL name, and absent where there are none", async () => {
+    const built = schema({
+      casing: "snake",
+      tables: [
+        table("users", { id: t.uuid().primaryKey(), bossId: t.uuid().references("users") }),
+        table("posts", {
+          id: t.uuid().primaryKey(),
+          editor: t.uuid().references("users"),
+          author: t.uuid().references("users", { onDelete: "cascade" }),
+          run: t.text().references("oke_runs"),
+        }),
+        table("labels", { id: t.uuid().primaryKey(), warehouseId: t.uuid() }),
+        ...okeTables,
+      ],
+      tenancy: columnTenancy({ key: "tenantId", type: "text" }),
+    });
+    const manifest = await extractManifest({
+      rootDir: fixtureRoot,
+      schemaFacts: { stores: { main: await describeSchemaFacts(built) } },
+    });
+    const tables = manifest.stores!["main"]!.tables!;
+    const users = { table: "users", columns: ["id", "tenant_id"] };
+    expect(tables["users"]!.foreignKeys).toEqual([
+      { columns: ["boss_id", "tenant_id"], references: users },
+    ]);
+    expect(tables["posts"]!.foreignKeys).toEqual([
+      { columns: ["author", "tenant_id"], references: users, onDelete: "cascade" },
+      { columns: ["editor", "tenant_id"], references: users },
+      { columns: ["run"], references: { schema: "oke", table: "oke_runs", columns: ["id"] } },
+    ]);
+    expect(tables["labels"]).not.toHaveProperty("foreignKeys");
+    expect((await validateManifest(manifest)).ok).toBe(true);
   });
 
   test("a sensitive column carries the Manifest tag `sensitive`, never `pii`", async () => {

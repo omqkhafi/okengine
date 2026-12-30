@@ -57,6 +57,7 @@ import {
   type PutImageResult,
 } from "./files-image.ts";
 import { engineRef } from "../../drivers/engine-schema.ts";
+import { openOnce, type OpenOnce } from "../../shared/open-once.ts";
 
 export type { GatedFilesFxBridge } from "./files-fx.ts";
 export { createGatedFilesStoreHandle } from "./files-fx.ts";
@@ -385,6 +386,12 @@ export interface StoreRuntime {
   openFilesFx(decl: FilesStoreDecl, bridge: GatedFilesFxBridge): FilesStoreFxHandle;
 }
 
+/** One Console client and the lifecycle that closes it. */
+interface ConsoleLogin {
+  readonly lifecycle: ModelLifecycle;
+  readonly client: StoreModelClient;
+}
+
 /**
  * Create a store runtime bound to protocol drivers.
  *
@@ -461,12 +468,23 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     )(url);
   };
   /** The one raw connection, opened on first use. */
-  let rawSql: SqlConnection | undefined;
-  const kvNs = new Map<string, KvNamespace>();
-  const fileBuckets = new Map<string, FilesBucket>();
-  const indexes = new Map<string, IndexStore>();
+  const rawSql = openOnce<SqlConnection>(
+    async () => {
+      const driver = options.drivers.sql;
+      if (!driver) throw new Error("No sql driver configured");
+      const url = options.sqlUrl ?? Object.values(options.sql ?? {})[0]?.primary.url;
+      if (driver.id === "postgres") await verifyAppLogin(url);
+      return driver.connect({ url });
+    },
+    (connection) => connection.close(),
+  );
+  // One entry per store name. It outlives a close, so a later call opens again.
+  const kvNs = new Map<string, OpenOnce<KvNamespace>>();
+  const fileBuckets = new Map<string, OpenOnce<FilesBucket>>();
+  const indexes = new Map<string, OpenOnce<IndexStore>>();
   let models: ModelLifecycle | undefined;
-  const otherLogins = new Map<string, ModelLifecycle>();
+  /** The Console's clients, by mode, store and URL. */
+  const consoleLogins = new Map<string, OpenOnce<ConsoleLogin>>();
   let okModel: typeof import("./okmodel.ts") | undefined;
   let guardedFeature: ((guard: ModelCallGuard) => unknown) | undefined;
   let lostCommitPolicy: LostCommitPolicy | undefined;
@@ -568,25 +586,33 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     });
   }
 
-  async function openKv(decl: KvStoreDecl): Promise<KvStoreFxHandle> {
-    let ns = kvNs.get(decl.name);
-    if (!ns) {
-      if (decl.durable === true || options.kvOnSql) {
-        ns = await openDurableKv(decl.name);
-      } else {
-        const driver = options.drivers.kv;
-        if (!driver) throw new Error("No kv driver configured");
-        const binding = options.kv?.[decl.name] ?? {};
-        ns = await driver.open({
-          name: decl.name,
-          url: binding.url,
-          client: binding.client as never,
-        });
-      }
-      kvNs.set(decl.name, ns);
+  /** The driver namespace of a KV store, opened on first use. */
+  function kvSlot(decl: KvStoreDecl): OpenOnce<KvNamespace> {
+    let slot = kvNs.get(decl.name);
+    if (!slot) {
+      slot = openOnce(
+        async () => {
+          if (decl.durable === true || options.kvOnSql) return openDurableKv(decl.name);
+          const driver = options.drivers.kv;
+          if (!driver) throw new Error("No kv driver configured");
+          const binding = options.kv?.[decl.name] ?? {};
+          return driver.open({
+            name: decl.name,
+            url: binding.url,
+            client: binding.client as never,
+          });
+        },
+        (ns) => ns.close(),
+      );
+      kvNs.set(decl.name, slot);
     }
-    const driverId = ns.driverId;
-    const handle = ns;
+    return slot;
+  }
+
+  async function openKv(decl: KvStoreDecl): Promise<KvStoreFxHandle> {
+    const slot = kvSlot(decl);
+    const handle = slot.value ?? (await slot.open());
+    const driverId = handle.driverId;
     return {
       ref: `kv:${decl.name}`,
       driverId,
@@ -599,19 +625,24 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
   }
 
   async function openFiles(decl: FilesStoreDecl): Promise<FilesStoreFxHandle> {
-    const driver = options.drivers.files;
-    if (!driver) throw new Error("No files driver configured");
-    let bucket = fileBuckets.get(decl.name);
-    if (!bucket) {
-      const binding = options.files?.[decl.name] ?? {};
-      bucket = await driver.open({
-        name: decl.name,
-        root: binding.root,
-        client: binding.client as never,
-      });
-      fileBuckets.set(decl.name, bucket);
+    let slot = fileBuckets.get(decl.name);
+    if (!slot) {
+      slot = openOnce(
+        async () => {
+          const driver = options.drivers.files;
+          if (!driver) throw new Error("No files driver configured");
+          const binding = options.files?.[decl.name] ?? {};
+          return driver.open({
+            name: decl.name,
+            root: binding.root,
+            client: binding.client as never,
+          });
+        },
+        (bucket) => bucket.close(),
+      );
+      fileBuckets.set(decl.name, slot);
     }
-    const handle = bucket;
+    const handle = slot.value ?? (await slot.open());
     const access = {
       get: (key: string) => withStoreErrorMap(() => handle.get(key)),
       put: (key: string, data: Uint8Array | string) =>
@@ -631,19 +662,25 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
   }
 
   async function openIndex(decl: IndexStoreDecl): Promise<IndexStoreFxHandle> {
-    const driver = options.drivers.index;
-    if (!driver) throw new Error("No index driver configured");
-    let idx = indexes.get(decl.name);
-    if (!idx) {
-      const binding = options.index?.[decl.name] ?? {};
-      idx = await driver.open({
-        name: decl.name,
-        dims: binding.dims ?? decl.dims ?? 3,
-        url: binding.url,
-        apiKey: binding.apiKey,
-      });
-      indexes.set(decl.name, idx);
+    let slot = indexes.get(decl.name);
+    if (!slot) {
+      slot = openOnce(
+        async () => {
+          const driver = options.drivers.index;
+          if (!driver) throw new Error("No index driver configured");
+          const binding = options.index?.[decl.name] ?? {};
+          return driver.open({
+            name: decl.name,
+            dims: binding.dims ?? decl.dims ?? 3,
+            url: binding.url,
+            apiKey: binding.apiKey,
+          });
+        },
+        (index) => index.close(),
+      );
+      indexes.set(decl.name, slot);
     }
+    const idx = slot.value ?? (await slot.open());
     if (idx.driverId === "meilisearch") {
       const text = idx;
       return {
@@ -684,29 +721,47 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
     mode: ConsoleClientMode,
   ): Promise<StoreModelClient> {
     const key = `${mode}\n${name}\n${url}`;
-    let lifecycle = otherLogins.get(key);
-    if (lifecycle === undefined) {
-      const decl = modelDecls().find((d) => d.name === name);
-      const storeUrl = modelUrl(name);
-      if (decl === undefined || storeUrl === undefined) {
-        throw new Error(`store.sql "${name}" is not an OKModel schema on postgres`);
-      }
-      const { consoleLogin } = await import("./console-login.ts");
-      const login = await consoleLogin(decl.schema, mode === "viewer" ? url : storeUrl, mode);
-      const { createModelLifecycle } = await import("./okmodel.ts");
-      lifecycle =
-        otherLogins.get(key) ??
-        createModelLifecycle(
-          modelAdapterId(),
-          () => [{ name, schema: decl.schema, url, poolMax: 2, console: login }],
-          options.modelConnect,
-        );
-      otherLogins.set(key, lifecycle);
+    let slot = consoleLogins.get(key);
+    if (slot === undefined) {
+      slot = openOnce(
+        () => openConsoleLogin(name, url, mode),
+        (login) => login.lifecycle.stop(),
+      );
+      consoleLogins.set(key, slot);
     }
+    return (slot.value ?? (await slot.open())).client;
+  }
+
+  async function openConsoleLogin(
+    name: string,
+    url: string,
+    mode: ConsoleClientMode,
+  ): Promise<ConsoleLogin> {
+    const decl = modelDecls().find((d) => d.name === name);
+    const storeUrl = modelUrl(name);
+    if (decl === undefined || storeUrl === undefined) {
+      throw new Error(`store.sql "${name}" is not an OKModel schema on postgres`);
+    }
+    const { consoleLogin } = await import("./console-login.ts");
+    const login = await consoleLogin(decl.schema, mode === "viewer" ? url : storeUrl, mode);
+    const { createModelLifecycle } = await import("./okmodel.ts");
+    const lifecycle = createModelLifecycle(
+      modelAdapterId(),
+      () => [{ name, schema: decl.schema, url, poolMax: 2, console: login }],
+      options.modelConnect,
+    );
     await lifecycle.start();
     const client = lifecycle.client(name);
     if (client === undefined) throw new Error(`store.sql "${name}": OKModel client did not open`);
-    return client;
+    return { lifecycle, client };
+  }
+
+  /** Stop the model clients, then the Console's. */
+  async function stopModelClients(): Promise<void> {
+    await stopCacheWatches();
+    await stopAuditPrunes();
+    await models?.stop();
+    await Promise.all([...consoleLogins.values()].map((login) => login.close()));
   }
 
   const runtime: StoreRuntime = {
@@ -744,20 +799,11 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
       if (!decl || decl.facet !== "kv") {
         throw new Error(`Unknown kv ref: ${ref}`);
       }
-      await openKv(decl);
-      const ns = kvNs.get(decl.name);
-      if (!ns) throw new Error(`Unknown kv ref: ${ref}`);
-      return ns;
+      return kvSlot(decl).open();
     },
     async primarySql() {
-      const driver = options.drivers.sql;
-      if (!driver) return undefined;
-      if (!rawSql) {
-        const url = options.sqlUrl ?? Object.values(options.sql ?? {})[0]?.primary.url;
-        if (driver.id === "postgres") await verifyAppLogin(url);
-        rawSql = await driver.connect({ url });
-      }
-      return rawSql;
+      if (!options.drivers.sql) return undefined;
+      return rawSql.value ?? rawSql.open();
     },
     onWriteEffects(effects) {
       return cache.invalidateFromEffects(effects);
@@ -794,13 +840,7 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
       await startCacheWatches();
       await startAuditPrunes();
     },
-    async stopModels() {
-      await stopCacheWatches();
-      await stopAuditPrunes();
-      await models?.stop();
-      await Promise.all([...otherLogins.values()].map((lifecycle) => lifecycle.stop()));
-      otherLogins.clear();
-    },
+    stopModels: stopModelClients,
     model(name) {
       return models?.client(name);
     },
@@ -847,19 +887,13 @@ export function createStoreRuntime(options: CreateStoreRuntimeOptions): StoreRun
       return engine;
     },
     async close() {
-      await stopCacheWatches();
-      await stopAuditPrunes();
+      await stopModelClients();
+      await rawSql.close();
+      for (const ns of kvNs.values()) await ns.close();
+      // A durable namespace still opening when the clients stopped has started them again.
       await models?.stop();
-      await Promise.all([...otherLogins.values()].map((lifecycle) => lifecycle.stop()));
-      otherLogins.clear();
-      await rawSql?.close();
-      rawSql = undefined;
-      for (const n of kvNs.values()) await n.close();
-      for (const b of fileBuckets.values()) await b.close();
-      for (const i of indexes.values()) await i.close();
-      kvNs.clear();
-      fileBuckets.clear();
-      indexes.clear();
+      for (const bucket of fileBuckets.values()) await bucket.close();
+      for (const index of indexes.values()) await index.close();
     },
     openFilesFx(decl, bridge) {
       const cache: { handle?: FilesStoreFxHandle } = {};
