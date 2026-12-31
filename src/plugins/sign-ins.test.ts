@@ -413,3 +413,41 @@ describe("two-factor rules", () => {
     await app.stop();
   });
 });
+
+describe("wrong two-factor codes are counted per user, across challenges", () => {
+  /** A user with TOTP on; `challenge` signs in again and returns the new challenge. */
+  async function guarded(name: string) {
+    const app = await boot();
+    const made = await send(app, "/auth/sign-up/username", {
+      username: name,
+      password: PASSWORD,
+    });
+    const { secret } = await enrol(app, made.data["accessToken"]!);
+    const challenge = async () => expectChallenge(await usernameSignIn(app, name));
+    /** `count` wrong codes, five to a challenge. */
+    const guess = async (count: number) => {
+      let id = "";
+      for (let i = 0; i < count; i++) {
+        if (i % 5 === 0) id = await challenge();
+        expect((await verify(app, id, "000000")).status).not.toBe(200);
+      }
+    };
+    return { app, secret, challenge, guess };
+  }
+
+  test("after 20 wrong codes a new challenge refuses the right one", async () => {
+    const { app, secret, challenge, guess } = await guarded("guessed");
+    await guess(20);
+    expect((await verify(app, await challenge(), await code(secret))).status).not.toBe(200);
+    await app.stop();
+  });
+
+  test("a right code clears the count", async () => {
+    const { app, secret, challenge, guess } = await guarded("cleared");
+    await guess(19);
+    expect((await verify(app, await challenge(), await code(secret))).status).toBe(200);
+    await guess(19);
+    expect((await verify(app, await challenge(), await code(secret, 1))).status).toBe(200);
+    await app.stop();
+  });
+});

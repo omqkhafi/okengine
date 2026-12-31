@@ -28,7 +28,13 @@ import {
   probeLoginReach,
   probeLoginRole,
 } from "../drivers/pg-roles.ts";
-import { okeAuthTables, okeConsoleTables, okeTables, okeVaultTables } from "../tables/index.ts";
+import {
+  okeAuthTables,
+  okeConsoleTables,
+  okeOauthTables,
+  okeTables,
+  okeVaultTables,
+} from "../tables/index.ts";
 import { isolatedPostgres, OKE_TEST_POSTGRES_URL } from "../tables/test-helpers.ts";
 
 const available = OKE_TEST_POSTGRES_URL !== undefined;
@@ -67,7 +73,7 @@ export const appSchema = schema({ tables: [notes], tenancy: rlsTenancy({ key: "t
 /** The engine tables, the way a starter's schema spreads them in next to its own. */
 const ENGINE_SCHEMA = `import { schema, table, t } from "okmodel/pg";
 import { global, rlsTenancy } from "okmodel/tenancy";
-import { okeTables, okeAuthTables, okeVaultTables } from "${TABLES_ENTRY}";
+import { okeTables, okeAuthTables, okeOauthTables, okeVaultTables } from "${TABLES_ENTRY}";
 // A table the runtime never touches: \`app: []\` grants it nothing.
 const sealedLog = table(
   "sealed_log",
@@ -75,7 +81,7 @@ const sealedLog = table(
   { tenancy: global("grant test"), grants: { app: [] } },
 );
 export const engineSchema = schema({
-  tables: [...okeTables, ...okeAuthTables, ...okeVaultTables, sealedLog],
+  tables: [...okeTables, ...okeAuthTables, ...okeOauthTables, ...okeVaultTables, sealedLog],
   tenancy: rlsTenancy({ key: "tenantId", type: "text" }),
 });
 `;
@@ -584,8 +590,14 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
     } as const;
     const declared = (grant: unknown): readonly string[] =>
       typeof grant === "string" ? preset[grant as keyof typeof preset] : (grant as string[]);
-    const all = [...okeTables, ...okeAuthTables, ...okeVaultTables, ...okeConsoleTables];
-    expect(all).toHaveLength(36);
+    const all = [
+      ...okeTables,
+      ...okeAuthTables,
+      ...okeOauthTables,
+      ...okeVaultTables,
+      ...okeConsoleTables,
+    ];
+    expect(all).toHaveLength(41);
     const consoleNames = new Set<string>(okeConsoleTables.map((tbl) => tbl.name));
     // Read through the migration login: the app login cannot even name a Console table.
     await as(ENGINE_MIGRATE(), async (sql) => {

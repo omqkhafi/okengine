@@ -211,15 +211,20 @@ export async function verifyOAuthBearer(
   };
   const held = [...(principal.scopes ?? [])];
   // The token row decides revocation. The DPoP proof was for the opening request only.
-  const record = () => oauth.stores.accessTokens.get(verified.tokenId);
   leases.set(principal, {
-    expiresAt: record()?.expiresAt ?? null,
-    valid: () => {
-      if (record()?.revokedAt !== null) return false;
+    expiresAt: verified.expiresAt,
+    valid: async () => {
+      const row = await oauth.stores.findAccess(verified.tokenId, auth.now?.() ?? Date.now(), {
+        fresh: true,
+      });
+      if (row === undefined || row.revokedAt !== null) return false;
       if (auth.liveScopes === undefined) return true;
-      return auth.liveScopes
-        .ofUser(verified.userId, null, `oauth:${verified.tokenId}`)
-        .then((scopes) => holds(narrowTo(verified.scopes, scopes), held));
+      const scopes = await auth.liveScopes.ofUser(
+        verified.userId,
+        null,
+        `oauth:${verified.tokenId}`,
+      );
+      return holds(narrowTo(verified.scopes, scopes), held);
     },
   });
   return principal;
@@ -335,7 +340,9 @@ export async function verifyBearerOrApiKey(
     if (auth.oauth !== undefined && token.split(".").length === 3) {
       try {
         return await verifyOAuthBearer(auth, token, request);
-      } catch {
+      } catch (refused) {
+        // Only a refused token is a 401: a database that cannot answer is not.
+        if ((refused as Error).name !== "OAuthError") throw refused;
         throw err;
       }
     }

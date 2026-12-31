@@ -16,9 +16,12 @@
  *   and validated against the configured canonical resource URI
  * - DPoP required on every token grant; issued access tokens carry `cnf.jkt`
  * - Exact `redirect_uri` membership against the fetched metadata
- * - Codes are single-use and SHA-256 hashed at rest
+ * - Codes and refresh tokens are used once, atomically, and hashed at rest
+ * - Every redirect is built from `issuer`, so a TLS proxy changes nothing
+ * - A database that cannot answer is 503, never a refused credential
  */
 
+import { AuthStoreUnavailableError } from "../sessions.ts";
 import {
   DPOP_ALG,
   OAUTH_ACCESS_TTL_MS,
@@ -31,17 +34,14 @@ import {
   type OAuthAccessClaims,
 } from "./crypto.ts";
 import { OAuthError } from "./errors.ts";
-import { resolveCimdClient } from "./cimd.ts";
-import { cryptoId, hashSecret } from "./stores.ts";
-import type {
-  AccessTokenRow,
-  AsRefreshTokenRow,
-  AuthCodeRow,
-  ClientCacheRow,
-  ConsentRow,
-  PendingAuthorizeRow,
-} from "./tables.ts";
-import type { AsKeyStore } from "./crypto.ts";
+import { assertClientId, resolveCimdClient } from "./cimd.ts";
+import { createKeyring, type Keyring } from "./keys.ts";
+import type { TokenPairRows } from "./store.ts";
+import { cryptoId, hashSecret, type AsStores } from "./stores.ts";
+import type { ClientCacheRow, PendingAuthorizeRow } from "./tables.ts";
+
+/** How long a consent screen has to answer. */
+const CONSENT_TTL_MS = 10 * 60_000;
 
 /** Issuer identity + canonical MCP resource URI for one AS instance. */
 export interface AsIdentityOptions {
@@ -51,22 +51,18 @@ export interface AsIdentityOptions {
   readonly resource: string;
 }
 
-/** Stores backing the AS (in-memory rows mirroring the declared tables). */
-export interface AsStoreBundle {
-  readonly keys: AsKeyStore;
-  readonly authCodes: Map<string, AuthCodeRow>;
-  readonly accessTokens: Map<string, AccessTokenRow>;
-  readonly refreshTokens: Map<string, AsRefreshTokenRow>;
-  readonly consents: Map<string, ConsentRow>;
-  readonly clientCache: Map<string, ClientCacheRow>;
-  /** Validated authorize requests awaiting the user's consent decision. */
-  readonly pending: Map<string, PendingAuthorizeRow>;
-}
+/** Stores backing the AS (see {@link createAsStores}). */
+export type AsStoreBundle = AsStores;
 
 /** Options for {@link createOauthAs}. */
 export interface OauthAsOptions extends AsIdentityOptions {
   readonly stores: AsStoreBundle;
   readonly now?: () => number;
+  /**
+   * The auth secret that seals the signing keys, read on each use. Defaults to
+   * `OKE_AUTH_SECRET`, then the development secret.
+   */
+  readonly secret?: () => string;
   /** Injectable CIMD document loader (tests). */
   readonly fetchDoc?: (url: string) => Promise<unknown>;
   /**
@@ -83,17 +79,24 @@ export interface OauthAsOptions extends AsIdentityOptions {
   readonly userFromRequest?: (request: Request) => Promise<string | undefined>;
 }
 
-/** Result of an authorize evaluation before any redirect decision. */
-export interface AuthorizeEvaluation {
-  readonly ok: boolean;
-  /** When false, redirect the browser to this error redirect_uri. */
-  readonly errorRedirect?: string;
-  /** When consent is missing, redirect here (app-built consent screen). */
-  readonly consentRedirect?: string;
-  /** When ok, redirect here with the fresh code (+state). */
-  readonly codeRedirect?: string;
-  /** Pending-consent id surfaced to the consent screen / approve Flow. */
-  readonly pendingConsentId?: string;
+/** A consent the user has given. */
+export interface GrantedConsent {
+  readonly clientId: string;
+  readonly clientName: string | null;
+  readonly scope: readonly string[];
+  readonly resource: string;
+  readonly grantedAt: number;
+  readonly updatedAt: number;
+}
+
+/** Everything one request needs. */
+interface Server {
+  readonly options: OauthAsOptions;
+  readonly now: () => number;
+  readonly keyring: Keyring;
+  readonly refreshTtlMs: number;
+  readonly issuer: string;
+  readonly clients: Map<string, ClientCacheRow>;
 }
 
 const AUTHORIZE_PATH = "/oauth/authorize";
@@ -101,6 +104,8 @@ const TOKEN_PATH = "/oauth/token";
 const JWKS_PATH = "/oauth/jwks";
 const AS_METADATA_PATH = "/.well-known/oauth-authorization-server";
 const PRM_METADATA_PATH = "/.well-known/oauth-protected-resource";
+/** `oke_verifications.identifier` of a pending consent, followed by the user id. */
+const CONSENT_IDENTIFIER = "oauth-consent:";
 
 /**
  * Build the RFC 8414 authorization-server metadata document.
@@ -166,20 +171,50 @@ export function createOauthAs(options: OauthAsOptions): {
     request: Request,
     info: { readonly method: string; readonly path: string },
   ): Promise<Response | undefined>;
-  /** Display data for the app consent screen. */
-  describeConsent(pendingId: string): ConsentDescription;
+  /** Display data for the app consent screen; only the user it was parked for. */
+  describeConsent(pendingId: string, userId: string): Promise<ConsentDescription>;
   /** Grant consent + mint the authorization code (session user must match). */
   approveConsent(pendingId: string, userId: string): Promise<{ readonly redirectTo: string }>;
   /** Deny consent — redirects with `error=access_denied`. */
-  denyConsent(pendingId: string, userId: string): { readonly redirectTo: string };
+  denyConsent(pendingId: string, userId: string): Promise<{ readonly redirectTo: string }>;
+  /** The user's consents for this resource. */
+  listConsents(userId: string): Promise<readonly GrantedConsent[]>;
+  /** Take a client's consent back and end its tokens. */
+  revokeConsent(userId: string, clientId: string): Promise<void>;
+  /** End every grant of the user, of every client. */
+  revokeUser(userId: string): Promise<void>;
 } {
   const now = options.now ?? (() => Date.now());
-  const refreshTtlMs = options.refreshTtlMs ?? 14 * 24 * 60 * 60_000;
-  const stores = options.stores;
+  const { grants, pending } = options.stores;
+  const server: Server = {
+    options,
+    now,
+    keyring: createKeyring({
+      grants,
+      issuer: options.issuer.replace(/\/$/, ""),
+      secret:
+        options.secret ?? (() => process.env["OKE_AUTH_SECRET"] ?? "oke-dev-auth-secret-change-me"),
+      now,
+    }),
+    refreshTtlMs: options.refreshTtlMs ?? 14 * 24 * 60 * 60_000,
+    issuer: options.issuer.replace(/\/$/, ""),
+    clients: new Map(),
+  };
 
-  const findPending = (pendingId: string): PendingAuthorizeRow => {
-    const row = stores.pending.get(pendingId);
-    if (!row || row.expiresAt <= now()) {
+  const findPending = async (pendingId: string, userId: string): Promise<PendingAuthorizeRow> => {
+    const row = await pending.find(pendingId, now());
+    if (!row || !row.identifier.startsWith(CONSENT_IDENTIFIER)) {
+      throw new OAuthError("invalid_request", "unknown or expired consent request");
+    }
+    if (row.identifier !== `${CONSENT_IDENTIFIER}${userId}`) {
+      throw new OAuthError("access_denied", "consent user mismatch");
+    }
+    return JSON.parse(row.value) as PendingAuthorizeRow;
+  };
+  /** Answer a pending consent: one caller does. */
+  const takePending = async (pendingId: string, userId: string): Promise<PendingAuthorizeRow> => {
+    const row = await findPending(pendingId, userId);
+    if (!(await pending.consume(pendingId, now()))) {
       throw new OAuthError("invalid_request", "unknown or expired consent request");
     }
     return row;
@@ -200,22 +235,26 @@ export function createOauthAs(options: OauthAsOptions): {
           return undefined;
         case JWKS_PATH:
           if (info.method === "GET") {
-            return Response.json(stores.keys.jwks());
+            try {
+              return Response.json(await server.keyring.jwks());
+            } catch (err) {
+              return jsonError(err);
+            }
           }
           return undefined;
         case TOKEN_PATH:
-          if (info.method === "POST") return handleToken(request, options, now, refreshTtlMs);
+          if (info.method === "POST") return handleToken(request, server);
           return undefined;
         case AUTHORIZE_PATH:
-          if (info.method === "GET") return handleAuthorize(request, options, now);
+          if (info.method === "GET") return handleAuthorize(request, server).catch(jsonError);
           return undefined;
         default:
           return undefined;
       }
     },
 
-    describeConsent(pendingId) {
-      const row = findPending(pendingId);
+    async describeConsent(pendingId, userId) {
+      const row = await findPending(pendingId, userId);
       return {
         clientId: row.clientId,
         clientName: row.clientName,
@@ -225,40 +264,35 @@ export function createOauthAs(options: OauthAsOptions): {
     },
 
     async approveConsent(pendingId, userId) {
-      const row = findPending(pendingId);
-      if (row.userId !== userId) throw new OAuthError("access_denied", "consent user mismatch");
-      upsertConsent(stores, {
-        userId: row.userId,
+      const row = await takePending(pendingId, userId);
+      await grants.grantConsent({
+        userId,
         clientId: row.clientId,
         clientName: row.clientName,
         resource: row.resource,
         scope: row.scope,
         now: now(),
       });
-      const raw = await mintAuthorizationCode(stores, {
-        userId: row.userId,
+      const raw = await mintAuthorizationCode(options.stores, {
+        userId,
         clientId: row.clientId,
         redirectUri: row.redirectUri,
         resource: row.resource,
         scope: row.scope,
         codeChallenge: row.codeChallenge,
-        jkt: null,
         now: now(),
       });
-      stores.pending.delete(pendingId);
       return {
         redirectTo: appendQuery(row.redirectUri, {
           code: raw,
-          iss: options.issuer.replace(/\/$/, ""),
+          iss: server.issuer,
           ...(row.state !== undefined ? { state: row.state } : {}),
         }),
       };
     },
 
-    denyConsent(pendingId, userId) {
-      const row = findPending(pendingId);
-      if (row.userId !== userId) throw new OAuthError("access_denied", "consent user mismatch");
-      stores.pending.delete(pendingId);
+    async denyConsent(pendingId, userId) {
+      const row = await takePending(pendingId, userId);
       return {
         redirectTo: appendQuery(row.redirectUri, {
           error: "access_denied",
@@ -266,6 +300,27 @@ export function createOauthAs(options: OauthAsOptions): {
           ...(row.state !== undefined ? { state: row.state } : {}),
         }),
       };
+    },
+
+    async listConsents(userId) {
+      const rows = await grants.listConsents(userId, options.resource);
+      return rows.map((row) => ({
+        clientId: row.clientId,
+        clientName: row.clientName,
+        scope: [...row.scope],
+        resource: row.resource,
+        grantedAt: row.grantedAt,
+        updatedAt: row.updatedAt,
+      }));
+    },
+
+    async revokeConsent(userId, clientId) {
+      await grants.revokeGrants({ userId, clientId, resource: options.resource }, now());
+    },
+
+    async revokeUser(userId) {
+      await pending.invalidate(`${CONSENT_IDENTIFIER}${userId}`, now());
+      await grants.revokeGrants({ userId }, now());
     },
   };
 }
@@ -278,23 +333,12 @@ export interface ConsentDescription {
   readonly resource: string;
 }
 
-/** Backwards-compatible alias for the edge handler alone. */
-export const createOauthAsEdge = (
-  options: OauthAsOptions,
-): ((
-  request: Request,
-  info: { readonly method: string; readonly path: string },
-) => Promise<Response | undefined>) => createOauthAs(options).edge;
-
 /* ------------------------------------------------------------------ */
 /* Authorize                                                           */
 /* ------------------------------------------------------------------ */
 
-async function handleAuthorize(
-  request: Request,
-  options: OauthAsOptions,
-  now: () => number,
-): Promise<Response> {
+async function handleAuthorize(request: Request, server: Server): Promise<Response> {
+  const { options, now, issuer } = server;
   const url = new URL(request.url);
   const failRedirect = (redirectUri: string, code: string, description: string, state?: string) =>
     Response.redirect(
@@ -315,24 +359,30 @@ async function handleAuthorize(
   const challenge = url.searchParams.get("code_challenge");
   const challengeMethod = url.searchParams.get("code_challenge_method");
 
-  let client: ClientCacheRow;
+  if (clientId === null) return jsonError(new OAuthError("invalid_request", "missing client_id"));
   try {
-    if (clientId === null) {
-      throw new OAuthError("invalid_request", "missing client_id");
-    }
-    client = await resolveCimdClient(options.stores.clientCache, clientId, now(), options.fetchDoc);
+    assertClientId(clientId, issuer);
   } catch (err) {
-    return Response.json(oauthErrorBody(err), { status: statusOf(err) });
-  }
-  if (redirectUri === null || !client.metadata.redirect_uris.includes(redirectUri)) {
-    return Response.json(
-      oauthErrorBody(new OAuthError("invalid_request", "redirect_uri not registered")),
-      { status: 400 },
-    );
+    return jsonError(err);
   }
 
-  // Narrow to non-null for the rest of the handler.
-  const resolvedClientId: string = clientId;
+  // The human signs in before anything is fetched: an anonymous request
+  // cannot make this server call out.
+  const userId = await resolveUserId(request, options);
+  if (userId === undefined) {
+    const next = encodeURIComponent(AUTHORIZE_PATH + url.search);
+    return Response.redirect(`${issuer}/auth/sign-in?next=${next}`, 302);
+  }
+
+  let client: ClientCacheRow;
+  try {
+    client = await resolveCimdClient(server.clients, clientId, now(), options.fetchDoc);
+  } catch (err) {
+    return jsonError(err);
+  }
+  if (redirectUri === null || !client.metadata.redirect_uris.includes(redirectUri)) {
+    return jsonError(new OAuthError("invalid_request", "redirect_uri not registered"));
+  }
 
   if (responseType !== "code") {
     return failRedirect(
@@ -358,18 +408,8 @@ async function handleAuthorize(
 
   const requestedScopes = scopeRaw !== null ? scopeRaw.split(" ").filter(Boolean) : [];
 
-  // The human must already have a gate.auth user-plane session.
-  const userId = await resolveUserId(request, options);
-  if (userId === undefined) {
-    const loginUrl = new URL(AUTHORIZE_PATH, url.origin);
-    loginUrl.search = url.search;
-    return Response.redirect(
-      `${url.origin}/auth/sign-in?next=${encodeURIComponent(loginUrl.pathname + loginUrl.search)}`,
-      302,
-    );
-  }
-
-  const existing = findConsent(options.stores.consents, userId, resolvedClientId, options.resource);
+  const { grants, pending } = options.stores;
+  const existing = await grants.findConsent(userId, clientId, options.resource);
   const covered =
     existing !== undefined &&
     existing.revokedAt === null &&
@@ -379,41 +419,46 @@ async function handleAuthorize(
     // Hand the decision to the app's own consent screen: park the fully
     // validated context server-side; the screen only ever sees a pending id.
     const pendingId = cryptoId();
-    options.stores.pending.set(pendingId, {
-      id: pendingId,
+    const parked: PendingAuthorizeRow = {
       userId,
-      clientId: resolvedClientId,
+      clientId,
       clientName: client.metadata.client_name ?? null,
       redirectUri,
       resource: options.resource,
       scope: requestedScopes,
       codeChallenge: challenge,
-      state,
-      expiresAt: now() + OAUTH_CODE_TTL_MS * 10,
+      ...(state !== undefined ? { state } : {}),
+    };
+    const t = now();
+    await pending.add({
+      id: pendingId,
+      identifier: `${CONSENT_IDENTIFIER}${userId}`,
+      value: JSON.stringify(parked),
+      expiresAt: t + CONSENT_TTL_MS,
+      createdAt: t,
+      consumedAt: null,
+      attempts: 0,
     });
     const target = options.consentPath ?? "/oauth/consent";
     return Response.redirect(
-      appendQuery(target.startsWith("/") ? `${url.origin}${target}` : target, {
-        consent: pendingId,
-      }),
+      appendQuery(target.startsWith("/") ? `${issuer}${target}` : target, { consent: pendingId }),
       302,
     );
   }
 
   const code = await mintAuthorizationCode(options.stores, {
     userId,
-    clientId: resolvedClientId,
+    clientId,
     redirectUri,
     resource: options.resource,
-    scope: requestedScopes.length > 0 ? requestedScopes : (existing?.scope ?? []),
+    scope: requestedScopes.length > 0 ? requestedScopes : existing.scope,
     codeChallenge: challenge,
-    jkt: null,
     now: now(),
   });
   return Response.redirect(
     appendQuery(redirectUri, {
       code,
-      iss: options.issuer.replace(/\/$/, ""),
+      iss: issuer,
       ...(state !== undefined ? { state } : {}),
     }),
     302,
@@ -426,12 +471,7 @@ async function handleAuthorize(
 
 type FormParams = URLSearchParams;
 
-async function handleToken(
-  request: Request,
-  options: OauthAsOptions,
-  now: () => number,
-  refreshTtlMs: number,
-): Promise<Response> {
+async function handleToken(request: Request, server: Server): Promise<Response> {
   let form: FormParams;
   try {
     const raw = await request.text();
@@ -442,10 +482,10 @@ async function handleToken(
   const grantType = form.get("grant_type");
   try {
     if (grantType === "authorization_code") {
-      return jsonOk(await tokenByCode(request, form, options, now, refreshTtlMs));
+      return jsonOk(await tokenByCode(request, form, server));
     }
     if (grantType === "refresh_token") {
-      return jsonOk(await tokenByRefresh(request, form, options, now, refreshTtlMs));
+      return jsonOk(await tokenByRefresh(request, form, server));
     }
     throw new OAuthError("unsupported_grant_type", "only authorization_code and refresh_token");
   } catch (err) {
@@ -453,18 +493,24 @@ async function handleToken(
   }
 }
 
-function tokenEndpointUrl(options: OauthAsOptions, _incoming: Request): string {
-  return `${options.issuer.replace(/\/$/, "")}/oauth/token`;
+/** The thumbprint of the key the request's DPoP proof shows. */
+async function proofKey(request: Request, server: Server, now: number): Promise<string> {
+  // DPoP is mandatory (locked decision 2) — the proof binds the token to this
+  // client's key via cnf.jkt. Its URL is the issuer's, not the one a proxy sends.
+  const proof = request.headers.get("dpop");
+  if (!proof) throw new OAuthError("invalid_request", "DPoP proof required");
+  const htu = `${server.issuer}${TOKEN_PATH}`;
+  return jwkThumbprint(await verifyDpopProof(proof, { htm: "POST", htu, now }));
 }
 
 async function tokenByCode(
   request: Request,
   form: FormParams,
-  options: OauthAsOptions,
-  now: () => number,
-  refreshTtlMs: number,
+  server: Server,
 ): Promise<TokenResponse> {
-  const t = now();
+  const { options, refreshTtlMs } = server;
+  const { grants } = options.stores;
+  const t = server.now();
   const code = form.get("code");
   const clientId = form.get("client_id");
   const redirectUri = form.get("redirect_uri");
@@ -480,53 +526,37 @@ async function tokenByCode(
     throw new OAuthError("invalid_target", `resource must be ${options.resource}`);
   }
 
-  const codeHash = await hashSecret(code);
-  const row = [...options.stores.authCodes.values()].find((r) => r.codeHash === codeHash);
+  const row = await grants.findCode(await hashSecret(code));
   if (!row) throw new OAuthError("invalid_grant", "unknown authorization code");
-  if (row.consumedAt !== null) throw new OAuthError("invalid_grant", "authorization code replayed");
-  if (row.expiresAt <= t) throw new OAuthError("invalid_grant", "authorization code expired");
   if (row.clientId !== clientId) throw new OAuthError("invalid_grant", "client mismatch");
   if (row.redirectUri !== redirectUri)
     throw new OAuthError("invalid_grant", "redirect_uri mismatch");
   if (row.resource !== resource) throw new OAuthError("invalid_target", "resource mismatch");
-
-  const expectedChallenge = await pkceS256(verifier);
-  if (expectedChallenge !== row.codeChallenge) {
+  if ((await pkceS256(verifier)) !== row.codeChallenge) {
     throw new OAuthError("invalid_grant", "PKCE verification failed");
   }
+  const jkt = await proofKey(request, server, t);
+  // Used twice: whoever used it first may not be who asked for it.
+  const replayed = async (): Promise<never> => {
+    await grants.revokeFamily(row.familyId, t);
+    throw new OAuthError("invalid_grant", "authorization code replayed");
+  };
+  if (row.consumedAt !== null) return replayed();
+  if (row.expiresAt <= t) throw new OAuthError("invalid_grant", "authorization code expired");
 
-  // DPoP is mandatory (locked decision 2) — the proof binds the token to
-  // this client's key via cnf.jkt from here forward.
-  const proof = request.headers.get("dpop");
-  if (!proof) throw new OAuthError("invalid_request", "DPoP proof required");
-  const htu = tokenEndpointUrl(options, request);
-  const jwk = await verifyDpopProof(proof, { htm: "POST", htu, now: t, accessToken: undefined });
-  const jkt = await jwkThumbprint(jwk);
-  if (row.jkt !== null && row.jkt !== jkt) {
-    throw new OAuthError("invalid_grant", "DPoP key mismatch for this authorization");
-  }
-
-  row.consumedAt = t;
-
-  return issueTokenPair(options, {
-    userId: row.userId,
-    clientId: row.clientId,
-    resource: row.resource,
-    scope: row.scope,
-    jkt,
-    now: t,
-    refreshTtlMs,
-  });
+  const { pair, response } = await buildTokenPair(server, { ...row, jkt, now: t });
+  if (!(await grants.redeemCode(row.id, pair, t, t + refreshTtlMs))) return replayed();
+  return response;
 }
 
 async function tokenByRefresh(
   request: Request,
   form: FormParams,
-  options: OauthAsOptions,
-  now: () => number,
-  refreshTtlMs: number,
+  server: Server,
 ): Promise<TokenResponse> {
-  const t = now();
+  const { options } = server;
+  const { grants } = options.stores;
+  const t = server.now();
   const raw = form.get("refresh_token");
   const clientId = form.get("client_id");
   const resource = form.get("resource");
@@ -536,44 +566,27 @@ async function tokenByRefresh(
   if (resource !== options.resource) {
     throw new OAuthError("invalid_target", `resource must be ${options.resource}`);
   }
-  const hash = await hashSecret(raw);
-  const row = [...options.stores.refreshTokens.values()].find((r) => r.hash === hash);
+  const row = await grants.findRefresh(await hashSecret(raw));
   if (!row) throw new OAuthError("invalid_grant", "unknown refresh token");
 
   // Rotation with family reuse detection (same model as oke_refresh_tokens).
-  if (row.usedAt !== null || row.revokedAt !== null) {
-    revokeRefreshFamily(options.stores.refreshTokens, row.familyId, t);
-    revokeUserClientAccessTokens(options.stores.accessTokens, row.userId, row.clientId, t);
+  const reused = async (): Promise<never> => {
+    await grants.revokeFamily(row.familyId, t);
     throw new OAuthError("invalid_grant", "refresh token reuse detected; family revoked");
-  }
+  };
+  if (row.usedAt !== null || row.revokedAt !== null) return reused();
   if (row.expiresAt <= t) throw new OAuthError("invalid_grant", "refresh token expired");
   if (row.clientId !== clientId) throw new OAuthError("invalid_grant", "client mismatch");
   if (row.resource !== resource) throw new OAuthError("invalid_target", "resource mismatch");
-
-  const proof = request.headers.get("dpop");
-  if (!proof) throw new OAuthError("invalid_request", "DPoP proof required");
-  const htu = tokenEndpointUrl(options, request);
-  const jwk = await verifyDpopProof(proof, { htm: "POST", htu, now: t });
-  const jkt = await jwkThumbprint(jwk);
+  const jkt = await proofKey(request, server, t);
   if (row.jkt !== jkt) {
     throw new OAuthError("invalid_grant", "DPoP key mismatch for this grant");
   }
 
-  // Rotate: burn this row, issue a fresh pair bound to the same key and
-  // the SAME family so reuse detection can revoke everything downstream.
-  row.usedAt = t;
-  row.revokedAt = t;
-
-  return issueTokenPair(options, {
-    userId: row.userId,
-    clientId: row.clientId,
-    resource: row.resource,
-    scope: row.scope,
-    jkt,
-    now: t,
-    refreshTtlMs,
-    familyId: row.familyId,
-  });
+  // The next pair keeps the key and the family, so reuse ends all of it.
+  const { pair, response } = await buildTokenPair(server, { ...row, jkt, now: t });
+  if (!(await grants.rotateRefresh(row.id, pair, t))) return reused();
+  return response;
 }
 
 /* ------------------------------------------------------------------ */
@@ -589,72 +602,55 @@ export interface TokenResponse {
   readonly scope: string;
 }
 
-async function issueTokenPair(
-  options: OauthAsOptions,
+/** Sign an access token and make the rows of it and its refresh token. */
+async function buildTokenPair(
+  server: Server,
   input: {
     userId: string;
     clientId: string;
     resource: string;
     scope: readonly string[];
+    familyId: string;
     jkt: string;
     now: number;
-    refreshTtlMs: number;
-    /** Continue an existing refresh family (rotation keeps the same id). */
-    familyId?: string;
   },
-): Promise<TokenResponse> {
+): Promise<{ readonly pair: TokenPairRows; readonly response: TokenResponse }> {
+  const { userId, clientId, resource, scope, familyId, jkt, now } = input;
   const jti = cryptoId();
   const expiresInSec = Math.floor(OAUTH_ACCESS_TTL_MS / 1000);
   const claims: OAuthAccessClaims = {
-    iss: options.issuer.replace(/\/$/, ""),
-    sub: input.userId,
-    client_id: input.clientId,
-    aud: input.resource,
-    scope: input.scope.join(" "),
-    iat: Math.floor(input.now / 1000),
-    exp: Math.floor(input.now / 1000) + expiresInSec,
+    iss: server.issuer,
+    sub: userId,
+    client_id: clientId,
+    aud: resource,
+    scope: scope.join(" "),
+    iat: Math.floor(now / 1000),
+    exp: Math.floor(now / 1000) + expiresInSec,
     jti,
-    cnf: { jkt: input.jkt },
+    cnf: { jkt },
   };
-  const accessToken = await signAccessToken(options.stores.keys, claims);
-
-  options.stores.accessTokens.set(jti, {
-    id: jti,
-    userId: input.userId,
-    clientId: input.clientId,
-    resource: input.resource,
-    scope: input.scope,
-    jkt: input.jkt,
-    expiresAt: input.now + OAUTH_ACCESS_TTL_MS,
-    revokedAt: null,
-    createdAt: input.now,
-  });
-
+  const accessToken = await signAccessToken(await server.keyring.signing(), claims);
   const refreshRaw = `ort_${cryptoId()}`;
-  const familyId = input.familyId ?? cryptoId();
-  // Keyed by row id — a family keeps multiple generations side by side so
-  // reuse detection can find (and revoke) every one of them.
-  const rowId = cryptoId();
-  options.stores.refreshTokens.set(rowId, {
-    id: rowId,
-    familyId,
-    userId: input.userId,
-    clientId: input.clientId,
-    resource: input.resource,
-    scope: input.scope,
-    jkt: input.jkt,
-    hash: await hashSecret(refreshRaw),
-    expiresAt: input.now + input.refreshTtlMs,
-    usedAt: null,
-    revokedAt: null,
-  });
-
+  const grant = { familyId, userId, clientId, resource, scope, jkt, revokedAt: null };
   return {
-    access_token: accessToken,
-    token_type: "DPoP",
-    expires_in: expiresInSec,
-    refresh_token: refreshRaw,
-    scope: input.scope.join(" "),
+    pair: {
+      access: { id: jti, ...grant, expiresAt: now + OAUTH_ACCESS_TTL_MS, createdAt: now },
+      // A family keeps its generations side by side, so reuse finds them all.
+      refresh: {
+        id: cryptoId(),
+        ...grant,
+        hash: await hashSecret(refreshRaw),
+        expiresAt: now + server.refreshTtlMs,
+        usedAt: null,
+      },
+    },
+    response: {
+      access_token: accessToken,
+      token_type: "DPoP",
+      expires_in: expiresInSec,
+      refresh_token: refreshRaw,
+      scope: scope.join(" "),
+    },
   };
 }
 
@@ -674,108 +670,21 @@ export async function mintAuthorizationCode(
     resource: string;
     scope: readonly string[];
     codeChallenge: string;
-    jkt: string | null;
     now: number;
   },
 ): Promise<string> {
   const raw = `oac_${cryptoId()}`;
-  const id = cryptoId();
-  stores.authCodes.set(id, {
-    id,
+  const { now, ...grant } = input;
+  await stores.grants.addCode({
+    id: cryptoId(),
     codeHash: await hashSecret(raw),
-    userId: input.userId,
-    clientId: input.clientId,
-    redirectUri: input.redirectUri,
-    resource: input.resource,
-    scope: input.scope,
-    codeChallenge: input.codeChallenge,
-    codeChallengeMethod: "S256",
-    jkt: input.jkt,
-    expiresAt: input.now + OAUTH_CODE_TTL_MS,
+    familyId: cryptoId(),
+    ...grant,
+    expiresAt: now + OAUTH_CODE_TTL_MS,
     consumedAt: null,
-    createdAt: input.now,
+    createdAt: now,
   });
-  pruneExpired(stores.authCodes, input.now);
   return raw;
-}
-
-/**
- * Approve consent for `(user, client)` covering the requested scopes
- * (called by the app's consent-approve Flow after the user clicks allow).
- *
- * @param stores - Store bundle
- * @param input - Consent context
- */
-export function upsertConsent(
-  stores: AsStoreBundle,
-  input: {
-    userId: string;
-    clientId: string;
-    clientName: string | null;
-    resource: string;
-    scope: readonly string[];
-    now: number;
-  },
-): void {
-  const key = consentKey(input.userId, input.clientId);
-  const existing = stores.consents.get(key);
-  if (existing && existing.revokedAt === null) {
-    const merged = [...new Set([...existing.scope, ...input.scope])];
-    stores.consents.set(key, { ...existing, scope: merged, updatedAt: input.now });
-    return;
-  }
-  stores.consents.set(key, {
-    userId: input.userId,
-    clientId: input.clientId,
-    clientName: input.clientName,
-    resource: input.resource,
-    scope: [...input.scope],
-    grantedAt: existing?.grantedAt ?? input.now,
-    updatedAt: input.now,
-    revokedAt: null,
-  });
-}
-
-function findConsent(
-  consents: Map<string, ConsentRow>,
-  userId: string,
-  clientId: string,
-  _resource: string,
-): ConsentRow | undefined {
-  return consents.get(consentKey(userId, clientId));
-}
-
-function consentKey(userId: string, clientId: string): string {
-  return `${userId}:${clientId}`;
-}
-
-function revokeRefreshFamily(
-  refreshes: Map<string, AsRefreshTokenRow>,
-  familyId: string,
-  at: number,
-): void {
-  for (const row of refreshes.values()) {
-    if (row.familyId === familyId && row.revokedAt === null) row.revokedAt = at;
-  }
-}
-
-function revokeUserClientAccessTokens(
-  tokens: Map<string, AccessTokenRow>,
-  userId: string,
-  clientId: string,
-  at: number,
-): void {
-  for (const row of tokens.values()) {
-    if (row.userId === userId && row.clientId === clientId && row.revokedAt === null) {
-      row.revokedAt = at;
-    }
-  }
-}
-
-function pruneExpired(codes: Map<string, AuthCodeRow>, now: number): void {
-  for (const [id, row] of codes) {
-    if (row.expiresAt <= now || row.consumedAt !== null) codes.delete(id);
-  }
 }
 
 async function resolveUserId(
@@ -786,7 +695,9 @@ async function resolveUserId(
   if (!resolver) return undefined;
   try {
     return await resolver(request);
-  } catch {
+  } catch (err) {
+    // A database that cannot say who this is has not said "nobody".
+    if (err instanceof AuthStoreUnavailableError) throw err;
     return undefined;
   }
 }
@@ -796,6 +707,7 @@ async function resolveUserId(
 /* ------------------------------------------------------------------ */
 
 function oauthErrorBody(err: unknown): { error: string; error_description?: string } {
+  if (isOutage(err)) return { error: "temporarily_unavailable" };
   if (err instanceof OAuthError) {
     return {
       error: err.code,
@@ -805,7 +717,12 @@ function oauthErrorBody(err: unknown): { error: string; error_description?: stri
   return { error: "server_error" };
 }
 
+function isOutage(err: unknown): boolean {
+  return err instanceof Error && err.name === "AuthStoreUnavailableError";
+}
+
 function statusOf(err: unknown): number {
+  if (isOutage(err)) return 503;
   if (err instanceof OAuthError) return err.status;
   return 500;
 }
@@ -839,4 +756,4 @@ async function pkceS256(verifier: string): Promise<string> {
 
 // Re-exported for tests / consent flows.
 export { createDpopSigner, decodeDpopProof, OAuthError };
-export { createAsStores, cryptoId, hashSecret } from "./stores.ts";
+export { bindAsStoresSql, createAsStores, cryptoId, hashSecret } from "./stores.ts";

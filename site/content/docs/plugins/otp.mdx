@@ -102,10 +102,13 @@ const { data } = await api.auth.verifyOtp({
 
 </Steps>
 
-<Callout type="info" title="Pre-account hijack defense (email)">
-  App-mode email verify proves inbox ownership. An **unverified** parked email+password account is
-  reclaimed (sessions revoked, hashes cleared, `emailVerified` set) before the OTP session. Verified
-  owners re-auth only.
+<Callout type="warn" title="An account whose email was never verified is reset">
+  App-mode email verify proves inbox ownership. An account whose email was **never verified** loses
+  every other way into it (password, two-factor, passkeys, linked accounts, API keys, OAuth grants)
+  before the OTP session.
+
+See [Magic link](/docs/plugins/magic-link) for why. Verified users only sign in.
+
 </Callout>
 
 ## Modes

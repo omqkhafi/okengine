@@ -98,6 +98,10 @@ Every sign-in gets the user's current scopes from `gate.auth.scopes`.
 
 - Five wrong codes end a login challenge, counted across instances, for TOTP, emailed and recovery
   codes. The next sign-in opens a new one. Step-up stops after five wrong codes within its window.
+- One user gets **20 wrong sign-in codes in an hour**, counted across challenges and instances, so
+  asking for a new challenge gives no new guesses. After that every code is refused, the right one
+  included, until the hour that began with the first wrong code is over. A right code clears the
+  count.
 - A TOTP code works once: the time step it belongs to, and earlier ones, are refused afterwards.
 - A recovery code works once.
 - A new sign-in replaces the user's earlier login challenge.
@@ -107,8 +111,12 @@ Every sign-in gets the user's current scopes from `gate.auth.scopes`.
 
 With a `store.sql`, the factor is a row in `oke_two_factor` (from `okeAuthTables`; see
 [Engine tables](/docs/reference/engine-tables)). The TOTP secret is sealed with a key derived from
-the auth secret, and recovery codes are stored as hashes. **Changing the auth secret makes the sealed
-TOTP secrets unreadable:** users have to enrol again. Challenges and grants are rows in
+the auth secret, and recovery codes are stored as hashes.
+
+**Changing the auth secret makes the sealed
+TOTP secrets unreadable:** users have to enrol again.
+
+Challenges and grants are rows in
 `oke_verifications`. Without a `store.sql`, all of it is kept in the process and a restart forgets
 it. A database that cannot be reached answers `503`: sign-in never goes on without the second factor.
 
@@ -190,9 +198,13 @@ enable is gated on Bearer.
 <Accordion title="verify always fails">
 
 Submit `{ challengeId, code }` from the sign-in challenge response. TOTP must be
-six digits (±1 window) and newer than the last one used. For `email_otp`, call
+six digits (±1 window) and newer than the last one used.
+
+For `email_otp`, call
 `twoFactorRequestEmailOtp({ challengeId })` to send the code. After five wrong
 codes the challenge is gone: sign in again.
+
+After 20 wrong codes in an hour, across challenges, every code is refused until the hour is over.
 
 </Accordion>
 </Accordions>

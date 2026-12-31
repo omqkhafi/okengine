@@ -56,7 +56,7 @@ describe("mcpOauth consent flows", () => {
     const flows = mcpOauthConsentFlows(plugin);
     const pendingId = await startConsent(app);
 
-    expect(await flows.view({ pendingId })).toEqual({
+    expect(await flows.view({ pendingId, userId: "user-1" })).toEqual({
       clientId: CLIENT_ID,
       clientName: "Test Agent",
       scope: ["mcp:tools"],
@@ -64,7 +64,7 @@ describe("mcpOauth consent flows", () => {
     });
     const approved = await flows.approve({ pendingId, userId: "user-1" });
     expect(new URL(approved.redirectTo).searchParams.get("code")).toBeTruthy();
-    await expect(flows.view({ pendingId })).rejects.toThrow("unknown or expired");
+    await expect(flows.view({ pendingId, userId: "user-1" })).rejects.toThrow("unknown or expired");
   });
 
   test("deny one, and another user cannot approve it", async () => {

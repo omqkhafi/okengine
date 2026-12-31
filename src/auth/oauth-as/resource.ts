@@ -14,7 +14,7 @@ import {
   type OAuthAccessClaims,
 } from "./crypto.ts";
 import { OAuthError } from "./errors.ts";
-import type { AsStoreBundle } from "./http.ts";
+import type { AsStore } from "./store.ts";
 
 /** What a verified access token stands for. */
 export interface VerifiedOAuthToken {
@@ -25,11 +25,13 @@ export interface VerifiedOAuthToken {
   readonly scopes: readonly string[];
   /** Token id (`jti`). */
   readonly tokenId: string;
+  /** Epoch ms the token expires. */
+  readonly expiresAt: number;
 }
 
 /** Options for {@link verifyOAuthAccessToken}. */
 export interface VerifyOAuthAccessTokenOptions {
-  readonly stores: Pick<AsStoreBundle, "keys" | "accessTokens">;
+  readonly stores: Pick<AsStore, "publicKey" | "findAccess">;
   /** Canonical resource URI. The token's `aud` must equal it exactly. */
   readonly resource: string;
   readonly now?: () => number;
@@ -43,20 +45,24 @@ export interface VerifyOAuthAccessTokenOptions {
  * @param token - Raw token (after `Bearer ` or `DPoP `)
  * @param options - Stores, resource, clock, request
  * @throws OAuthError `invalid_token` when it is forged, expired, revoked, for another resource, or presented without the key it is bound to
+ * @throws AuthStoreUnavailableError when the database cannot answer
  */
 export async function verifyOAuthAccessToken(
   token: string,
   options: VerifyOAuthAccessTokenOptions,
 ): Promise<VerifiedOAuthToken> {
   const now = (options.now ?? (() => Date.now()))();
-  const claims = await verifySignedJwt<OAuthAccessClaims>(options.stores.keys, token);
-  if (typeof claims.exp !== "number" || claims.exp * 1000 <= now) {
+  const claims = await verifySignedJwt<OAuthAccessClaims>(
+    (kid) => options.stores.publicKey(kid, now),
+    token,
+  );
+  if (typeof claims?.exp !== "number" || claims.exp * 1000 <= now) {
     throw new OAuthError("invalid_token", "access token expired");
   }
   if (claims.aud !== options.resource) {
     throw new OAuthError("invalid_token", "access token is for another resource");
   }
-  const row = options.stores.accessTokens.get(claims.jti);
+  const row = await options.stores.findAccess(claims.jti, now);
   if (row === undefined || row.revokedAt !== null || row.expiresAt <= now) {
     throw new OAuthError("invalid_token", "access token revoked");
   }
@@ -70,7 +76,8 @@ export async function verifyOAuthAccessToken(
     }
     const jwk = await verifyDpopProof(proof, {
       htm: options.request.method,
-      htu: options.request.url,
+      // Behind a proxy the app sees another host than the client signed.
+      htu: `${new URL(options.resource).origin}${new URL(options.request.url).pathname}`,
       now,
       accessToken: token,
     });
@@ -84,5 +91,6 @@ export async function verifyOAuthAccessToken(
     clientId: claims.client_id,
     scopes: [...row.scope],
     tokenId: claims.jti,
+    expiresAt: row.expiresAt,
   };
 }

@@ -12,6 +12,9 @@ export const OTP_SEAL_HKDF_INFO = "oke-otp-seal-v1";
 /** HKDF `info` of the sealed TOTP secret: a different key from the OTP one. */
 export const TOTP_SEAL_HKDF_INFO = "oke-totp-seal-v1";
 
+/** HKDF `info` of a sealed OAuth signing key: a different key again. */
+export const OAUTH_KEY_SEAL_HKDF_INFO = "oke-oauth-signing-key-seal-v1";
+
 const EMPTY_SALT = new Uint8Array(0);
 
 /**
@@ -58,6 +61,27 @@ export async function sealOtp(secret: string, otp: string): Promise<string> {
  */
 export async function sealTotpSecret(secret: string, totpSecret: string): Promise<string> {
   return seal(secret, TOTP_SEAL_HKDF_INFO, totpSecret);
+}
+
+/**
+ * Seal an Authorization Server's private signing key for `oke_oauth_signing_keys`.
+ *
+ * @param secret - Root auth secret
+ * @param jwk - Private JWK as JSON
+ */
+export async function sealSigningKey(secret: string, jwk: string): Promise<string> {
+  return seal(secret, OAUTH_KEY_SEAL_HKDF_INFO, jwk);
+}
+
+/**
+ * Unseal a key sealed by {@link sealSigningKey}.
+ *
+ * @param secret - Root auth secret
+ * @param blob - Base64 sealed blob
+ * @throws when another secret sealed it
+ */
+export async function unsealSigningKey(secret: string, blob: string): Promise<string> {
+  return unseal(secret, OAUTH_KEY_SEAL_HKDF_INFO, blob);
 }
 
 async function seal(secret: string, info: string, plaintext: string): Promise<string> {

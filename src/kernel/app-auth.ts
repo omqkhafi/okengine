@@ -81,6 +81,7 @@ export function wireGateAuth(options: WireGateAuthOptions): WiredGateAuth {
     verifications: auth.verifications,
     factors: auth.twoFactors,
     passkeys: auth.passkeys,
+    apiKeys: auth.apiKeyStore,
     reclaim: [],
   };
   setActiveGateAuthContext(context);
@@ -154,6 +155,7 @@ export function wireGateAuth(options: WireGateAuthOptions): WiredGateAuth {
         });
       }
       plugged = oauthResource;
+      context.reclaim.push((userId) => oauthResource.revokeUser(userId));
       if (auth.oauthResource !== undefined) return;
       // In place: the app and the method plugins already hold this binding.
       (authBinding as { oauth?: AppAuthBinding["oauth"] }).oauth = oauthResource;

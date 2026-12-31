@@ -7,6 +7,7 @@ import { describe, expect, test } from "bun:test";
 
 import { bindHostApiKeySql } from "../auth/api-key-sql.ts";
 import { createApiKeyStore } from "../auth/api-keys.ts";
+import { bindAsStoresSql, createAsStores } from "../auth/oauth-as/stores.ts";
 import { bindHostAuthSql } from "../auth/host-sql.ts";
 import {
   hostIdentityStore,
@@ -105,6 +106,11 @@ const cases: ReadonlyArray<readonly [string, string, Parameters<typeof stoppedWi
   ["identity", "oke_identities", (sql) => bindAuth(sql)],
   ["sessions", "oke_refresh_tokens", (sql) => bindAuth(sql)],
   ["verifications", "oke_verifications", (sql) => bindAuth(sql, createSessionStore())],
+  [
+    "OAuth server",
+    "oke_oauth_signing_keys",
+    (sql) => bindAsStoresSql(createAsStores(), sql as unknown as SqlConnection),
+  ],
   [
     "Console operators",
     "oke_operators",

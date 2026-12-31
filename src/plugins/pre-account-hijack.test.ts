@@ -11,8 +11,11 @@ import {
   completeVerifiedEmailSignIn,
   createIdentityStore,
   createUserWithPassword,
+  linkAccount,
+  resolveSignIn,
   type IdentityStore,
 } from "../auth/identity.ts";
+import { createApiKey, type ApiKeyStore } from "../auth/api-keys.ts";
 import { createSessionStore, issueSession } from "../auth/sessions.ts";
 import { oke } from "../kernel/app.ts";
 import { resetFlowSeq } from "../kernel/flow.ts";
@@ -84,9 +87,43 @@ describe("completeVerifiedEmailSignIn — pre-account reclaim", () => {
     expect(result.credentialsCompromised).toBe(true);
     expect(result.created).toBe(true);
 
-    const credential = await identities.findAccount("credential", "hijack@example.com");
-    expect(credential?.passwordHash).toBeNull();
+    expect(await identities.findAccount("credential", "hijack@example.com")).toBeUndefined();
     expect((await sessions.find(attackerSession.session.id, now()))?.revokedAt).toBe(5_000_000);
+  });
+
+  test("every other sign-in method the planter linked goes, the proven one stays", async () => {
+    const identities = createIdentityStore();
+    const sessions = createSessionStore();
+    const now = () => 5_500_000;
+    const email = "linked@example.com";
+    const planted = await createUserWithPassword(identities, {
+      email,
+      password: PLANTED_PASSWORD,
+      now,
+    });
+    const methods = [
+      { provider: "oauth:google", providerAccountId: "attacker-google" },
+      { provider: "username", providerAccountId: "attacker" },
+      { provider: "otp", providerAccountId: "+966500000000" },
+    ];
+    for (const method of methods) {
+      await linkAccount(identities, { ...method, userId: planted.id, now });
+    }
+
+    const result = await completeVerifiedEmailSignIn(identities, sessions, {
+      provider: "magic-link",
+      providerAccountId: email,
+      email,
+      now,
+    });
+
+    for (const method of methods) {
+      expect(await resolveSignIn(identities, method)).toBeUndefined();
+    }
+    expect(
+      (await resolveSignIn(identities, { provider: "magic-link", providerAccountId: email }))?.user
+        .id,
+    ).toBe(result.user.id);
   });
 
   test("verified owner re-auth attaches passwordless without purging password", async () => {
@@ -149,8 +186,7 @@ describe("CVE-2026-67327 — HTTP pre-account hijack", () => {
     expect(session.data.userId).toBe(planted.data.userId);
     expect((await identities.findUser(planted.data.userId))?.emailVerified).toBe(true);
 
-    const credential = await identities.findAccount("credential", "hijack@example.com");
-    expect(credential?.passwordHash).toBeNull();
+    expect(await identities.findAccount("credential", "hijack@example.com")).toBeUndefined();
 
     const signIn = await app.fetch(
       jsonPost("/auth/sign-in/email", {
@@ -165,6 +201,36 @@ describe("CVE-2026-67327 — HTTP pre-account hijack", () => {
       jsonPost("/auth/refresh", { refreshToken: planted.data.refreshToken }),
     );
     expect(refresh.status).not.toBe(200);
+
+    await app.stop();
+  });
+
+  test("reclaim revokes the API keys made before the email was proven", async () => {
+    const app = emailAuthApp("magic-link");
+    await app.boot({ env: "test" });
+    const identities = app.identities as IdentityStore;
+    const planted = await createUserWithPassword(identities, {
+      email: "keys@example.com",
+      password: PLANTED_PASSWORD,
+    });
+    const keys = (app as unknown as { apiKeys: ApiKeyStore }).apiKeys;
+    const { row } = await createApiKey(keys, {
+      plane: "user",
+      name: "planted",
+      scopes: [],
+      creatorId: planted.id,
+      creatorScopes: [],
+    });
+
+    const req = await app.fetch(
+      jsonPost("/auth/magic-link/request", { email: "keys@example.com" }),
+    );
+    const { data: challenge } = (await req.json()) as { data: { devToken: string } };
+    const verify = await app.fetch(
+      jsonPost("/auth/magic-link/verify", { token: challenge.devToken }),
+    );
+    expect(verify.status).toBe(200);
+    expect(keys.keys.get(row.id)?.revokedAt).not.toBeNull();
 
     await app.stop();
   });
@@ -198,8 +264,7 @@ describe("CVE-2026-67327 — HTTP pre-account hijack", () => {
     expect(session.data.userId).toBe(planted.data.userId);
     expect((await identities.findUser(planted.data.userId))?.emailVerified).toBe(true);
 
-    const credential = await identities.findAccount("credential", "otp-hijack@example.com");
-    expect(credential?.passwordHash).toBeNull();
+    expect(await identities.findAccount("credential", "otp-hijack@example.com")).toBeUndefined();
 
     const signIn = await app.fetch(
       jsonPost("/auth/sign-in/email", {

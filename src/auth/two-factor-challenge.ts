@@ -21,6 +21,12 @@ export const DEFAULT_STEP_UP_TTL_MS = 5 * 60 * 1000;
 /** Wrong codes one challenge, or one window of step-ups, allows. */
 export const MAX_TWO_FACTOR_ATTEMPTS = 5;
 
+/** Wrong sign-in codes one user may send in {@link TWO_FACTOR_USER_WINDOW_MS}. */
+export const MAX_TWO_FACTOR_USER_ATTEMPTS = 20;
+
+/** The window {@link MAX_TWO_FACTOR_USER_ATTEMPTS} counts in, from the first wrong code. */
+export const TWO_FACTOR_USER_WINDOW_MS = 60 * 60 * 1000;
+
 /** What a privileged step-up was asked for. */
 export type StepUpPurpose = "enroll" | "change" | "disable";
 
@@ -188,6 +194,21 @@ export async function consumeStepUp(
   return id !== undefined && (await store.consume(id, now));
 }
 
+/** Count one guess on a counter of the user that lasts `ttlMs`. */
+async function countGuess(
+  store: VerificationStore,
+  id: string,
+  max: number,
+  ttlMs: number,
+  now: number,
+): Promise<boolean> {
+  await store.renew(row(id, id, "", now, ttlMs));
+  return (await store.attempt(id, max, now)) !== undefined;
+}
+
+const stepUpGuesses = (userId: string) => `2fa-step-up:${userId}`;
+const loginGuesses = (userId: string) => `2fa-guess:${userId}`;
+
 /**
  * Count one step-up guess of the user, on every instance.
  *
@@ -196,18 +217,22 @@ export async function consumeStepUp(
  * @param now - Clock
  * @returns False when the window has no guess left
  */
-export async function countStepUpGuess(
+export function countStepUpGuess(
   store: VerificationStore,
   userId: string,
   now: number,
 ): Promise<boolean> {
-  const id = `2fa-step-up:${userId}`;
-  await store.renew(row(id, id, "", now, DEFAULT_TWO_FACTOR_CHALLENGE_TTL_MS));
-  return (await store.attempt(id, MAX_TWO_FACTOR_ATTEMPTS, now)) !== undefined;
+  return countGuess(
+    store,
+    stepUpGuesses(userId),
+    MAX_TWO_FACTOR_ATTEMPTS,
+    DEFAULT_TWO_FACTOR_CHALLENGE_TTL_MS,
+    now,
+  );
 }
 
 /**
- * Forget the counted guesses after a right code.
+ * Forget the counted step-up guesses after a right code.
  *
  * @param store - Verification store
  * @param userId - User
@@ -218,5 +243,43 @@ export async function clearStepUpGuesses(
   userId: string,
   now: number,
 ): Promise<void> {
-  await store.consume(`2fa-step-up:${userId}`, now);
+  await store.consume(stepUpGuesses(userId), now);
+}
+
+/**
+ * Count one sign-in code of the user, across every challenge and instance: a new
+ * challenge does not give new guesses.
+ *
+ * @param store - Verification store
+ * @param userId - User
+ * @param now - Clock
+ * @returns False after {@link MAX_TWO_FACTOR_USER_ATTEMPTS} wrong ones in an hour
+ */
+export function countLoginGuess(
+  store: VerificationStore,
+  userId: string,
+  now: number,
+): Promise<boolean> {
+  return countGuess(
+    store,
+    loginGuesses(userId),
+    MAX_TWO_FACTOR_USER_ATTEMPTS,
+    TWO_FACTOR_USER_WINDOW_MS,
+    now,
+  );
+}
+
+/**
+ * Forget the counted sign-in guesses after a right code.
+ *
+ * @param store - Verification store
+ * @param userId - User
+ * @param now - Clock
+ */
+export async function clearLoginGuesses(
+  store: VerificationStore,
+  userId: string,
+  now: number,
+): Promise<void> {
+  await store.consume(loginGuesses(userId), now);
 }

@@ -53,8 +53,8 @@ export interface IdentityStore {
   createAccount(account: UserAccountRow): Promise<void>;
   /** Mark the user's email proven. */
   verifyEmail(userId: string, at: number): Promise<void>;
-  /** Drop every password of the user. */
-  clearPasswords(userId: string, at: number): Promise<void>;
+  /** Drop every sign-in method of the user, password included, except `keep`. */
+  removeOtherAccounts(userId: string, keep: SignInMethod): Promise<void>;
 }
 
 /**
@@ -110,11 +110,13 @@ export function createIdentityStore(): IdentityStore {
       const row = users.get(userId);
       if (row) Object.assign(row, { emailVerified: true, updatedAt: at });
     },
-    async clearPasswords(userId, at) {
-      for (const row of accounts.values()) {
-        if (row.userId !== userId || row.passwordHash === null) continue;
-        row.passwordHash = null;
-        row.updatedAt = at;
+    async removeOtherAccounts(userId, keep) {
+      for (const [id, row] of accounts) {
+        if (row.userId !== userId) continue;
+        if (row.provider === keep.provider && row.providerAccountId === keep.providerAccountId) {
+          continue;
+        }
+        accounts.delete(id);
       }
     },
   };
@@ -477,7 +479,8 @@ export interface CompleteVerifiedEmailSignInOptions {
   readonly now?: () => number;
   /**
    * Run while reclaiming an unverified account, before the email is marked
-   * proven: drop what the planter added (second factor, passkeys).
+   * proven: drop what the planter added outside the sign-in methods (second
+   * factor, passkeys, API keys, OAuth grants).
    */
   readonly onReclaim?: (userId: string) => Promise<void>;
 }
@@ -497,8 +500,9 @@ export interface VerifiedEmailSignInResult extends LinkedCredential {
  * Unlike {@link linkAccount}, this path may reclaim an existing email
  * owner because the challenge consumption proved inbox ownership:
  * - Existing `provider:email` → re-auth (ensure `emailVerified`).
- * - Unverified email owner → revoke sessions, clear password hashes, mark
- *   verified, attach the passwordless credential (pre-account hijack fix).
+ * - Unverified email owner → drop every sign-in method but the proven one,
+ *   revoke sessions, drop what else was added, mark verified, attach the
+ *   passwordless credential (pre-account hijack fix).
  * - Verified email owner → attach passwordless credential; no credential purge.
  * - No owner → provision a new verified user.
  *
@@ -534,27 +538,28 @@ async function completeOnce(
   const now = options.now ?? (() => Date.now());
   const t = now();
 
-  // 1. Existing passwordless credential → re-auth (no purge).
+  // 1. Existing passwordless credential → re-auth (no purge for a proven email).
   const linked = await store.findAccount(provider, providerAccountId);
-  if (linked) {
-    const user = await store.findUser(linked.userId);
-    if (user) {
-      if (!user.emailVerified) {
-        await store.verifyEmail(user.id, t);
-        Object.assign(user, { emailVerified: true, updatedAt: t });
-      }
-      return { user, account: linked, created: false, credentialsCompromised: false };
+  const linkedUser = linked ? await store.findUser(linked.userId) : undefined;
+  if (linked && linkedUser && (linkedUser.emailVerified || linkedUser.email !== email)) {
+    if (!linkedUser.emailVerified) {
+      await store.verifyEmail(linkedUser.id, t);
+      Object.assign(linkedUser, { emailVerified: true, updatedAt: t });
     }
+    return { user: linkedUser, account: linked, created: false, credentialsCompromised: false };
   }
 
-  const emailOwner = await store.findUserByEmail(email);
+  const emailOwner = linkedUser ?? (await store.findUserByEmail(email));
   if (emailOwner) {
     const wasUnverified = !emailOwner.emailVerified;
     if (wasUnverified) {
-      // Pre-account hijack: attacker planted an unverified password account.
-      // The password goes first, so it cannot open a session after the revoke.
-      await store.clearPasswords(emailOwner.id, t);
+      // Pre-account hijack: whoever made the account may have added any sign-in
+      // method to it. The password goes first, so it cannot open a session after
+      // the revoke; the second pass drops what a still-open session linked.
+      const proven = { provider, providerAccountId };
+      await store.removeOtherAccounts(emailOwner.id, proven);
       await revokePrincipalSessions(sessions, "user", emailOwner.id, t);
+      await store.removeOtherAccounts(emailOwner.id, proven);
       await options.onReclaim?.(emailOwner.id);
       await store.verifyEmail(emailOwner.id, t);
       Object.assign(emailOwner, { emailVerified: true, updatedAt: t });

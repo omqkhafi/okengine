@@ -372,6 +372,21 @@ describe.skipIf(!db)("sign-ins in PostgreSQL", () => {
     await stop(b);
   }, 30_000);
 
+  test("a proven email drops the password of an unverified account, as oke_app", async () => {
+    const app = await boot("sign-ins-reclaim");
+    const planted = await signUp(app, "reclaim@example.com");
+    const asked = await post(app, "/auth/magic-link/request", { email: "reclaim@example.com" });
+    const proven = await post(app, "/auth/magic-link/verify", { token: asked.data["devToken"] });
+    expect(proven.status).toBe(200);
+    expect(proven.data["userId"]).toBe(planted.userId);
+    const again = await post(app, "/auth/sign-in/email", {
+      email: "reclaim@example.com",
+      password: PASSWORD,
+    });
+    expect(again.status).not.toBe(200);
+    await stop(app);
+  }, 30_000);
+
   test("one email signed up on both at once makes one user", async () => {
     const a = await boot("sign-ins-email");
     const b = await boot("sign-ins-email");
@@ -466,6 +481,25 @@ describe.skipIf(!db)("sign-ins in PostgreSQL", () => {
       post(app, "/auth/two-factor/verify", { challengeId: data["challengeId"], code });
     for (let i = 0; i < 5; i++) expect((await guess(i % 2 ? a : b, "000000")).status).not.toBe(200);
     expect((await guess(b, await totp(user.secret))).status).not.toBe(200);
+    await stop(a);
+    await stop(b);
+  }, 30_000);
+
+  test("twenty wrong codes across challenges and instances refuse the right one for an hour", async () => {
+    const a = await boot("plugins-guess-user");
+    const b = await boot("plugins-guess-user");
+    const user = await careful(a, "guess-user");
+    const challenge = async () => (await signInName(a, "guess-user")).data["challengeId"] as string;
+    const send = (app: App, challengeId: string, code: string) =>
+      post(app, "/auth/two-factor/verify", { challengeId, code });
+    let id = "";
+    for (let i = 0; i < 20; i++) {
+      if (i % 5 === 0) id = await challenge();
+      expect((await send(i % 2 ? a : b, id, "000000")).status).not.toBe(200);
+    }
+    expect((await send(b, await challenge(), await totp(user.secret))).status).not.toBe(200);
+    now += 3_600_000;
+    expect((await send(b, await challenge(), await totp(user.secret))).status).toBe(200);
     await stop(a);
     await stop(b);
   }, 30_000);

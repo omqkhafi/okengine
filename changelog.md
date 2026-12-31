@@ -16,6 +16,9 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### App auth
 
+- **The MCP OAuth server keeps its grants in the database.** An app that plugs `mcpOauth()` and has a `store.sql` needs `okeOauthTables` (with `okeAuthTables`) from `okengine/tables` in its schema, or boot stops with `OKE1115`. Run `oke db generate` and `oke migrate` before the new version starts. Clients sign in once more: the old grants were in process memory. It also needs `gate.auth.secret` or `OKE_AUTH_SECRET`, which seals the signing key.
+- **`mcpOauthConsentFlows(...).view` takes `{ pendingId, userId }`** and refuses another user's request.
+- **Client metadata is fetched from public addresses only**, without redirects. A `client_id` on the issuer's own host or a private network is refused; pass `fetchDoc` to allow one.
 - **The sign-in plugins keep their data.** `username()`, `otp()`, `passkey()` and `twoFactor()` now read and write the database. `okeAuthTables` gains `oke_two_factor` and `oke_passkeys`: run `oke db generate` and `oke migrate` before the new version starts. Users of two-factor and passkeys enrol again.
 - **An account is created or signed in to, never both.** `linkOrProvision` and `LinkOrProvisionOptions` are removed from `okengine/auth`; use `resolveSignIn` (a proven sign-in), `linkAccount` (add a method to the signed-in user) or `provisionUser` (a new account). Signing up a name that exists is refused, and so is linking an account that belongs to another user.
 - **Removed exports and options.** `createUsernameStore`, `UsernameStore`, `UsernameRow` and `username({ usernames })`; `createPhoneStore`, `PhoneStore` and `otp({ phones })`; `createPendingTwoFactorStore`, `createStepUpStore`, `PendingTwoFactorStore`, `StepUpStore`, `StepUpGrant` and `twoFactor({ pending, stepUp })`; `issueChallenge`, `getChallenge`, `findActiveForUser`, `hasActiveChallenge`, `consumeChallenge`, `invalidateActiveForUser`, `grantStepUp`, `consumeStepUp`, `hasStepUp` and `IssueChallengeOptions`. `TwoFactorStore` and `PasskeyStore` are now async with new methods (`createTwoFactorStore`, `createPasskeyStore`), and a custom `VerificationStore` needs `renew` and `find`.
@@ -238,6 +241,8 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### App auth
 
+- `mcpOauthConsentFlows` gains `list({ userId })` and `revoke({ userId, clientId })`. Revoking ends the client's tokens.
+- `okeOauthTables` in `okengine/tables`, and a [docs page for `mcpOauth()`](/docs/plugins/mcp-oauth).
 - `mcpOauth({ userFromRequest })` names the signed-in user at `/oauth/authorize`. The plugin had no way to do so, so it never parked a consent.
 
 #### Database roles
@@ -266,7 +271,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Scopes are read where they live, on every request, not frozen at sign-in. New `gate.auth.scopes` (`({ userId, tenantId }) => scopes`) says what a user holds now: roles, grants, memberships, whatever the app keeps. A session keeps the scopes it was minted with, minus any the source no longer gives the user, from the next request. Sign-in mints from it (it minted `[]` before), and a refresh narrows to it, so a refresh never brings back a scope the user lost. Without `gate.auth.scopes` a session keeps what it was minted with, as before. Migration: none.
 - The scope cache lives at most 60 s per session (OAuth token) and is dropped by one signal. `emitAuthChange({ kind })` and `onAuthChange(fn)` from `okengine/auth`; role, grant, API key, and tenant-membership changes (`upsertRole`, `setRoleGrants`, `revokeApiKey`, `updateApiKey`, `addMember`, `removeMember`, `upsertTenantRole`, `deleteTenant`) call it. The signal is in-process: another instance sees a change when its entry expires, so 60 s is the longest a downgrade can last there. A key store with `reload` (a durable table another process writes) is also re-read once a minute, so a key revoked elsewhere stops within 60 s.
 - Removing a member from a tenant (`removeMember`), or deleting the tenant, ends that user's sessions in that tenant (`revokeTenantSessions`) from the next request. Sessions in other tenants are untouched.
-- OAuth access tokens from the Authorization Server (`mcpOauth`) are accepted by the app. New `gate.auth.oauthResource: { stores, resource }`; `Authorization: DPoP <token>` is read next to `Bearer`. A token is verified (signature, expiry, `aud` equal to the resource, the `oke_oauth_access_tokens` row not revoked, the DPoP proof for its key) and becomes the user it was issued for, with the token's granted scopes narrowed to what the user holds now. Tenant-role scopes are added only inside the token's grant. Without `gate.auth.scopes` the user's current scopes are unknown and the token holds none (fail closed).
+- OAuth access tokens from the Authorization Server (`mcpOauth`) are accepted by the app. New `gate.auth.oauthResource: { stores, resource }`; `Authorization: DPoP <token>` is read next to `Bearer`. A token is verified (signature, expiry, `aud` equal to the resource, the `oke_oauth_access_tokens` row not revoked, the DPoP proof for its key, whose URL is the origin of `resource` plus the request path) and becomes the user it was issued for, with the token's granted scopes narrowed to what the user holds now. Tenant-role scopes are added only inside the token's grant. Without `gate.auth.scopes` the user's current scopes are unknown and the token holds none (fail closed).
 
 #### Schema facts
 
@@ -587,6 +592,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### App auth
 
+- A restart no longer loses the MCP OAuth server's signing key, refresh tokens and consents, and two instances sign with one key.
+- `/oauth/authorize` builds its redirects from `issuer`, not from the request's origin, so it works behind a TLS proxy.
+- `/oauth/jwks` publishes the signing key before the first token.
+- A DPoP proof with another `typ` or `alg`, and a malformed token or proof, are refused as OAuth errors.
 - An OAuth callback takes the flow that matches its `state`. It consumed the first active flow before, so two sign-ins at once could fail each other.
 - Keel and the `shorter` starter spread `okeAuthTables`, which `gate.auth` needs on PostgreSQL.
 
@@ -765,6 +774,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### Sign-ins
 
+- **A code or refresh token could be used several times, in v0.24.1 too.** Concurrent requests each got tokens. Using one is now atomic across instances, and replaying a used code revokes the tokens it issued.
+- **Anyone could make the server fetch a URL, in v0.24.1 too.** `GET /oauth/authorize` fetched the `client_id` before any sign-in, private addresses and redirects included, with no size or time limit. A user now signs in first, only public addresses are fetched, and the issuer's own host is refused.
+- **Reclaiming an unverified account kept the accounts linked to it, in v0.24.1 too.** A magic link or code now drops every other way in: password, username, phone, linked OAuth accounts, second factor, passkeys, user API keys and MCP OAuth grants.
+- **Wrong two-factor codes were counted per challenge only, in v0.24.1 too.** A new challenge gave five more guesses. A user now has 20 wrong codes an hour across challenges and instances.
 - **Two-factor was forgotten on a restart, in v0.24.1 too.** `twoFactor()` kept factors in process memory, so after a restart or deploy, and on every other instance, a user who had two-factor on signed in with the password alone. Factors are now in `oke_two_factor`. After upgrading, ask users of two-factor and passkeys to enrol again: the old data was only in memory.
 - Magic link and `otp()` sign-ins ask for the second factor. Before, only password sign-ins did.
 - A TOTP secret is stored sealed with a key derived from the auth secret, and recovery codes as hashes.

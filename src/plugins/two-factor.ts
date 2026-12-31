@@ -11,8 +11,10 @@ import { IdentityError, ensureUserExists, getUserById, normalizeEmail } from "..
 import { patchActiveGateAuthContext } from "../auth/method-context.ts";
 import { sealOtp, sealTotpSecret, unsealTotpSecret } from "../auth/otp-seal.ts";
 import {
+  clearLoginGuesses,
   clearStepUpGuesses,
   consumeStepUp,
+  countLoginGuess,
   countStepUpGuess,
   findStepUp,
   getChallenge,
@@ -266,7 +268,9 @@ export function twoFactor(opts: TwoFactorOptions = {}): PluginDef {
       if (!challenge) return refused();
       const row = await factors.find(challenge.userId);
       if (!row?.enabled || row.method !== challenge.method) return refused();
-      // Counted before the code is checked, on every instance.
+      // Counted before the code is checked, on every instance: per user across
+      // challenges, then per challenge.
+      if (!(await countLoginGuess(verifications, challenge.userId, now))) return refused();
       const guesses = await verifications.attempt(challenge.id, MAX_TWO_FACTOR_ATTEMPTS, now);
       if (guesses === undefined) return refused();
       if (!(await verifyCurrentFactor(row, input.code, now))) {
@@ -274,6 +278,7 @@ export function twoFactor(opts: TwoFactorOptions = {}): PluginDef {
         return refused();
       }
       if (!(await verifications.consume(challenge.id, now))) return refused();
+      await clearLoginGuesses(verifications, challenge.userId, now);
       return finishSignIn(
         { sessions: runtime.sessions, crypto: runtime.crypto, context },
         challenge.userId,

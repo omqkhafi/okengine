@@ -266,6 +266,8 @@ export const app = oke({ name: "notes", gate: { auth: { secret, scopes } } }).pl
 );
 ```
 
+Setup, tables, consent flows and revoking are on [MCP OAuth](/docs/plugins/mcp-oauth).
+
 For an Authorization Server you run yourself (`createOauthAs`), pass its stores and resource. An
 explicit `oauthResource` wins over the plugin.
 
@@ -283,14 +285,14 @@ request is sent to `/auth/sign-in`. `mcpOauthConsentFlows` reads the same stores
 
 ```typescript
 const oauthServer = mcpOauth({ issuer, resource, userFromRequest });
-const consent = mcpOauthConsentFlows(oauthServer); // view · approve · deny
+const consent = mcpOauthConsentFlows(oauthServer); // view · approve · deny · list · revoke
 app.plug(oauthServer);
 ```
 
-Pass `userId` to `approve` and `deny` from `fx.auth.userId`, never from the request body.
+Pass each Flow its `userId` from `fx.auth.userId`, never from the request body.
 
 A token is accepted when its signature, expiry, audience (equal to `resource`), database row (not
-revoked), and DPoP proof all hold. It becomes the user it was issued for, holding the scopes the user
+revoked), and DPoP proof all hold. The proof names the origin of `resource` plus the request path. It becomes the user it was issued for, holding the scopes the user
 consented to **and** still holds. Tenant-role scopes are added only inside that grant. Without
 `gate.auth.scopes` the user's current scopes are unknown, so the token holds none.
 

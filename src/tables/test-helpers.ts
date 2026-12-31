@@ -16,7 +16,13 @@ import { columnTenancy } from "okmodel/tenancy";
 import { testing } from "okmodel/testing";
 
 import { ENGINE_SCHEMA } from "../drivers/engine-schema.ts";
-import { okeAuthTables, okeConsoleTables, okeTables, okeVaultTables } from "./index.ts";
+import {
+  okeAuthTables,
+  okeConsoleTables,
+  okeOauthTables,
+  okeTables,
+  okeVaultTables,
+} from "./index.ts";
 
 /** Engine tables beyond core that a suite wants. */
 export interface OkeTestModelOptions {
@@ -24,6 +30,8 @@ export interface OkeTestModelOptions {
   readonly auth?: boolean;
   /** Add `okeVaultTables`. */
   readonly vault?: boolean;
+  /** Add `okeOauthTables`. */
+  readonly oauth?: boolean;
   /** Add `okeConsoleTables` (schema `oke_console`). */
   readonly console?: boolean;
 }
@@ -38,6 +46,7 @@ export function okeTestSchema(options: OkeTestModelOptions = {}) {
     tables: [
       ...okeTables,
       ...(options.auth === true ? okeAuthTables : []),
+      ...(options.oauth === true ? okeOauthTables : []),
       ...(options.vault === true ? okeVaultTables : []),
       ...(options.console === true ? okeConsoleTables : []),
     ],
@@ -215,6 +224,7 @@ const pgliteTemplates = new Map<string, Promise<string>>();
 function pgliteTemplate(options: OkeTestModelOptions): Promise<string> {
   const key = JSON.stringify([
     options.auth === true,
+    options.oauth === true,
     options.vault === true,
     options.console === true,
   ]);

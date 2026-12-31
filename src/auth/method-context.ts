@@ -7,6 +7,7 @@
  */
 
 import type { PasswordHashOptions } from "../runtime/types.ts";
+import { revokeUserApiKeys, type ApiKeyStore } from "./api-keys.ts";
 import type { BreachCheckFn } from "./breach-check.ts";
 import type { IdentityStore } from "./identity.ts";
 import type { LiveScopes } from "./live-scopes.ts";
@@ -57,6 +58,8 @@ export interface ActiveGateAuthContext {
   readonly factors?: TwoFactorStore;
   /** Passkeys, for `passkey()`. */
   readonly passkeys?: PasskeyStore;
+  /** API keys of the app: a reclaim revokes the user's. */
+  readonly apiKeys?: ApiKeyStore;
   /** Run when a proven email reclaims an unverified account. */
   readonly reclaim: Array<(userId: string) => Promise<void>>;
   /** Registered by `.plug(twoFactor())`. */
@@ -102,6 +105,7 @@ export function reclaimOf(
   context: ActiveGateAuthContext | undefined,
 ): (userId: string) => Promise<void> {
   return async (userId) => {
+    if (context?.apiKeys) await revokeUserApiKeys(context.apiKeys, userId, context.now);
     for (const drop of context?.reclaim ?? []) await drop(userId);
   };
 }

@@ -4,7 +4,9 @@
 
 import { describe, expect, test } from "bun:test";
 import {
+  clearLoginGuesses,
   consumeStepUp,
+  countLoginGuess,
   countStepUpGuess,
   getChallenge,
   grantStepUp,
@@ -49,6 +51,16 @@ describe("two-factor challenges", () => {
     for (let i = 0; i < 5; i++) expect(await countStepUpGuess(store, "u1", 1_000 + i)).toBe(true);
     expect(await countStepUpGuess(store, "u1", 2_000)).toBe(false);
     expect(await countStepUpGuess(store, "u1", 1_000 + 600_000)).toBe(true);
+  });
+
+  test("sign-in guesses: twenty per hour, cleared by a right code", async () => {
+    const store = createVerificationStore();
+    for (let i = 0; i < 20; i++) expect(await countLoginGuess(store, "u1", 1_000 + i)).toBe(true);
+    expect(await countLoginGuess(store, "u1", 1_000 + 3_599_999)).toBe(false);
+    expect(await countLoginGuess(store, "u2", 2_000)).toBe(true);
+    expect(await countLoginGuess(store, "u1", 1_000 + 3_600_000)).toBe(true);
+    await clearLoginGuesses(store, "u1", 1_000 + 3_600_001);
+    expect(await countLoginGuess(store, "u1", 1_000 + 3_600_002)).toBe(true);
   });
 
   test("twoFactorEmailOtpIdentifier namespaces by user", () => {

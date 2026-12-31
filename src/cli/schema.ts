@@ -75,6 +75,11 @@ export async function runSchemaGenerate(options: SchemaGenerateOptions = {}): Pr
     "oke_vault_audit",
     "oke_vault_master",
     "oke_vault_status",
+    "oke_oauth_signing_keys",
+    "oke_oauth_auth_codes",
+    "oke_oauth_access_tokens",
+    "oke_oauth_refresh_tokens",
+    "oke_oauth_consents",
     ...(options.extraTables ?? []),
   ]);
   if (authSchema) {
@@ -168,6 +173,11 @@ export async function schemaFingerprint(cwd: string, manifest?: Manifest): Promi
     "oke_vault_audit",
     "oke_vault_master",
     "oke_vault_status",
+    "oke_oauth_signing_keys",
+    "oke_oauth_auth_codes",
+    "oke_oauth_access_tokens",
+    "oke_oauth_refresh_tokens",
+    "oke_oauth_consents",
     ...authSchema.tableNames,
   ]);
   if (m?.stores) {

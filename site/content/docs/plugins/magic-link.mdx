@@ -64,10 +64,18 @@ const { data } = await api.auth.verifyMagicLink({ token });
 
 </Steps>
 
-<Callout type="info" title="Pre-account hijack defense">
-  Completing verify proves inbox ownership. An **unverified** email+password account parked on that
-  address is reclaimed (sessions revoked, hashes cleared, `emailVerified` set). Verified owners
-  re-auth only — no credential purge.
+<Callout type="warn" title="An account whose email was never verified is reset">
+  A user who never verified their email **loses the password, two-factor, passkeys and linked
+  accounts** (OAuth, username, phone) at their first magic link.
+
+Their sessions, API keys and [MCP OAuth](/docs/plugins/mcp-oauth) grants are revoked. Only the magic
+link stays, and `emailVerified` is set.
+
+Why: anyone can sign up with an address they do not own and wait for the owner to arrive. Nothing
+added before the inbox is proven is kept, so verify the email before a user adds sign-in methods.
+
+Verified users only sign in; nothing is removed.
+
 </Callout>
 
 ## Options
