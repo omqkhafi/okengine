@@ -9,7 +9,7 @@ import type { Manifest } from "../../manifest/types.ts";
 
 /** An assumed principal. */
 export interface ConsoleViewAs {
-  /** The gate the principal stands for (`public`, `member`). */
+  /** The gate the principal stands for (`public`, `member`); empty for a user no Gate fits. */
   readonly gate: string;
   /** The identity assumed; empty for a gate or the public. */
   readonly userId: string;
@@ -18,43 +18,37 @@ export interface ConsoleViewAs {
   readonly tenantId?: string;
 }
 
-/** An identity the picker offers. */
-export interface ViewAsIdentity {
+/** A user the picker chose, already looked up in the app. */
+export interface ViewAsUser {
   readonly id: string;
-  readonly scopes: readonly string[];
-  readonly status?: string;
-  readonly tenantId?: string | null;
+  /** Everything they hold where they are assumed. */
+  readonly all: readonly string[];
+  readonly tenantId: string | null;
 }
 
 /** What the picker sent, and what it is resolved against. */
 export interface ResolveViewAsInput {
   readonly asGate?: string | null;
-  readonly asUserId?: string | null;
-  readonly identities?: readonly ViewAsIdentity[];
+  readonly user?: ViewAsUser;
   readonly manifest?: Manifest | null;
 }
 
 /**
  * Resolve the picker's choice. `null` is the operator, or a choice that names nobody.
  *
- * @param input - Picker, identities and Manifest
+ * @param input - Picker, user and Manifest
  */
 export function resolveViewAs(input: ResolveViewAsInput): ConsoleViewAs | null {
   const asGate = input.asGate?.trim() || null;
-  const asUserId = input.asUserId?.trim() || null;
+  const { user } = input;
 
-  if (asUserId) {
-    const identity = (input.identities ?? []).find(
-      (row) => row.id === asUserId && row.status !== "disabled",
-    );
-    if (!identity) return null;
-    const gate = asGate ?? gateForScopes(identity.scopes, input.manifest);
-    if (!gate) return null;
+  // A picked user is always assumed: one that no Gate fits must not read as the operator.
+  if (user) {
     return {
-      gate,
-      userId: identity.id,
-      scopes: [...identity.scopes],
-      ...(identity.tenantId ? { tenantId: identity.tenantId } : {}),
+      gate: asGate ?? gateForScopes(user.all, input.manifest) ?? "",
+      userId: user.id,
+      scopes: [...user.all],
+      ...(user.tenantId ? { tenantId: user.tenantId } : {}),
     };
   }
 

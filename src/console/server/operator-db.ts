@@ -228,7 +228,6 @@ export function operatorTables(): readonly string[] {
     consoleTable(AUTH_TABLES.operators),
     consoleTable(AUTH_TABLES.operatorCredentials),
     consoleTable(AUTH_TABLES.operatorSsoLinks),
-    consoleTable(AUTH_TABLES.operatorRoles),
     consoleTable(AUTH_TABLES.operatorSessions),
     consoleTable(AUTH_TABLES.operatorRefreshTokens),
   ];
@@ -276,7 +275,6 @@ export async function loadOperatorStore(sql: SqlConnection): Promise<OperatorSto
   const ops = consoleTable(AUTH_TABLES.operators);
   const creds = consoleTable(AUTH_TABLES.operatorCredentials);
   const sso = consoleTable(AUTH_TABLES.operatorSsoLinks);
-  const roles = consoleTable(AUTH_TABLES.operatorRoles);
 
   const opRows = await sql.query(
     `SELECT id, email, name, status, mfa_enabled, invited_by, last_seen_at
@@ -322,15 +320,6 @@ export async function loadOperatorStore(sql: SqlConnection): Promise<OperatorSto
     store.ssoLinks.set(link.operatorId, list);
   }
 
-  const roleRows = await sql.query(`SELECT operator_id, role FROM ${roles}`);
-
-  for (const row of roleRows) {
-    const operatorId = String(row["operator_id"]);
-    const list = store.roles.get(operatorId) ?? [];
-    list.push(String(row["role"]));
-    store.roles.set(operatorId, list);
-  }
-
   return store;
 }
 
@@ -358,7 +347,6 @@ export async function persistOperator(
   const ops = consoleTable(AUTH_TABLES.operators);
   const creds = consoleTable(AUTH_TABLES.operatorCredentials);
   const sso = consoleTable(AUTH_TABLES.operatorSsoLinks);
-  const roles = consoleTable(AUTH_TABLES.operatorRoles);
 
   await sql.exec(
     `INSERT INTO ${ops}
@@ -391,10 +379,5 @@ export async function persistOperator(
       link.provider,
       link.subject,
     ]);
-  }
-
-  await sql.exec(`DELETE FROM ${roles} WHERE operator_id = ?`, [operatorId]);
-  for (const role of store.roles.get(operatorId) ?? []) {
-    await sql.exec(`INSERT INTO ${roles} (operator_id, role) VALUES (?, ?)`, [operatorId, role]);
   }
 }

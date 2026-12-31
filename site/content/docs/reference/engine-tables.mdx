@@ -55,7 +55,7 @@ export default schema({
 | `okeOauthTables`   | `oke`         | 5      | Signing keys, codes, tokens and consents of [MCP OAuth](/docs/plugins/mcp-oauth)       |
 | `okeTenantTables`  | `oke`         | 3      | Tenants, members and tenant roles of [`gate.auth.tenant`](/docs/elements/gate/tenancy) |
 | `okeVaultTables`   | `oke`         | 5      | Secrets, keys, audit, master, status                                                   |
-| `okeConsoleTables` | `oke_console` | 6      | Console operators and their sessions                                                   |
+| `okeConsoleTables` | `oke_console` | 5      | Console operators and their sessions                                                   |
 | `audit()`          | `oke`         | 1      | The [audit log](/docs/elements/store/audit) (optional, from `okengine/audit`)          |
 
 Every table is `global("engine state")`, and tenant ids are `text`.
@@ -211,7 +211,7 @@ Each engine table declares what the runtime login (`oke_app`) really does to it,
 
 The Console edits a row as `oke_app`: `oke_console` is a member of it with `inherit: false` and sets that role for the edit, so it can do nothing there that the runtime cannot. It reads as `oke_viewer` (`roles.reporting`), which holds `select` on the tables below: every column, or a named list that leaves out the `.hidden()` and `.sensitive()` ones (`oke_api_keys.hash`, the stored idempotency response, credential and identity secrets, refresh token hashes, OAuth signing keys and code hashes, verification codes and the email or phone they went to, TOTP secrets and recovery hashes, passkey public keys and credential ids, channel addresses). A schema that spreads `okeTables`, `okeAuthTables` or `okeTenantTables` therefore needs a `reporting` role, or `oke db generate` fails with OKM1910. Every starter declares it.
 
-The five [vault tables](#vault-tables) and the six [Console tables](#console-tables) are the exception: the viewer holds nothing on them. Only the built-in vault touches the first, and only the Console's operator store the second. The Console tables declare `grants: { app: [], console: [...], reporting: [] }`. That `console` key names the `console` role, so a schema that spreads `okeConsoleTables` fails with OKM1910 when `okmodel.config.ts` has none.
+The five [vault tables](#vault-tables) and the five [Console tables](#console-tables) are the exception: the viewer holds nothing on them. Only the built-in vault touches the first, and only the Console's operator store the second. The Console tables declare `grants: { app: [], console: [...], reporting: [] }`. That `console` key names the `console` role, so a schema that spreads `okeConsoleTables` fails with OKM1910 when `okmodel.config.ts` has none.
 
 | Table                      | `oke_app` may                  | Why                                                          |
 | -------------------------- | ------------------------------ | ------------------------------------------------------------ |
@@ -272,16 +272,17 @@ A Postgres app on the built-in vault without `VAULT_DATABASE_URL` stops with [OK
 
 ### Console tables
 
-The Console operator store connects as `oke_console` (`CONSOLE_DATABASE_URL`), never as the app login. These six tables give `oke_app` nothing (`app: []`), so the runtime gets `permission denied` on every statement, and give `oke_console`:
+The Console operator store connects as `oke_console` (`CONSOLE_DATABASE_URL`), never as the app login. These five tables give `oke_app` nothing (`app: []`), so the runtime gets `permission denied` on every statement, and give `oke_console`:
 
 | Table                         | `oke_console` may              | Why                                                  |
 | ----------------------------- | ------------------------------ | ---------------------------------------------------- |
 | `oke_operators`               | select, insert, update         | Upserted; never deleted                              |
 | `oke_operator_credentials`    | select, insert, update         | Upserted; never deleted                              |
 | `oke_operator_sso_links`      | select, insert, delete         | Replaced per operator (delete, then insert)          |
-| `oke_operator_roles`          | select, insert, delete         | Replaced per operator (delete, then insert)          |
 | `oke_operator_sessions`       | select, insert, update, delete | Issued, revoked, touched; deleted once expired       |
 | `oke_operator_refresh_tokens` | select, insert, update, delete | Rotated in place; deleted with their expired session |
+
+An operator has no roles: every operator holds `console:*`, so there is no operator role table. A database that applied an earlier schema still has `oke_operator_roles`, which nothing reads. `oke db generate` writes its `drop table`, and asks you to acknowledge the data loss (`OKM1511`).
 
 Without `CONSOLE_DATABASE_URL`, a project with a Postgres `DATABASE_URL` cannot start the Console: it stops with [OKE1117](/docs/reference/errors) and says to set the URL. A read-only Console would log nobody in (the claim wizard and every sign-in write these tables), and falling back to the app login would only fail on the first write. A project with no Postgres URL at all (a local PGlite store) has no roles, and keeps the local operator store under `.oke/console-pg`. `oke dev` creates `oke_console` and writes `CONSOLE_DATABASE_URL` to `.env.local`; `oke doctor` says how to set it. The viewer has its own URL, `VIEWER_DATABASE_URL` ([OKE1125](/docs/reference/errors)).
 

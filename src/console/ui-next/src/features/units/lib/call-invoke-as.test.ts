@@ -1,16 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { callInvokeAsReady, callInvokeAsToolbarLabel } from "../call/call-identity-menu.tsx";
-import type { FlowIdentity } from "@/client.ts";
-
-const IDENTITIES: readonly FlowIdentity[] = [
-  {
-    id: "user_demo",
-    email: "demo@example.com",
-    name: "Demo User",
-    status: "active",
-    scopes: ["member"],
-  },
-];
 
 describe("callInvokeAsReady", () => {
   test("Operator and Public are always ready", () => {
@@ -26,15 +15,15 @@ describe("callInvokeAsReady", () => {
 
 describe("callInvokeAsToolbarLabel", () => {
   test("labels Operator, Public, user, and policy", () => {
-    expect(callInvokeAsToolbarLabel({ asGate: null, asUserId: null }, IDENTITIES)).toBe("Operator");
-    expect(callInvokeAsToolbarLabel({ asGate: "public", asUserId: null }, IDENTITIES)).toBe(
-      "Public",
-    );
-    expect(callInvokeAsToolbarLabel({ asGate: "member", asUserId: "user_demo" }, IDENTITIES)).toBe(
-      "Demo User",
-    );
-    expect(callInvokeAsToolbarLabel({ asGate: "member", asUserId: null }, IDENTITIES)).toBe(
-      "As · member",
-    );
+    expect(callInvokeAsToolbarLabel({ asGate: null, asUserId: null })).toBe("Operator");
+    expect(callInvokeAsToolbarLabel({ asGate: "public", asUserId: null })).toBe("Public");
+    expect(
+      callInvokeAsToolbarLabel({
+        asGate: "member",
+        asUserId: "user_demo",
+        asUserLabel: "Demo User",
+      }),
+    ).toBe("Demo User");
+    expect(callInvokeAsToolbarLabel({ asGate: "member", asUserId: null })).toBe("As · member");
   });
 });

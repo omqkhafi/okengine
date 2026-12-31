@@ -6,28 +6,32 @@ import { describe, expect, test } from "bun:test";
 import {
   ACCESS_TTL_MS,
   createApiKeyStore,
-  createOperatorInviteStore,
   createOperatorStore,
   createSessionStore,
 } from "../../auth/index.ts";
-import { createRoleStore, setRoleGrants, upsertRole } from "../../auth/roles.ts";
+import { createIdentityStore } from "../../auth/identity.ts";
+import { createLiveScopes } from "../../auth/live-scopes.ts";
+import { resolveTenantAuth } from "../../auth/tenant-config.ts";
+import { addMember, createTenant, createTenantStore } from "../../auth/tenants.ts";
+import { roles as teamRoles } from "../../auth/team-roles.ts";
 import type { Manifest } from "../../manifest/types.ts";
 import type { WideEvent } from "../../runs/types.ts";
 import {
   accessCreateKey,
   accessRevokeKey,
-  accessSetRoleGrants,
   accessUpdateKey,
   effectivePermissions,
   expandAccessCeiling,
   isKeyUnused90d,
   KEY_UNUSED_MS,
   keyBlastRadius,
+  keyHolder,
+  keyMakerScopes,
   projectAccessPanel,
   residualAccessNote,
 } from "./access.ts";
 import { OkeError } from "../../kernel/errors.ts";
-import { createDefaultGateAuthStores } from "./gates.ts";
+import { createDirectory, directoryRoleMembers, directoryUsers } from "./directory.ts";
 
 const MANIFEST: Manifest = {
   oke: "1.0",
@@ -48,20 +52,60 @@ const MANIFEST: Manifest = {
   },
 };
 
-describe("projectAccessPanel", () => {
-  test("planes stay separate; grantable uses attenuation; hygiene surfaces", () => {
-    const auth = createDefaultGateAuthStores();
-    const operators = createOperatorStore();
-    operators.operators.set("op1", {
-      id: "op1",
-      email: "ops@example.com",
-      name: "Ops",
-      status: "active",
-      mfaEnabled: false,
-      invitedBy: null,
-      lastSeenAt: 1,
+const staleKey = (now: number) => ({
+  id: "key_stale",
+  plane: "user" as const,
+  hash: "x",
+  name: "Stale",
+  scopes: ["member"],
+  expiresAt: null,
+  rateLimit: null,
+  ipAllowlist: [],
+  creatorId: "u_ann",
+  creatorScopes: ["member"],
+  createdAt: now - KEY_UNUSED_MS - 1,
+  lastUsedAt: null,
+  revokedAt: null,
+});
+
+/** An app with a tenant `acme`: Ann is a viewer there, Bo its owner, Cy is suspended. */
+async function tenantApp(options: { required?: boolean } = {}) {
+  const identities = createIdentityStore();
+  for (const [id, name, status] of [
+    ["u_ann", "Ann", "active"],
+    ["u_bo", "Bo", "active"],
+    ["u_cy", "Cy", "suspended"],
+  ] as const) {
+    await identities.createUser({
+      id,
+      email: `${name.toLowerCase()}@acme.test`,
+      name,
+      emailVerified: true,
+      status,
+      createdAt: 1,
+      updatedAt: 1,
+      extra: {},
     });
-    operators.roles.set("op1", ["role_ops"]);
+  }
+  const declared = teamRoles({ owner: ["notes:write"], viewer: ["notes:read"] });
+  const tenants = createTenantStore();
+  tenants.roles = declared;
+  await createTenant(tenants, { id: "t_acme", name: "Acme", createdBy: "u_bo" });
+  await addMember(tenants, { tenantId: "t_acme", userId: "u_ann", role: "viewer" });
+  return createDirectory({
+    identities,
+    liveScopes: createLiveScopes(({ userId }) => (userId === "u_ann" ? ["member"] : [])),
+    tenant: resolveTenantAuth({
+      roles: declared,
+      ...(options.required ? { required: true } : {}),
+    }),
+    tenantStore: tenants,
+  });
+}
+
+describe("projectAccessPanel", () => {
+  test("planes stay separate; grantable uses attenuation; hygiene surfaces", async () => {
+    const operators = createOperatorStore();
     operators.operators.set("op_never", {
       id: "op_never",
       email: "never@example.com",
@@ -71,159 +115,145 @@ describe("projectAccessPanel", () => {
       invitedBy: null,
       lastSeenAt: null,
     });
-
-    const invites = createOperatorInviteStore();
     const now = () => 1_700_000_000_000;
-    invites.invites.set("inv1", {
-      id: "inv1",
-      email: "expired@example.com",
-      invitedBy: "op1",
-      createdAt: now() - KEY_UNUSED_MS,
-      expiresAt: now() - 1,
-      acceptedAt: null,
-    });
-
-    auth.apiKeys.keys.set("key_stale", {
-      id: "key_stale",
-      plane: "user",
-      hash: "x",
-      name: "Stale",
-      scopes: ["member"],
-      expiresAt: null,
-      rateLimit: null,
-      ipAllowlist: [],
-      creatorId: "op1",
-      creatorScopes: ["member"],
-      createdAt: now() - KEY_UNUSED_MS - 1,
-      lastUsedAt: null,
-      revokedAt: null,
-    });
+    const apiKeys = createApiKeyStore();
+    apiKeys.keys.set("key_stale", staleKey(now()));
 
     const projection = projectAccessPanel({
       manifest: MANIFEST,
-      roles: auth.roles,
-      apiKeys: auth.apiKeys,
+      apiKeys,
       operators,
-      invites,
-      identities: [
-        {
-          id: "user_demo",
-          email: "demo@example.com",
-          name: "Demo",
-          status: "active",
-          scopes: ["member"],
-        },
-      ],
-      roleMembers: auth.roleMembers,
-      actorScopes: ["console:*"],
+      directory: await tenantApp(),
       accessTtlMs: ACCESS_TTL_MS,
       now,
     });
 
-    expect(projection.operatorPlane.plane).toBe("operator");
-    expect(projection.userPlane.plane).toBe("user");
-    expect(projection.operatorPlane.users).toBeUndefined();
+    expect(projection.signIn).toBe(true);
+    expect(projection.tenancy).toBe("optional");
     expect(projection.userPlane.operators).toBeUndefined();
-
+    expect(projection.operatorPlane.roles).toBeUndefined();
+    expect(projection.userPlane.roles?.map((r) => r.name)).toEqual(["owner", "viewer"]);
     // Cross-plane scopes absent from grantable lists.
     expect(projection.operatorPlane.grantableScopes.every((s) => s.startsWith("console:"))).toBe(
       true,
     );
     expect(projection.userPlane.grantableScopes.every((s) => !s.startsWith("console:"))).toBe(true);
-
-    expect(projection.hygiene.unusedKeys.some((k) => k.id === "key_stale")).toBe(true);
-    expect(projection.userPlane.keys.find((k) => k.id === "key_stale")?.creatorId).toBe("op1");
-    expect(projection.userPlane.keys.find((k) => k.id === "key_stale")?.creatorScopes).toEqual([
-      "member",
-    ]);
-    expect(projection.hygiene.neverSignedInOperators.some((o) => o.id === "op_never")).toBe(true);
-    expect(projection.hygiene.expiredInvitations.some((i) => i.id === "inv1")).toBe(true);
+    expect(projection.hygiene.unusedKeys.map((k) => k.id)).toEqual(["key_stale"]);
+    expect(projection.userPlane.keys[0]).toMatchObject({ creatorId: "u_ann", tenantId: null });
+    expect(projection.hygiene.neverSignedInOperators.map((o) => o.id)).toEqual(["op_never"]);
   });
 
-  test("scope not held is not grantable (absence, not refusal)", () => {
-    const auth = createDefaultGateAuthStores();
+  test("an app with no sign-in has no users and no roles", () => {
     const projection = projectAccessPanel({
       manifest: MANIFEST,
-      roles: auth.roles,
-      apiKeys: auth.apiKeys,
+      apiKeys: createApiKeyStore(),
       operators: createOperatorStore(),
-      invites: createOperatorInviteStore(),
-      identities: [],
-      roleMembers: auth.roleMembers,
-      // Narrow ceiling — no booking:create.
-      actorScopes: ["console:store.sql:read"],
-      now: () => 0,
+      directory: null,
     });
-    expect(projection.userPlane.grantableScopes).not.toContain("booking:create");
-    expect(projection.operatorPlane.grantableScopes).toContain("console:store.sql:read");
-    expect(projection.operatorPlane.grantableScopes).not.toContain("console:store.sql:write");
-  });
-
-  test("issuer scopes drop role grants that are not in the catalog", () => {
-    const auth = createDefaultGateAuthStores();
-    setRoleGrants(auth.roles, "role_member", ["member", "booking:create"]);
-    const projection = projectAccessPanel({
-      manifest: {
-        oke: "1.0",
-        app: "keel-like",
-        flows: {},
-        gates: {
-          member: { kind: "policy", scopes: ["member"] },
-          "task:write": { kind: "policy", scopes: ["task:write"] },
-        },
-      },
-      roles: auth.roles,
-      apiKeys: auth.apiKeys,
-      operators: createOperatorStore(),
-      invites: createOperatorInviteStore(),
-      identities: [
-        {
-          id: "user_demo",
-          email: "demo@example.com",
-          name: "Demo",
-          status: "active",
-          scopes: ["member", "task:write"],
-        },
-      ],
-      roleMembers: auth.roleMembers,
-      actorScopes: ["console:*"],
-      now: () => 0,
-    });
-    expect(projection.userPlane.users?.[0]?.scopes).toEqual(["member", "task:write"]);
-    expect(projection.userPlane.users?.[0]?.scopes).not.toContain("booking:create");
+    expect(projection.signIn).toBe(false);
+    expect(projection.userPlane.roles).toEqual([]);
   });
 });
 
-describe("effectivePermissions", () => {
-  test("provenance shows which role granted which scope", () => {
-    const roles = createRoleStore();
-    upsertRole(roles, {
-      id: "role_member",
-      name: "member",
-      plane: "user",
-      description: "",
-    });
-    setRoleGrants(roles, "role_member", ["member", "booking:create"]);
-    const result = effectivePermissions({
+describe("the app's users and roles", () => {
+  test("users are found by email, name or id, one page at a time", async () => {
+    const directory = await tenantApp();
+    const first = await directoryUsers(directory, { limit: 2 });
+    expect(first.users.map((u) => u.id)).toEqual(["u_ann", "u_bo"]);
+    const second = await directoryUsers(directory, { limit: 2, after: first.next! });
+    expect(second.users.map((u) => u.id)).toEqual(["u_cy"]);
+    expect(second.next).toBeNull();
+    expect(second.users[0]?.status).toBe("disabled");
+    for (const search of ["ANN@acme", "Ann", "u_ann"]) {
+      expect((await directoryUsers(directory, { search })).users.map((u) => u.id)).toEqual([
+        "u_ann",
+      ]);
+    }
+    expect((await directoryUsers(directory, { search: "%" })).users).toEqual([]);
+  });
+
+  test("a member holds their session scopes and the role's, and roles count members", async () => {
+    const directory = await tenantApp();
+    const [ann] = (await directoryUsers(directory, { search: "u_ann" })).users;
+    expect(ann?.scopes).toEqual(["member"]);
+    expect(ann?.tenants).toEqual([
+      { id: "t_acme", name: "Acme", role: "viewer", scopes: ["member", "notes:read"] },
+    ]);
+    expect((await directoryRoleMembers(directory, {})).tenants).toEqual([
+      {
+        id: "t_acme",
+        name: "Acme",
+        roles: [
+          { role: "owner", members: 1 },
+          { role: "viewer", members: 1 },
+        ],
+      },
+    ]);
+  });
+
+  test("effective permissions say which role granted which scope", async () => {
+    const result = await effectivePermissions({
       kind: "user",
-      id: "user_demo",
-      roles,
+      id: "u_ann",
+      tenantId: "t_acme",
       apiKeys: createApiKeyStore(),
       operators: createOperatorStore(),
-      identities: [
-        {
-          id: "user_demo",
-          email: "d@x.com",
-          name: "Demo",
-          status: "active",
-          scopes: [],
-        },
-      ],
-      roleMembers: new Map([["role_member", ["user_demo"]]]),
+      directory: await tenantApp(),
     });
-    expect(result?.scopes.find((s) => s.scope === "booking:create")?.sources).toEqual([
-      { kind: "role", id: "role_member", name: "member" },
+    expect(result?.scopes).toEqual([
+      { scope: "member", sources: [{ kind: "direct", id: "u_ann", name: "Ann" }] },
+      { scope: "notes:read", sources: [{ kind: "role", id: "viewer", name: "viewer" }] },
     ]);
+  });
+});
+
+describe("who a user key is for", () => {
+  test("a real, active user in a tenant they are a member of", async () => {
+    const directory = await tenantApp();
+    await expect(keyHolder(null, "u_ann", undefined)).rejects.toThrow(/no sign-in/);
+    await expect(keyHolder(directory, undefined, "t_acme")).rejects.toThrow(/creatorUserId/);
+    await expect(keyHolder(directory, "ghost", "t_acme")).rejects.toThrow(/unknown user/);
+    await expect(keyHolder(directory, "u_cy", "t_acme")).rejects.toThrow(/disabled/);
+    await expect(keyHolder(directory, "u_ann", undefined)).rejects.toThrow(/tenantId is required/);
+    await expect(keyHolder(directory, "u_ann", "t_other")).rejects.toThrow(/not a member/);
+    expect(await keyHolder(directory, "u_ann", "t_acme")).toEqual({
+      userId: "u_ann",
+      tenantId: "t_acme",
+      session: ["member"],
+      all: ["member", "notes:read"],
+    });
+  });
+
+  test("it holds at most what the role gives, and stores the session's own scopes", async () => {
+    const directory = await tenantApp();
+    const holder = await keyHolder(directory, "u_ann", "t_acme");
+    const store = createApiKeyStore();
+    const input = {
+      plane: "user" as const,
+      name: "ci",
+      creatorId: holder.userId,
+      creatorScopes: holder.session,
+      ceiling: holder.all,
+      tenantId: holder.tenantId,
+      catalog: ["notes:write"],
+    };
+    await expect(accessCreateKey(store, { ...input, scopes: ["notes:write"] })).rejects.toThrow(
+      /OKE1403/,
+    );
+    const made = await accessCreateKey(store, { ...input, scopes: ["notes:read"] });
+    expect(made.row).toMatchObject({ tenantId: "t_acme", creatorScopes: ["member"] });
+  });
+
+  test("a change needs a maker who is still real and active", async () => {
+    const directory = await tenantApp();
+    await expect(keyMakerScopes(directory, { creatorId: "ghost" })).rejects.toThrow(/unknown/);
+    await expect(keyMakerScopes(directory, { creatorId: "u_cy" })).rejects.toThrow(/disabled/);
+    expect(await keyMakerScopes(directory, { creatorId: "u_ann", tenantId: "t_acme" })).toEqual([
+      "member",
+      "notes:read",
+    ]);
+    // A key kept after its maker left the tenant gains nothing.
+    expect(await keyMakerScopes(directory, { creatorId: "u_ann", tenantId: "gone" })).toEqual([]);
   });
 });
 
@@ -339,88 +369,6 @@ describe("accessCreateKey / revoke", () => {
     });
     expect(revoked?.revokedAt).toBe(2);
   });
-
-  test("setRoleGrants refuses scopes outside grantable", () => {
-    const roles = createRoleStore();
-    upsertRole(roles, {
-      id: "role_ops",
-      name: "ops",
-      plane: "operator",
-      description: "",
-    });
-    // A user scope on an operator role is the plane rule, whoever asks.
-    expect(() =>
-      accessSetRoleGrants({
-        roles,
-        roleId: "role_ops",
-        scopes: ["booking:create"],
-        actorScopes: ["console:store.sql:read"],
-        catalog: ["booking:create", "console:store.sql:read"],
-      }),
-    ).toThrow(/OKE1402/);
-  });
-});
-
-describe("resolveAccessKeyIssuer", () => {
-  test("user-plane create without creatorUserId fails; scopes cannot exceed the user", async () => {
-    const { resolveAccessKeyIssuer } = await import("./flows.ts");
-    const state = {
-      identities: [
-        {
-          id: "user_u",
-          email: "u@example.com",
-          name: "U",
-          status: "active" as const,
-          scopes: ["member"],
-        },
-      ],
-      roleMembers: new Map<string, string[]>(),
-      roles: createRoleStore(),
-      operators: { roles: new Map() },
-    };
-    expect(resolveAccessKeyIssuer(state as never, "op1", { plane: "user" })).toEqual({
-      error: "creatorUserId is required for user-plane keys",
-    });
-    const issued = resolveAccessKeyIssuer(state as never, "op1", {
-      plane: "user",
-      creatorUserId: "user_u",
-    });
-    expect(issued).toEqual({ creatorId: "user_u", creatorScopes: ["member"] });
-  });
-
-  test("user-plane ceiling includes role grants, not only identity.scopes", async () => {
-    const { resolveAccessKeyIssuer } = await import("./flows.ts");
-    const roles = createRoleStore();
-    upsertRole(roles, {
-      id: "role_member",
-      name: "member",
-      plane: "user",
-      description: "",
-    });
-    setRoleGrants(roles, "role_member", ["member", "task:write"]);
-    const issued = resolveAccessKeyIssuer(
-      {
-        identities: [
-          {
-            id: "user_u",
-            email: "u@example.com",
-            name: "U",
-            status: "active" as const,
-            scopes: ["member"],
-          },
-        ],
-        roleMembers: new Map([["role_member", ["user_u"]]]),
-        roles,
-        operators: { roles: new Map() },
-      } as never,
-      "op1",
-      { plane: "user", creatorUserId: "user_u" },
-    );
-    expect(issued).toEqual({
-      creatorId: "user_u",
-      creatorScopes: ["member", "task:write"],
-    });
-  });
 });
 
 describe("helpers", () => {
@@ -467,51 +415,6 @@ describe("delegation rule: nobody grants what they do not hold (OKE1403)", () =>
     throw new Error("expected a refusal");
   }
 
-  test("Console role editor: a role cannot gain a scope the editor lacks", async () => {
-    const roles = createRoleStore();
-    upsertRole(roles, {
-      id: "role_ops",
-      name: "ops",
-      plane: "operator",
-      description: "",
-    });
-    const err = await refused(() =>
-      accessSetRoleGrants({
-        roles,
-        roleId: "role_ops",
-        scopes: ["console:store.sql:read", "console:vault:read"],
-        actorScopes: ["console:store.sql:read"],
-        catalog: CATALOG,
-      }),
-    );
-    expect(err.code).toBe(1403);
-    expect(err.message).toContain("console:vault:read");
-    expect(err.message).toContain('role "role_ops"');
-    expect(roles.grants.get("role_ops")?.size).toBe(0);
-  });
-
-  test("Console role editor: scopes the role already has are not a new grant", () => {
-    const roles = createRoleStore();
-    upsertRole(roles, {
-      id: "role_ops",
-      name: "ops",
-      plane: "operator",
-      description: "",
-    });
-    setRoleGrants(roles, "role_ops", ["console:vault:read"]);
-    accessSetRoleGrants({
-      roles,
-      roleId: "role_ops",
-      scopes: ["console:vault:read", "console:store.sql:read"],
-      actorScopes: ["console:store.sql:read"],
-      catalog: CATALOG,
-    });
-    expect([...(roles.grants.get("role_ops") ?? [])].sort()).toEqual([
-      "console:store.sql:read",
-      "console:vault:read",
-    ]);
-  });
-
   test("Console API key creation", async () => {
     const err = await refused(() =>
       accessCreateKey(createApiKeyStore(), {
@@ -549,7 +452,7 @@ describe("delegation rule: nobody grants what they do not hold (OKE1403)", () =>
     expect(err.code).toBe(1403);
     expect(store.keys.get(created.row.id)?.scopes).toEqual(["console:store.sql:read"]);
 
-    const ok = accessUpdateKey(store, {
+    const ok = await accessUpdateKey(store, {
       keyId: created.row.id,
       scopes: ["console:store.sql:read", "console:vault:read"],
       actorScopes: ["console:*"],

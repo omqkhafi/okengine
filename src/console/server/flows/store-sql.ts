@@ -42,7 +42,7 @@ export function createStoreSql(state: ConsoleState) {
             tenant: input.tenant,
           });
         }
-        const assumed = consoleStoreRls(state, input);
+        const assumed = await consoleStoreRls(state, input);
         if (!assumed.ok) return fail("StoreNotFound", { ref: assumed.reason });
         if (input.asGate !== undefined) {
           fx.log.info("console.store.sql.asGate", {

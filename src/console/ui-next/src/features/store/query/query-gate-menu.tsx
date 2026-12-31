@@ -21,6 +21,7 @@ import {
   queryGateToolbarLabel,
   queryGateUserChoices,
   type QueryGateMode,
+  type QueryGateUserChoice,
   type RlsPickerValue,
 } from "../lib/query-gate.ts";
 import { storeLocale } from "../lib/store-text.ts";
@@ -50,25 +51,39 @@ export function QueryGateMenu({ manifest, value, onChange }: QueryGateMenuProps)
   const { asGate, asUserId } = value;
   const { dir, lang, text } = storeLocale();
   const gatesQuery = useGates(true);
-  const identitiesQuery = useFlowsIdentities();
+  const [userSearch, setUserSearch] = useState("");
+  const identitiesPage = useFlowsIdentities(userSearch).data;
   const catalog = useMemo(
     () => mergeRlsGateCatalog(rlsGateCatalog(manifest), gatesQuery.data ?? null),
     [manifest, gatesQuery.data],
   );
   const policies = useMemo(() => queryGatePolicyChoices(catalog), [catalog]);
   const users = useMemo(
-    () => queryGateUserChoices(identitiesQuery.data ?? [], catalog),
-    [identitiesQuery.data, catalog],
+    () => queryGateUserChoices(identitiesPage?.users ?? [], catalog, identitiesPage?.tenancy),
+    [identitiesPage, catalog],
   );
   const publicDetail =
     catalog.gates.find((gate) => gate.kind === "public")?.description ??
     "Intentionally unauthenticated.";
-  const mode = queryGateMode(asGate);
-  const active = asGate !== null;
+  const mode = queryGateMode(asGate, asUserId);
+  const active = asGate !== null || asUserId !== null;
   const [asTab, setAsTab] = useState<GateAsTab>(asUserId ? "user" : "policy");
   const selectedPolicy = policies.find((policy) => policy.id === asGate) ?? null;
-  const selectedUser = users.find((user) => user.id === asUserId && user.gate === asGate) ?? null;
-  const asEnabled = policies.length > 0 || users.length > 0;
+  const selectedUser =
+    users.find(
+      (user) => user.userId === asUserId && (user.tenantId ?? null) === (value.asTenantId ?? null),
+    ) ?? null;
+  const signIn = identitiesPage?.signIn ?? false;
+  const asEnabled = policies.length > 0 || signIn;
+
+  const pickUser = (user: QueryGateUserChoice): void => {
+    onChange({
+      asGate: user.gate || null,
+      asUserId: user.userId,
+      asTenantId: user.tenantId,
+      asUserLabel: user.label,
+    });
+  };
 
   const selectMode = (next: QueryGateMode): void => {
     if (next === "operator") {
@@ -80,11 +95,12 @@ export function QueryGateMenu({ manifest, value, onChange }: QueryGateMenuProps)
       return;
     }
     if (mode === "as") return;
-    const fallback = selectedPolicy?.id ?? policies[0]?.id ?? users[0]?.gate ?? null;
-    if (fallback === null) return;
-    if (users[0] && fallback === users[0].gate && policies.length === 0) {
-      setAsTab("user");
-      onChange({ asGate: users[0].gate, asUserId: users[0].id });
+    const fallback = selectedPolicy?.id ?? policies[0]?.id ?? null;
+    if (fallback === null) {
+      if (users[0]) {
+        setAsTab("user");
+        pickUser(users[0]);
+      }
       return;
     }
     setAsTab("policy");
@@ -104,7 +120,11 @@ export function QueryGateMenu({ manifest, value, onChange }: QueryGateMenuProps)
               "h-full max-w-44 min-w-0 rounded-none px-2 text-[11px]",
               active && "text-sky-800 dark:text-sky-300",
             )}
-            aria-label={active ? `View data as Gate ${asGate}` : "View data as Operator (default)"}
+            aria-label={
+              active
+                ? queryGateToolbarLabel(asGate, asUserId, value.asUserLabel)
+                : "View data as Operator (default)"
+            }
             data-slot="store-query-gate"
           >
             <HugeiconsIcon
@@ -113,7 +133,7 @@ export function QueryGateMenu({ manifest, value, onChange }: QueryGateMenuProps)
               className="size-3.5"
             />
             <span className="truncate">
-              {queryGateToolbarLabel(asGate, asUserId, selectedUser?.label)}
+              {queryGateToolbarLabel(asGate, asUserId, value.asUserLabel ?? selectedUser?.label)}
             </span>
           </Button>
         )}
@@ -167,13 +187,17 @@ export function QueryGateMenu({ manifest, value, onChange }: QueryGateMenuProps)
             users={users}
             asGate={asGate}
             asUserId={selectedUser?.id ?? null}
+            signIn={signIn}
+            userSearch={userSearch}
+            onUserSearch={setUserSearch}
+            moreUsers={identitiesPage?.next != null}
             onSelectPolicy={(policy) => {
               setAsTab("policy");
               onChange({ asGate: policy.id, asUserId: null });
             }}
             onSelectUser={(user) => {
               setAsTab("user");
-              onChange({ asGate: user.gate, asUserId: user.id });
+              pickUser(user);
             }}
           />
         ) : null}

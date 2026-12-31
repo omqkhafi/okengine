@@ -49,6 +49,7 @@ import {
   ActionPingOut,
   StructuralIn,
   StructuralOut,
+  IdentitiesIn,
   IdentitiesOut,
   InvokeIn,
   InvokeOut,
@@ -109,7 +110,7 @@ import {
   createAccessRevokeKey,
   createAccessRotateKey,
   createAccessUpdateKey,
-  createAccessSetRoleGrants,
+  createAccessRoleMembers,
 } from "./flows/access.ts";
 import {
   createClockList,
@@ -232,12 +233,11 @@ import {
   AccessRotateKeyOut,
   AccessUpdateKeyIn,
   AccessUpdateKeyOut,
-  AccessSetRoleGrantsIn,
-  AccessSetRoleGrantsOut,
+  AccessRoleMembersIn,
+  AccessRoleMembersOut,
 } from "./flows/access-schemas.ts";
 
 export { projectRun } from "./flows/runs.ts";
-export { resolveAccessKeyIssuer } from "./flows/access.ts";
 
 export { PUBLIC_CONSOLE_FLOWS };
 
@@ -312,7 +312,7 @@ export type ConsoleBindings = {
       readonly revokeKey: AnyFlowDef;
       readonly rotateKey: AnyFlowDef;
       readonly updateKey: AnyFlowDef;
-      readonly setRoleGrants: AnyFlowDef;
+      readonly roleMembers: AnyFlowDef;
     };
     readonly diff: {
       readonly list: AnyFlowDef;
@@ -393,7 +393,7 @@ export function createConsoleBindings(state: ConsoleState): ConsoleBindings {
   const accessRevokeKeyFlow = createAccessRevokeKey(state);
   const accessRotateKeyFlow = createAccessRotateKey(state);
   const accessUpdateKeyFlow = createAccessUpdateKey(state);
-  const accessSetRoleGrantsFlow = createAccessSetRoleGrants(state);
+  const accessRoleMembersFlow = createAccessRoleMembers(state);
   const diffList = createDiffList(state);
   const pluginsList = createPluginsList(state);
   const clockList = createClockList(state);
@@ -466,7 +466,8 @@ export function createConsoleBindings(state: ConsoleState): ConsoleBindings {
       structuralPropose,
     ),
     bindHttp(
-      http.get("/console/flows/identities", {
+      http.query("/console/flows/identities", {
+        in: IdentitiesIn,
         out: IdentitiesOut,
         errors: { AuthFailed },
       }),
@@ -749,7 +750,7 @@ export function createConsoleBindings(state: ConsoleState): ConsoleBindings {
       http.post("/console/access/keys/rotate", {
         in: AccessRotateKeyIn,
         out: AccessRotateKeyOut,
-        errors: { AuthFailed, AccessKeyNotFound, ConfirmRequired },
+        errors: { AuthFailed, AccessKeyNotFound, ConfirmRequired, AccessGrantDenied },
       }),
       accessRotateKeyFlow,
     ),
@@ -762,12 +763,12 @@ export function createConsoleBindings(state: ConsoleState): ConsoleBindings {
       accessUpdateKeyFlow,
     ),
     bindHttp(
-      http.post("/console/access/roles/grants", {
-        in: AccessSetRoleGrantsIn,
-        out: AccessSetRoleGrantsOut,
-        errors: { AuthFailed, AccessGrantDenied },
+      http.query("/console/access/role-members", {
+        in: AccessRoleMembersIn,
+        out: AccessRoleMembersOut,
+        errors: { AuthFailed },
       }),
-      accessSetRoleGrantsFlow,
+      accessRoleMembersFlow,
     ),
     bindHttp(http.get("/console/diff", { out: DiffListOut, errors: { AuthFailed } }), diffList),
     bindHttp(
@@ -924,7 +925,7 @@ export function createConsoleBindings(state: ConsoleState): ConsoleBindings {
         revokeKey: accessRevokeKeyFlow,
         rotateKey: accessRotateKeyFlow,
         updateKey: accessUpdateKeyFlow,
-        setRoleGrants: accessSetRoleGrantsFlow,
+        roleMembers: accessRoleMembersFlow,
       },
       diff: { list: diffList },
       plugin: { list: pluginsList },

@@ -5,7 +5,8 @@
 import { CrownIcon, UserIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { useEffect, useMemo, useState, type JSX } from "react";
-import type { AccessKeyRow, AccessOperatorRow, AccessUserRow } from "@/client.ts";
+import type { AccessKeyRow, AccessOperatorRow } from "@/client.ts";
+import { useFlowsIdentities } from "@/features/units/data/use-flows-invoke.ts";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils.ts";
 import { SHEET_CONTROL, SheetError, SheetFooterButton } from "@/components/ui/sheet-form.tsx";
@@ -26,24 +27,18 @@ import {
   type AccessExpiryChoice,
   type AccessRateUnit,
 } from "../lib/format-when.ts";
+import { accessKeyChange, type AccessKeyChange } from "../lib/key-change.ts";
 import { AccessAllowFields } from "./access-allow-fields.tsx";
 import { AccessExpiryFields } from "./access-expiry-fields.tsx";
 import { AccessScopeField } from "./access-scope-field.tsx";
 
 /** Patch from {@link AccessEditSheet}. */
-export interface AccessEditKeyInput {
-  readonly name: string;
-  readonly scopes: readonly string[];
-  readonly expiresAt: number | null;
-  readonly rateLimit: { max: number; per: string } | null;
-  readonly ipAllowlist: readonly string[];
-}
+export type AccessEditKeyInput = AccessKeyChange;
 
 /** Props for {@link AccessEditSheet}. */
 export interface AccessEditSheetProps {
   readonly open: boolean;
   readonly keyRow: AccessKeyRow;
-  readonly users: readonly AccessUserRow[];
   readonly operators: readonly AccessOperatorRow[];
   readonly operatorScopes: readonly string[];
   readonly pending: boolean;
@@ -61,7 +56,6 @@ export interface AccessEditSheetProps {
 export function AccessEditSheet({
   open,
   keyRow,
-  users,
   operators,
   operatorScopes,
   pending,
@@ -97,25 +91,24 @@ export function AccessEditSheet({
   }, [open, keyRow.id]);
 
   const creatorId = keyRow.creatorId ?? "";
-  const issuer = useMemo(() => {
-    if (creatorId.length === 0) return null;
-    return (
-      users.find((row) => row.id === creatorId) ??
-      operators.find((row) => row.id === creatorId) ??
-      null
-    );
-  }, [creatorId, operators, users]);
+  const userPage = useFlowsIdentities(keyRow.plane === "user" ? creatorId : "").data;
+  const issuer =
+    keyRow.plane === "user"
+      ? (userPage?.users.find((row) => row.id === creatorId) ?? null)
+      : (operators.find((row) => row.id === creatorId) ?? null);
   const issuerCaption = issuer
     ? issuer.name.trim() || issuer.email.trim() || issuer.id
     : creatorId || "Unknown";
   const grantable = useMemo(() => {
-    const stored = keyRow.creatorScopes ?? [];
-    if (stored.length > 0) return stored;
     if (keyRow.plane === "operator") {
-      return issuer && issuer.scopes.length > 0 ? issuer.scopes : operatorScopes;
+      return keyRow.creatorScopes.length > 0 ? keyRow.creatorScopes : operatorScopes;
     }
-    return issuer?.scopes ?? [];
-  }, [issuer, keyRow.creatorScopes, keyRow.plane, operatorScopes]);
+    // What the issuer holds today, where the key works.
+    const user = userPage?.users.find((row) => row.id === creatorId);
+    if (!user || user.status !== "active") return [];
+    if (!keyRow.tenantId) return user.scopes;
+    return user.tenants.find((tenant) => tenant.id === keyRow.tenantId)?.scopes ?? [];
+  }, [userPage, creatorId, keyRow, operatorScopes]);
   const catalog = Array.from(new Set([...grantable, ...keyRow.scopes]));
   const customMs = parseAccessDurationMs(customExpires);
   const parsedRate = parseAccessRateParts(rateMax, rateCount, rateUnit);
@@ -222,13 +215,18 @@ export function AccessEditSheet({
             data-slot="access-edit-submit"
             onClick={() => {
               if (parsedRate === undefined) return;
-              onSubmit({
-                name: name.trim(),
-                scopes,
-                expiresAt: accessExpiresAt(expires, Date.now(), customExpires),
-                rateLimit: parsedRate,
-                ipAllowlist: allowEntries,
-              });
+              const seed = accessExpiryFromAt(keyRow.expiresAt, now);
+              onSubmit(
+                accessKeyChange(keyRow, {
+                  name: name.trim(),
+                  scopes,
+                  rateLimit: parsedRate,
+                  ipAllowlist: allowEntries,
+                  ...(expires !== seed.choice || customExpires !== seed.custom
+                    ? { expiresAt: accessExpiresAt(expires, Date.now(), customExpires) }
+                    : {}),
+                }),
+              );
             }}
           >
             {pending ? "Saving…" : "Save"}

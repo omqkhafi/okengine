@@ -108,6 +108,7 @@ import {
 import { STORE_FACET_SPECS } from "../lib/store-tree.ts";
 import type { StoreQueryFacet } from "../state/store-selection.ts";
 import { QueryEditor, type QueryEditorHandle } from "./query-editor.tsx";
+import type { RlsPickerValue } from "../lib/query-gate.ts";
 import { QueryGateMenu } from "./query-gate-menu.tsx";
 import { QueryResults, type QueryResultRow, type QueryResultSet } from "./query-results.tsx";
 import { QuerySchemaCollapsed, QuerySchemaPanel } from "./query-schema-panel.tsx";
@@ -170,7 +171,7 @@ export function QueryConsole({
   const [kvPending, setKvPending] = useState(false);
   const [schemaOpen, setSchemaOpen] = useState(false);
   const [piiMasked, setPiiMasked] = useState(true);
-  const [rlsAs, setRlsAs] = useState<{ asGate: string | null; asUserId: string | null }>({
+  const [rlsAs, setRlsAs] = useState<RlsPickerValue>({
     asGate: null,
     asUserId: null,
   });
@@ -345,6 +346,7 @@ export function QueryConsole({
           ...(includePii ? { revealPii: true } : {}),
           ...(gate.asGate ? { asGate: gate.asGate } : {}),
           ...(gate.asUserId ? { asUserId: gate.asUserId } : {}),
+          ...(gate.asUserId && gate.asTenantId ? { asTenantId: gate.asTenantId } : {}),
           ...(tenant ? { tenant } : {}),
         });
       }
@@ -365,6 +367,7 @@ export function QueryConsole({
               ...(includePii ? { revealPii: true } : {}),
               ...(gate.asGate ? { asGate: gate.asGate } : {}),
               ...(gate.asUserId ? { asUserId: gate.asUserId } : {}),
+              ...(gate.asUserId && gate.asTenantId ? { asTenantId: gate.asTenantId } : {}),
               ...(tenant ? { tenant } : {}),
             });
             const bits = [
@@ -374,10 +377,10 @@ export function QueryConsole({
             if (data.truncatedAt !== undefined) bits.push(`first ${data.truncatedAt} rows`);
             if (data.masked) bits.push("PII masked");
             else if (includePii) bits.push("PII visible");
-            if (data.rls?.gate ?? data.asGate) {
-              const label = data.rls?.userId
-                ? `${data.rls.gate} / ${data.rls.userId}`
-                : (data.rls?.gate ?? data.asGate);
+            const label = data.rls?.userId
+              ? [data.rls.gate, data.rls.userId].filter(Boolean).join(" / ")
+              : (data.rls?.gate ?? data.asGate);
+            if (label) {
               bits.push(
                 data.gateApplied || data.rls?.applied ? `as ${label}` : `as ${label} (not applied)`,
               );

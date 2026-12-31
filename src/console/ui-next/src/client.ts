@@ -573,33 +573,57 @@ export async function tracesReplay(
   });
 }
 
-/** One identity from `GET /console/flows/identities`. */
+/** One of the app's users, from `QUERY /console/flows/identities`. */
 export type FlowIdentity = {
   readonly id: string;
   readonly email: string;
   readonly name: string;
   readonly status: string;
+  /** What they hold outside any tenant. */
   readonly scopes: readonly string[];
+  /** Where they are a member, with everything they hold there. */
+  readonly tenants: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly role: string;
+    readonly scopes: readonly string[];
+  }[];
 };
 
-/** Identities list payload. */
+/** Whether the app has tenants, and whether every user request needs one. */
+export type ConsoleTenancy = "off" | "optional" | "required";
+
+/** One page of the app's users. */
 export type FlowsIdentitiesPayload = {
-  readonly identities: readonly FlowIdentity[];
+  readonly signIn: boolean;
+  readonly tenancy: ConsoleTenancy;
+  readonly users: readonly FlowIdentity[];
+  /** Pass as `after` for the next page; `null` on the last. */
+  readonly next: string | null;
 };
 
 /**
- * GET /console/flows/identities — invoke-as picker.
+ * QUERY /console/flows/identities — one page of users for a picker.
+ *
+ * @param body - Part of an email or name, or a whole id; and the page
  */
-export async function flowsIdentities(): Promise<ConsoleApiResult<FlowsIdentitiesPayload>> {
-  return consoleFetch<FlowsIdentitiesPayload>("/console/flows/identities");
+export async function flowsIdentities(
+  body: { readonly search?: string; readonly after?: string; readonly limit?: number } = {},
+): Promise<ConsoleApiResult<FlowsIdentitiesPayload>> {
+  return consoleFetch<FlowsIdentitiesPayload>("/console/flows/identities", {
+    method: "QUERY",
+    body: JSON.stringify(body),
+  });
 }
 
 /** Request body for `POST /console/flows/invoke`. */
 export type FlowsInvokeInput = {
   readonly flowId: string;
   readonly body: unknown;
-  /** Seeded identity id when Invoke As → User. Omit for Operator / Public / policy. */
+  /** The app's user when Invoke As → User. Omit for Operator / Public / policy. */
   readonly asUserId?: string;
+  /** The tenant that user acts in, in an app with tenants. */
+  readonly asTenantId?: string;
   /** `public` or a policy Gate name. Omit for Operator bypass. */
   readonly asGate?: string;
   readonly pathParams?: Readonly<Record<string, string>>;
@@ -1086,6 +1110,7 @@ export type StoreQueryInput = {
   readonly revealPii?: boolean;
   readonly asGate?: string;
   readonly asUserId?: string;
+  readonly asTenantId?: string;
 };
 
 /** Success payload from `QUERY /console/store/query` (matches server `StoreQueryOut`). */
@@ -1174,6 +1199,7 @@ export type StoreEditInput = {
   readonly commit?: boolean;
   readonly asGate?: string;
   readonly asUserId?: string;
+  readonly asTenantId?: string;
 };
 
 /** Success payload from `POST /console/store/edit` (matches server). */
@@ -1267,6 +1293,7 @@ export type StoreSqlInput = {
   /** View rows as this Gate: its principal is signed into the read. */
   readonly asGate?: string;
   readonly asUserId?: string;
+  readonly asTenantId?: string;
 };
 
 /** Success payload from `POST /console/store/sql` (matches server `StoreSqlOut`). */
@@ -1730,6 +1757,8 @@ export type AccessKeyRow = {
   readonly plane: "user" | "operator";
   /** Stored issuer — user id or operator id. Frozen after mint. */
   readonly creatorId: string;
+  /** The tenant the key works in, or `null`. */
+  readonly tenantId: string | null;
   /** Issuer ceiling stored on the key. */
   readonly creatorScopes: readonly string[];
   readonly scopes: readonly string[];
@@ -1742,36 +1771,34 @@ export type AccessKeyRow = {
   readonly unused90d: boolean;
 };
 
-/** One Access user row. */
-export type AccessUserRow = {
-  readonly id: string;
-  readonly email: string;
-  readonly name: string;
-  readonly status: "active" | "disabled";
-  readonly roles: readonly string[];
-  readonly scopes: readonly string[];
-};
-
 /** One Access operator row. */
 export type AccessOperatorRow = {
   readonly id: string;
   readonly email: string;
   readonly name: string;
   readonly status: "active" | "suspended" | "invited";
-  readonly roles: readonly string[];
+};
+
+/** A tenant role written in code — read-only. */
+export type AccessRoleRow = {
+  readonly id: string;
+  readonly name: string;
   readonly scopes: readonly string[];
 };
 
 /** Access plane section. */
 export type AccessPlaneSection = {
   readonly keys: readonly AccessKeyRow[];
-  readonly users?: readonly AccessUserRow[];
+  readonly roles?: readonly AccessRoleRow[];
   readonly operators?: readonly AccessOperatorRow[];
   readonly grantableScopes: readonly string[];
 };
 
 /** Access list payload (`GET /console/access`). */
 export type AccessListPayload = {
+  /** Whether the Console is attached to an app with a sign-in. */
+  readonly signIn: boolean;
+  readonly tenancy: ConsoleTenancy;
   readonly operatorPlane: AccessPlaneSection;
   readonly userPlane: AccessPlaneSection;
   readonly catalog: readonly string[];
@@ -1783,6 +1810,30 @@ export type AccessListPayload = {
  */
 export async function accessList(): Promise<ConsoleApiResult<AccessListPayload>> {
   return consoleFetch<AccessListPayload>("/console/access");
+}
+
+/** Tenants and how many members hold each role. */
+export type AccessRoleMembersPayload = {
+  readonly tenants: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly roles: readonly { readonly role: string; readonly members: number }[];
+  }[];
+  readonly next: string | null;
+};
+
+/**
+ * QUERY /console/access/role-members — one page of tenants with member counts.
+ *
+ * @param body - Tenant search and page
+ */
+export async function accessRoleMembers(
+  body: { readonly search?: string; readonly after?: string; readonly limit?: number } = {},
+): Promise<ConsoleApiResult<AccessRoleMembersPayload>> {
+  return consoleFetch<AccessRoleMembersPayload>("/console/access/role-members", {
+    method: "QUERY",
+    body: JSON.stringify(body),
+  });
 }
 
 /** Blast radius for one key. */
@@ -1814,6 +1865,8 @@ export type AccessCreateKeyInput = {
   readonly name: string;
   readonly scopes: readonly string[];
   readonly creatorUserId?: string;
+  /** The tenant the key works in; required for a user key in an app with tenants. */
+  readonly tenantId?: string;
   readonly expiresAt?: number | null;
   readonly rateLimit?: { max: number; per: string } | null;
   readonly ipAllowlist?: readonly string[];

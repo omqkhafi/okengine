@@ -5,6 +5,7 @@
 
 import { join } from "node:path";
 import { defineSeed, type Fx } from "okengine";
+import { app } from "../../app.ts";
 import {
   commentIndex,
   db,
@@ -215,6 +216,25 @@ export async function workspace(fx: Fx) {
   await upsertRows(fx, "tags", FEATURED_TAGS);
 }
 
+/** The featured members as users of the app, without passwords — `dev` only. */
+async function people(_fx: Fx) {
+  const identities = app.identities!;
+  for (const member of FEATURED_MEMBERS) {
+    if (await identities.findUser(member.email)) continue;
+    const now = Date.parse(member.createdAt);
+    await identities.createUser({
+      id: member.email,
+      email: member.email,
+      name: member.name,
+      emailVerified: true,
+      status: "active",
+      createdAt: now,
+      updatedAt: now,
+      extra: {},
+    });
+  }
+}
+
 /** Built-in vault stubs — `dev` only. Other apps leave Vault empty. */
 async function vault(_fx: Fx) {
   await seedKeelVault({ root: join(import.meta.dir, "../../..") });
@@ -301,5 +321,5 @@ export default defineSeed({
   name: "keel",
   description: "Featured Harbor GA story + volume + vault stubs",
   essential: workspace,
-  dev: [vault, volume],
+  dev: [people, vault, volume],
 });

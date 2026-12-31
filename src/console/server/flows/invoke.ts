@@ -10,6 +10,7 @@ import type { Flow as ManifestFlow } from "../../../manifest/types.ts";
 import { maskPiiValue, piiFieldNamesFromManifest } from "../runs-pii.ts";
 import { isoAt } from "../iso-at.ts";
 import { createFileDiff, emitStructuralDiff } from "../structural.ts";
+import { directoryUsers } from "../directory.ts";
 import type { ConsoleState } from "../state.ts";
 import { resolveInvokeAs, viewAsAccessOf } from "../invoke-user-flow.ts";
 
@@ -36,23 +37,44 @@ export const StructuralOut = z.object({
   applied: z.literal(false),
 });
 
+export const IdentitiesIn = z.object({
+  /** Part of an email or name, or a whole id. */
+  search: z.string().optional(),
+  /** `next` of the page before. */
+  after: z.string().optional(),
+  limit: z.number().int().min(1).max(100).optional(),
+});
+
 export const IdentitiesOut = z.object({
-  identities: z.array(
+  signIn: z.boolean(),
+  tenancy: z.enum(["off", "optional", "required"]),
+  users: z.array(
     z.object({
       id: z.string(),
       email: z.string(),
       name: z.string(),
       status: z.enum(["active", "disabled"]),
       scopes: z.array(z.string()),
+      tenants: z.array(
+        z.object({
+          id: z.string(),
+          name: z.string(),
+          role: z.string(),
+          scopes: z.array(z.string()),
+        }),
+      ),
     }),
   ),
+  next: z.string().nullable(),
 });
 
 export const InvokeIn = z.object({
   flowId: z.string().min(1),
   body: z.unknown(),
-  /** Seeded identity when Invoke As → User. Omit for Operator / Public / policy. */
+  /** The app's user when Invoke As → User. Omit for Operator / Public / policy. */
   asUserId: z.string().min(1).optional(),
+  /** The tenant that user acts in. */
+  asTenantId: z.string().min(1).optional(),
   /** `public` or a policy Gate. Omit for Operator bypass. */
   asGate: z.string().min(1).optional(),
   /** Path params for HTTP routes with `:param` segments. */
@@ -149,15 +171,15 @@ export function createStructuralPropose(state: ConsoleState) {
 export function createFlowsIdentities(state: ConsoleState) {
   return flow("console.flows.identities", {
     plane: "operator",
-    do: (_input, fx) => {
+    do: async (input: z.infer<typeof IdentitiesIn>, fx) => {
       if (!fx.operator.id) return fail("AuthFailed", {});
+      const page = await directoryUsers(state.directory, input);
       return {
-        identities: state.identities.map((i) => ({
-          id: i.id,
-          email: i.email,
-          name: i.name,
-          status: i.status,
-          scopes: [...i.scopes],
+        ...page,
+        users: page.users.map((user) => ({
+          ...user,
+          scopes: [...user.scopes],
+          tenants: user.tenants.map((t) => ({ ...t, scopes: [...t.scopes] })),
         })),
       };
     },
@@ -175,12 +197,13 @@ export function createFlowsInvoke(state: ConsoleState) {
         return fail("NotFound", { flowId: input.flowId });
       }
 
-      const assumed = resolveInvokeAs(
+      const assumed = await resolveInvokeAs(
         {
           ...(input.asUserId !== undefined ? { asUserId: input.asUserId } : {}),
+          ...(input.asTenantId !== undefined ? { asTenantId: input.asTenantId } : {}),
           ...(input.asGate !== undefined ? { asGate: input.asGate } : {}),
         },
-        state.identities,
+        state.directory,
         manifest ?? null,
         {
           id: fx.operator.id,

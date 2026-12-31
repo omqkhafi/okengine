@@ -464,7 +464,7 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
   });
 
   test("oke_app is denied on each Console table, for every statement", async () => {
-    expect(okeConsoleTables).toHaveLength(6);
+    expect(okeConsoleTables).toHaveLength(5);
     for (const tbl of okeConsoleTables) {
       const [column] = (await as(ENGINE_MIGRATE(), (sql) =>
         sql.unsafe(
@@ -597,7 +597,7 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
       ...okeVaultTables,
       ...okeConsoleTables,
     ];
-    expect(all).toHaveLength(41);
+    expect(all).toHaveLength(40);
     const consoleNames = new Set<string>(okeConsoleTables.map((tbl) => tbl.name));
     // Read through the migration login: the app login cannot even name a Console table.
     await as(ENGINE_MIGRATE(), async (sql) => {

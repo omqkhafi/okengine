@@ -28,10 +28,13 @@ export type QueryGatePolicyChoice = {
 
 /** App identity listed under the As card. */
 export type QueryGateUserChoice = {
+  /** Unique per row: a user has one row per tenant they can act in. */
   readonly id: string;
+  readonly userId: string;
+  readonly tenantId: string | null;
   readonly label: string;
   readonly detail: string;
-  /** Policy Gate applied when this user is selected. */
+  /** Policy Gate applied when this user is selected; empty when none fits. */
   readonly gate: string;
 };
 
@@ -39,6 +42,9 @@ export type QueryGateUserChoice = {
 export type RlsPickerValue = {
   readonly asGate: string | null;
   readonly asUserId: string | null;
+  readonly asTenantId?: string | null;
+  /** Shown on the toolbar; kept so a new search does not rename the pick. */
+  readonly asUserLabel?: string | null;
 };
 
 /** Identity slice used to build As-card user rows. */
@@ -48,6 +54,12 @@ export type QueryGateIdentity = {
   readonly email: string;
   readonly status: string;
   readonly scopes: readonly string[];
+  readonly tenants: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly role: string;
+    readonly scopes: readonly string[];
+  }[];
 };
 
 /**
@@ -55,7 +67,8 @@ export type QueryGateIdentity = {
  *
  * @param asGate - Selected gate name, or null for Operator
  */
-export function queryGateMode(asGate: string | null): QueryGateMode {
+export function queryGateMode(asGate: string | null, asUserId?: string | null): QueryGateMode {
+  if (asUserId) return "as";
   if (asGate === null || asGate.length === 0) return "operator";
   if (asGate === "public") return "public";
   return "as";
@@ -107,26 +120,40 @@ export function queryGatePolicyChoices(catalog: RlsGateCatalog): readonly QueryG
 }
 
 /**
- * Identities that map onto a declared policy Gate via scope or role.
+ * The app's active users, one row for each place they can act: in each tenant they are
+ * a member of, and outside any where the app allows that.
  *
- * @param identities - Invoke-as identities
+ * @param identities - One page of users
  * @param catalog - Manifest + panel catalog
+ * @param tenancy - Whether the app has tenants
  */
 export function queryGateUserChoices(
   identities: readonly QueryGateIdentity[],
   catalog: RlsGateCatalog,
+  tenancy: "off" | "optional" | "required" = "off",
 ): readonly QueryGateUserChoice[] {
   const out: QueryGateUserChoice[] = [];
   for (const identity of identities) {
     if (identity.status !== "active") continue;
-    const gate = policyGateForScopes(identity.scopes, catalog);
-    if (gate === null) continue;
-    out.push({
-      id: identity.id,
-      label: identity.name || identity.email,
-      detail: identity.email,
-      gate,
-    });
+    const label = identity.name || identity.email;
+    const places = [
+      ...(tenancy === "required" ? [] : [{ tenantId: null, where: "", scopes: identity.scopes }]),
+      ...identity.tenants.map((tenant) => ({
+        tenantId: tenant.id,
+        where: ` · ${tenant.name} (${tenant.role})`,
+        scopes: tenant.scopes,
+      })),
+    ];
+    for (const place of places) {
+      out.push({
+        id: place.tenantId === null ? identity.id : `${identity.id}@${place.tenantId}`,
+        userId: identity.id,
+        tenantId: place.tenantId,
+        label,
+        detail: `${identity.email}${place.where}`,
+        gate: policyGateForScopes(place.scopes, catalog) ?? "",
+      });
+    }
   }
   return out;
 }
@@ -198,10 +225,12 @@ export function queryGateToolbarLabel(
 export function rlsPickerPayload(value: RlsPickerValue): {
   readonly asGate?: string;
   readonly asUserId?: string;
+  readonly asTenantId?: string;
 } {
   return {
     ...(value.asGate ? { asGate: value.asGate } : {}),
     ...(value.asUserId ? { asUserId: value.asUserId } : {}),
+    ...(value.asUserId && value.asTenantId ? { asTenantId: value.asTenantId } : {}),
   };
 }
 

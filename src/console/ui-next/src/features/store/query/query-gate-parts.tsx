@@ -148,6 +148,12 @@ export interface GateAsPickerProps {
   readonly asUserId: string | null;
   readonly onSelectPolicy: (policy: QueryGatePolicyChoice) => void;
   readonly onSelectUser: (user: QueryGateUserChoice) => void;
+  /** Whether the app has a sign-in at all. */
+  readonly signIn: boolean;
+  /** Users are searched on the server: the text and its setter. */
+  readonly userSearch: string;
+  readonly onUserSearch: (search: string) => void;
+  readonly moreUsers: boolean;
   /** Override the hint under the list (Store RLS vs Call API). */
   readonly hint?: ReactNode;
 }
@@ -166,16 +172,23 @@ export function GateAsPicker({
   asUserId,
   onSelectPolicy,
   onSelectUser,
+  signIn,
+  userSearch,
+  onUserSearch,
+  moreUsers,
   hint,
 }: GateAsPickerProps): JSX.Element {
   const { dir, lang, text } = storeLocale();
-  const [query, setQuery] = useState("");
+  const [policyQuery, setPolicyQuery] = useState("");
+  const query = tab === "user" ? userSearch : policyQuery;
+  const setQuery = tab === "user" ? onUserSearch : setPolicyQuery;
   const selected =
     tab === "user"
       ? users.find((user) => user.id === asUserId)
       : policies.find((policy) => policy.id === asGate);
-  const visibleUsers = filterQueryGateAsChoices(users, query, (user) => [user.gate]);
-  const visiblePolicies = filterQueryGateAsChoices(policies, query);
+  // The server has already matched the users against the text.
+  const visibleUsers = users;
+  const visiblePolicies = filterQueryGateAsChoices(policies, policyQuery);
   const rows = tab === "user" ? visibleUsers : visiblePolicies;
   const searching = query.trim() !== "";
 
@@ -186,11 +199,7 @@ export function GateAsPicker({
         role="tablist"
         aria-label="As a user or policy"
       >
-        <AsTabButton
-          active={tab === "user"}
-          disabled={users.length === 0}
-          onClick={() => onTabChange("user")}
-        >
+        <AsTabButton active={tab === "user"} disabled={false} onClick={() => onTabChange("user")}>
           User
         </AsTabButton>
         <AsTabButton
@@ -211,7 +220,7 @@ export function GateAsPicker({
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => event.stopPropagation()}
-          placeholder={tab === "user" ? "Search users" : "Search policies"}
+          placeholder={tab === "user" ? text.searchUsers : "Search policies"}
           aria-label={tab === "user" ? "Search users" : "Search policies"}
           flat
           className="h-8 pl-7 font-mono text-[12px]"
@@ -224,11 +233,15 @@ export function GateAsPicker({
       >
         {rows.length === 0 ? (
           <li className="px-1 py-2 text-[10px] text-muted-foreground">
-            {searching
-              ? "No matches."
-              : tab === "user"
-                ? "No identities map to a policy Gate."
-                : "No policy Gates declared."}
+            {tab === "user" ? (
+              <span dir={dir} lang={lang}>
+                {signIn ? text.noUsers : text.noSignIn}
+              </span>
+            ) : searching ? (
+              "No matches."
+            ) : (
+              "No policy Gates declared."
+            )}
           </li>
         ) : tab === "user" ? (
           visibleUsers.map((user) => (
@@ -236,7 +249,7 @@ export function GateAsPicker({
               key={user.id}
               icon={UserIcon}
               label={user.label}
-              detail={`${user.detail} · ${user.gate}`}
+              detail={user.gate ? `${user.detail} · ${user.gate}` : user.detail}
               selected={user.id === asUserId}
               onSelect={() => onSelectUser(user)}
             />
@@ -254,13 +267,22 @@ export function GateAsPicker({
           ))
         )}
       </ul>
+      {tab === "user" && moreUsers ? (
+        <p className="px-2 py-1 text-[10px] text-muted-foreground" dir={dir} lang={lang}>
+          {text.moreUsers}
+        </p>
+      ) : null}
       {hint !== undefined ? (
         hint
       ) : selected ? (
         <p className="border-t border-border/60 px-2 py-2 text-[10px] leading-relaxed text-muted-foreground">
           <span className="font-medium text-foreground">{selected.label}</span>
-          {" · "}
-          <span className="font-mono">{asGate}</span>
+          {asGate ? (
+            <>
+              {" · "}
+              <span className="font-mono">{asGate}</span>
+            </>
+          ) : null}
           <span className="block" dir={dir} lang={lang}>
             {tab === "user" && asUserId ? text.asUser : text.asGate}
           </span>

@@ -38,7 +38,7 @@ describe("okengine/tables", () => {
       "oke_vault_master",
       "oke_vault_status",
     ]);
-    expect(okeConsoleTables).toHaveLength(6);
+    expect(okeConsoleTables).toHaveLength(5);
   });
 
   test("table names are unique across every group", () => {

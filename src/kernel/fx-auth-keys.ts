@@ -181,8 +181,9 @@ export function attach(options: AttachAuthKeyMethodsOptions): FxAuthIdentity & F
         const denied = sessionOnly(auth);
         if (denied) throw denied;
         const store = requireStore(options.store);
+        await store.reload?.();
         requireOwned(store, id, auth.userId!);
-        const row = revokeApiKey(store, id, now);
+        const row = await revokeApiKey(store, id, now);
         if (!row) throw fail("Forbidden", { gate: AUTH_API_KEYS_RESOURCE, reason: "not_owner" });
         return toApiKeyPublicRow(row);
       });
@@ -192,7 +193,7 @@ export function attach(options: AttachAuthKeyMethodsOptions): FxAuthIdentity & F
         const denied = sessionOnly(auth);
         if (denied) throw denied;
         const store = requireStore(options.store);
-        // Another process may have narrowed it: the write below is the whole row.
+        // Another process may have narrowed it: judge the scopes it has now.
         await store.reload?.();
         const row = requireOwned(store, id, auth.userId!)!;
         // The answer is a working secret for every scope of the key.
@@ -218,7 +219,7 @@ export function attach(options: AttachAuthKeyMethodsOptions): FxAuthIdentity & F
           for (const scope of auth.roleScopes ?? []) ceiling.add(scope);
         }
         if (input.scopes !== undefined) assertGivable(ceiling, input.scopes);
-        const row = updateApiKey(store, id, {
+        const row = await updateApiKey(store, id, {
           ceiling,
           name: input.name,
           scopes: input.scopes,

@@ -57,7 +57,7 @@ describe("queryGatePolicyChoices", () => {
 });
 
 describe("queryGateUserChoices", () => {
-  test("keeps active identities that map onto a policy Gate", () => {
+  test("keeps active users, with the policy Gate their scopes name", () => {
     const catalog = rlsGateCatalog(MANIFEST);
     const users = queryGateUserChoices(
       [
@@ -67,6 +67,7 @@ describe("queryGateUserChoices", () => {
           email: "aria@keel.dev",
           status: "active",
           scopes: ["member"],
+          tenants: [],
         },
         {
           id: "idn_off",
@@ -74,6 +75,7 @@ describe("queryGateUserChoices", () => {
           email: "off@keel.dev",
           status: "disabled",
           scopes: ["member"],
+          tenants: [],
         },
         {
           id: "idn_none",
@@ -81,12 +83,55 @@ describe("queryGateUserChoices", () => {
           email: "none@keel.dev",
           status: "active",
           scopes: ["unknown"],
+          tenants: [],
         },
       ],
       catalog,
     );
+    const row = { tenantId: null };
     expect(users).toEqual([
-      { id: "idn_aria", label: "Aria", detail: "aria@keel.dev", gate: "member" },
+      {
+        ...row,
+        id: "idn_aria",
+        userId: "idn_aria",
+        label: "Aria",
+        detail: "aria@keel.dev",
+        gate: "member",
+      },
+      {
+        ...row,
+        id: "idn_none",
+        userId: "idn_none",
+        label: "None",
+        detail: "none@keel.dev",
+        gate: "",
+      },
+    ]);
+  });
+
+  test("a member has one row per tenant, and none outside where a tenant is required", () => {
+    const catalog = rlsGateCatalog(MANIFEST);
+    const ann = {
+      id: "u_ann",
+      name: "Ann",
+      email: "ann@acme.test",
+      status: "active",
+      scopes: [],
+      tenants: [{ id: "t_acme", name: "Acme", role: "viewer", scopes: ["member"] }],
+    };
+    expect(queryGateUserChoices([ann], catalog, "optional").map((u) => u.tenantId)).toEqual([
+      null,
+      "t_acme",
+    ]);
+    expect(queryGateUserChoices([ann], catalog, "required")).toEqual([
+      {
+        id: "u_ann@t_acme",
+        userId: "u_ann",
+        tenantId: "t_acme",
+        label: "Ann",
+        detail: "ann@acme.test · Acme (viewer)",
+        gate: "member",
+      },
     ]);
   });
 });

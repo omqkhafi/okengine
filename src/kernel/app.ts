@@ -351,6 +351,7 @@ export function oke(options: OkeOptions): OkeApp {
     get authBinding() {
       return state.authBinding;
     },
+    gateAuth: gateConfig.auth,
     apiKeys: gateConfig.auth?.apiKeyStore,
     /** Shared identity store when `gate.auth` is enabled. */
     identities: gateConfig.auth?.identities,

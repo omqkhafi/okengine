@@ -55,7 +55,7 @@ import { CacheGlyph } from "@/features/flows/traces/cache-glyph.tsx";
 import { formatDuration } from "@/features/flows/traces/format-duration.ts";
 import { httpMethodHasBody } from "@/features/flows/traces/http-method.ts";
 import { useStoreQuery } from "@/features/store/data/use-store-query.ts";
-import { useClockRunNow, useFlowsIdentities, useFlowsInvoke } from "../data/use-flows-invoke.ts";
+import { useClockRunNow, useFlowsInvoke } from "../data/use-flows-invoke.ts";
 import { pickSeedFields, splitCallApiInput } from "../lib/contract-input.ts";
 import {
   fieldConstraintHint,
@@ -124,7 +124,6 @@ function ClockRunPanel({
     [manifest, row.id],
   );
   const clockRun = useClockRunNow();
-  const identities = useFlowsIdentities();
   const invoke = useFlowsInvoke();
   const [invokeAs, setInvokeAs] = useState<CallInvokeAs>({ asGate: null, asUserId: null });
   const [startedAt, setStartedAt] = useState<number | null>(null);
@@ -157,6 +156,7 @@ function ClockRunPanel({
         flowId: row.id,
         body: {},
         ...(invokeAs.asUserId ? { asUserId: invokeAs.asUserId } : {}),
+        ...(invokeAs.asUserId && invokeAs.asTenantId ? { asTenantId: invokeAs.asTenantId } : {}),
         ...(invokeAs.asGate ? { asGate: invokeAs.asGate } : {}),
       });
     } catch {
@@ -192,12 +192,7 @@ function ClockRunPanel({
         <>
           {!matched ? (
             <>
-              <CallIdentityMenu
-                manifest={manifest}
-                identities={identities.data ?? []}
-                value={invokeAs}
-                onChange={setInvokeAs}
-              />
+              <CallIdentityMenu manifest={manifest} value={invokeAs} onChange={setInvokeAs} />
               <DockSep />
             </>
           ) : null}
@@ -307,7 +302,6 @@ function InvokeBodyPanel({
   readonly kind: "http" | "signal" | "cdc" | "internal";
   readonly manifest: Manifest | null;
 }): JSX.Element {
-  const identities = useFlowsIdentities();
   const invoke = useFlowsInvoke();
   const inSchema = schemaObject(row.flow.in);
   const fields = useMemo(() => fieldsFromSchema(inSchema), [inSchema]);
@@ -421,6 +415,7 @@ function InvokeBodyPanel({
         flowId: row.id,
         body: invokeBody,
         ...(invokeAs.asUserId ? { asUserId: invokeAs.asUserId } : {}),
+        ...(invokeAs.asUserId && invokeAs.asTenantId ? { asTenantId: invokeAs.asTenantId } : {}),
         ...(invokeAs.asGate ? { asGate: invokeAs.asGate } : {}),
         ...(params.length > 0 ? { pathParams: pathValues } : {}),
         ...(includePii ? { revealPii: true } : {}),
@@ -462,12 +457,7 @@ function InvokeBodyPanel({
       dataTrigger={kind}
       actions={
         <>
-          <CallIdentityMenu
-            manifest={manifest}
-            identities={identities.data ?? []}
-            value={invokeAs}
-            onChange={setInvokeAs}
-          />
+          <CallIdentityMenu manifest={manifest} value={invokeAs} onChange={setInvokeAs} />
           <CallPiiButton
             piiMasked={piiMasked}
             disabled={invoke.isPending}

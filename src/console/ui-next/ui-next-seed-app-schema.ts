@@ -7,7 +7,6 @@
 import { AUTH_TABLES } from "../../auth/tables.ts";
 import { resolveAuthSchema } from "../../auth/schema.ts";
 import type { DeclaredColumn, Table } from "../../manifest/types.ts";
-import { KEEL_LADDER_GRANTS, KEEL_SCOPES } from "../server/dev-identities.ts";
 
 const PII_COLUMNS = new Set([
   "email",
@@ -50,22 +49,6 @@ function authTablesFromSchema(): Record<string, Table> {
     }
     tables[model.tableName] = { columns };
   }
-  tables[AUTH_TABLES.roleGrants] = {
-    columns: {
-      id: col("text", { primaryKey: true }),
-      role_id: col("text"),
-      action: col("text"),
-    },
-  };
-  // The Console's operator plane keeps its roles; an app's are declared with `roles()`.
-  tables[AUTH_TABLES.roles] = {
-    columns: {
-      id: col("text", { primaryKey: true }),
-      name: col("text"),
-      plane: col("text"),
-      description: col("text", { nullable: true }),
-    },
-  };
   return tables;
 }
 
@@ -167,61 +150,6 @@ const NOW = 1_723_622_400_000;
 const LATER = NOW + 30 * 24 * 60 * 60 * 1000;
 
 /** Ten-rung owner → guest ladder (demo + member keep historic ids). */
-const LADDER = [
-  {
-    id: "user_demo",
-    email: "demo@example.com",
-    name: "Demo User",
-    status: "active",
-    role: "owner",
-  },
-  { id: "user_admin", email: "admin@example.com", name: "Admin", status: "active", role: "admin" },
-  {
-    id: "user_workspace",
-    email: "workspace@example.com",
-    name: "Workspace Admin",
-    status: "active",
-    role: "workspace_admin",
-  },
-  {
-    id: "user_pm",
-    email: "pm@example.com",
-    name: "Project Manager",
-    status: "active",
-    role: "project_manager",
-  },
-  { id: "user_lead", email: "lead@example.com", name: "Lead", status: "active", role: "lead" },
-  {
-    id: "user_dev",
-    email: "developer@example.com",
-    name: "Developer",
-    status: "active",
-    role: "developer",
-  },
-  {
-    id: "user_writer",
-    email: "writer@example.com",
-    name: "Contributor",
-    status: "active",
-    role: "contributor",
-  },
-  {
-    id: "user_member",
-    email: "member@example.com",
-    name: "Member",
-    status: "active",
-    role: "member",
-  },
-  {
-    id: "user_commenter",
-    email: "commenter@example.com",
-    name: "Commenter",
-    status: "active",
-    role: "commenter",
-  },
-  { id: "user_guest", email: "guest@example.com", name: "Guest", status: "active", role: "guest" },
-] as const;
-
 const STORY = [
   { id: "idn_aria", email: "aria@keel.dev", name: "Aria Chen", status: "active" },
   { id: "idn_ben", email: "ben@keel.dev", name: "Ben Okonkwo", status: "active" },
@@ -242,13 +170,11 @@ const STORY = [
   { id: "idn_zio", email: "zio@keel.dev", name: "Zio Hart", status: "active" },
 ] as const;
 
-const PEOPLE = [...LADDER, ...STORY];
-
 /**
  * Seeded rows for app-plane system tables (never secret values).
  */
 export const UI_NEXT_SEED_APP_SYSTEM_ROWS: Readonly<Record<string, readonly object[]>> = {
-  [AUTH_TABLES.identities]: PEOPLE.map((p) => ({
+  [AUTH_TABLES.identities]: STORY.map((p) => ({
     id: p.id,
     email: p.email,
     name: p.name,
@@ -258,7 +184,7 @@ export const UI_NEXT_SEED_APP_SYSTEM_ROWS: Readonly<Record<string, readonly obje
     updated_at: NOW,
     status: p.status,
   })),
-  [AUTH_TABLES.credentials]: PEOPLE.map((p) => ({
+  [AUTH_TABLES.credentials]: STORY.map((p) => ({
     id: `acc_${p.id}`,
     user_id: p.id,
     provider: "credential",
@@ -267,24 +193,6 @@ export const UI_NEXT_SEED_APP_SYSTEM_ROWS: Readonly<Record<string, readonly obje
     created_at: NOW,
     updated_at: NOW,
   })),
-  [AUTH_TABLES.roles]: Object.keys(KEEL_LADDER_GRANTS).map((role) => ({
-    id: `role_${role}`,
-    name: role,
-    plane: "user",
-    description:
-      role === "owner"
-        ? "Full workspace authorization"
-        : role === "guest"
-          ? "Least authorization — no write scopes"
-          : `Keel ${role.replaceAll("_", " ")}`,
-  })),
-  [AUTH_TABLES.roleGrants]: Object.entries(KEEL_LADDER_GRANTS).flatMap(([role, actions]) =>
-    actions.map((action, i) => ({
-      id: `rg_${role}_${i + 1}`,
-      role_id: `role_${role}`,
-      action,
-    })),
-  ),
   [AUTH_TABLES.apiKeys]: [
     {
       id: "key_keel_ci",
@@ -319,7 +227,7 @@ export const UI_NEXT_SEED_APP_SYSTEM_ROWS: Readonly<Record<string, readonly obje
       created_at: NOW,
       expires_at: LATER,
       last_active_at: NOW,
-      scopes: KEEL_LADDER_GRANTS.project_manager.join(","),
+      scopes: "member,tasks:write,projects:write",
       audience: "oke-app",
     },
     {
@@ -331,7 +239,7 @@ export const UI_NEXT_SEED_APP_SYSTEM_ROWS: Readonly<Record<string, readonly obje
       created_at: NOW,
       expires_at: LATER,
       last_active_at: NOW,
-      scopes: KEEL_SCOPES.join(","),
+      scopes: "member,tasks:write,projects:write,comments:write",
       audience: "oke-app",
     },
   ],

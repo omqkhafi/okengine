@@ -74,7 +74,6 @@ export const ENGINE_OPTIONAL_TABLES = {
     "oke_operators",
     "oke_operator_credentials",
     "oke_operator_sso_links",
-    "oke_operator_roles",
     "oke_operator_sessions",
     "oke_operator_refresh_tokens",
   ],

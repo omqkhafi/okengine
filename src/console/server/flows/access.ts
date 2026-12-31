@@ -1,81 +1,27 @@
 /**
- * Access plane flows: API keys, effective access and role grants.
+ * Access plane flows: API keys, effective access and tenant role members.
  *
  * @module
  */
 
 import { z } from "zod";
-import { scopesForRoles } from "../../../auth/roles.ts";
 import { fail, flow } from "../../../kernel/index.ts";
 import type { ConsoleState } from "../state.ts";
-import { accessUserCeiling } from "../access.ts";
 import {
   AccessEffectiveIn,
   AccessKeyBlastIn,
   AccessCreateKeyIn,
   AccessRevokeKeyIn,
+  AccessRoleMembersIn,
   AccessRotateKeyIn,
   AccessUpdateKeyIn,
-  AccessSetRoleGrantsIn,
 } from "./access-schemas.ts";
 
-/**
- * Actor grant ceiling — role scopes plus session `console:*`.
- *
- * @param state - Console state
- * @param operatorId - Acting operator
- */
-function actorScopesOf(state: ConsoleState, operatorId: string): string[] {
-  const roleIds = state.operators.roles.get(operatorId) ?? [];
-  const fromRoles = [...scopesForRoles(state.roles, roleIds, "operator")];
-  // Console sessions mint `console:*` (see issueOperatorSession).
-  return [...new Set([...fromRoles, "console:*"])];
-}
-
-/**
- * Derive the issuer for a Console-minted key.
- * Operator-plane: the acting operator. User-plane: required `creatorUserId`.
- *
- * @param state - Console state
- * @param operatorId - Acting operator
- * @param input - Create payload
- */
-export function resolveAccessKeyIssuer(
-  state: ConsoleState,
-  operatorId: string,
-  input: {
-    readonly plane: "user" | "operator";
-    readonly creatorUserId?: string;
-  },
-):
-  | { readonly creatorId: string; readonly creatorScopes: readonly string[] }
-  | { readonly error: string } {
-  if (input.plane === "operator") {
-    return {
-      creatorId: operatorId,
-      creatorScopes: actorScopesOf(state, operatorId),
-    };
-  }
-  const userId = input.creatorUserId;
-  if (!userId) {
-    return { error: "creatorUserId is required for user-plane keys" };
-  }
-  const identity = state.identities.find((row) => row.id === userId);
-  const roleIds = [...state.roleMembers.entries()]
-    .filter(([, members]) => members.includes(userId))
-    .map(([id]) => id);
-  if (!identity && roleIds.length === 0) {
-    return { error: `unknown user: ${userId}` };
-  }
-  return {
-    creatorId: userId,
-    creatorScopes: accessUserCeiling({
-      userId,
-      identityScopes: identity?.scopes,
-      roles: state.roles,
-      roleMembers: state.roleMembers,
-    }),
-  };
+/** A refused grant, as the Console shows it. */
+function denied(err: unknown) {
+  return fail("AccessGrantDenied", {
+    reason: err instanceof Error ? err.message : "grant denied",
+  });
 }
 
 export function createAccessList(state: ConsoleState) {
@@ -83,7 +29,7 @@ export function createAccessList(state: ConsoleState) {
     plane: "operator",
     do: async (_input, fx) => {
       if (!fx.operator.id) return fail("AuthFailed", {});
-      return state.listAccess(actorScopesOf(state, fx.operator.id));
+      return state.listAccess();
     },
   });
 }
@@ -129,20 +75,7 @@ export function createAccessCreateKey(state: ConsoleState) {
     do: async (input: z.infer<typeof AccessCreateKeyIn>, fx) => {
       if (!fx.operator.id) return fail("AuthFailed", {});
       try {
-        const issued = resolveAccessKeyIssuer(state, fx.operator.id, input);
-        if ("error" in issued) {
-          return fail("AccessGrantDenied", { reason: issued.error });
-        }
-        const created = await state.accessCreateKey({
-          plane: input.plane,
-          name: input.name,
-          scopes: input.scopes,
-          creatorId: issued.creatorId,
-          creatorScopes: issued.creatorScopes,
-          expiresAt: input.expiresAt,
-          rateLimit: input.rateLimit,
-          ipAllowlist: input.ipAllowlist,
-        });
+        const created = await state.accessCreateKey({ ...input, operatorId: fx.operator.id });
         fx.log.info("console.access.createKey", {
           keyId: created.row.id,
           plane: created.row.plane,
@@ -150,9 +83,7 @@ export function createAccessCreateKey(state: ConsoleState) {
         });
         return { key: { ...created.row }, secret: created.secret };
       } catch (err) {
-        return fail("AccessGrantDenied", {
-          reason: err instanceof Error ? err.message : "grant denied",
-        });
+        return denied(err);
       }
     },
   });
@@ -197,7 +128,12 @@ export function createAccessRotateKey(state: ConsoleState) {
         });
       }
       const blastRadius = await state.accessKeyBlast(input.keyId);
-      const rotated = await state.accessRotateKey(input.keyId);
+      let rotated: Awaited<ReturnType<ConsoleState["accessRotateKey"]>>;
+      try {
+        rotated = await state.accessRotateKey(input.keyId);
+      } catch (err) {
+        return denied(err);
+      }
       if (!rotated) {
         return fail("AccessKeyNotFound", { keyId: input.keyId });
       }
@@ -221,10 +157,7 @@ export function createAccessUpdateKey(state: ConsoleState) {
     do: async (input: z.infer<typeof AccessUpdateKeyIn>, fx) => {
       if (!fx.operator.id) return fail("AuthFailed", {});
       try {
-        const key = await state.accessUpdateKey({
-          ...input,
-          actorScopes: actorScopesOf(state, fx.operator.id),
-        });
+        const key = await state.accessUpdateKey(input);
         if (!key) {
           return fail("AccessKeyNotFound", { keyId: input.keyId });
         }
@@ -234,36 +167,18 @@ export function createAccessUpdateKey(state: ConsoleState) {
         });
         return { key: { ...key } };
       } catch (err) {
-        return fail("AccessGrantDenied", {
-          reason: err instanceof Error ? err.message : "grant denied",
-        });
+        return denied(err);
       }
     },
   });
 }
 
-export function createAccessSetRoleGrants(state: ConsoleState) {
-  return flow("console.access.setRoleGrants", {
+export function createAccessRoleMembers(state: ConsoleState) {
+  return flow("console.access.roleMembers", {
     plane: "operator",
-    do: async (input: z.infer<typeof AccessSetRoleGrantsIn>, fx) => {
+    do: async (input: z.infer<typeof AccessRoleMembersIn>, fx) => {
       if (!fx.operator.id) return fail("AuthFailed", {});
-      try {
-        await state.accessSetRoleGrants({
-          roleId: input.roleId,
-          scopes: input.scopes,
-          actorScopes: actorScopesOf(state, fx.operator.id),
-        });
-        fx.log.info("console.access.setRoleGrants", {
-          roleId: input.roleId,
-          operatorId: fx.operator.id,
-          scopes: input.scopes,
-        });
-        return { roleId: input.roleId, scopes: [...input.scopes] };
-      } catch (err) {
-        return fail("AccessGrantDenied", {
-          reason: err instanceof Error ? err.message : "grant denied",
-        });
-      }
+      return state.accessRoleMembers(input);
     },
   });
 }

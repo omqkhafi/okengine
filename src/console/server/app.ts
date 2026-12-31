@@ -159,7 +159,7 @@ export function createConsoleApp(options: CreateConsoleAppOptions = {}): Console
         accessRevokeKey: routes.access.revokeKey,
         accessRotateKey: routes.access.rotateKey,
         accessUpdateKey: routes.access.updateKey,
-        accessSetRoleGrants: routes.access.setRoleGrants,
+        accessRoleMembers: routes.access.roleMembers,
         diffList: routes.diff.list,
         clockList: routes.clock.list,
         instancesList: routes.instances.list,

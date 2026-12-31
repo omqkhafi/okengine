@@ -3,20 +3,15 @@
  *
  * App tables stay on Manifest `sql:db` (`public`). Auth tables live in
  * Postgres schema `oke_console` and are never joined across the plane.
- * Browse reads the in-memory operator / session / role maps (hydrated from
+ * Browse reads the in-memory operator / session maps (hydrated from
  * that schema). Mutations are refused.
  */
 
 import { AUTH_TABLES } from "../../auth/tables.ts";
 import { PII_MASK } from "../../elements/store/classify.ts";
 import type { ResourceRef } from "../../manifest/types.ts";
-import type {
-  ApiKeyStore,
-  OperatorInviteStore,
-  OperatorStore,
-  SessionStore,
-} from "../../auth/index.ts";
-import type { RoleStore } from "../../auth/roles.ts";
+import type { ApiKeyStore, OperatorStore, SessionStore } from "../../auth/index.ts";
+import type { Directory } from "./directory.ts";
 import type {
   ConsoleStoreChild,
   ConsoleStoreRow,
@@ -59,23 +54,13 @@ export function requireConsoleAuthStore(
   throw new Error("oke_console is hidden unless OKE_CONSOLE_AUTH_STORE=1");
 }
 
-/** User-plane identity row used by invoke-as (subset of `oke_identities`). */
-export interface ConsoleAuthIdentity {
-  readonly id: string;
-  readonly email: string;
-  readonly name: string;
-  readonly status: string;
-  readonly scopes: readonly string[];
-}
-
 /** In-memory sources that back {@link queryConsoleAuthStore}. */
 export interface ConsoleAuthStoreSource {
   readonly operators: OperatorStore;
   readonly sessions: SessionStore;
-  readonly roles: RoleStore;
   readonly apiKeys: ApiKeyStore;
-  readonly invites: OperatorInviteStore;
-  readonly identities: readonly ConsoleAuthIdentity[];
+  /** The attached app's users, when it has a sign-in. */
+  readonly directory: Directory | null;
 }
 
 /** One auth table: physical name, PII columns, column help. */
@@ -122,28 +107,6 @@ const AUTH_TABLE_SPECS: readonly AuthTableSpec[] = [
     },
   },
   {
-    name: AUTH_TABLES.operatorRoles,
-    description: "Operator ↔ role assignments",
-    piiColumns: [],
-    columns: {
-      operator_id: "Operator id",
-      role: "Role id",
-    },
-  },
-  {
-    name: AUTH_TABLES.operatorInvites,
-    description: "Pending operator invitations",
-    piiColumns: ["email"],
-    columns: {
-      id: "Invite id",
-      email: "Invitee email (PII)",
-      invited_by: "Inviting operator id",
-      created_at: "Created (epoch ms)",
-      expires_at: "Expires (epoch ms)",
-      accepted_at: "Accepted (epoch ms)",
-    },
-  },
-  {
     name: AUTH_TABLES.identities,
     description: "User-plane identities (invoke-as / Gate auth)",
     piiColumns: ["email"],
@@ -151,8 +114,7 @@ const AUTH_TABLE_SPECS: readonly AuthTableSpec[] = [
       id: "Identity id",
       email: "Email (PII)",
       name: "Display name",
-      status: "active · disabled",
-      scopes: "Granted scopes",
+      status: "active · suspended",
     },
   },
   {
@@ -165,26 +127,6 @@ const AUTH_TABLE_SPECS: readonly AuthTableSpec[] = [
       provider: "Provider id",
       provider_account_id: "Provider subject",
       password_hash: "Password hash (sensitive)",
-    },
-  },
-  {
-    name: AUTH_TABLES.roles,
-    description: "Roles (data, not code) — both planes",
-    piiColumns: [],
-    columns: {
-      id: "Role id",
-      name: "Role name",
-      plane: "user · operator",
-      description: "Grant description",
-    },
-  },
-  {
-    name: AUTH_TABLES.roleGrants,
-    description: "Role → Module:Action grants",
-    piiColumns: [],
-    columns: {
-      role_id: "Role id",
-      action: "Module:Action scope",
     },
   },
   {
@@ -307,7 +249,7 @@ export function projectConsoleAuthStore(): ConsoleStoreRow {
 /**
  * Browse one auth table from in-memory Console stores.
  *
- * @param source - Operator / session / role maps
+ * @param source - Operator / session maps and the app's users
  * @param input - Store query (child = physical table name)
  */
 export async function queryConsoleAuthStore(
@@ -335,7 +277,7 @@ export async function queryConsoleAuthStore(
     return { facet: "sql", rows: [], masked: !input.revealPii };
   }
   const limit = input.limit ?? 50;
-  const raw = await rowsForTable(source, table);
+  const raw = await rowsForTable(source, table, limit);
   const reveal = input.revealPii === true;
   const rows = raw.slice(0, limit).map((row) => maskRow(row, spec.piiColumns, reveal));
   return { facet: "sql", rows, masked: !reveal };
@@ -354,6 +296,7 @@ export function rejectConsoleAuthMutation(ref: string): void {
 async function rowsForTable(
   source: ConsoleAuthStoreSource,
   table: string,
+  limit: number,
 ): Promise<Record<string, unknown>[]> {
   switch (table) {
     case AUTH_TABLES.operators:
@@ -385,50 +328,15 @@ async function rowsForTable(
       }
       return rows;
     }
-    case AUTH_TABLES.operatorRoles: {
-      const rows: Record<string, unknown>[] = [];
-      for (const [operatorId, roles] of source.operators.roles) {
-        for (const role of roles) {
-          rows.push({ operator_id: operatorId, role });
-        }
-      }
-      return rows;
-    }
-    case AUTH_TABLES.operatorInvites:
-      return [...source.invites.invites.values()].map((inv) => ({
-        id: inv.id,
-        email: inv.email,
-        invited_by: inv.invitedBy,
-        created_at: inv.createdAt,
-        expires_at: inv.expiresAt,
-        accepted_at: inv.acceptedAt,
-      }));
     case AUTH_TABLES.identities:
-      return source.identities.map((id) => ({
-        id: id.id,
-        email: id.email,
-        name: id.name,
-        status: id.status,
-        scopes: [...id.scopes],
+      return ((await source.directory?.listUsers({ limit }))?.rows ?? []).map((user) => ({
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        status: user.status,
       }));
     case AUTH_TABLES.credentials:
       return [];
-    case AUTH_TABLES.roles:
-      return [...source.roles.roles.values()].map((r) => ({
-        id: r.id,
-        name: r.name,
-        plane: r.plane,
-        description: r.description,
-      }));
-    case AUTH_TABLES.roleGrants: {
-      const rows: Record<string, unknown>[] = [];
-      for (const [roleId, actions] of source.roles.grants) {
-        for (const action of actions) {
-          rows.push({ role_id: roleId, action });
-        }
-      }
-      return rows;
-    }
     case AUTH_TABLES.apiKeys:
       return [...source.apiKeys.keys.values()].map((k) => ({
         id: k.id,

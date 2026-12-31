@@ -140,6 +140,7 @@ export interface StoreDataGridProps {
   /** Gate a row edit is signed as. */
   readonly asGate?: string | null;
   readonly asUserId?: string | null;
+  readonly asTenantId?: string | null;
   /** Two-finger / right-click empty grid (insert, or a create sheet). */
   readonly onViewportContextMenu?: () => void;
 }
@@ -249,6 +250,7 @@ export function StoreDataGrid({
   catalogKind = null,
   asGate = null,
   asUserId = null,
+  asTenantId = null,
   onViewportContextMenu,
 }: StoreDataGridProps): JSX.Element {
   const [findText, setFindText] = useState("");
@@ -556,6 +558,7 @@ export function StoreDataGrid({
             ...(tenant ? { tenant } : {}),
             ...(asGate ? { asGate } : {}),
             ...(asUserId ? { asUserId } : {}),
+            ...(asUserId && asTenantId ? { asTenantId } : {}),
             patch: sanitizeStorePatch(patch),
             commit: true,
           }),
@@ -1345,6 +1348,7 @@ export function StoreDataGrid({
           columns={model.columns}
           asGate={asGate}
           asUserId={asUserId}
+          asTenantId={asTenantId}
         />
       ) : null}
 
@@ -1372,6 +1376,7 @@ export function StoreDataGrid({
         masked={masked}
         asGate={asGate}
         asUserId={asUserId}
+        asTenantId={asTenantId}
         onDeleteRow={
           onDeleteRows
             ? (row) => {

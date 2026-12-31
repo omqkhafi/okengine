@@ -29,6 +29,7 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/componen
 import { ToolbarTip } from "@/components/ui/toolbar-tip.tsx";
 import { ELEMENT_ICONS } from "@/lib/element-icons.ts";
 import { AccessDetail } from "./detail/access-detail.tsx";
+import { AccessDirectory } from "./detail/access-directory.tsx";
 import { ACCESS_LIST_QUERY_KEY, useAccessList } from "./data/use-access.ts";
 import { AccessList } from "./explorer/access-list.tsx";
 import { AccessCreateSheet } from "./sheets/access-create-sheet.tsx";
@@ -238,18 +239,23 @@ export function AccessPage(): JSX.Element {
               onRotate={() => setAction("rotate")}
               rotatePending={rotate.isPending}
             />
+          ) : list.data && query.trim().length === 0 ? (
+            <AccessDirectory
+              signIn={list.data.signIn}
+              tenancy={list.data.tenancy}
+              roles={list.data.userPlane.roles ?? []}
+              leading={startToggle}
+            />
           ) : (
             <ExplorerEmpty
               icon={ELEMENT_ICONS.gate.icon}
               iconClassName="border-border/70"
-              title={
-                list.isLoading ? "Loading keys…" : keys.length > 0 ? "Select a key" : "No keys yet"
-              }
+              title={list.isLoading ? "Loading keys…" : "Select a key"}
               leading={startToggle}
               description={
                 list.isLoading ? (
                   "Reading planes and grantable scopes."
-                ) : keys.length > 0 && query.trim().length > 0 ? (
+                ) : (
                   <>
                     Nothing matches <span className="font-mono">{query}</span>.{" "}
                     <button
@@ -260,8 +266,6 @@ export function AccessPage(): JSX.Element {
                       Clear search
                     </button>
                   </>
-                ) : (
-                  "Create one to mint a secret once."
                 )
               }
             />
@@ -271,8 +275,6 @@ export function AccessPage(): JSX.Element {
 
       <AccessCreateSheet
         open={action === "create"}
-        users={list.data?.userPlane.users ?? []}
-        userScopes={list.data?.userPlane.grantableScopes ?? []}
         operatorScopes={list.data?.operatorPlane.grantableScopes ?? []}
         pending={create.isPending}
         error={create.error instanceof Error ? create.error.message : null}
@@ -285,7 +287,6 @@ export function AccessPage(): JSX.Element {
         <AccessEditSheet
           open={action === "edit"}
           keyRow={selected}
-          users={list.data?.userPlane.users ?? []}
           operators={list.data?.operatorPlane.operators ?? []}
           operatorScopes={list.data?.operatorPlane.grantableScopes ?? []}
           pending={update.isPending}

@@ -52,6 +52,7 @@ import { buildStoreGridModel, type StoreGridRow } from "../lib/grid-model.ts";
 import { parseIndexQuery } from "../lib/index-query.ts";
 import { storeLocale } from "../lib/store-text.ts";
 import { childCatalogKind, groupSqlChildren, isSqlCatalogChild } from "../lib/sql-catalog.ts";
+import type { RlsPickerValue } from "../lib/query-gate.ts";
 import { QueryGateMenu } from "../query/query-gate-menu.tsx";
 import { TouchedByLists } from "./touched-by-section.tsx";
 
@@ -125,7 +126,7 @@ export function BrowseSection({
   const [indexOpen, setIndexOpen] = useState(false);
   const [triggerOpen, setTriggerOpen] = useState(false);
   const [insertOpen, setInsertOpen] = useState(false);
-  const [rlsAs, setRlsAs] = useState<{ asGate: string | null; asUserId: string | null }>({
+  const [rlsAs, setRlsAs] = useState<RlsPickerValue>({
     asGate: null,
     asUserId: null,
   });
@@ -151,6 +152,9 @@ export function BrowseSection({
         : {}),
       ...(store.facet === "sql" && !isSqlCatalogChild(child) && rlsAs.asUserId
         ? { asUserId: rlsAs.asUserId }
+        : {}),
+      ...(store.facet === "sql" && !isSqlCatalogChild(child) && rlsAs.asUserId && rlsAs.asTenantId
+        ? { asTenantId: rlsAs.asTenantId }
         : {}),
     };
   }, [
@@ -583,6 +587,7 @@ export function BrowseSection({
             onInsertOpenChange={setInsertOpen}
             asGate={rlsAs.asGate}
             asUserId={rlsAs.asUserId}
+            asTenantId={rlsAs.asTenantId ?? null}
             catalogKind={catalogKind}
             onDeleteRows={authReadOnly ? undefined : (rows) => setDeleting(rows)}
             onViewportContextMenu={

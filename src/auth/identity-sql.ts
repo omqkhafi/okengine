@@ -12,6 +12,7 @@ import {
   type UserAccountRow,
   type UserIdentityRow,
 } from "./identity.ts";
+import { pageOf } from "./page.ts";
 import { AuthStoreUnavailableError } from "./sessions.ts";
 import { ask, numberOrNull } from "./sql-rows.ts";
 import { AUTH_TABLES } from "./tables.ts";
@@ -90,6 +91,30 @@ export function createSqlIdentityStore(
         [provider, providerAccountId],
       );
       return raw === undefined ? undefined : accountFromSql(raw);
+    },
+
+    async listUsers({ search, after, limit }) {
+      const where: string[] = [];
+      const params: unknown[] = [];
+      const said = search?.trim() ?? "";
+      if (after !== undefined) {
+        // `COLLATE "C"`: the same id order as the in-memory store, on any database.
+        where.push('id COLLATE "C" > ?');
+        params.push(after);
+      }
+      if (said !== "") {
+        // `strpos`, so `%` and `_` in the search are only characters.
+        where.push("(id = ? OR strpos(lower(email), ?) > 0 OR strpos(lower(name), ?) > 0)");
+        params.push(said, said.toLowerCase(), said.toLowerCase());
+      }
+      const rows = await ask(
+        sql,
+        `SELECT ${USER_COLUMNS} FROM ${userTable}${
+          where.length === 0 ? "" : ` WHERE ${where.join(" AND ")}`
+        } ORDER BY id COLLATE "C" LIMIT ?`,
+        [...params, limit + 1],
+      );
+      return pageOf(rows.map(userFromSql), limit);
     },
 
     async createUser(user, account) {

@@ -96,8 +96,6 @@ export function createGatesList(state: ConsoleState) {
           name: p.name,
           plane: p.plane,
           scopes: [...p.scopes],
-          ...(p.memberCount !== undefined ? { memberCount: p.memberCount } : {}),
-          ...(p.email !== undefined ? { email: p.email } : {}),
         })),
         violations: projection.violations.map((v) => ({
           kind: v.kind,
@@ -109,7 +107,6 @@ export function createGatesList(state: ConsoleState) {
         audit: {
           unguardedFlows: [...projection.audit.unguardedFlows],
           orphanPermissions: [...projection.audit.orphanPermissions],
-          emptyRoles: [...projection.audit.emptyRoles],
           unattachedGates: [...projection.audit.unattachedGates],
         },
         widenings: projection.widenings.map((w) => ({

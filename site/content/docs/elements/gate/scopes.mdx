@@ -6,7 +6,7 @@ source: "docs/spec/unified-theory.md"
 ---
 
 A scope is one string that says what a caller may do: `invoices:read`, `invoices:publish`,
-`console:sql`. Code, the Manifest, and role editors read it through one grammar, so a typo is caught
+`console:sql`. Code, the Manifest, and the Console read it through one grammar, so a typo is caught
 at boot and not by the first `403`.
 
 <Callout title="The one rule">
@@ -111,12 +111,11 @@ refused when no `invoces` table or unit exists.
 
 ## Plane rule
 
-| You do                                                    | You get |
-| --------------------------------------------------------- | ------- |
-| Put `console:…` in a Signal, Clock, or CDC grant          | OKE1402 |
-| Gate a user-plane flow with `console:…`                   | OKE1402 |
-| Name `console:…` in `gate.auth.tenant.roles`              | OKE1402 |
-| `createOperator` / `assignOperatorRoles` with a user role | OKE1402 |
+| You do                                           | You get |
+| ------------------------------------------------ | ------- |
+| Put `console:…` in a Signal, Clock, or CDC grant | OKE1402 |
+| Gate a user-plane flow with `console:…`          | OKE1402 |
+| Name `console:…` in `gate.auth.tenant.roles`     | OKE1402 |
 
 ## Tenant scopes
 
@@ -134,9 +133,8 @@ naming what was being granted and the scopes the grantor lacks.
 | ----------------------------------------------------- | ----------------------------- |
 | `createApiKey` / `updateApiKey` (also `fx.auth` keys) | the creator's scopes          |
 | `invokeAs()`                                          | the operator's scopes         |
-| Console key creation (`accessCreateKey`)              | the issuer's ceiling          |
+| Console key creation (`accessCreateKey`)              | what the issuer holds         |
 | Console key edit (`accessUpdateKey`, operator-plane)  | the editing operator's scopes |
-| Console role editor (`accessSetRoleGrants`)           | the editing operator's scopes |
 | Tenant roles and members (`fx.auth`)                  | the caller's tenant role      |
 
 `fx.auth.createApiKey`, `updateApiKey` and `rotateApiKey` refuse instead of throwing: `Forbidden`,
@@ -144,8 +142,9 @@ naming what was being granted and the scopes the grantor lacks.
 and rotates keys only within its own scopes. A scope from a tenant role stays on a key only while the
 role gives it: see [API keys](/docs/elements/gate/tenancy#api-keys).
 
-The role editor checks what a save _adds_: scopes the role already has stay, so an operator with
-fewer scopes can still edit the rest of a role.
+The issuer of a user key made in the Console is a real, active user of the app, and in an app with
+tenants one of their tenants. The key holds at most what that user holds there when signed in. Roles
+are the ones in `gate.auth.tenant.roles`: the Console shows them and does not edit them.
 
 | Held                  | Covers                                                                |
 | --------------------- | --------------------------------------------------------------------- |
@@ -156,7 +155,7 @@ fewer scopes can still edit the rest of a role.
 Nothing else is implied: `invoices:read:own` does not cover `invoices:read`, and
 `console:view-as:write` does not cover `console:view-as`.
 
-The Console's view-as (running a flow as a seeded user) is not delegation: it does not copy the
+The Console's view-as (running a flow as one of the app's users) is not delegation: it does not copy the
 operator's scopes to the user, it needs `console:view-as` to read and `console:view-as:write` to
 write, and the user runs with its own scopes. See [Console view-as](/docs/reference/security#console-view-as).
 

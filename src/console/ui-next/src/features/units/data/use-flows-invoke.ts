@@ -2,7 +2,7 @@
  * React Query wrappers for Units Call API.
  */
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery } from "@tanstack/react-query";
 import {
   clockRunNow,
   flowsIdentities,
@@ -17,17 +17,34 @@ import {
 export const FLOWS_IDENTITIES_QUERY_KEY = ["console.flows.identities"] as const;
 
 /**
- * Fetch identities for the Call API picker.
+ * Fetch one page of the app's users.
+ *
+ * @param search - Part of an email or name, or a whole id
+ * @param after - `next` of the page before, or `null` for the first
  */
-export function useFlowsIdentities() {
+export function useFlowsIdentitiesPage(search: string, after: string | null) {
+  const needle = search.trim();
   return useQuery({
-    queryKey: FLOWS_IDENTITIES_QUERY_KEY,
+    queryKey: [...FLOWS_IDENTITIES_QUERY_KEY, needle, after],
     queryFn: async () => {
-      const res = await flowsIdentities();
+      const res = await flowsIdentities({
+        ...(needle ? { search: needle } : {}),
+        ...(after ? { after } : {}),
+      });
       if (res.error) throw new Error(res.error.code);
-      return res.data?.identities ?? [];
+      return res.data ?? null;
     },
+    placeholderData: keepPreviousData,
   });
+}
+
+/**
+ * The first page of users matching a picker's search.
+ *
+ * @param search - Part of an email or name, or a whole id
+ */
+export function useFlowsIdentities(search = "") {
+  return useFlowsIdentitiesPage(search, null);
 }
 
 /**

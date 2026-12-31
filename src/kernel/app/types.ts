@@ -16,6 +16,7 @@ import type { BootOptions, BootResult, ElementRuntimes } from "../boot.ts";
 import type { CapabilityToken } from "../capability.ts";
 import type { AppAuthBinding } from "../auth-resolve.ts";
 import type { ApiKeyStore } from "../../auth/api-keys.ts";
+import type { ResolvedGateAuth } from "../../auth/config.ts";
 import type { IdentityStore } from "../../auth/identity.ts";
 import type { GateOptions } from "../../elements/gate/config.ts";
 import type { AnyFlowDef } from "../flow.ts";
@@ -291,6 +292,8 @@ export interface OkeApp<D extends Record<string, unknown> = {}, R extends AppRou
    * Builtin auth binding after boot (session store + secret), when configured.
    */
   readonly authBinding: AppAuthBinding | undefined;
+  /** Resolved `gate.auth`, or `undefined` for an app with no sign-in. */
+  readonly gateAuth: ResolvedGateAuth | undefined;
   /** Shared API key store when `gate.auth` is enabled. */
   readonly apiKeys: ApiKeyStore | undefined;
   /** Shared identity/credential store when `gate.auth` is enabled. */

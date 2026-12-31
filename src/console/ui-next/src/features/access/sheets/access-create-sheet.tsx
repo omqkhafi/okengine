@@ -4,7 +4,8 @@
 
 import { CrownIcon, UserIcon } from "@hugeicons/core-free-icons";
 import { useEffect, useMemo, useState, type JSX } from "react";
-import type { AccessCreateKeyInput, AccessUserRow } from "@/client.ts";
+import type { AccessCreateKeyInput } from "@/client.ts";
+import { useFlowsIdentities } from "@/features/units/data/use-flows-invoke.ts";
 import {
   EXPLORER_RAIL_ACTIVE_CLASS,
   EXPLORER_RAIL_CLASS,
@@ -28,6 +29,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils.ts";
+import { accessLocale } from "../lib/access-text.ts";
+import { issuerChoices, type IssuerChoice } from "../lib/issuer-choices.ts";
 import {
   accessExpiresAt,
   parseAccessDurationMs,
@@ -44,8 +47,6 @@ import { AccessSheetSearch } from "./access-sheet-search.tsx";
 /** Props for {@link AccessCreateSheet}. */
 export interface AccessCreateSheetProps {
   readonly open: boolean;
-  readonly users: readonly AccessUserRow[];
-  readonly userScopes: readonly string[];
   readonly operatorScopes: readonly string[];
   readonly pending: boolean;
   readonly error: string | null;
@@ -60,8 +61,6 @@ export interface AccessCreateSheetProps {
  */
 export function AccessCreateSheet({
   open,
-  users,
-  userScopes,
   operatorScopes,
   pending,
   error,
@@ -70,7 +69,7 @@ export function AccessCreateSheet({
 }: AccessCreateSheetProps): JSX.Element {
   const [plane, setPlane] = useState<"user" | "operator">("user");
   const [name, setName] = useState("");
-  const [creatorUserId, setCreatorUserId] = useState("");
+  const [issuer, setIssuer] = useState<IssuerChoice | null>(null);
   const [scopes, setScopes] = useState<readonly string[]>([]);
   const [expires, setExpires] = useState<AccessExpiryChoice>("never");
   const [customExpires, setCustomExpires] = useState("");
@@ -80,35 +79,19 @@ export function AccessCreateSheet({
   const [rateUnit, setRateUnit] = useState<AccessRateUnit>(DEFAULT_ACCESS_RATE_UNIT);
   const [issuerQuery, setIssuerQuery] = useState("");
 
-  const issuer = users.find((user) => user.id === creatorUserId) ?? null;
-  const visibleUsers = useMemo(() => {
-    const q = issuerQuery.trim().toLowerCase();
-    const matched =
-      q.length === 0
-        ? users
-        : users.filter(
-            (user) =>
-              user.name.toLowerCase().includes(q) ||
-              user.id.toLowerCase().includes(q) ||
-              user.email.toLowerCase().includes(q),
-          );
-    if (issuer && !matched.some((user) => user.id === issuer.id)) {
-      return [issuer, ...matched];
-    }
-    return matched;
-  }, [users, issuerQuery, issuer]);
-  const grantable = useMemo(() => {
-    if (plane === "operator") return operatorScopes;
-    if (issuer == null) return [];
-    if (issuer.scopes.length > 0) return issuer.scopes;
-    return userScopes;
-  }, [plane, userScopes, operatorScopes, issuer]);
+  const page = useFlowsIdentities(issuerQuery).data;
+  const choices = useMemo(() => issuerChoices(page?.users ?? [], page?.tenancy ?? "off"), [page]);
+  const grantable = useMemo(
+    () => (plane === "operator" ? operatorScopes : (issuer?.scopes ?? [])),
+    [plane, operatorScopes, issuer],
+  );
+  const { dir, lang, text } = accessLocale();
 
   useEffect(() => {
     if (!open) {
       setPlane("user");
       setName("");
-      setCreatorUserId("");
+      setIssuer(null);
       setScopes([]);
       setExpires("never");
       setCustomExpires("");
@@ -136,7 +119,7 @@ export function AccessCreateSheet({
     scopes.length > 0 &&
     !pending &&
     parsedRate !== undefined &&
-    (plane === "operator" || creatorUserId.length > 0) &&
+    (plane === "operator" || issuer !== null) &&
     (expires !== "custom" || customMs > 0);
 
   return (
@@ -190,7 +173,7 @@ export function AccessCreateSheet({
               icon={CrownIcon}
               onClick={() => {
                 setPlane("operator");
-                setCreatorUserId("");
+                setIssuer(null);
                 setIssuerQuery("");
               }}
             >
@@ -221,35 +204,40 @@ export function AccessCreateSheet({
                 <p className="flex h-8 w-[5.5rem] shrink-0 items-center px-4 text-[10px] font-semibold tracking-[0.12em] text-muted-foreground uppercase">
                   Issuer
                 </p>
-                {users.length > 0 ? (
+                {page?.signIn ? (
                   <AccessSheetSearch
                     value={issuerQuery}
-                    placeholder="Search users"
-                    label="Search users"
+                    placeholder={text.searchUsers}
+                    label={text.searchUsers}
                     onChange={setIssuerQuery}
                   />
                 ) : null}
               </div>
-              {users.length === 0 ? (
-                <p className="border-t border-border/50 px-4 py-3 text-[11px] text-muted-foreground">
-                  No users on this plane.
-                </p>
-              ) : visibleUsers.length === 0 ? (
-                <p className="border-t border-border/50 px-4 py-3 text-[11px] text-muted-foreground">
-                  No users match.
+              {choices.length === 0 ? (
+                <p
+                  className="border-t border-border/50 px-4 py-3 text-[11px] text-muted-foreground"
+                  dir={dir}
+                  lang={lang}
+                >
+                  {page && !page.signIn
+                    ? text.noSignIn
+                    : issuerQuery.trim().length > 0
+                      ? text.noUsers
+                      : text.noIssuer}
                 </p>
               ) : (
                 <div className="max-h-56 overflow-y-auto">
-                  {visibleUsers.map((user) => {
-                    const selected = user.id === creatorUserId;
+                  {choices.map((choice) => {
+                    const selected = choice.key === issuer?.key;
                     return (
                       <button
-                        key={user.id}
+                        key={choice.key}
                         type="button"
                         data-slot="access-creator-user"
                         aria-pressed={selected}
+                        title={choice.email}
                         className={cn(EXPLORER_ROW_CLASS, selected && EXPLORER_ROW_SELECTED_CLASS)}
-                        onClick={() => setCreatorUserId(user.id)}
+                        onClick={() => setIssuer(choice)}
                       >
                         <span
                           className={cn(
@@ -257,15 +245,20 @@ export function AccessCreateSheet({
                             selected && EXPLORER_RAIL_ACTIVE_CLASS,
                           )}
                         />
-                        <span className="min-w-0 truncate">{user.name}</span>
+                        <span className="min-w-0 truncate">{choice.name}</span>
                         <span className="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground">
-                          {user.id}
+                          {choice.where || choice.userId}
                         </span>
                       </button>
                     );
                   })}
                 </div>
               )}
+              {page?.next ? (
+                <p className="px-4 py-1 text-[10px] text-muted-foreground" dir={dir} lang={lang}>
+                  {text.moreUsers}
+                </p>
+              ) : null}
             </div>
           ) : null}
 
@@ -273,7 +266,7 @@ export function AccessCreateSheet({
             scopes={grantable}
             selected={scopes}
             empty={
-              plane === "user" && creatorUserId.length === 0
+              plane === "user" && issuer === null
                 ? "Select an issuer to see grantable scopes."
                 : plane === "user"
                   ? "This user has no grants."
@@ -300,7 +293,12 @@ export function AccessCreateSheet({
                 plane,
                 name: name.trim(),
                 scopes,
-                ...(plane === "user" ? { creatorUserId } : {}),
+                ...(plane === "user" && issuer
+                  ? {
+                      creatorUserId: issuer.userId,
+                      ...(issuer.tenantId ? { tenantId: issuer.tenantId } : {}),
+                    }
+                  : {}),
                 ...(expiresAt != null ? { expiresAt } : {}),
                 ...(parsedRate != null ? { rateLimit: parsedRate } : {}),
                 ...(allowEntries.length > 0 ? { ipAllowlist: allowEntries } : {}),

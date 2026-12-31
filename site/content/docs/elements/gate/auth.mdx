@@ -161,6 +161,8 @@ export const create = on(
 ```
 
 Key methods: `createApiKey` · `listApiKeys` · `revokeApiKey` · `rotateApiKey` · `updateApiKey`.
+All but `listApiKeys` return promises. A change writes only what you changed, so an instance with an
+older copy of a key never undoes another's rotation, scope change or revocation.
 
 With `gate.auth.tenant`, a key made inside a tenant works there only. See
 [API keys](/docs/elements/gate/tenancy#api-keys).

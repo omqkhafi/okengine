@@ -4,12 +4,10 @@
 
 import { describe, expect, test } from "bun:test";
 import { createApiKeyStore } from "../../auth/index.ts";
-import { createRoleStore, setRoleGrants, upsertRole } from "../../auth/roles.ts";
 import { memoryKvDriver } from "../../drivers/memory.ts";
 import { createGateRuntime, gate, type GateRuntime } from "../../elements/gate.ts";
 import type { Manifest } from "../../manifest/types.ts";
 import {
-  createDefaultGateAuthStores,
   declsFromManifest,
   isApplicationScope,
   projectGatesPanel,
@@ -79,13 +77,17 @@ async function liveRuntime(): Promise<{
   };
 }
 
-describe("createDefaultGateAuthStores", () => {
-  test("user roles grant member only — no leftover app catalog", () => {
-    const auth = createDefaultGateAuthStores();
-    expect([...(auth.roles.grants.get("role_member") ?? [])]).toEqual(["member"]);
-    expect([...(auth.roles.grants.get("role_staff") ?? [])]).toEqual(["member"]);
-  });
-});
+/** Roles as `roles()` declares them. */
+const ROLES = [
+  { name: "member", scopes: ["member", "booking:create"] },
+  { name: "viewer", scopes: ["member"] },
+];
+
+/** A user lookup over a fixed set of signed-in users. */
+function users(rows: Record<string, readonly string[]>) {
+  return async (id: string) =>
+    rows[id] ? { status: "active" as const, scopes: rows[id] } : undefined;
+}
 
 describe("isApplicationScope", () => {
   test("console:* is not application; everything else is", () => {
@@ -96,12 +98,9 @@ describe("isApplicationScope", () => {
 });
 
 describe("projectGatesPanel", () => {
-  test("two inquiry surfaces + continuous audit + plane violations", () => {
-    const auth = createDefaultGateAuthStores();
-    // Poison an operator role with an application scope. `setRoleGrants` refuses this
-    // (OKE1402), so write the row the way a database that predates the rule holds it.
-    auth.roles.grants.set("role_ops", new Set(["console:store.sql:read", "booking:create"]));
-    auth.apiKeys.keys.set("key_fixture", {
+  test("flows, unused gates, and principals from the roles and keys the app has", () => {
+    const apiKeys = createApiKeyStore();
+    apiKeys.keys.set("key_fixture", {
       id: "key_fixture",
       plane: "user",
       hash: "fixture",
@@ -110,72 +109,36 @@ describe("projectGatesPanel", () => {
       expiresAt: null,
       rateLimit: null,
       ipAllowlist: [],
-      creatorId: "user_demo",
+      creatorId: "u1",
       creatorScopes: ["member"],
       createdAt: 0,
       lastUsedAt: null,
       revokedAt: null,
     });
-
-    const projection = projectGatesPanel({
-      manifest: MANIFEST,
-      roles: auth.roles,
-      apiKeys: auth.apiKeys,
-      identities: [
-        {
-          id: "user_demo",
-          email: "demo@example.com",
-          name: "Demo",
-          status: "active",
-          scopes: ["member", "booking:create"],
-        },
-      ],
-      operatorRoles: new Map([["op_1", ["role_ops"]]]),
-      operators: new Map([["op_1", { name: "Ops", email: "ops@example.com" }]]),
-      roleMembers: auth.roleMembers,
-    });
+    const projection = projectGatesPanel({ manifest: MANIFEST, roles: ROLES, apiKeys });
 
     expect(projection.moduleActions).toContain("bookings:create");
-    expect(projection.moduleActions).toContain("booking:create");
-
-    const unguarded = projection.flows.find((f) => f.flowId === "health.ping");
-    expect(unguarded?.unguarded).toBe(true);
+    expect(projection.flows.find((f) => f.flowId === "health.ping")?.unguarded).toBe(true);
     expect(projection.audit.unguardedFlows).toContain("health.ping");
-
     expect(projection.audit.unattachedGates).toContain("unusedGate");
-    expect(projection.audit.emptyRoles).toContain("role_staff");
-
-    // Operator with application scope is a violation, never a principal row.
-    expect(projection.violations.some((v) => v.applicationScopes.includes("booking:create"))).toBe(
-      true,
-    );
-    expect(projection.principals.some((p) => p.kind === "role" && p.id === "role_ops")).toBe(false);
-
-    // Clean user principals remain rows.
-    expect(projection.principals.some((p) => p.kind === "user")).toBe(true);
-    expect(projection.principals.some((p) => p.kind === "key")).toBe(true);
+    expect(projection.principals.map((p) => `${p.kind}:${p.id}`)).toEqual([
+      "role:member",
+      "role:viewer",
+      "key:key_fixture",
+    ]);
   });
 
-  test("permissions granted to no role surface as orphan permissions", () => {
-    const roles = createRoleStore();
-    upsertRole(roles, {
-      id: "r1",
-      name: "only-member",
-      plane: "user",
-      description: "",
-    });
-    setRoleGrants(roles, "r1", ["member"]);
-    const projection = projectGatesPanel({
+  test("actions no role grants are orphans; with no roles there are none", () => {
+    const apiKeys = createApiKeyStore();
+    const some = projectGatesPanel({
       manifest: MANIFEST,
-      roles,
-      apiKeys: createApiKeyStore(),
-      identities: [],
-      operatorRoles: new Map(),
-      operators: new Map(),
-      roleMembers: new Map([["r1", ["u1"]]]),
+      roles: [{ name: "only-member", scopes: ["member"] }],
+      apiKeys,
     });
-    expect(projection.audit.orphanPermissions).toContain("booking:create");
-    expect(projection.audit.orphanPermissions).not.toContain("member");
+    expect(some.audit.orphanPermissions).toContain("booking:create");
+    expect(some.audit.orphanPermissions).not.toContain("member");
+    const none = projectGatesPanel({ manifest: MANIFEST, roles: [], apiKeys });
+    expect(none.audit.orphanPermissions).toEqual([]);
   });
 });
 
@@ -207,24 +170,15 @@ describe("declsFromManifest", () => {
 describe("simulateGates — evaluate only", () => {
   test("stops at first denial with Forbidden and never needs a handler", async () => {
     const { runtime, close } = await liveRuntime();
-    const auth = createDefaultGateAuthStores();
     try {
       const denied = await simulateGates({
         flowId: "bookings.create",
         principal: { kind: "user", id: "user_no_scopes" },
         manifest: MANIFEST,
         gateRuntime: runtime,
-        roles: auth.roles,
-        apiKeys: auth.apiKeys,
-        identities: [
-          {
-            id: "user_no_scopes",
-            email: "x@example.com",
-            name: "X",
-            status: "active",
-            scopes: [],
-          },
-        ],
+        roles: ROLES,
+        apiKeys: createApiKeyStore(),
+        findUser: users({ user_no_scopes: [] }),
         now: () => 5_000,
       });
       expect(denied.allowed).toBe(false);
@@ -241,16 +195,6 @@ describe("simulateGates — evaluate only", () => {
 
   test("registration order preserved; ephemeral KV leaves live counters untouched", async () => {
     const { runtime, close } = await liveRuntime();
-    const auth = createDefaultGateAuthStores();
-    const identities = [
-      {
-        id: "user_demo",
-        email: "demo@example.com",
-        name: "Demo",
-        status: "active" as const,
-        scopes: ["member", "booking:create"],
-      },
-    ];
     const ctx = {
       auth: {
         userId: "user_demo",
@@ -272,9 +216,9 @@ describe("simulateGates — evaluate only", () => {
         principal: { kind: "user", id: "user_demo" },
         manifest: MANIFEST,
         gateRuntime: runtime,
-        roles: auth.roles,
-        apiKeys: auth.apiKeys,
-        identities,
+        roles: ROLES,
+        apiKeys: createApiKeyStore(),
+        findUser: users({ user_demo: ["member", "booking:create"] }),
         now: () => 5_000,
       });
       expect(sim.allowed).toBe(true);
@@ -340,31 +284,29 @@ describe("simulateGates — evaluate only", () => {
     await kv.close();
   });
 
-  test("role principal resolves scopes from RoleStore", async () => {
+  test("role principal resolves the scopes the code gives the role", async () => {
     const { runtime, close } = await liveRuntime();
-    const auth = createDefaultGateAuthStores();
-    setRoleGrants(auth.roles, "role_member", ["member", "booking:create"]);
     try {
       const ok = await simulateGates({
         flowId: "bookings.create",
-        principal: { kind: "role", id: "role_member" },
+        principal: { kind: "role", id: "member" },
         manifest: MANIFEST,
         gateRuntime: runtime,
-        roles: auth.roles,
-        apiKeys: auth.apiKeys,
-        identities: [],
+        roles: ROLES,
+        apiKeys: createApiKeyStore(),
+        findUser: users({}),
         now: () => 5_000,
       });
       expect(ok.allowed).toBe(true);
 
       const denied = await simulateGates({
         flowId: "reports.export",
-        principal: { kind: "role", id: "role_member" },
+        principal: { kind: "role", id: "member" },
         manifest: MANIFEST,
         gateRuntime: runtime,
-        roles: auth.roles,
-        apiKeys: auth.apiKeys,
-        identities: [],
+        roles: ROLES,
+        apiKeys: createApiKeyStore(),
+        findUser: users({}),
         now: () => 5_000,
       });
       expect(denied.allowed).toBe(false);
@@ -375,7 +317,6 @@ describe("simulateGates — evaluate only", () => {
   });
 
   test("public flow reconstructs from Manifest without a live runtime", async () => {
-    const auth = createDefaultGateAuthStores();
     const result = await simulateGates({
       flowId: "health.check",
       principal: { kind: "user", id: "user_demo" },
@@ -390,17 +331,9 @@ describe("simulateGates — evaluate only", () => {
         },
       },
       gateRuntime: null,
-      roles: auth.roles,
-      apiKeys: auth.apiKeys,
-      identities: [
-        {
-          id: "user_demo",
-          email: "demo@example.com",
-          name: "Demo",
-          status: "active",
-          scopes: ["member"],
-        },
-      ],
+      roles: ROLES,
+      apiKeys: createApiKeyStore(),
+      findUser: users({ user_demo: [] }),
       now: () => 5_000,
     });
     expect(result.allowed).toBe(true);
