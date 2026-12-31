@@ -244,7 +244,11 @@ describe("through the runtime and fx.store(db)", () => {
   let harness: { readonly db: object; close(): Promise<void> };
 
   beforeAll(async () => {
-    harness = await testing(await open(), { schema: appSchema });
+    const pool = await open();
+    // A pool with no way to ask whether a COMMIT landed, as Neon's: OKModel refuses
+    // `LostCommit.resolve` on it. PGlite itself takes it.
+    Object.defineProperty(pool, "outcome", { value: undefined });
+    harness = await testing(pool, { schema: appSchema });
   }, 30_000);
   afterAll(async () => {
     await harness.close();
@@ -299,7 +303,7 @@ describe("through the runtime and fx.store(db)", () => {
   });
 
   test("an adapter that cannot resolve (OKModel refuses with OKM1131): tx works, nothing fails, and the option is dropped for good", async () => {
-    // The `testing()` harness client refuses `LostCommit.resolve` the way Neon does.
+    // The harness pool cannot ask, so OKModel refuses `LostCommit.resolve` as it does on Neon.
     const runtime = await runtimeOn("postgresjs");
     try {
       const policy = runtime.lostCommit();
