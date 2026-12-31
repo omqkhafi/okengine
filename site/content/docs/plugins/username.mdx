@@ -6,7 +6,8 @@ source: "docs/spec/unified-theory.md"
 ---
 
 `username()` lets people register and sign in with a username instead of email. It adds two public
-Flows under `/auth`.
+Flows under `/auth`. An account is a row in `oke_credentials` (provider `username`) with its password
+hash, so with a `store.sql` it survives restarts and is shared by every instance.
 
 <Callout title="The one rule">
   Enable `gate.auth` first, then `.plug(username())`. The plugin `.needs("auth")` and joins the HTTP
@@ -57,6 +58,7 @@ const { data } = await api.auth.signInUsername({
   password: "CorrectHorse1",
 });
 // data: accessToken, refreshToken, accessExpiresAt, userId
+// or a two-factor challenge: see /docs/plugins/two-factor
 ```
 
 Unknown username and bad password both return `AuthFailed` with
@@ -68,12 +70,11 @@ Unknown username and bad password both return `AuthFailed` with
 
 ## Options
 
-| Option      | Type            | Default    | Meaning                                                     |
-| ----------- | --------------- | ---------- | ----------------------------------------------------------- |
-| `secret`    | `string`        | active\*   | HMAC secret (\*from `gate.auth` when plugged after `oke()`) |
-| `sessions`  | `SessionStore`  | active\*   | Session store shared with Gate auth                         |
-| `now`       | `() => number`  | `Date.now` | Injectable clock                                            |
-| `usernames` | `UsernameStore` | new map    | Shared in-memory credential store                           |
+| Option     | Type           | Default    | Meaning                                                     |
+| ---------- | -------------- | ---------- | ----------------------------------------------------------- |
+| `secret`   | `string`       | active\*   | HMAC secret (\*from `gate.auth` when plugged after `oke()`) |
+| `sessions` | `SessionStore` | active\*   | Session store shared with Gate auth                         |
+| `now`      | `() => number` | `Date.now` | Injectable clock                                            |
 
 ## Surfaces
 
@@ -92,7 +93,7 @@ Set `oke({ gate: { auth: { … } } })` before `.plug(username())`.
 </Accordion>
 <Accordion title="AuthFailed invalid_credentials on sign-up">
 
-Username taken, or it fails the `[a-z0-9._-]{3,64}` pattern after lowercasing. Same error shape
+The username is taken (an existing account is never returned), or it fails the `[a-z0-9._-]{3,64}` pattern after lowercasing. Same error shape
 on purpose — do not treat it as "exists" in the UI.
 
 </Accordion>

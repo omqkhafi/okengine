@@ -342,7 +342,7 @@ build on the same window.
 
 ## Where sign-ins are kept
 
-With a `store.sql`, users, credentials, sessions, refresh tokens and verification codes are rows in your database, read by key when a request needs them. Nothing is loaded at boot and there is no option to set. Spread `okeAuthTables` into your schema and migrate (see [Engine tables](/docs/reference/engine-tables)). Without a `store.sql`, they are kept in the process and a restart forgets them.
+With a `store.sql`, users, credentials, sessions, refresh tokens, verification codes, second factors and passkeys are rows in your database, read by key when a request needs them. Nothing is loaded at boot and there is no option to set. Spread `okeAuthTables` into your schema and migrate (see [Engine tables](/docs/reference/engine-tables)). Without a `store.sql`, they are kept in the process and a restart forgets them.
 
 | Question                                       | Answer                                                             |
 | ---------------------------------------------- | ------------------------------------------------------------------ |
@@ -354,6 +354,10 @@ With a `store.sql`, users, credentials, sessions, refresh tokens and verificatio
 | Database unreachable                           | `503`, never `401`: clients keep their tokens and retry            |
 
 Each instance caches a session for up to 60 s, so a warm request runs no query for it. `last_active_at` is written at most once a minute per session and after the response is on its way, so an `idleTtlMs` timeout can end a session up to 60 s late, never early.
+
+A username, phone, magic-link, OAuth or passkey account is a `oke_credentials` row, so it is the same user after a restart and on every instance. Creating an account that exists is refused, and linking one that belongs to another user is refused.
+
+Every sign-in ends the same way: the [second factor](/docs/plugins/two-factor#which-sign-ins-ask) where the method asks for one, then a session with the user's current scopes.
 
 Tokens and codes are stored as hashes. Expired sessions, refresh tokens and codes are deleted as new ones are written. Used refresh tokens stay until their family expires, so reuse can still be seen.
 

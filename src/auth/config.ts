@@ -11,7 +11,15 @@ import type { OAuthResourceBinding } from "./oauth-as/binding.ts";
 import type { SessionStore } from "./sessions.ts";
 import { createApiKeyStore, type ApiKeyStore } from "./api-keys.ts";
 import type { BreachCheckFn } from "./breach-check.ts";
-import { hostIdentityStore, hostSessionStore, hostVerificationStore } from "./host-stores.ts";
+import {
+  hostIdentityStore,
+  hostPasskeyStore,
+  hostSessionStore,
+  hostTwoFactorStore,
+  hostVerificationStore,
+} from "./host-stores.ts";
+import type { PasskeyStore } from "./passkey-store.ts";
+import type { TwoFactorStore } from "./two-factor-store.ts";
 import type { IdentityStore } from "./identity.ts";
 import type { VerificationStore } from "./verification.ts";
 import type { PasswordPolicyOptions } from "./password-policy.ts";
@@ -201,6 +209,10 @@ export interface ResolvedGateAuth {
   readonly apiKeyStore: ApiKeyStore;
   /** Shared identity store — the single user/credential source across Gate auth + method plugins. */
   readonly identities: IdentityStore;
+  /** Second factors (`twoFactor()`). */
+  readonly twoFactors: TwoFactorStore;
+  /** Passkeys (`passkey()`). */
+  readonly passkeys: PasskeyStore;
   readonly tenant: ResolvedTenantAuth | undefined;
   readonly tenantStore: TenantStore | undefined;
   readonly scopes: UserScopeSource | undefined;
@@ -311,6 +323,8 @@ export function resolveGateAuth(options: ResolveGateAuthOptions): ResolvedGateAu
     hooks: auth.hooks,
     sessions: auth.sessions ?? hostSessionStore(),
     verifications: hostVerificationStore(),
+    twoFactors: hostTwoFactorStore(),
+    passkeys: hostPasskeyStore(),
     apiKeyStore: auth.apiKeyStore ?? createApiKeyStore({ pepper: secret }),
     identities: auth.identities ?? hostIdentityStore(),
     tenant: auth.tenant ? resolveTenantAuth(auth.tenant) : undefined,

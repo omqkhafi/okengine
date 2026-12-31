@@ -11,8 +11,7 @@ import { createAuthHttpBindings, type AuthHttpMaterialization } from "../auth/bi
 import { tokenFromCookieHeader } from "../auth/cookies.ts";
 import { createLiveScopes, onAuthChange } from "../auth/live-scopes.ts";
 import { revokeTenantSessions } from "../auth/sessions.ts";
-import { setActiveGateAuthContext } from "../auth/method-context.ts";
-import { createPendingTwoFactorStore, createStepUpStore } from "../auth/two-factor-challenge.ts";
+import { setActiveGateAuthContext, type ActiveGateAuthContext } from "../auth/method-context.ts";
 import type { ResolvedGateConfig } from "../elements/gate/config.ts";
 import {
   createAppAuthBinding,
@@ -68,11 +67,29 @@ export function wireGateAuth(options: WireGateAuthOptions): WiredGateAuth {
           now: () => (auth.now ?? options.now ?? (() => Date.now()))(),
         })
       : undefined;
+  // Held by this app's built-in flows and by the method plugins plugged on it.
+  const context: ActiveGateAuthContext = {
+    secret: auth.secret,
+    sessions: auth.sessions,
+    identities: auth.identities,
+    now: auth.now ?? options.now ?? (() => Date.now()),
+    session: { ...auth.session, audience: auth.audience },
+    ...(liveScopes !== undefined ? { liveScopes } : {}),
+    passwordPolicy: auth.passwordPolicy,
+    password: auth.password,
+    breachCheck: auth.breachCheck,
+    verifications: auth.verifications,
+    factors: auth.twoFactors,
+    passkeys: auth.passkeys,
+    reclaim: [],
+  };
+  setActiveGateAuthContext(context);
   let materialization: AuthHttpMaterialization | undefined;
   if (auth.http) {
     materialization = createAuthHttpBindings(auth, {
       rateLimitEnabled: gateConfig.rateLimitEnabled,
       sessions: auth.sessions,
+      context,
       ...(liveScopes !== undefined ? { liveScopes } : {}),
     });
   }
@@ -111,19 +128,6 @@ export function wireGateAuth(options: WireGateAuthOptions): WiredGateAuth {
         authBinding.now(),
       ).catch((error) => console.error("oke auth: revoking a tenant's sessions failed", error));
     }
-  });
-
-  setActiveGateAuthContext({
-    secret: authBinding.secret,
-    sessions: authBinding.sessions,
-    identities: auth.identities,
-    now: authBinding.now,
-    passwordPolicy: auth.passwordPolicy,
-    password: auth.password,
-    breachCheck: auth.breachCheck,
-    pendingTwoFactor: createPendingTwoFactorStore(),
-    stepUp: createStepUpStore(),
-    verifications: auth.verifications,
   });
 
   let plugged: PluginDef["oauthResource"];

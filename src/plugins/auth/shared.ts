@@ -4,7 +4,7 @@
 
 import { AUTH_RATE_PRESETS, AUTH_SESSION_GATE, bindAuthHttp } from "../../auth/bindings.ts";
 import { createIdentityStore, type IdentityStore } from "../../auth/identity.ts";
-import { getActiveGateAuthContext } from "../../auth/method-context.ts";
+import { getActiveGateAuthContext, type ActiveGateAuthContext } from "../../auth/method-context.ts";
 import { createSessionStore, type SessionCrypto, type SessionStore } from "../../auth/sessions.ts";
 import { gate } from "../../elements/gate.ts";
 import type { GateDecl } from "../../elements/gate/declare.ts";
@@ -92,6 +92,8 @@ export function resolveMethodSecret(opts: { readonly secret?: string } = {}): st
 export function createMethodRuntime(opts: AuthMethodOptions = {}): {
   readonly sessions: SessionStore;
   readonly crypto: SessionCrypto;
+  /** The app's auth context when the plugin was made. */
+  readonly context: ActiveGateAuthContext | undefined;
   now(): number;
 } {
   const active = getActiveGateAuthContext();
@@ -100,7 +102,9 @@ export function createMethodRuntime(opts: AuthMethodOptions = {}): {
   return {
     sessions,
     now,
+    context: active,
     crypto: {
+      ...active?.session,
       secret: resolveMethodSecret(opts),
       now,
     },

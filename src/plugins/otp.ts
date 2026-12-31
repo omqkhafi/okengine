@@ -3,18 +3,18 @@
  * (multi-channel). Replaces emailOtp() + phoneNumber().
  */
 
-import { getActiveGateAuthContext } from "../auth/method-context.ts";
+import { finishSignIn } from "../auth/finish-sign-in.ts";
+import { reclaimOf } from "../auth/method-context.ts";
 import {
   completeVerifiedEmailSignIn,
   IdentityError,
-  linkOrProvision,
   normalizeEmail,
+  provisionUser,
+  resolveSignIn,
   type IdentityStore,
-  type UserIdentityRow,
 } from "../auth/identity.ts";
 import type { OtpPluginConfig } from "../auth/otp-capability.ts";
 import { sealOtp, unsealOtp } from "../auth/otp-seal.ts";
-import { issueSessionWithScopes } from "../auth/sessions.ts";
 import {
   createVerificationStore,
   generateOtp,
@@ -45,23 +45,10 @@ const MAX_ATTEMPTS = 5;
 const DEFAULT_FROM = "OKE <no-reply@oke.local>";
 const OTP_CHANNELS = ["sms", "whatsapp", "email"] as const;
 
-/** Phone principal store (phone → userId). */
-export interface PhoneStore {
-  readonly byPhone: Map<string, string>;
-}
-
-/**
- * Create an empty phone → user map.
- */
-export function createPhoneStore(): PhoneStore {
-  return { byPhone: new Map() };
-}
-
 /** Shared base options. */
 interface OtpBaseOptions extends AuthMethodOptions {
   readonly ttlMs?: number;
   readonly verifications?: VerificationStore;
-  readonly phones?: PhoneStore;
   readonly identities?: IdentityStore;
 }
 
@@ -204,15 +191,33 @@ function pickRequestChannel(
  * @param opts - Must include `mode: "provider"` or `mode: "app"`
  */
 export function otp(opts: OtpOptions): PluginDef {
-  const { AuthFailed, AuthRateLimited, SessionTokensOut } = authSchemas();
+  const { AuthFailed, AuthRateLimited, SignInOut } = authSchemas();
   assertOtpOptions(opts);
 
   const runtime = createMethodRuntime(opts);
   const secret = resolveMethodSecret(opts);
-  const phones = opts.phones ?? createPhoneStore();
   const identities = resolveSharedIdentities(opts);
   const verifications =
-    opts.verifications ?? getActiveGateAuthContext()?.verifications ?? createVerificationStore();
+    opts.verifications ?? runtime.context?.verifications ?? createVerificationStore();
+  const signInDeps = {
+    sessions: runtime.sessions,
+    crypto: runtime.crypto,
+    context: runtime.context,
+  };
+  /** The user of a proven phone number: the one who has it, else a new one. */
+  async function phoneUser(phone: string, now: number): Promise<string> {
+    const method = { provider: "otp", providerAccountId: phone };
+    const found = await resolveSignIn(identities, method);
+    if (found) return found.user.id;
+    try {
+      return (await provisionUser(identities, { ...method, now: () => now })).user.id;
+    } catch (err) {
+      // Another proof of the same phone got here first.
+      const winner = await resolveSignIn(identities, method);
+      if (winner) return winner.user.id;
+      throw err;
+    }
+  }
   const ttlMs = opts.ttlMs ?? DEFAULT_TTL_MS;
   const resendCooldownMs = opts.resendCooldownMs ?? DEFAULT_RESEND_COOLDOWN_MS;
   const channels = opts.mode === "app" ? opts.channels : ([] as const);
@@ -348,7 +353,7 @@ export function otp(opts: OtpOptions): PluginDef {
         otp: z.string().min(4).max(8),
         lang: z.enum(["en", "ar"]).optional(),
       }),
-      out: SessionTokensOut,
+      out: SignInOut,
       errors: { AuthFailed, AuthRateLimited },
     };
 
@@ -387,34 +392,16 @@ export function otp(opts: OtpOptions): PluginDef {
           return fail("AuthFailed", { reason: "invalid_credentials" });
         }
 
-        let userId = phones.byPhone.get(phone);
-        if (!userId) {
-          try {
-            const { user } = await linkOrProvision(identities, {
-              provider: "otp",
-              providerAccountId: phone,
-              now: () => now,
-            });
-            userId = user.id;
-          } catch (err) {
-            if (err instanceof IdentityError) {
-              return fail("AuthFailed", { reason: "invalid_credentials" });
-            }
-            throw err;
+        let userId: string;
+        try {
+          userId = await phoneUser(phone, now);
+        } catch (err) {
+          if (err instanceof IdentityError) {
+            return fail("AuthFailed", { reason: "invalid_credentials" });
           }
-          phones.byPhone.set(phone, userId);
+          throw err;
         }
-        const issued = await issueSessionWithScopes(runtime.sessions, runtime.crypto, {
-          id: userId,
-          plane: "user",
-          scopes: [],
-        });
-        return {
-          accessToken: issued.accessToken,
-          refreshToken: issued.refreshToken,
-          accessExpiresAt: issued.accessExpiresAt,
-          userId,
-        };
+        return finishSignIn(signInDeps, userId, {});
       },
     });
 
@@ -575,7 +562,7 @@ export function otp(opts: OtpOptions): PluginDef {
       phone: z.string().min(8).optional(),
       otp: z.string().min(4).max(8),
     }),
-    out: SessionTokensOut,
+    out: SignInOut,
     errors: { AuthFailed, AuthRateLimited },
   };
 
@@ -602,64 +589,26 @@ export function otp(opts: OtpOptions): PluginDef {
         return fail("AuthFailed", { reason: "invalid_credentials" });
       }
 
-      if (phone) {
-        let userId = phones.byPhone.get(phone);
-        if (!userId) {
-          try {
-            const { user } = await linkOrProvision(identities, {
-              provider: "otp",
-              providerAccountId: phone,
-              now: () => now,
-            });
-            userId = user.id;
-          } catch (err) {
-            if (err instanceof IdentityError) {
-              return fail("AuthFailed", { reason: "invalid_credentials" });
-            }
-            throw err;
-          }
-          phones.byPhone.set(phone, userId);
-        }
-        const issued = await issueSessionWithScopes(runtime.sessions, runtime.crypto, {
-          id: userId,
-          plane: "user",
-          scopes: [],
-        });
-        return {
-          accessToken: issued.accessToken,
-          refreshToken: issued.refreshToken,
-          accessExpiresAt: issued.accessExpiresAt,
-          userId,
-        };
-      }
-
-      let user: UserIdentityRow;
+      let userId: string;
       try {
-        user = (
-          await completeVerifiedEmailSignIn(identities, runtime.sessions, {
-            provider: "otp",
-            providerAccountId: email!,
-            email: email!,
-            now: () => now,
-          })
-        ).user;
+        userId = phone
+          ? await phoneUser(phone, now)
+          : (
+              await completeVerifiedEmailSignIn(identities, runtime.sessions, {
+                provider: "otp",
+                providerAccountId: email!,
+                email: email!,
+                now: () => now,
+                onReclaim: reclaimOf(runtime.context),
+              })
+            ).user.id;
       } catch (err) {
         if (err instanceof IdentityError) {
           return fail("AuthFailed", { reason: "invalid_credentials" });
         }
         throw err;
       }
-      const issued = await issueSessionWithScopes(runtime.sessions, runtime.crypto, {
-        id: user.id,
-        plane: "user",
-        scopes: [],
-      });
-      return {
-        accessToken: issued.accessToken,
-        refreshToken: issued.refreshToken,
-        accessExpiresAt: issued.accessExpiresAt,
-        userId: user.id,
-      };
+      return finishSignIn(signInDeps, userId, phone ? {} : { provenEmail: email! });
     },
   });
 

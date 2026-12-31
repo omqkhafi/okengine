@@ -9,7 +9,9 @@
 /** HKDF `info` — versioned; bump when the seal format changes. */
 export const OTP_SEAL_HKDF_INFO = "oke-otp-seal-v1";
 
-const INFO_BYTES = new TextEncoder().encode(OTP_SEAL_HKDF_INFO);
+/** HKDF `info` of the sealed TOTP secret: a different key from the OTP one. */
+export const TOTP_SEAL_HKDF_INFO = "oke-totp-seal-v1";
+
 const EMPTY_SALT = new Uint8Array(0);
 
 /**
@@ -18,6 +20,10 @@ const EMPTY_SALT = new Uint8Array(0);
  * @param secret - Root auth secret (`resolveMethodSecret`)
  */
 export async function deriveOtpSealKey(secret: string): Promise<CryptoKey> {
+  return deriveSealKey(secret, OTP_SEAL_HKDF_INFO);
+}
+
+async function deriveSealKey(secret: string, info: string): Promise<CryptoKey> {
   const ikm = new TextEncoder().encode(secret);
   const baseKey = await crypto.subtle.importKey("raw", ikm, "HKDF", false, ["deriveKey"]);
   return crypto.subtle.deriveKey(
@@ -25,7 +31,7 @@ export async function deriveOtpSealKey(secret: string): Promise<CryptoKey> {
       name: "HKDF",
       hash: "SHA-256",
       salt: EMPTY_SALT,
-      info: INFO_BYTES,
+      info: new TextEncoder().encode(info),
     },
     baseKey,
     { name: "AES-GCM", length: 256 },
@@ -41,12 +47,26 @@ export async function deriveOtpSealKey(secret: string): Promise<CryptoKey> {
  * @param otp - Raw OTP digits
  */
 export async function sealOtp(secret: string, otp: string): Promise<string> {
-  const key = await deriveOtpSealKey(secret);
+  return seal(secret, OTP_SEAL_HKDF_INFO, otp);
+}
+
+/**
+ * Seal a TOTP secret for `oke_two_factor`.
+ *
+ * @param secret - Root auth secret
+ * @param totpSecret - Base32 secret
+ */
+export async function sealTotpSecret(secret: string, totpSecret: string): Promise<string> {
+  return seal(secret, TOTP_SEAL_HKDF_INFO, totpSecret);
+}
+
+async function seal(secret: string, info: string, plaintext: string): Promise<string> {
+  const key = await deriveSealKey(secret, info);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const cipher = await crypto.subtle.encrypt(
     { name: "AES-GCM", iv },
     key,
-    new TextEncoder().encode(otp),
+    new TextEncoder().encode(plaintext),
   );
   const packed = new Uint8Array(iv.length + cipher.byteLength);
   packed.set(iv, 0);
@@ -61,7 +81,21 @@ export async function sealOtp(secret: string, otp: string): Promise<string> {
  * @param blob - Base64 sealed blob from {@link sealOtp}
  */
 export async function unsealOtp(secret: string, blob: string): Promise<string> {
-  const key = await deriveOtpSealKey(secret);
+  return unseal(secret, OTP_SEAL_HKDF_INFO, blob);
+}
+
+/**
+ * Unseal a TOTP secret sealed by {@link sealTotpSecret}.
+ *
+ * @param secret - Root auth secret
+ * @param blob - Base64 sealed blob
+ */
+export async function unsealTotpSecret(secret: string, blob: string): Promise<string> {
+  return unseal(secret, TOTP_SEAL_HKDF_INFO, blob);
+}
+
+async function unseal(secret: string, info: string, blob: string): Promise<string> {
+  const key = await deriveSealKey(secret, info);
   const packed = Buffer.from(blob, "base64");
   if (packed.byteLength < 13) {
     throw new Error("otp-seal: malformed sealed blob");

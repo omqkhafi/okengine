@@ -59,6 +59,8 @@ export const ENGINE_OPTIONAL_TABLES = {
     "oke_sessions",
     "oke_refresh_tokens",
     "oke_verifications",
+    "oke_two_factor",
+    "oke_passkeys",
   ],
   audit: ["oke_audit"],
   console: [

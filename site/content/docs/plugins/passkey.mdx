@@ -5,8 +5,8 @@ icon: "FingerprintPattern"
 source: "docs/spec/unified-theory.md"
 ---
 
-`passkey()` adds register and authenticate Flows for WebAuthn credentials
-(`oke_passkeys`). Options return a challenge plus a ceremony `sessionId`;
+`passkey()` adds register and authenticate Flows for WebAuthn credentials. With a `store.sql`
+they are rows in `oke_passkeys` (from `okeAuthTables`); without one, a restart forgets them. Options return a challenge plus a ceremony `sessionId`;
 register/authenticate verify client data, authenticator data, and ECDSA P-256.
 
 <Callout title="The one rule">
@@ -85,12 +85,14 @@ missing → `user_not_verified`; cloned counter → `reregister_required`.
 
 ## Server checks
 
-| Check             | Behavior                                                                                                                |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| Ceremony type     | `clientDataJSON.type` must be `webauthn.create` (register) or `webauthn.get` (authenticate)                             |
-| User verification | AuthenticatorData UV bit must be set — UV=false is always rejected                                                      |
-| Challenge binding | Challenge hash + `sessionId` must match; TTL ≤ 5 minutes; single-use                                                    |
-| Signature counter | Stored per credential; if stored ≠ 0 and incoming `signCount` ≤ stored → delete credential, warn, `reregister_required` |
+| Check             | Behavior                                                                                                                                                   |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ceremony type     | `clientDataJSON.type` must be `webauthn.create` (register) or `webauthn.get` (authenticate)                                                                |
+| User verification | AuthenticatorData UV bit must be set — UV=false is always rejected                                                                                         |
+| Credential id     | Registered once: an id another user holds is refused                                                                                                       |
+| Second factor     | Not asked: the passkey checks the user on the device                                                                                                       |
+| Challenge binding | Challenge hash + `sessionId` must match; TTL ≤ 5 minutes; single-use                                                                                       |
+| Signature counter | Stored per credential and only goes up, in one statement; if stored ≠ 0 and incoming `signCount` ≤ stored → delete credential, warn, `reregister_required` |
 
 ## Options
 
@@ -99,7 +101,7 @@ missing → `user_not_verified`; cloned counter → `reregister_required`.
 | `secret`     | `string`            | active\*                                   | HMAC secret (\*from `gate.auth`) |
 | `sessions`   | `SessionStore`      | active\*                                   | Session store                    |
 | `now`        | `() => number`      | `Date.now`                                 | Injectable clock                 |
-| `passkeys`   | `PasskeyStore`      | new                                        | Credential → user mapping        |
+| `passkeys`   | `PasskeyStore`      | active\*                                   | Credential → user mapping        |
 | `challenges` | `VerificationStore` | active\*                                   | Registration / auth challenges   |
 | `rpId`       | `string`            | `"localhost"`                              | Relying party id                 |
 | `origins`    | `string[]`          | `["http://localhost","https://localhost"]` | Allowed `clientDataJSON.origin`  |

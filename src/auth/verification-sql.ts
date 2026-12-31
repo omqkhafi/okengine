@@ -33,29 +33,49 @@ export function createSqlVerificationStore(
     return rows.length;
   });
   const active = "consumed_at IS NULL AND expires_at > ?";
+  const insert = `INSERT INTO ${table} AS held (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  const values = (row: VerificationRow): unknown[] => [
+    row.id,
+    row.identifier,
+    row.value,
+    row.expiresAt,
+    row.createdAt,
+    row.consumedAt,
+    row.attempts,
+    row.sealedOtp ?? null,
+    row.lastDeliveredAt ?? null,
+    row.lastChannel ?? null,
+    row.email ?? null,
+    row.phone ?? null,
+    row.sessionId ?? null,
+  ];
+  const replaced = COLUMNS.split(", ")
+    .slice(1)
+    .map((column) => `${column} = excluded.${column}`)
+    .join(", ");
 
   return {
     async add(row) {
       await purge(row.createdAt, row.createdAt);
+      await ask(sql, insert, values(row));
+    },
+
+    async renew(row) {
+      await purge(row.createdAt, row.createdAt);
       await ask(
         sql,
-        `INSERT INTO ${table} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          row.id,
-          row.identifier,
-          row.value,
-          row.expiresAt,
-          row.createdAt,
-          row.consumedAt,
-          row.attempts,
-          row.sealedOtp ?? null,
-          row.lastDeliveredAt ?? null,
-          row.lastChannel ?? null,
-          row.email ?? null,
-          row.phone ?? null,
-          row.sessionId ?? null,
-        ],
+        `${insert} ON CONFLICT (id) DO UPDATE SET ${replaced}
+         WHERE held.consumed_at IS NOT NULL OR held.expires_at <= ?`,
+        [...values(row), row.createdAt],
       );
+    },
+
+    async find(id, now) {
+      const [raw] = await ask(sql, `SELECT ${COLUMNS} FROM ${table} WHERE id = ? AND ${active}`, [
+        id,
+        now,
+      ]);
+      return raw === undefined ? undefined : fromSql(raw);
     },
 
     async findActive(identifier, now) {

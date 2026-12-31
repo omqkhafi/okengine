@@ -8,7 +8,13 @@ import { describe, expect, test } from "bun:test";
 import { bindHostApiKeySql } from "../auth/api-key-sql.ts";
 import { createApiKeyStore } from "../auth/api-keys.ts";
 import { bindHostAuthSql } from "../auth/host-sql.ts";
-import { hostIdentityStore, hostSessionStore, hostVerificationStore } from "../auth/host-stores.ts";
+import {
+  hostIdentityStore,
+  hostSessionStore,
+  hostVerificationStore,
+  hostTwoFactorStore,
+  hostPasskeyStore,
+} from "../auth/host-stores.ts";
 import { resolveAuthSchema } from "../auth/schema.ts";
 import { createSessionStore } from "../auth/sessions.ts";
 import { openConsolePersistence } from "../console/server/operator-db.ts";
@@ -29,6 +35,8 @@ const bindAuth = (sql: unknown, sessions = hostSessionStore()) =>
     identities: hostIdentityStore(),
     sessions,
     verifications: hostVerificationStore(),
+    twoFactors: hostTwoFactorStore(),
+    passkeys: hostPasskeyStore(),
     schema: resolveAuthSchema({}),
   });
 

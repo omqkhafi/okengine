@@ -15,7 +15,12 @@ import { anonymous } from "./anonymous.ts";
 import { magicLink } from "./magic-link.ts";
 import { otp } from "./otp.ts";
 import { createPasskeyStore, passkey } from "./passkey.ts";
-import { b64urlEncode, buildAuthenticatorData, signWebAuthnAssertion } from "./passkey-webauthn.ts";
+import { b64urlEncode } from "./passkey-webauthn.ts";
+import {
+  buildCeremony,
+  generatePasskeyKeypair,
+  generateTotpForTest,
+} from "./sign-in-test-helpers.ts";
 import { twoFactor, verifyTotp, createTwoFactorStore } from "./two-factor.ts";
 import { username } from "./username.ts";
 
@@ -25,6 +30,26 @@ afterEach(() => {
 });
 
 const SECRET = "test-secret-at-least-16";
+/** The clock of the two-factor tests, in seconds: a TOTP step works once. */
+const NOW_SEC = 1_800_000_000;
+const fixedNow = (): number => NOW_SEC * 1000;
+
+/** Enrol TOTP and confirm it with the code of the step before {@link NOW_SEC}. */
+async function enrolTotp(
+  app: { fetch(request: Request): Response | Promise<Response> },
+  accessToken: string,
+): Promise<{ secret: string; recoveryCodes: string[] }> {
+  const bearer = { authorization: `Bearer ${accessToken}` };
+  const enable = await app.fetch(jsonPost("/auth/two-factor/enable", {}, bearer));
+  expect(enable.status).toBe(200);
+  const { data } = (await enable.json()) as {
+    data: { secret: string; recoveryCodes: string[] };
+  };
+  const code = await generateTotpForTest(data.secret, NOW_SEC - 30);
+  const confirm = await app.fetch(jsonPost("/auth/two-factor/confirm-change", { code }, bearer));
+  expect(confirm.status).toBe(200);
+  return data;
+}
 
 function jsonPost(path: string, body: unknown, headers: Record<string, string> = {}): Request {
   return new Request(`http://localhost${path}`, {
@@ -75,48 +100,6 @@ async function mintUsernameSession(
   expect(res.status).toBe(200);
   const body = (await res.json()) as { data: { accessToken: string; userId: string } };
   return body.data;
-}
-
-async function generatePasskeyKeypair(): Promise<{
-  privateKey: CryptoKey;
-  publicKeyB64: string;
-}> {
-  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
-    "sign",
-    "verify",
-  ]);
-  const spki = new Uint8Array(await crypto.subtle.exportKey("spki", pair.publicKey));
-  return { privateKey: pair.privateKey, publicKeyB64: b64urlEncode(spki) };
-}
-
-async function buildCeremony(opts: {
-  type: "webauthn.create" | "webauthn.get";
-  challenge: string;
-  origin: string;
-  rpId: string;
-  privateKey: CryptoKey;
-  signCount: number;
-  /** Authenticator flags (default UP|UV = 0x05). */
-  flags?: number;
-}): Promise<{
-  clientDataJSON: string;
-  authenticatorData: string;
-  signature: string;
-}> {
-  const clientData = new TextEncoder().encode(
-    JSON.stringify({
-      type: opts.type,
-      challenge: opts.challenge,
-      origin: opts.origin,
-    }),
-  );
-  const authData = await buildAuthenticatorData(opts.rpId, opts.signCount, opts.flags ?? 0x05);
-  const sig = await signWebAuthnAssertion(opts.privateKey, authData, clientData);
-  return {
-    clientDataJSON: b64urlEncode(clientData),
-    authenticatorData: b64urlEncode(authData),
-    signature: b64urlEncode(sig),
-  };
 }
 
 type PasskeyRegOpts = { challenge: string; sessionId: string; userId: string; rpId: string };
@@ -265,19 +248,15 @@ describe("auth methods — single-use OTP / token / backup codes", () => {
       name: `2fa-${crypto.randomUUID()}`,
       env: "test",
       registry: "ignore",
-      gate: { auth: { secret: SECRET, emailAndPassword: { enabled: true } } },
+      gate: { auth: { secret: SECRET, now: fixedNow, emailAndPassword: { enabled: true } } },
     })
       .plug(username())
       .plug(twoFactor({ factors }));
     await app.boot({ env: "test" });
 
     const session = await mintUsernameSession(app, "twofa_user");
-    const enable = await app.fetch(
-      jsonPost("/auth/two-factor/enable", {}, { authorization: `Bearer ${session.accessToken}` }),
-    );
-    expect(enable.status).toBe(200);
-    const enabled = (await enable.json()) as { data: { recoveryCodes: string[] } };
-    const code = enabled.data.recoveryCodes[0]!;
+    const enrolled = await enrolTotp(app, session.accessToken);
+    const code = enrolled.recoveryCodes[0]!;
 
     const challengeRes = await app.fetch(
       jsonPost("/auth/sign-in/username", {
@@ -500,20 +479,15 @@ describe("auth methods — TOTP constant-time compare (confirmed issue)", () => 
       name: `totp-${crypto.randomUUID()}`,
       env: "test",
       registry: "ignore",
-      gate: { auth: { secret: SECRET, emailAndPassword: { enabled: true } } },
+      gate: { auth: { secret: SECRET, emailAndPassword: { enabled: true }, now: fixedNow } },
     })
       .plug(username())
       .plug(twoFactor({ factors }));
     await app.boot({ env: "test" });
     const session = await mintUsernameSession(app, "totp_user");
-    const enable = await app.fetch(
-      jsonPost("/auth/two-factor/enable", {}, { authorization: `Bearer ${session.accessToken}` }),
-    );
-    const { data } = (await enable.json()) as { data: { secret: string } };
-
-    const t = Math.floor(Date.now() / 1000);
-    const code = await generateTotpForTest(data.secret, t);
-    expect(await verifyTotp(data.secret, code, t)).toBe(true);
+    const data = await enrolTotp(app, session.accessToken);
+    const code = await generateTotpForTest(data.secret, NOW_SEC + 30);
+    expect(await verifyTotp(data.secret, code, NOW_SEC)).toBe(true);
 
     const challengeRes = await app.fetch(
       jsonPost("/auth/sign-in/username", {
@@ -562,7 +536,7 @@ describe("auth methods — 2FA method lock (July–August 2026 bypass)", () => {
       name: `2fa-lock-${crypto.randomUUID()}`,
       env: "test",
       registry: "ignore",
-      gate: { auth: { secret: SECRET, emailAndPassword: { enabled: true } } },
+      gate: { auth: { secret: SECRET, now: fixedNow, emailAndPassword: { enabled: true } } },
     })
       .plug(username())
       .plug(otp({ mode: "app", channels: ["email"], exposeDevOtp: true }))
@@ -573,15 +547,14 @@ describe("auth methods — 2FA method lock (July–August 2026 bypass)", () => {
     const session = await mintUsernameSession(app, "lock_victim");
 
     // Seed email OTP as the configured second factor (method locked at challenge).
-    factors.byUserId.set(session.userId, {
-      userId: session.userId,
+    const offer = {
       method: "email_otp",
       secret: "",
-      enabled: true,
-      recoveryHashes: new Set(),
-      createdAt: Date.now(),
+      recoveryHashes: [],
       email: "lock_victim@example.com",
-    });
+    } as const;
+    await factors.offer(session.userId, offer, fixedNow());
+    await factors.confirm(session.userId, offer, null, fixedNow());
 
     const signIn = await app.fetch(
       jsonPost("/auth/sign-in/username", {
@@ -620,23 +593,17 @@ describe("auth methods — 2FA method lock (July–August 2026 bypass)", () => {
       name: `2fa-change-${crypto.randomUUID()}`,
       env: "test",
       registry: "ignore",
-      gate: { auth: { secret: SECRET, emailAndPassword: { enabled: true } } },
+      gate: { auth: { secret: SECRET, now: fixedNow, emailAndPassword: { enabled: true } } },
     })
       .plug(username())
       .plug(twoFactor({ factors, exposeDevOtp: true }));
     await app.boot({ env: "test" });
 
     const session = await mintUsernameSession(app, "change_user");
-    const enable = await app.fetch(
-      jsonPost("/auth/two-factor/enable", {}, { authorization: `Bearer ${session.accessToken}` }),
-    );
-    expect(enable.status).toBe(200);
-    const enabled = (await enable.json()) as { data: { secret: string } };
-    const oldSecret = enabled.data.secret;
+    const oldSecret = (await enrolTotp(app, session.accessToken)).secret;
 
     // Step-up with TOTP, then change to email_otp.
-    const t = Math.floor(Date.now() / 1000);
-    const totpCode = await generateTotpForTest(oldSecret, t);
+    const totpCode = await generateTotpForTest(oldSecret, NOW_SEC);
     const stepUp = await app.fetch(
       jsonPost(
         "/auth/two-factor/step-up",
@@ -666,8 +633,7 @@ describe("auth methods — 2FA method lock (July–August 2026 bypass)", () => {
       ),
     );
     expect(confirm.status).toBe(200);
-    expect(factors.byUserId.get(session.userId)?.method).toBe("email_otp");
-    expect(factors.byUserId.get(session.userId)?.secret).toBe("");
+    expect(await factors.find(session.userId)).toMatchObject({ method: "email_otp", secret: "" });
 
     // Old TOTP no longer works for login.
     const signIn = await app.fetch(
@@ -683,7 +649,7 @@ describe("auth methods — 2FA method lock (July–August 2026 bypass)", () => {
     const badTotp = await app.fetch(
       jsonPost("/auth/two-factor/verify", {
         challengeId: ch.data.challengeId,
-        code: await generateTotpForTest(oldSecret, Math.floor(Date.now() / 1000)),
+        code: await generateTotpForTest(oldSecret, NOW_SEC + 30),
       }),
     );
     expect((await readError(badTotp)).reason).toBe("invalid_credentials");
@@ -708,50 +674,6 @@ describe("auth methods — 2FA method lock (July–August 2026 bypass)", () => {
     await app.stop();
   });
 });
-
-/** Compute a valid 6-digit TOTP for tests (RFC 6238, SHA-1, 30s). */
-async function generateTotpForTest(secretBase32: string, nowSec: number): Promise<string> {
-  const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-  const cleaned = secretBase32.toUpperCase().replace(/[^A-Z2-7]/g, "");
-  let bits = 0;
-  let value = 0;
-  const key: number[] = [];
-  for (const ch of cleaned) {
-    const idx = B32.indexOf(ch);
-    value = (value << 5) | idx;
-    bits += 5;
-    if (bits >= 8) {
-      key.push((value >>> (bits - 8)) & 0xff);
-      bits -= 8;
-    }
-  }
-  const keyBytes = new Uint8Array(key);
-  const counter = Math.floor(nowSec / 30);
-  const msg = new Uint8Array(8);
-  let c = counter;
-  for (let i = 7; i >= 0; i--) {
-    msg[i] = c & 0xff;
-    c = Math.floor(c / 256);
-  }
-  const cryptoKey = await crypto.subtle.importKey(
-    "raw",
-    keyBytes.buffer.slice(
-      keyBytes.byteOffset,
-      keyBytes.byteOffset + keyBytes.byteLength,
-    ) as ArrayBuffer,
-    { name: "HMAC", hash: "SHA-1" },
-    false,
-    ["sign"],
-  );
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", cryptoKey, msg));
-  const offset = sig[sig.length - 1]! & 0x0f;
-  const bin =
-    ((sig[offset]! & 0x7f) << 24) |
-    ((sig[offset + 1]! & 0xff) << 16) |
-    ((sig[offset + 2]! & 0xff) << 8) |
-    (sig[offset + 3]! & 0xff);
-  return (bin % 1_000_000).toString().padStart(6, "0");
-}
 
 describe("auth methods — passkey signature + origin (confirmed issue)", () => {
   test("presence-only authenticate (credentialId alone) is rejected", async () => {
@@ -1267,7 +1189,7 @@ describe("auth methods — passkey hardening (UV · session · counter · type)"
         )
       ).status,
     ).toBe(200);
-    expect(passkeys.byCredentialId.get(credentialId)?.counter).toBe(1);
+    expect((await passkeys.find(credentialId))?.counter).toBe(1);
 
     const authOpts2 = await app.fetch(jsonPost("/auth/passkey/authenticate/options", {}));
     const auth2 = (await authOpts2.json()) as { data: PasskeyAuthOpts };
@@ -1288,7 +1210,7 @@ describe("auth methods — passkey hardening (UV · session · counter · type)"
       }),
     );
     expect((await readError(clone)).reason).toBe("reregister_required");
-    expect(passkeys.byCredentialId.has(credentialId)).toBe(false);
+    expect(await passkeys.find(credentialId)).toBeUndefined();
 
     await app.stop();
   });

@@ -22,6 +22,16 @@ import { oke } from "../kernel/app.ts";
 import { resetFlowSeq } from "../kernel/flow.ts";
 import { resetBindings } from "../kernel/on.ts";
 import { magicLink } from "../plugins/magic-link.ts";
+import { otp } from "../plugins/otp.ts";
+import { passkey } from "../plugins/passkey.ts";
+import { b64urlEncode } from "../plugins/passkey-webauthn.ts";
+import {
+  buildCeremony,
+  generatePasskeyKeypair,
+  generateTotpForTest,
+} from "../plugins/sign-in-test-helpers.ts";
+import { twoFactor } from "../plugins/two-factor.ts";
+import { username } from "../plugins/username.ts";
 import { okeAuthTables, okeTables } from "../tables/index.ts";
 import { isolatedPostgres, OKE_TEST_POSTGRES_URL } from "../tables/test-helpers.ts";
 
@@ -86,7 +96,12 @@ async function boot(name: string) {
     registry: "ignore",
     startScheduler: false,
     fx: { now: () => now },
-  }).plug(magicLink({ exposeDevToken: true, now: () => now }));
+  })
+    .plug(magicLink({ exposeDevToken: true, now: () => now }))
+    .plug(username())
+    .plug(otp({ mode: "app", channels: ["sms"], exposeDevOtp: true }))
+    .plug(passkey())
+    .plug(twoFactor());
   await app.boot({
     env: "dev",
     docker: false,
@@ -94,7 +109,7 @@ async function boot(name: string) {
     config: {
       db: { driver: "bun" },
       drivers: {
-        channel: { email: { dev: "console" } },
+        channel: { email: { dev: "console" }, sms: { dev: "console" } },
         journal: { dev: "postgres" },
         signal: { dev: "postgres" },
         store: { sql: { dev: "postgres" }, kv: { dev: "memory" } },
@@ -112,11 +127,18 @@ async function stop(app: App): Promise<void> {
   await booted?.close();
 }
 
-async function post(app: App, path: string, body: unknown) {
+let caller = 0;
+
+async function post(app: App, path: string, body: unknown, accessToken?: string) {
   const response = await app.fetch(
     new Request(`http://localhost${path}`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: {
+        "content-type": "application/json",
+        // A new IP each time: the rate limits are not under test here.
+        "x-forwarded-for": `198.51.100.${++caller % 250}`,
+        ...(accessToken ? { authorization: `Bearer ${accessToken}` } : {}),
+      },
       body: JSON.stringify(body),
     }),
   );
@@ -138,6 +160,110 @@ async function signUp(app: App, email: string) {
   expect(res.status).toBe(200);
   return res.data as { accessToken: string; refreshToken: string; userId: string };
 }
+
+const signUpName = (app: App, name: string) =>
+  post(app, "/auth/sign-up/username", { username: name, password: PASSWORD });
+const signInName = (app: App, name: string) =>
+  post(app, "/auth/sign-in/username", { username: name, password: PASSWORD });
+
+async function phoneSignIn(app: App, phone: string) {
+  const asked = await post(app, "/auth/otp/request", { phone });
+  return post(app, "/auth/otp/verify", { phone, otp: asked.data["devOtp"] });
+}
+
+/** A new TOTP step, so a code that was used is not asked for again. */
+const nextStep = () => {
+  now += 30_000;
+};
+const totp = (secret: string) => generateTotpForTest(secret, Math.floor(now / 1000));
+
+/** A user with a username and TOTP on. */
+async function careful(app: App, name: string) {
+  const user = await signUpName(app, name);
+  const token = user.data["accessToken"]!;
+  const enabled = await post(app, "/auth/two-factor/enable", {}, token);
+  const secret = enabled.data["secret"]!;
+  const recovery = enabled.data["recoveryCodes"] as unknown as string[];
+  const confirmed = await post(
+    app,
+    "/auth/two-factor/confirm-change",
+    { code: await totp(secret) },
+    token,
+  );
+  expect(confirmed.status).toBe(200);
+  nextStep();
+  return { token, secret, recovery, userId: user.data["userId"]! };
+}
+
+type Keys = Awaited<ReturnType<typeof generatePasskeyKeypair>>;
+
+/** One ceremony, ready to send. */
+async function ceremony(
+  app: App,
+  path: string,
+  type: "webauthn.create" | "webauthn.get",
+  keys: Keys,
+  signCount: number,
+  accessToken?: string,
+) {
+  const options = (await post(app, path, {}, accessToken)).data;
+  return {
+    challenge: options["challenge"]!,
+    sessionId: options["sessionId"]!,
+    userId: options["userId"],
+    ...(await buildCeremony({
+      type,
+      challenge: options["challenge"]!,
+      origin: "http://localhost",
+      rpId: "localhost",
+      privateKey: keys.privateKey,
+      signCount,
+    })),
+  };
+}
+
+async function registerPasskey(app: App, name: string) {
+  const user = await signUpName(app, name);
+  const token = user.data["accessToken"]!;
+  const keys = await generatePasskeyKeypair();
+  const credentialId = b64urlEncode(crypto.getRandomValues(new Uint8Array(16)));
+  const made = await ceremony(
+    app,
+    "/auth/passkey/register/options",
+    "webauthn.create",
+    keys,
+    0,
+    token,
+  );
+  const registered = await post(
+    app,
+    "/auth/passkey/register",
+    { ...made, credentialId, publicKey: keys.publicKeyB64 },
+    token,
+  );
+  expect(registered.status).toBe(200);
+  return { keys, credentialId, userId: user.data["userId"]! };
+}
+
+const assertion = async (
+  app: App,
+  held: { keys: Keys; credentialId: string },
+  signCount: number,
+) => ({
+  ...(await ceremony(
+    app,
+    "/auth/passkey/authenticate/options",
+    "webauthn.get",
+    held.keys,
+    signCount,
+  )),
+  credentialId: held.credentialId,
+});
+
+const oneWins = (both: ReadonlyArray<{ status: number }>) => {
+  expect(both.filter((r) => r.status === 200)).toHaveLength(1);
+  expect(both.find((r) => r.status !== 200)!.status).toBeLessThan(500);
+};
 
 describe.skipIf(!db)("sign-ins in PostgreSQL", () => {
   let root = "";
@@ -256,6 +382,108 @@ describe.skipIf(!db)("sign-ins in PostgreSQL", () => {
     );
     expect(both.filter((r) => r.status === 200)).toHaveLength(1);
     expect(both.find((r) => r.status !== 200)!.status).toBeLessThan(500);
+    await stop(a);
+    await stop(b);
+  }, 30_000);
+
+  test("a restart keeps usernames, phones, passkeys and second factors", async () => {
+    const first = await boot("plugins-restart");
+    const named = await signUpName(first, "victim");
+    const phone = await phoneSignIn(first, "+966500000001");
+    expect(phone.status).toBe(200);
+    const held = await registerPasskey(first, "keys");
+    await careful(first, "careful");
+    await stop(first);
+
+    const second = await boot("plugins-restart");
+    const takeover = await post(second, "/auth/sign-up/username", {
+      username: "victim",
+      password: "AttackerHorse1!",
+    });
+    expect(takeover.status).not.toBe(200);
+    expect((await signInName(second, "victim")).data["userId"]).toBe(named.data["userId"]!);
+    now += WINDOW_MS;
+    expect((await phoneSignIn(second, "+966500000001")).data["userId"]).toBe(phone.data["userId"]!);
+    const used = await post(second, "/auth/passkey/authenticate", await assertion(second, held, 1));
+    expect(used.data["userId"]).toBe(held.userId);
+    expect((await signInName(second, "careful")).data["twoFactorRequired"]).toBeTrue();
+    await stop(second);
+  }, 30_000);
+
+  test("what one instance keeps, the other sees", async () => {
+    const a = await boot("plugins-two");
+    const b = await boot("plugins-two");
+    const phone = await phoneSignIn(a, "+966500000002");
+    now += WINDOW_MS;
+    expect((await phoneSignIn(b, "+966500000002")).data["userId"]).toBe(phone.data["userId"]!);
+    const held = await registerPasskey(a, "keys-two");
+    const used = await post(b, "/auth/passkey/authenticate", await assertion(b, held, 1));
+    expect(used.data["userId"]).toBe(held.userId);
+    await careful(a, "careful-two");
+    expect((await signInName(b, "careful-two")).data["twoFactorRequired"]).toBeTrue();
+    await stop(a);
+    await stop(b);
+  }, 30_000);
+
+  test("one name signed up on both at once makes one user", async () => {
+    const a = await boot("plugins-name");
+    const b = await boot("plugins-name");
+    const both = await Promise.all([a, b].map((app) => signUpName(app, "same-name")));
+    oneWins(both);
+    const signedIn = await signInName(a, "same-name");
+    expect(signedIn.data["userId"]).toBe(both.find((r) => r.status === 200)!.data["userId"]!);
+    await stop(a);
+    await stop(b);
+  }, 30_000);
+
+  test("one TOTP code and one recovery code, used on both at once, work once", async () => {
+    const a = await boot("plugins-codes");
+    const b = await boot("plugins-codes");
+    const user = await careful(a, "codes");
+    for (const code of [await totp(user.secret), user.recovery[0]!]) {
+      oneWins(
+        await Promise.all(
+          [a, b].map((app) => post(app, "/auth/two-factor/step-up", { code }, user.token)),
+        ),
+      );
+    }
+    nextStep();
+    const { data } = await signInName(a, "codes");
+    const challenge = { challengeId: data["challengeId"], code: await totp(user.secret) };
+    oneWins(
+      await Promise.all([a, b].map((app) => post(app, "/auth/two-factor/verify", challenge))),
+    );
+    await stop(a);
+    await stop(b);
+  }, 30_000);
+
+  test("wrong codes are counted across instances: the fifth ends the challenge", async () => {
+    const a = await boot("plugins-guess");
+    const b = await boot("plugins-guess");
+    const user = await careful(a, "guess");
+    const { data } = await signInName(a, "guess");
+    const guess = (app: App, code: string) =>
+      post(app, "/auth/two-factor/verify", { challengeId: data["challengeId"], code });
+    for (let i = 0; i < 5; i++) expect((await guess(i % 2 ? a : b, "000000")).status).not.toBe(200);
+    expect((await guess(b, await totp(user.secret))).status).not.toBe(200);
+    await stop(a);
+    await stop(b);
+  }, 30_000);
+
+  test("one passkey assertion, and one counter value, work once", async () => {
+    const a = await boot("plugins-passkey");
+    const b = await boot("plugins-passkey");
+    const held = await registerPasskey(a, "assert");
+    const sent = await assertion(a, held, 1);
+    oneWins(await Promise.all([a, b].map((app) => post(app, "/auth/passkey/authenticate", sent))));
+
+    // Two ceremonies that claim the same counter: the second is a clone.
+    const two = [await assertion(a, held, 2), await assertion(b, held, 2)];
+    oneWins(
+      await Promise.all([a, b].map((app, i) => post(app, "/auth/passkey/authenticate", two[i]))),
+    );
+    const after = await post(a, "/auth/passkey/authenticate", await assertion(a, held, 3));
+    expect(after.status).not.toBe(200);
     await stop(a);
     await stop(b);
   }, 30_000);

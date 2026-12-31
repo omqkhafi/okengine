@@ -94,7 +94,9 @@ const { data } = await api.auth.verifyOtp({
 });
 ```
 
-`POST /auth/otp/verify` — five failed attempts consume the challenge.
+`POST /auth/otp/verify` — five failed attempts consume the challenge. The response is a session, or a
+[two-factor](/docs/plugins/two-factor) challenge when the user has it on. A phone account is a row in
+`oke_credentials` (provider `otp`).
 
 </Step>
 
@@ -164,8 +166,7 @@ Override copy with `oke({ channel.catalog })` or `.channelCatalog(…)` (later l
 | `from`             | `string`                         | `OKE <no-reply@oke.local>` | Email template From                  |
 | `secret`           | `string`                         | active\*                   | Auth secret (\*from `gate.auth`)     |
 | `sessions`         | `SessionStore`                   | active\*                   | Session store                        |
-| `identities`       | `IdentityStore`                  | new                        | Email → user                         |
-| `phones`           | `PhoneStore`                     | new                        | Phone → user                         |
+| `identities`       | `IdentityStore`                  | active\*                   | Email or phone → user                |
 | `verifications`    | `VerificationStore`              | active\*                   | Challenge store                      |
 
 ## Surfaces

@@ -1,10 +1,13 @@
-import { newId } from "../kernel/new-id.ts";
 /**
- * Pending login 2FA challenges + short-lived step-up grants.
+ * Pending login 2FA challenges and short-lived step-up grants, both kept in the
+ * {@link VerificationStore}: each is used once, on every instance.
  *
- * One active unresolved challenge per user; method is locked at issue time
- * so enrollment / method-switch cannot bypass the configured factor.
+ * One login challenge per user; the method is locked at issue time so
+ * enrolment or a method switch cannot bypass the configured factor.
  */
+
+import { newId } from "../kernel/new-id.ts";
+import type { VerificationRow, VerificationStore } from "./verification.ts";
 
 /** Locked second-factor method for a login challenge. */
 export type TwoFactorMethod = "totp" | "email_otp";
@@ -15,254 +18,17 @@ export const DEFAULT_TWO_FACTOR_CHALLENGE_TTL_MS = 10 * 60 * 1000;
 /** Default step-up grant TTL for privileged 2FA ops. */
 export const DEFAULT_STEP_UP_TTL_MS = 5 * 60 * 1000;
 
+/** Wrong codes one challenge, or one window of step-ups, allows. */
+export const MAX_TWO_FACTOR_ATTEMPTS = 5;
+
+/** What a privileged step-up was asked for. */
+export type StepUpPurpose = "enroll" | "change" | "disable";
+
 /** One pending login 2FA challenge. */
 export interface PendingTwoFactorChallenge {
-  id: string;
-  userId: string;
-  method: TwoFactorMethod;
-  createdAt: number;
-  expiresAt: number;
-  consumedAt: number | null;
-}
-
-/** In-memory pending 2FA challenge store. */
-export interface PendingTwoFactorStore {
-  readonly byId: Map<string, PendingTwoFactorChallenge>;
-  /** userId → active challenge id (at most one). */
-  readonly byUserId: Map<string, string>;
-}
-
-/**
- * Create an empty pending 2FA challenge store.
- */
-export function createPendingTwoFactorStore(): PendingTwoFactorStore {
-  return { byId: new Map(), byUserId: new Map() };
-}
-
-/** Options for {@link issueChallenge}. */
-export interface IssueChallengeOptions {
+  readonly id: string;
   readonly userId: string;
   readonly method: TwoFactorMethod;
-  readonly now?: number;
-  readonly ttlMs?: number;
-}
-
-/**
- * Invalidate any prior active challenge for the user and issue a new locked one.
- *
- * @param store - Pending store
- * @param options - User, method, clock
- */
-export function issueChallenge(
-  store: PendingTwoFactorStore,
-  options: IssueChallengeOptions,
-): PendingTwoFactorChallenge {
-  const now = options.now ?? Date.now();
-  const ttlMs = options.ttlMs ?? DEFAULT_TWO_FACTOR_CHALLENGE_TTL_MS;
-  invalidateActiveForUser(store, options.userId, now);
-  const row: PendingTwoFactorChallenge = {
-    id: newId(),
-    userId: options.userId,
-    method: options.method,
-    createdAt: now,
-    expiresAt: now + ttlMs,
-    consumedAt: null,
-  };
-  store.byId.set(row.id, row);
-  store.byUserId.set(options.userId, row.id);
-  return row;
-}
-
-/**
- * Find a non-consumed, non-expired challenge by id.
- *
- * @param store - Pending store
- * @param challengeId - Challenge id
- * @param now - Clock
- */
-export function getChallenge(
-  store: PendingTwoFactorStore,
-  challengeId: string,
-  now: number = Date.now(),
-): PendingTwoFactorChallenge | undefined {
-  const row = store.byId.get(challengeId);
-  if (!row) return undefined;
-  if (row.consumedAt !== null) return undefined;
-  if (row.expiresAt <= now) {
-    clearUserPointer(store, row);
-    return undefined;
-  }
-  return row;
-}
-
-/**
- * Find the active unresolved challenge for a user, if any.
- *
- * @param store - Pending store
- * @param userId - User id
- * @param now - Clock
- */
-export function findActiveForUser(
-  store: PendingTwoFactorStore,
-  userId: string,
-  now: number = Date.now(),
-): PendingTwoFactorChallenge | undefined {
-  const id = store.byUserId.get(userId);
-  if (!id) return undefined;
-  const row = getChallenge(store, id, now);
-  if (!row) {
-    store.byUserId.delete(userId);
-    return undefined;
-  }
-  return row;
-}
-
-/**
- * True when the user has an active unresolved login 2FA challenge.
- *
- * @param store - Pending store
- * @param userId - User id
- * @param now - Clock
- */
-export function hasActiveChallenge(
-  store: PendingTwoFactorStore,
-  userId: string,
-  now: number = Date.now(),
-): boolean {
-  return findActiveForUser(store, userId, now) !== undefined;
-}
-
-/**
- * Consume a challenge after successful verification.
- *
- * @param store - Pending store
- * @param row - Active challenge
- * @param now - Clock
- */
-export function consumeChallenge(
-  store: PendingTwoFactorStore,
-  row: PendingTwoFactorChallenge,
-  now: number = Date.now(),
-): void {
-  row.consumedAt = now;
-  clearUserPointer(store, row);
-}
-
-/**
- * Invalidate the active challenge for a user (fresh sign-in / abort).
- *
- * @param store - Pending store
- * @param userId - User id
- * @param now - Clock
- */
-export function invalidateActiveForUser(
-  store: PendingTwoFactorStore,
-  userId: string,
-  now: number = Date.now(),
-): void {
-  const id = store.byUserId.get(userId);
-  if (!id) return;
-  const row = store.byId.get(id);
-  if (row && row.consumedAt === null) {
-    row.consumedAt = now;
-  }
-  store.byUserId.delete(userId);
-}
-
-function clearUserPointer(store: PendingTwoFactorStore, row: PendingTwoFactorChallenge): void {
-  if (store.byUserId.get(row.userId) === row.id) {
-    store.byUserId.delete(row.userId);
-  }
-}
-
-/** Privileged step-up grant after verifying the current 2FA method. */
-export interface StepUpGrant {
-  userId: string;
-  expiresAt: number;
-  purpose: "enroll" | "change" | "disable";
-}
-
-/** In-memory step-up grant store. */
-export interface StepUpStore {
-  readonly byUserId: Map<string, StepUpGrant>;
-}
-
-/**
- * Create an empty step-up grant store.
- */
-export function createStepUpStore(): StepUpStore {
-  return { byUserId: new Map() };
-}
-
-/**
- * Record a short-lived step-up grant for privileged 2FA operations.
- *
- * @param store - Step-up store
- * @param userId - User id
- * @param purpose - Intended privileged op
- * @param now - Clock
- * @param ttlMs - Grant TTL
- */
-export function grantStepUp(
-  store: StepUpStore,
-  userId: string,
-  purpose: StepUpGrant["purpose"],
-  now: number = Date.now(),
-  ttlMs: number = DEFAULT_STEP_UP_TTL_MS,
-): StepUpGrant {
-  const grant: StepUpGrant = { userId, purpose, expiresAt: now + ttlMs };
-  store.byUserId.set(userId, grant);
-  return grant;
-}
-
-/**
- * Consume a valid step-up grant (single-use). Returns false if missing/expired/wrong purpose.
- *
- * @param store - Step-up store
- * @param userId - User id
- * @param purpose - Required purpose (or any of the listed)
- * @param now - Clock
- */
-export function consumeStepUp(
-  store: StepUpStore,
-  userId: string,
-  purpose: StepUpGrant["purpose"] | readonly StepUpGrant["purpose"][],
-  now: number = Date.now(),
-): boolean {
-  const grant = store.byUserId.get(userId);
-  if (!grant) return false;
-  if (grant.expiresAt <= now) {
-    store.byUserId.delete(userId);
-    return false;
-  }
-  const allowed = typeof purpose === "string" ? [purpose] : purpose;
-  if (!allowed.includes(grant.purpose)) return false;
-  store.byUserId.delete(userId);
-  return true;
-}
-
-/**
- * Peek whether a valid step-up grant exists (does not consume).
- *
- * @param store - Step-up store
- * @param userId - User id
- * @param purpose - Required purpose
- * @param now - Clock
- */
-export function hasStepUp(
-  store: StepUpStore,
-  userId: string,
-  purpose: StepUpGrant["purpose"] | readonly StepUpGrant["purpose"][],
-  now: number = Date.now(),
-): boolean {
-  const grant = store.byUserId.get(userId);
-  if (!grant) return false;
-  if (grant.expiresAt <= now) {
-    store.byUserId.delete(userId);
-    return false;
-  }
-  const allowed = typeof purpose === "string" ? [purpose] : purpose;
-  return allowed.includes(grant.purpose);
 }
 
 /** Sign-in response when 2FA must complete before session issue. */
@@ -281,4 +47,176 @@ export interface TwoFactorRequiredOut {
  */
 export function twoFactorEmailOtpIdentifier(userId: string): string {
   return `2fa:${userId}`;
+}
+
+/**
+ * Verification-store identifier for the code that confirms an emailed method.
+ *
+ * @param userId - User id
+ */
+export function twoFactorConfirmIdentifier(userId: string): string {
+  return `2fa-confirm:${userId}`;
+}
+
+const LOGIN = "2fa-login:";
+const GRANT = "2fa-grant:";
+
+function row(id: string, identifier: string, value: string, now: number, ttlMs: number) {
+  const made: VerificationRow = {
+    id,
+    identifier,
+    value,
+    createdAt: now,
+    expiresAt: now + ttlMs,
+    consumedAt: null,
+    attempts: 0,
+  };
+  return made;
+}
+
+/**
+ * Replace the user's login challenge with a new locked one.
+ *
+ * @param store - Verification store
+ * @param userId - User
+ * @param method - Locked method
+ * @param now - Clock
+ * @returns The challenge id
+ */
+export async function issueChallenge(
+  store: VerificationStore,
+  userId: string,
+  method: TwoFactorMethod,
+  now: number,
+): Promise<string> {
+  const id = newId();
+  await store.invalidate(`${LOGIN}${userId}`, now);
+  await store.add(row(id, `${LOGIN}${userId}`, method, now, DEFAULT_TWO_FACTOR_CHALLENGE_TTL_MS));
+  return id;
+}
+
+/**
+ * A login challenge that can still be answered: unused, unexpired and not
+ * replaced by a later sign-in.
+ *
+ * @param store - Verification store
+ * @param challengeId - Challenge id
+ * @param now - Clock
+ */
+export async function getChallenge(
+  store: VerificationStore,
+  challengeId: string,
+  now: number,
+): Promise<PendingTwoFactorChallenge | undefined> {
+  const held = await store.find(challengeId, now);
+  if (!held?.identifier.startsWith(LOGIN)) return undefined;
+  if ((await store.findActive(held.identifier, now))?.id !== held.id) return undefined;
+  return {
+    id: held.id,
+    userId: held.identifier.slice(LOGIN.length),
+    method: held.value as TwoFactorMethod,
+  };
+}
+
+/**
+ * True when the user has an unanswered login challenge.
+ *
+ * @param store - Verification store
+ * @param userId - User
+ * @param now - Clock
+ */
+export async function hasActiveChallenge(
+  store: VerificationStore,
+  userId: string,
+  now: number,
+): Promise<boolean> {
+  return (await store.findActive(`${LOGIN}${userId}`, now)) !== undefined;
+}
+
+/**
+ * Record a short-lived step-up grant, replacing an earlier one.
+ *
+ * @param store - Verification store
+ * @param userId - User
+ * @param purpose - Intended privileged op
+ * @param now - Clock
+ */
+export async function grantStepUp(
+  store: VerificationStore,
+  userId: string,
+  purpose: StepUpPurpose,
+  now: number,
+): Promise<void> {
+  await store.invalidate(`${GRANT}${userId}`, now);
+  await store.add(row(newId(), `${GRANT}${userId}`, purpose, now, DEFAULT_STEP_UP_TTL_MS));
+}
+
+/**
+ * The user's unused grant for one of `purposes`.
+ *
+ * @param store - Verification store
+ * @param userId - User
+ * @param purposes - Accepted purposes
+ * @param now - Clock
+ * @returns The grant id, to {@link VerificationStore.consume}
+ */
+export async function findStepUp(
+  store: VerificationStore,
+  userId: string,
+  purposes: readonly StepUpPurpose[],
+  now: number,
+): Promise<string | undefined> {
+  const held = await store.findActive(`${GRANT}${userId}`, now);
+  return held && purposes.includes(held.value as StepUpPurpose) ? held.id : undefined;
+}
+
+/**
+ * Use a step-up grant. One caller gets it.
+ *
+ * @param store - Verification store
+ * @param userId - User
+ * @param purposes - Accepted purposes
+ * @param now - Clock
+ */
+export async function consumeStepUp(
+  store: VerificationStore,
+  userId: string,
+  purposes: readonly StepUpPurpose[],
+  now: number,
+): Promise<boolean> {
+  const id = await findStepUp(store, userId, purposes, now);
+  return id !== undefined && (await store.consume(id, now));
+}
+
+/**
+ * Count one step-up guess of the user, on every instance.
+ *
+ * @param store - Verification store
+ * @param userId - User
+ * @param now - Clock
+ * @returns False when the window has no guess left
+ */
+export async function countStepUpGuess(
+  store: VerificationStore,
+  userId: string,
+  now: number,
+): Promise<boolean> {
+  const id = `2fa-step-up:${userId}`;
+  await store.renew(row(id, id, "", now, DEFAULT_TWO_FACTOR_CHALLENGE_TTL_MS));
+  return (await store.attempt(id, MAX_TWO_FACTOR_ATTEMPTS, now)) !== undefined;
+}
+
+/**
+ * Forget the counted guesses after a right code.
+ *
+ * @param store - Verification store
+ * @param userId - User
+ * @param now - Clock
+ */
+export async function clearStepUpGuesses(
+  store: VerificationStore,
+  userId: string,
+  now: number,
+): Promise<void> {
+  await store.consume(`2fa-step-up:${userId}`, now);
 }

@@ -89,6 +89,8 @@ export async function runSchemaGenerate(options: SchemaGenerateOptions = {}): Pr
       "oke_sessions",
       "oke_refresh_tokens",
       "oke_verifications",
+      "oke_two_factor",
+      "oke_passkeys",
     ]) {
       tables.add(name);
     }

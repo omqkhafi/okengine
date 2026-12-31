@@ -6,7 +6,8 @@
  * local DX without Mailpit / SMTP.
  */
 
-import { getActiveGateAuthContext } from "../auth/method-context.ts";
+import { finishSignIn } from "../auth/finish-sign-in.ts";
+import { reclaimOf } from "../auth/method-context.ts";
 import {
   completeVerifiedEmailSignIn,
   IdentityError,
@@ -14,7 +15,6 @@ import {
   type IdentityStore,
   type UserIdentityRow,
 } from "../auth/identity.ts";
-import { issueSessionWithScopes } from "../auth/sessions.ts";
 import {
   createVerificationStore,
   hashChallenge,
@@ -98,11 +98,11 @@ export interface MagicLinkOptions extends AuthMethodOptions {
  * @param opts - TTL / stores / dev token
  */
 export function magicLink(opts: MagicLinkOptions = {}): PluginDef {
-  const { AuthFailed, AuthRateLimited, SessionTokensOut } = authSchemas();
+  const { AuthFailed, AuthRateLimited, SignInOut } = authSchemas();
   const runtime = createMethodRuntime(opts);
   const identities = resolveSharedIdentities(opts);
   const verifications =
-    opts.verifications ?? getActiveGateAuthContext()?.verifications ?? createVerificationStore();
+    opts.verifications ?? runtime.context?.verifications ?? createVerificationStore();
   const ttlMs = opts.ttlMs ?? DEFAULT_TTL_MS;
   const baseUrl = (opts.baseUrl ?? process.env.OKE_APP_URL ?? DEFAULT_BASE_URL).replace(/\/$/, "");
   const tmpl =
@@ -155,7 +155,7 @@ export function magicLink(opts: MagicLinkOptions = {}): PluginDef {
 
   const verifyContract = {
     in: z.object({ token: z.string().min(1) }),
-    out: SessionTokensOut,
+    out: SignInOut,
     errors: { AuthFailed, AuthRateLimited },
   };
 
@@ -174,6 +174,7 @@ export function magicLink(opts: MagicLinkOptions = {}): PluginDef {
           providerAccountId: email,
           email,
           now: () => now,
+          onReclaim: reclaimOf(runtime.context),
         }));
       } catch (err) {
         if (err instanceof IdentityError) {
@@ -181,17 +182,11 @@ export function magicLink(opts: MagicLinkOptions = {}): PluginDef {
         }
         throw err;
       }
-      const issued = await issueSessionWithScopes(runtime.sessions, runtime.crypto, {
-        id: user.id,
-        plane: "user",
-        scopes: [],
-      });
-      return {
-        accessToken: issued.accessToken,
-        refreshToken: issued.refreshToken,
-        accessExpiresAt: issued.accessExpiresAt,
-        userId: user.id,
-      };
+      return finishSignIn(
+        { sessions: runtime.sessions, crypto: runtime.crypto, context: runtime.context },
+        user.id,
+        { provenEmail: email },
+      );
     },
   });
 

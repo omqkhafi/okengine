@@ -15,6 +15,8 @@ describe("okengine/tables", () => {
       "oke_sessions",
       "oke_refresh_tokens",
       "oke_verifications",
+      "oke_two_factor",
+      "oke_passkeys",
     ]);
     expect(names(okeVaultTables)).toEqual([
       "oke_vault_secrets",
