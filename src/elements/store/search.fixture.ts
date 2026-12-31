@@ -8,7 +8,7 @@ import { columnTenancy, rlsTenancy } from "okmodel/tenancy";
 import { flow } from "../../kernel/flow.ts";
 import type { Binding } from "../../kernel/on.ts";
 import { http } from "../../kernel/triggers.ts";
-import { okeAuthTables, okeTables } from "../../tables/index.ts";
+import { okeAuthTables, okeTables, okeTenantTables } from "../../tables/index.ts";
 import { sql } from "./declare.ts";
 import { arabicEnglish, searchFor, searchText, type SearchLanguageChoice } from "./search.ts";
 import { okeSession, type OkeSessionOptions } from "./session.ts";
@@ -50,7 +50,7 @@ export function searchSchema(tenancy: SearchTenancy, keys: OkeSessionOptions["ke
   const key = { key: "tenantId", type: "text" } as const;
   const appSchema = schema({
     // The engine tables set tenancy themselves, so a schema without one has none.
-    tables: tenancy === "none" ? tables : [...okeTables, ...okeAuthTables, ...tables],
+    tables: tenancy === "none" ? tables : [...okeTables, ...okeAuthTables, ...okeTenantTables, ...tables],
     searchLanguages: [arabicEnglish],
     ...(tenancy === "none"
       ? {}
