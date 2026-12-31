@@ -52,6 +52,8 @@ export interface TenantEnd {
   readonly userId?: string;
   /** Leave the API keys the member made for the tenant. */
   readonly keepKeys?: boolean;
+  /** With `keepKeys`: what the member's role gave, so kept keys hold no more. */
+  readonly roleScopes?: readonly string[];
   readonly at: number;
   /** The open transaction of a SQL store: what is written here commits with the change. */
   readonly within?: SqlConnection;
@@ -557,7 +559,7 @@ export async function removeMember(
       tenantId,
       userId,
       at,
-      ...(keepKeys ? { keepKeys: true } : {}),
+      ...(keepKeys ? { keepKeys: true, roleScopes: await scopesIn(store, tx, member.role) } : {}),
       ...(tx.within !== undefined ? { within: tx.within } : {}),
     });
     await tx.deleteMember(userId);

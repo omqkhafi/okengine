@@ -13,8 +13,9 @@ import { engineRef } from "../drivers/engine-schema.ts";
 import type { SqlConnection } from "../drivers/types.ts";
 import { parseDurationMs } from "../elements/clock/duration.ts";
 import { assertAttenuated } from "./attenuation.ts";
-import { emitAuthChange, SCOPE_CACHE_TTL_MS } from "./live-scopes.ts";
+import { emitAuthChange, narrowTo, SCOPE_CACHE_TTL_MS } from "./live-scopes.ts";
 import type { AuthPlane } from "./planes.ts";
+import { stringList } from "./sql-rows.ts";
 import { AUTH_TABLES, type ApiKeyRow } from "./tables.ts";
 import { newId } from "../kernel/new-id.ts";
 
@@ -30,12 +31,17 @@ export interface CreateApiKeyOptions {
   readonly name: string;
   readonly scopes: readonly string[];
   readonly creatorId: string;
-  /** Creator's full scope set — attenuation ceiling. */
+  /**
+   * What the creator holds outside any tenant role. Stored with the key; a
+   * scope of a tenant key outside it lasts only as long as the role gives it.
+   */
   readonly creatorScopes: ReadonlySet<string> | Iterable<string>;
+  /** What the creator can give now — the attenuation ceiling. Default: `creatorScopes`. */
+  readonly ceiling?: ReadonlySet<string> | Iterable<string>;
   readonly expiresAt?: number | null;
   readonly rateLimit?: { max: number; per: string } | null;
   readonly ipAllowlist?: readonly string[];
-  /** Optional tenant claim copied onto the key principal. */
+  /** The tenant the key belongs to. It works there only. */
   readonly tenantId?: string | null;
   /** Injectable id / secret / hash (tests). */
   readonly id?: string;
@@ -70,6 +76,8 @@ export interface ApiKeyPublicRow {
   readonly name: string;
   readonly plane: AuthPlane;
   readonly scopes: readonly string[];
+  /** The tenant the key works in, or `null` for a key of no tenant. */
+  readonly tenantId: string | null;
   readonly createdAt: number;
   readonly lastUsedAt: number | null;
   readonly expiresAt: number | null;
@@ -93,6 +101,12 @@ export interface ApiKeyStore {
    * in separate processes; a miss on an `oke_` secret refreshes this cache.
    */
   reload?: () => void | Promise<void>;
+  /**
+   * Record a use and answer with the durable row's hash, scopes and
+   * revocation. A use writes nothing else, so a stale copy in this process
+   * cannot undo a rotation or a narrowing made in another one.
+   */
+  touch?: (row: ApiKeyRow) => Promise<Pick<ApiKeyRow, "hash" | "scopes" | "revokedAt">>;
   /** When `reload` last ran (epoch ms). A key revoked in another process shows within 60 s. */
   reloadedAt?: number;
   /** Sliding-window hits for per-key rateLimit (subject = key id). */
@@ -153,14 +167,14 @@ export async function createApiKey(
   store: ApiKeyStore,
   options: CreateApiKeyOptions,
 ): Promise<CreatedApiKey> {
-  assertAttenuated(options.creatorScopes, options.scopes, "api key");
+  const creatorScopes = [...options.creatorScopes];
+  assertAttenuated(options.ceiling ?? creatorScopes, options.scopes, "api key");
 
   const now = options.now ?? (() => Date.now());
   const id = options.id ?? newId();
   const secret = options.secret ?? `oke_${id.replace(/-/g, "")}_${randomSecret()}`;
   const pepper = options.pepper ?? store.pepper ?? DEFAULT_PEPPER;
   const hash = options.hash ?? (await hashApiKeySecret(secret, pepper));
-  const creatorScopes = [...options.creatorScopes];
 
   const row: ApiKeyRow = {
     id,
@@ -235,8 +249,15 @@ export async function authenticateApiKey(
   }
   if (row.rateLimit && !takeKeyRate(store, row.id, row.rateLimit, now())) return null;
   row.lastUsedAt = now();
-  await persistRow(store, row);
-  return row;
+  if (!store.touch) {
+    await persistRow(store, row);
+    return row;
+  }
+  const kept = await store.touch(row);
+  row.scopes = kept.scopes;
+  row.revokedAt = kept.revokedAt;
+  row.hash = kept.hash;
+  return kept.revokedAt === null && kept.hash === hash ? row : null;
 }
 
 function matchApiKeyHash(store: ApiKeyStore, hash: string): ApiKeyRow | undefined {
@@ -350,6 +371,58 @@ export async function revokeTenantApiKeys(
 }
 
 /**
+ * What a member's kept keys (`keepKeys`) may still do once the membership is
+ * gone: the scopes the role did not give at that moment stay dropped.
+ * With `within`, the table is written on that transaction and the returned
+ * work brings this process up to date after the commit.
+ *
+ * @param store - Key store
+ * @param tenantId - Tenant of the keys
+ * @param userId - Creator (user plane)
+ * @param roleScopes - What the member's role gave
+ * @param within - Open SQL transaction
+ */
+export async function narrowTenantApiKeys(
+  store: ApiKeyStore,
+  tenantId: string,
+  userId: string,
+  roleScopes: readonly string[],
+  within?: SqlConnection,
+): Promise<() => Promise<void>> {
+  const narrowed = (row: Pick<ApiKeyRow, "scopes" | "creatorScopes">): string[] =>
+    narrowTo(row.scopes, [...row.creatorScopes, ...roleScopes]);
+  if (within) {
+    const table = engineRef(AUTH_TABLES.apiKeys);
+    const rows = await within.query(
+      `SELECT id, scopes, creator_scopes FROM ${table}
+       WHERE tenant_id = ? AND plane = 'user' AND creator_id = ? AND revoked_at IS NULL`,
+      [tenantId, userId],
+    );
+    for (const raw of rows) {
+      const scopes = stringList(raw["scopes"]);
+      const next = narrowed({ scopes, creatorScopes: stringList(raw["creator_scopes"]) });
+      if (next.length === scopes.length) continue;
+      await within.query(`UPDATE ${table} SET scopes = ? WHERE id = ?`, [
+        JSON.stringify(next),
+        raw["id"],
+      ]);
+    }
+  }
+  return async () => {
+    if (!within) await store.reload?.();
+    for (const row of store.keys.values()) {
+      if (row.tenantId !== tenantId || row.revokedAt !== null) continue;
+      if (row.plane !== "user" || row.creatorId !== userId) continue;
+      const next = narrowed(row);
+      if (next.length === row.scopes.length) continue;
+      row.scopes = next;
+      if (!within) await persistRow(store, row);
+      emitAuthChange({ kind: "key", keyId: row.id });
+    }
+  };
+}
+
+/**
  * Rotate an API key secret — new value shown exactly once; old hash dies.
  *
  * @param store - Key store
@@ -412,6 +485,7 @@ export function toApiKeyPublicRow(row: ApiKeyRow): ApiKeyPublicRow {
     name: row.name,
     plane: row.plane,
     scopes: [...row.scopes],
+    tenantId: row.tenantId ?? null,
     createdAt: row.createdAt,
     lastUsedAt: row.lastUsedAt,
     expiresAt: row.expiresAt,

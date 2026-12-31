@@ -23,7 +23,7 @@
  * unused binders stay out of the `oke()` bundle (semantic tree-shaking).
  * Vault still loads whenever secrets are declared and lists every gap in one
  * failure; capability minting uses flow effect refs only — no element modules,
- * except a lazy `extractManifest` import import when a flow has no hand-declared
+ * except a lazy `extractManifest` import when a flow has no hand-declared
  * `effects` and neither {@link BootOptions.manifest} nor
  * {@link BootOptions.rootDir} / `OKE_ROOT_DIR` are set to derive one.
  *

@@ -162,6 +162,9 @@ export const create = on(
 
 Key methods: `createApiKey` · `listApiKeys` · `revokeApiKey` · `rotateApiKey` · `updateApiKey`.
 
+With `gate.auth.tenant`, a key made inside a tenant works there only. See
+[API keys](/docs/elements/gate/tenancy#api-keys).
+
 </Tab>
 
 <Tab value="Plugins">
@@ -240,6 +243,9 @@ gate: {
   same process it stops on the next request.
 - Removing a member from a tenant ends that user's sessions in that tenant and revokes the API keys
   they made for it, together with the removal. Their sessions in other tenants keep working.
+- A tenant role lowered below what a key was given takes those scopes from the key, on the next
+  request here and within 60 s on another instance. A rotation or a scope change made on another
+  instance applies on the key's next use.
 - A request's tenant claim is trusted without a membership query; a header, subdomain, or `resolve`
   is checked. See [Tenancy](/docs/elements/gate/tenancy).
 
@@ -254,7 +260,8 @@ Without `gate.auth.scopes`, a session keeps the scopes it was minted with.
 | OAuth access token | the user it was issued for, with the token's scopes narrowed to the user's   |
 | No credential      | `anonymous`                                                                  |
 
-A key never carries its creator's scopes, including the creator's tenant-role scopes.
+A key never picks up its creator's scopes: it holds only those it was given, and a scope its creator
+had only from a tenant role lasts while the role gives it.
 `fx.auth.userId` stays the creator for ownership and audit; `fx.identity.id` is the key.
 
 ### OAuth access tokens
@@ -373,15 +380,16 @@ Renaming an auth table or column with `modelName` / `fields` is refused at boot 
 
 <Accordion title="createApiKey options">
 
-| Field         | Type                   | Meaning                                    |
-| ------------- | ---------------------- | ------------------------------------------ |
-| `name`        | `string`               | Label for Console / list                   |
-| `scopes`      | `string[]`             | Cannot exceed the creator’s session scopes |
-| `expiresIn`   | duration string        | Optional (`"90d"`, `"1h"`, …)              |
-| `ipAllowlist` | `string[]`             | Optional source IP allowlist               |
-| `rateLimit`   | `{ max, per } \| null` | Optional per-key throttle                  |
+| Field         | Type                   | Meaning                                  |
+| ------------- | ---------------------- | ---------------------------------------- |
+| `name`        | `string`               | Label for Console / list                 |
+| `scopes`      | `string[]`             | Cannot exceed what the creator holds now |
+| `expiresIn`   | duration string        | Optional (`"90d"`, `"1h"`, …)            |
+| `ipAllowlist` | `string[]`             | Optional source IP allowlist             |
+| `rateLimit`   | `{ max, per } \| null` | Optional per-key throttle                |
 
-Return shape: `{ key, secret }` — the secret is shown once at create / rotate.
+Return shape: `{ key, secret }` — the secret is shown once at create / rotate. `key.tenantId` is the
+tenant the key works in, or `null`.
 
 </Accordion>
 

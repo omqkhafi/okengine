@@ -3,7 +3,7 @@
  * tenants or members does to schedules, sessions and API keys.
  */
 
-import { revokeTenantApiKeys, type ApiKeyStore } from "../auth/api-keys.ts";
+import { narrowTenantApiKeys, revokeTenantApiKeys, type ApiKeyStore } from "../auth/api-keys.ts";
 import { hostBinding } from "../auth/host-stores.ts";
 import type { IdentityStore } from "../auth/identity.ts";
 import { revokeTenantSessions, type SessionStore } from "../auth/sessions.ts";
@@ -67,12 +67,14 @@ export function tenantHooks(deps: TenantHookDeps): TenantStoreHooks {
     ...(identities
       ? { knownUser: async (userId) => (await identities.findUser(userId)) !== undefined }
       : {}),
-    async onEnd({ tenantId, userId, keepKeys, at, within }) {
+    async onEnd({ tenantId, userId, keepKeys, roleScopes, at, within }) {
       await sessions?.revokeTenant(tenantId, userId, at, within);
-      const keys =
-        apiKeys && !keepKeys
-          ? await revokeTenantApiKeys(apiKeys, tenantId, userId, at, within)
-          : undefined;
+      let keys: (() => Promise<void>) | undefined;
+      if (apiKeys && !keepKeys) {
+        keys = await revokeTenantApiKeys(apiKeys, tenantId, userId, at, within);
+      } else if (apiKeys && userId !== undefined && roleScopes !== undefined) {
+        keys = await narrowTenantApiKeys(apiKeys, tenantId, userId, roleScopes, within);
+      }
       return async () => {
         // Committed: drop what this process cached meanwhile and say so.
         if (sessions) {
@@ -80,7 +82,7 @@ export function tenantHooks(deps: TenantHookDeps): TenantStoreHooks {
             revokeTenantSessions(sessions, tenantId, userId, at),
           );
         }
-        if (keys) await logged("revoking a tenant's API keys", keys);
+        if (keys) await logged("ending a tenant's API keys", keys);
       };
     },
   };

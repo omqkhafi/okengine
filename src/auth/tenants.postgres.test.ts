@@ -69,7 +69,7 @@ const appSchema = schema({
 });
 const SECRET = "tenants-postgres-secret";
 const PASSWORD = "CorrectHorse1!";
-const TEAM = teamRoles({ owner: ["notes:read"], viewer: ["notes:read"] });
+const TEAM = teamRoles({ owner: ["notes:read", "notes:write"], viewer: ["notes:read"] });
 
 /** The clock both instances read. */
 let now = Date.now();
@@ -80,6 +80,7 @@ async function boot() {
   resetStores();
   resetClocks();
   const member = gate.policy("member", ({ auth }) => !!auth.verified);
+  const write = gate.scope("notes:write");
   clock.perTenant("digest", { every: "1h" });
   const route = (path: string, id: string, run: (input: never, fx: never) => unknown) =>
     on(
@@ -93,9 +94,20 @@ async function boot() {
   route("/members", "members.add", (input, fx: any) => fx.auth.addMember(input));
   route("/members/role", "members.role", (input, fx: any) => fx.auth.setMemberRole(input));
   route("/members/remove", "members.remove", (input: any, fx: any) =>
-    fx.auth.removeMember(input.tenantId, input.userId),
+    fx.auth.removeMember(input.tenantId, input.userId, { keepKeys: input.keepKeys === true }),
   );
   route("/switch", "tenants.switch", (input: any, fx: any) => fx.auth.switchTenant(input.tenantId));
+  const keys = (path: string, id: string, run: (input: never, fx: never) => unknown) =>
+    on(
+      http.post(path).gate(member),
+      flow(id, { effects: { writes: ["auth:api-keys"] }, do: run as never }),
+    );
+  keys("/keys", "keys.create", (input, fx: any) => fx.auth.createApiKey(input));
+  keys("/keys/update", "keys.update", (input: any, fx: any) =>
+    fx.auth.updateApiKey(input.id, input.patch),
+  );
+  keys("/keys/rotate", "keys.rotate", (input: any, fx: any) => fx.auth.rotateApiKey(input.id));
+  on(http.get("/write").gate(write), flow("notes.write", { do: () => ({ ok: true }) }));
   on(
     http.get("/who").gate(member),
     flow("who", { do: (_i, fx) => ({ tenant: fx.identity.tenant }) }),
@@ -110,7 +122,7 @@ async function boot() {
         tenant: { roles: TEAM },
         now: () => now,
       },
-      policies: [member],
+      policies: [member, write],
     },
     env: "dev",
     startScheduler: false,
@@ -299,6 +311,75 @@ describe.skipIf(!db)("tenants in PostgreSQL", () => {
     now += 61_000; // past the other instance's caches
     expect((await call(b, "/who", there)).status).toBe(401);
     expect((await call(b, "/who", key.secret)).status).toBe(401);
+    await stop(a);
+    await stop(b);
+  }, 30_000);
+
+  test("a role lowered on one instance takes the scope from a key on the other", async () => {
+    const a = await boot();
+    const b = await boot();
+    const owner = await signUp(a, "keys-owner@example.com");
+    const bob = await signUp(a, "keys-bob@example.com");
+    await call(a, "/tenants", owner.accessToken, { name: "Keys", id: "keys" });
+    const member = { tenantId: "keys", userId: bob.userId };
+    await call(a, "/members", owner.accessToken, { ...member, role: "owner" });
+    const bobThere = async () =>
+      (await call(a, "/switch", bob.accessToken, { tenantId: "keys" })).data["accessToken"]!;
+    const made = (await call(a, "/keys", await bobThere(), {
+      name: "ci",
+      scopes: ["notes:write"],
+    })) as unknown as { data: { secret: string; key: { id: string; tenantId: string } } };
+    expect(made.data.key.tenantId).toBe("keys");
+    const { secret, key } = made.data;
+    expect((await call(b, "/write", secret)).status).toBe(200);
+
+    await call(a, "/members/role", owner.accessToken, { ...member, role: "viewer" });
+    expect((await call(a, "/write", secret)).status).toBe(403);
+    now += 61_000; // past the other instance's caches
+    expect((await call(b, "/write", secret)).status).toBe(403);
+
+    // Kept on removal, it holds no more than it did: stored, so `b` sees it at once.
+    const removed = await call(a, "/members/remove", owner.accessToken, {
+      ...member,
+      keepKeys: true,
+    });
+    expect(removed.status).toBe(200);
+    expect((await call(b, "/who", secret)).status).toBe(200);
+    expect((await call(b, "/write", secret)).status).toBe(403);
+    expect(await rows(`SELECT scopes FROM oke.oke_api_keys WHERE id = '${key.id}'`)).toEqual([
+      { scopes: "[]" },
+    ]);
+    await stop(a);
+    await stop(b);
+  }, 30_000);
+
+  test("a use on a stale instance undoes neither a rotation nor a narrowing", async () => {
+    const a = await boot();
+    const b = await boot();
+    const ann = await signUp(a, "stale-ann@example.com");
+    await call(a, "/tenants", ann.accessToken, { name: "Stale", id: "stale" });
+    const there = (await call(a, "/switch", ann.accessToken, { tenantId: "stale" })).data[
+      "accessToken"
+    ]!;
+    const make = async () =>
+      (
+        (await call(a, "/keys", there, { name: "ci", scopes: ["notes:write"] })) as unknown as {
+          data: { secret: string; key: { id: string } };
+        }
+      ).data;
+
+    const rotated = await make();
+    expect((await call(b, "/write", rotated.secret)).status).toBe(200); // `b` now has a copy
+    expect((await call(a, "/keys/rotate", there, { id: rotated.key.id })).status).toBe(200);
+    expect((await call(b, "/write", rotated.secret)).status).toBe(401);
+    expect((await call(a, "/write", rotated.secret)).status).toBe(401);
+
+    const narrowed = await make();
+    expect((await call(b, "/write", narrowed.secret)).status).toBe(200);
+    const patch = { id: narrowed.key.id, patch: { scopes: [] } };
+    expect((await call(a, "/keys/update", there, patch)).status).toBe(200);
+    expect((await call(b, "/write", narrowed.secret)).status).toBe(403);
+    expect((await call(a, "/write", narrowed.secret)).status).toBe(403);
     await stop(a);
     await stop(b);
   }, 30_000);

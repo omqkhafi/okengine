@@ -35,6 +35,10 @@ export interface PrincipalBag {
      * inside it, so a token never reaches past what its user consented to.
      */
     ceiling?: Set<string>;
+    /** An API key of a tenant: what its maker held outside tenant roles. */
+    keyOwnScopes?: readonly string[];
+    /** Scopes the tenant role added to a session on this request. */
+    roleScopes?: ReadonlySet<string>;
   };
   readonly operator: {
     id: string | null;
@@ -60,6 +64,8 @@ export interface ResolvedPrincipal {
   readonly apiKeyId?: string;
   /** Scopes the credential was granted; membership scopes stay inside it. */
   readonly ceiling?: Iterable<string>;
+  /** An API key of a tenant: what its maker held outside tenant roles. */
+  readonly keyOwnScopes?: readonly string[];
   /** Signed `tid` / API-key tenant claim (tier 1). */
   readonly tenantId?: string | null;
 }
@@ -198,6 +204,8 @@ export function applyPrincipal(bag: PrincipalBag, resolved: ResolvedPrincipal | 
     bag.auth.apiKeyId = resolved.apiKeyId ?? null;
     if (resolved.ceiling !== undefined) bag.auth.ceiling = new Set(resolved.ceiling);
     else delete bag.auth.ceiling;
+    if (resolved.keyOwnScopes !== undefined) bag.auth.keyOwnScopes = resolved.keyOwnScopes;
+    else delete bag.auth.keyOwnScopes;
   }
   if (resolved.tenantId !== undefined) bag.tenant.id = resolved.tenantId;
 }

@@ -56,15 +56,16 @@ export function createFxContext(options: CreateFxOptions): FxContext {
   const cacheStore = new Map<string, unknown>();
 
   const authBag = options.auth ?? { userId: null, scopes: new Set() };
+  const tenant: { id: string | null } = options.tenant ?? { id: null };
   const keys = loadFxAuthKeys().attach({
     auth: authBag,
+    tenant,
     store: options.apiKeyStore,
     now,
     gated,
   });
   const auth: FxAuth = keys as FxAuth;
   const operator: FxOperator = options.operator ?? { id: null };
-  const tenant: { id: string | null } = options.tenant ?? { id: null };
   const defaultLocale = options.i18n?.defaultLocale ?? "en";
   const locale = options.i18n?.locale ?? defaultLocale;
   const catalogs = options.i18n?.catalogs ?? {};

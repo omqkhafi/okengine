@@ -16,7 +16,7 @@ import type { ApiKeyStore } from "./api-keys.ts";
 /** Minimal SQL executor for the auth key table. */
 export interface ApiKeySqlExec {
   execute(sql: string, params: readonly unknown[]): Promise<void>;
-  all(sql: string): Promise<readonly Record<string, unknown>[]>;
+  all(sql: string, params?: readonly unknown[]): Promise<readonly Record<string, unknown>[]>;
 }
 
 /**
@@ -32,10 +32,7 @@ export async function persistApiKeyRow(
   table: string = engineRef(AUTH_TABLES.apiKeys),
 ): Promise<void> {
   await sql.execute(
-    `INSERT INTO ${table} AS k (
-      id, plane, hash, name, scopes, expires_at, rate_limit, ip_allowlist,
-      creator_id, creator_scopes, created_at, last_used_at, revoked_at, tenant_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `${insertApiKey(table)}
     ON CONFLICT(id) DO UPDATE SET
       hash = excluded.hash,
       name = excluded.name,
@@ -49,23 +46,60 @@ export async function persistApiKeyRow(
       -- A revocation is final: a copy read before it must not undo it.
       revoked_at = COALESCE(k.revoked_at, excluded.revoked_at),
       tenant_id = excluded.tenant_id`,
-    [
-      row.id,
-      row.plane,
-      row.hash,
-      row.name,
-      JSON.stringify(row.scopes),
-      row.expiresAt,
-      row.rateLimit ? JSON.stringify(row.rateLimit) : null,
-      JSON.stringify(row.ipAllowlist),
-      row.creatorId,
-      JSON.stringify(row.creatorScopes),
-      row.createdAt,
-      row.lastUsedAt,
-      row.revokedAt,
-      row.tenantId ?? null,
-    ],
+    apiKeyParams(row),
   );
+}
+
+/**
+ * Write `last_used_at` for a key and read back what the table holds for it. A
+ * key the table does not have yet is added.
+ *
+ * @param sql - Executor
+ * @param row - Key row
+ * @param table - Physical table
+ */
+export async function touchApiKeyRow(
+  sql: ApiKeySqlExec,
+  row: ApiKeyRow,
+  table: string = engineRef(AUTH_TABLES.apiKeys),
+): Promise<Pick<ApiKeyRow, "hash" | "scopes" | "revokedAt">> {
+  const [kept] = await sql.all(
+    `${insertApiKey(table)}
+    ON CONFLICT(id) DO UPDATE SET last_used_at = excluded.last_used_at
+    RETURNING hash, scopes, revoked_at`,
+    apiKeyParams(row),
+  );
+  if (!kept) throw new Error(`api key ${row.id}: the use was not written`);
+  return {
+    hash: String(kept["hash"]),
+    scopes: asStringArray(kept["scopes"]),
+    revokedAt: asNumberOrNull(kept["revoked_at"]),
+  };
+}
+
+const insertApiKey = (table: string): string =>
+  `INSERT INTO ${table} AS k (
+      id, plane, hash, name, scopes, expires_at, rate_limit, ip_allowlist,
+      creator_id, creator_scopes, created_at, last_used_at, revoked_at, tenant_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+function apiKeyParams(row: ApiKeyRow): unknown[] {
+  return [
+    row.id,
+    row.plane,
+    row.hash,
+    row.name,
+    JSON.stringify(row.scopes),
+    row.expiresAt,
+    row.rateLimit ? JSON.stringify(row.rateLimit) : null,
+    JSON.stringify(row.ipAllowlist),
+    row.creatorId,
+    JSON.stringify(row.creatorScopes),
+    row.createdAt,
+    row.lastUsedAt,
+    row.revokedAt,
+    row.tenantId ?? null,
+  ];
 }
 
 /**
@@ -100,6 +134,7 @@ export function bindApiKeySqlPersist(
   table: string = engineRef(AUTH_TABLES.apiKeys),
 ): void {
   store.persist = (row) => persistApiKeyRow(sql, row, table);
+  store.touch = (row) => touchApiKeyRow(sql, row, table);
   store.reload = () => hydrateApiKeyStore(sql, store, table);
 }
 
@@ -118,7 +153,7 @@ export function apiKeySqlExec(conn: SqlConnection): ApiKeySqlExec {
     execute: async (sql, params) => {
       await conn.exec(sql, params);
     },
-    all: async (sql) => conn.query(sql),
+    all: async (sql, params) => conn.query(sql, params),
   };
 }
 
