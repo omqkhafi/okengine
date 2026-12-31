@@ -33,29 +33,90 @@ export interface UserAccountRow {
   updatedAt: number;
 }
 
-/** In-memory user identity store. */
+/**
+ * Where users and their sign-in methods live. Memory without a SQL store,
+ * PostgreSQL with one. Rows are read by key; one email belongs to one user and
+ * one provider id to one account, on every instance.
+ */
 export interface IdentityStore {
-  users: Map<string, UserIdentityRow>;
-  /** Lowercased email → user id. */
-  byEmail: Map<string, string>;
-  accounts: Map<string, UserAccountRow>;
-  /** `provider:providerAccountId` → account id. */
-  byProvider: Map<string, string>;
-  /** Optional write-through user persist (SQL). Bound at host boot. */
-  persistUser?: (row: UserIdentityRow) => void | Promise<void>;
-  /** Optional write-through account persist (SQL). Bound at host boot. */
-  persistAccount?: (row: UserAccountRow) => void | Promise<void>;
+  findUser(id: string): Promise<UserIdentityRow | undefined>;
+  /** By normalized email ({@link normalizeEmail}). */
+  findUserByEmail(email: string): Promise<UserIdentityRow | undefined>;
+  findAccount(provider: string, providerAccountId: string): Promise<UserAccountRow | undefined>;
+  /**
+   * Add a user, with its first sign-in method in the same transaction.
+   *
+   * @throws IdentityError `email_taken` or `account_taken` when another caller has it
+   */
+  createUser(user: UserIdentityRow, account?: UserAccountRow): Promise<void>;
+  /** @throws IdentityError `account_taken` */
+  createAccount(account: UserAccountRow): Promise<void>;
+  /** Mark the user's email proven. */
+  verifyEmail(userId: string, at: number): Promise<void>;
+  /** Drop every password of the user. */
+  clearPasswords(userId: string, at: number): Promise<void>;
 }
 
 /**
- * Create an empty identity store.
+ * Create an empty in-memory identity store (tests, apps with no SQL store).
  */
 export function createIdentityStore(): IdentityStore {
+  const users = new Map<string, UserIdentityRow>();
+  const accounts = new Map<string, UserAccountRow>();
+  const copy = (row: UserIdentityRow): UserIdentityRow => ({ ...row, extra: { ...row.extra } });
+  const byEmail = (email: string): UserIdentityRow | undefined => {
+    if (email === "") return undefined;
+    for (const row of users.values()) if (row.email === email) return row;
+    return undefined;
+  };
+  const byProvider = (provider: string, id: string): UserAccountRow | undefined => {
+    for (const row of accounts.values()) {
+      if (row.provider === provider && row.providerAccountId === id) return row;
+    }
+    return undefined;
+  };
+  const assertAccountFree = (account: UserAccountRow): void => {
+    if (byProvider(account.provider, account.providerAccountId) !== undefined) {
+      throw new IdentityError("account_taken", "sign-in method already registered");
+    }
+  };
   return {
-    users: new Map(),
-    byEmail: new Map(),
-    accounts: new Map(),
-    byProvider: new Map(),
+    async findUser(id) {
+      const row = users.get(id);
+      return row === undefined ? undefined : copy(row);
+    },
+    async findUserByEmail(email) {
+      const row = byEmail(email);
+      return row === undefined ? undefined : copy(row);
+    },
+    async findAccount(provider, providerAccountId) {
+      const row = byProvider(provider, providerAccountId);
+      return row === undefined ? undefined : { ...row };
+    },
+    async createUser(user, account) {
+      if (byEmail(user.email) !== undefined) {
+        throw new IdentityError("email_taken", "email already registered");
+      }
+      if (users.has(user.id)) throw new IdentityError("account_taken", "user already exists");
+      if (account !== undefined) assertAccountFree(account);
+      users.set(user.id, copy(user));
+      if (account !== undefined) accounts.set(account.id, { ...account });
+    },
+    async createAccount(account) {
+      assertAccountFree(account);
+      accounts.set(account.id, { ...account });
+    },
+    async verifyEmail(userId, at) {
+      const row = users.get(userId);
+      if (row) Object.assign(row, { emailVerified: true, updatedAt: at });
+    },
+    async clearPasswords(userId, at) {
+      for (const row of accounts.values()) {
+        if (row.userId !== userId || row.passwordHash === null) continue;
+        row.passwordHash = null;
+        row.updatedAt = at;
+      }
+    },
   };
 }
 
@@ -95,14 +156,10 @@ export async function ensureUserByEmail(
   email: string,
   now: number,
 ): Promise<UserIdentityRow> {
-  const existingId = store.byEmail.get(email);
-  if (existingId) {
-    const existing = store.users.get(existingId);
-    if (existing) return existing;
-  }
-  const id = newId();
+  const existing = await store.findUserByEmail(email);
+  if (existing) return existing;
   const user: UserIdentityRow = {
-    id,
+    id: newId(),
     email,
     name: email.split("@")[0] || "user",
     emailVerified: true,
@@ -111,9 +168,14 @@ export async function ensureUserByEmail(
     updatedAt: now,
     extra: {},
   };
-  store.users.set(id, user);
-  store.byEmail.set(email, id);
-  await store.persistUser?.(user);
+  try {
+    await store.createUser(user);
+  } catch (err) {
+    // Another caller made it first.
+    const winner = await store.findUserByEmail(email);
+    if (winner) return winner;
+    throw err;
+  }
   return user;
 }
 
@@ -131,7 +193,7 @@ export async function createUserWithPassword(
   if (!email.includes("@")) {
     throw new IdentityError("invalid_email", "invalid email");
   }
-  if (store.byEmail.has(email)) {
+  if (await store.findUserByEmail(email)) {
     throw new IdentityError("email_taken", "email already registered");
   }
   if (!options.skipPasswordPolicy) {
@@ -167,11 +229,15 @@ export async function createUserWithPassword(
     updatedAt: t,
   };
 
-  store.users.set(id, user);
-  store.byEmail.set(email, id);
-  store.accounts.set(accountId, account);
-  store.byProvider.set(`credential:${email}`, accountId);
-  await Promise.all([store.persistUser?.(user), store.persistAccount?.(account)]);
+  try {
+    await store.createUser(user, account);
+  } catch (err) {
+    // Two sign-ups raced: the loser gets the same answer as a later one.
+    if (err instanceof IdentityError && err.code === "account_taken") {
+      throw new IdentityError("email_taken", "email already registered");
+    }
+    throw err;
+  }
   return user;
 }
 
@@ -189,10 +255,8 @@ export async function authenticateUser(
 ): Promise<UserIdentityRow | null> {
   const crypto = createBunCrypto();
   const key = normalizeEmail(email);
-  const userId = store.byEmail.get(key);
-  const user = userId ? store.users.get(userId) : undefined;
-  const accountId = store.byProvider.get(`credential:${key}`);
-  const account = accountId ? store.accounts.get(accountId) : undefined;
+  const user = await store.findUserByEmail(key);
+  const account = await store.findAccount("credential", key);
   const hash = account?.passwordHash ?? (await dummyHash(crypto));
   const ok = await crypto.verifyPassword(password, hash);
   if (!ok || !user || user.status !== "active") return null;
@@ -205,8 +269,11 @@ export async function authenticateUser(
  * @param store - Identity store
  * @param id - User id
  */
-export function getUserById(store: IdentityStore, id: string): UserIdentityRow | undefined {
-  return store.users.get(id);
+export function getUserById(
+  store: IdentityStore,
+  id: string,
+): Promise<UserIdentityRow | undefined> {
+  return store.findUser(id);
 }
 
 /** Options for {@link linkOrProvision}. */
@@ -254,23 +321,38 @@ export async function linkOrProvision(
   store: IdentityStore,
   options: LinkOrProvisionOptions,
 ): Promise<LinkedCredential> {
+  try {
+    return await linkOnce(store, options);
+  } catch (err) {
+    // A concurrent caller wrote the same email or provider id: read again.
+    if (!isTaken(err)) throw err;
+    return linkOnce(store, options);
+  }
+}
+
+function isTaken(err: unknown): boolean {
+  return err instanceof IdentityError && /^(email|account)_taken$/.test(err.code);
+}
+
+async function linkOnce(
+  store: IdentityStore,
+  options: LinkOrProvisionOptions,
+): Promise<LinkedCredential> {
   const { provider, providerAccountId } = options;
   const now = options.now ?? (() => Date.now());
-  const key = `${provider}:${providerAccountId}`;
 
   // 1. Existing credential → plain sign-in resolution (no linking needed).
-  const existingAccountId = store.byProvider.get(key);
-  if (existingAccountId) {
-    const account = store.accounts.get(existingAccountId);
-    const user = account ? store.users.get(account.userId) : undefined;
-    if (account && user) return { user, account, created: false };
+  const linked = await store.findAccount(provider, providerAccountId);
+  if (linked) {
+    const user = await store.findUser(linked.userId);
+    if (user) return { user, account: linked, created: false };
   }
 
   const email = options.email ? normalizeEmail(options.email) : undefined;
-  const emailOwnerId = email ? store.byEmail.get(email) : undefined;
-  if (emailOwnerId) {
+  const emailOwner = email ? await store.findUserByEmail(email) : undefined;
+  if (emailOwner) {
     if (options.currentUserId) {
-      if (emailOwnerId !== options.currentUserId) {
+      if (emailOwner.id !== options.currentUserId) {
         throw new IdentityError("email_conflict", "email belongs to another user");
       }
     } else {
@@ -280,7 +362,7 @@ export async function linkOrProvision(
 
   const t = now();
   const userId = options.currentUserId ?? newId();
-  const existingUser = store.users.get(userId);
+  const existingUser = await store.findUser(userId);
   const user: UserIdentityRow = existingUser ?? {
     id: userId,
     email: email ?? "",
@@ -301,13 +383,8 @@ export async function linkOrProvision(
     updatedAt: t,
   };
 
-  const userIsNew = !store.users.has(userId);
-  store.users.set(userId, user);
-  if (email) store.byEmail.set(email, userId);
-  store.accounts.set(account.id, account);
-  store.byProvider.set(key, account.id);
-  if (userIsNew) await store.persistUser?.(user);
-  await store.persistAccount?.(account);
+  if (existingUser) await store.createAccount(account);
+  else await store.createUser(user, account);
   return { user, account, created: true };
 }
 
@@ -356,75 +433,68 @@ export async function completeVerifiedEmailSignIn(
   if (!email.includes("@")) {
     throw new IdentityError("invalid_email", "invalid email");
   }
+  try {
+    return await completeOnce(store, sessions, { ...options, email });
+  } catch (err) {
+    // A concurrent sign-in provisioned it: read again.
+    if (!isTaken(err)) throw err;
+    return completeOnce(store, sessions, { ...options, email });
+  }
+}
+
+async function completeOnce(
+  store: IdentityStore,
+  sessions: SessionStore,
+  options: CompleteVerifiedEmailSignInOptions,
+): Promise<VerifiedEmailSignInResult> {
+  const { email, provider } = options;
   const providerAccountId = normalizeEmail(options.providerAccountId);
   const now = options.now ?? (() => Date.now());
   const t = now();
-  const key = `${options.provider}:${providerAccountId}`;
 
   // 1. Existing passwordless credential → re-auth (no purge).
-  const existingAccountId = store.byProvider.get(key);
-  if (existingAccountId) {
-    const account = store.accounts.get(existingAccountId);
-    const user = account ? store.users.get(account.userId) : undefined;
-    if (account && user) {
+  const linked = await store.findAccount(provider, providerAccountId);
+  if (linked) {
+    const user = await store.findUser(linked.userId);
+    if (user) {
       if (!user.emailVerified) {
-        user.emailVerified = true;
-        user.updatedAt = t;
-        await store.persistUser?.(user);
+        await store.verifyEmail(user.id, t);
+        Object.assign(user, { emailVerified: true, updatedAt: t });
       }
-      return { user, account, created: false, credentialsCompromised: false };
+      return { user, account: linked, created: false, credentialsCompromised: false };
     }
   }
 
-  const emailOwnerId = store.byEmail.get(email);
-  if (emailOwnerId) {
-    const user = store.users.get(emailOwnerId);
-    if (!user) {
-      throw new IdentityError("email_in_use", "email already registered to another credential");
-    }
-
-    const wasUnverified = !user.emailVerified;
+  const emailOwner = await store.findUserByEmail(email);
+  if (emailOwner) {
+    const wasUnverified = !emailOwner.emailVerified;
     if (wasUnverified) {
       // Pre-account hijack: attacker planted an unverified password account.
-      revokePrincipalSessions(sessions, "user", user.id, t);
-      const persistAccountJobs: Array<void | Promise<void>> = [];
-      for (const account of store.accounts.values()) {
-        if (account.userId !== user.id || account.passwordHash === null) continue;
-        account.passwordHash = null;
-        account.updatedAt = t;
-        persistAccountJobs.push(store.persistAccount?.(account));
-      }
-      await Promise.all(persistAccountJobs);
-      user.emailVerified = true;
-      user.updatedAt = t;
-      await store.persistUser?.(user);
+      // The password goes first, so it cannot open a session after the revoke.
+      await store.clearPasswords(emailOwner.id, t);
+      await revokePrincipalSessions(sessions, "user", emailOwner.id, t);
+      await store.verifyEmail(emailOwner.id, t);
+      Object.assign(emailOwner, { emailVerified: true, updatedAt: t });
     }
 
     // Attach the passwordless provider if missing (reclaim or verified re-auth).
-    let account = existingAccountId ? store.accounts.get(existingAccountId) : undefined;
+    let account = linked;
     let created = false;
     if (!account) {
       account = {
         id: newId(),
-        userId: user.id,
-        provider: options.provider,
+        userId: emailOwner.id,
+        provider,
         providerAccountId,
         passwordHash: null,
         createdAt: t,
         updatedAt: t,
       };
-      store.accounts.set(account.id, account);
-      store.byProvider.set(key, account.id);
-      await store.persistAccount?.(account);
+      await store.createAccount(account);
       created = true;
     }
 
-    return {
-      user,
-      account,
-      created,
-      credentialsCompromised: wasUnverified,
-    };
+    return { user: emailOwner, account, created, credentialsCompromised: wasUnverified };
   }
 
   // 3. Fresh provision — verified from the start.
@@ -442,17 +512,13 @@ export async function completeVerifiedEmailSignIn(
   const account: UserAccountRow = {
     id: newId(),
     userId,
-    provider: options.provider,
+    provider,
     providerAccountId,
     passwordHash: null,
     createdAt: t,
     updatedAt: t,
   };
-  store.users.set(userId, user);
-  store.byEmail.set(email, userId);
-  store.accounts.set(account.id, account);
-  store.byProvider.set(key, account.id);
-  await Promise.all([store.persistUser?.(user), store.persistAccount?.(account)]);
+  await store.createUser(user, account);
   return { user, account, created: true, credentialsCompromised: false };
 }
 
@@ -469,7 +535,7 @@ export async function ensureUserExists(
   userId: string,
   now: number,
 ): Promise<UserIdentityRow> {
-  const existing = store.users.get(userId);
+  const existing = await store.findUser(userId);
   if (existing) return existing;
   const user: UserIdentityRow = {
     id: userId,
@@ -481,8 +547,13 @@ export async function ensureUserExists(
     updatedAt: now,
     extra: {},
   };
-  store.users.set(userId, user);
-  await store.persistUser?.(user);
+  try {
+    await store.createUser(user);
+  } catch (err) {
+    const winner = await store.findUser(userId);
+    if (winner) return winner;
+    throw err;
+  }
   return user;
 }
 

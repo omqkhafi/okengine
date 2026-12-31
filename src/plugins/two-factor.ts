@@ -26,13 +26,9 @@ import {
   type TwoFactorRequiredOut,
 } from "../auth/two-factor-challenge.ts";
 import {
-  consumeVerification,
   createVerificationStore,
-  findActiveVerification,
   generateOtp,
   hashChallenge,
-  invalidateVerifications,
-  putVerification,
   type VerificationStore,
 } from "../auth/verification.ts";
 import { channel } from "../elements/channel.ts";
@@ -98,6 +94,9 @@ export interface TwoFactorOptions extends AuthMethodOptions {
   readonly exposeDevOtp?: boolean;
 }
 
+/** Wrong guesses an emailed second-factor code allows. */
+const MAX_EMAIL_OTP_ATTEMPTS = 5;
+
 /**
  * Enable / verify / disable / change TOTP or email OTP two-factor (`oke_two_factor`).
  *
@@ -121,7 +120,7 @@ export function twoFactor(opts: TwoFactorOptions = {}): PluginDef {
   const pending = opts.pending ?? active?.pendingTwoFactor ?? createPendingTwoFactorStore();
   const stepUp = opts.stepUp ?? active?.stepUp ?? createStepUpStore();
   const verifications =
-    opts.verifications ?? active?.twoFactorVerifications ?? createVerificationStore();
+    opts.verifications ?? active?.verifications ?? createVerificationStore();
   const exposeDevOtp = opts.exposeDevOtp === true;
 
   const TWO_FACTOR_EMAIL_BODIES = {
@@ -145,15 +144,15 @@ export function twoFactor(opts: TwoFactorOptions = {}): PluginDef {
   });
 
   async function provisionEmailOtp(userId: string, now: number): Promise<string | undefined> {
-    const user = getUserById(identities, userId);
+    const user = await getUserById(identities, userId);
     const row = factors.byUserId.get(userId);
     const email = row?.email ?? (user?.email && user.email.includes("@") ? user.email : undefined);
     if (!email) return undefined;
     const otpCode = generateOtp(6);
     const identifier = twoFactorEmailOtpIdentifier(userId);
-    invalidateVerifications(verifications, identifier, now);
+    await verifications.invalidate(identifier, now);
     const sealed = await sealOtp(secret, otpCode);
-    putVerification(verifications, {
+    await verifications.add({
       id: newId(),
       identifier,
       value: await hashChallenge(otpCode),
@@ -196,7 +195,7 @@ export function twoFactor(opts: TwoFactorOptions = {}): PluginDef {
   patchActiveGateAuthContext({
     pendingTwoFactor: pending,
     stepUp,
-    twoFactorVerifications: verifications,
+    verifications,
     twoFactor: {
       isEnabled: (userId) => factors.byUserId.get(userId)?.enabled === true,
       beginLoginChallenge,
@@ -217,20 +216,10 @@ export function twoFactor(opts: TwoFactorOptions = {}): PluginDef {
       return false;
     }
     // email_otp
-    const vRow = findActiveVerification(verifications, twoFactorEmailOtpIdentifier(userId), now);
+    const vRow = await verifications.findActive(twoFactorEmailOtpIdentifier(userId), now);
     if (!vRow) return false;
-    if (vRow.attempts >= 5) {
-      consumeVerification(vRow, now);
-      return false;
-    }
     const hash = await hashChallenge(trimmed);
-    if (!constantTimeEqual(hash, vRow.value)) {
-      vRow.attempts += 1;
-      if (vRow.attempts >= 5) consumeVerification(vRow, now);
-      return false;
-    }
-    consumeVerification(vRow, now);
-    return true;
+    return verifications.redeem(vRow.id, hash, MAX_EMAIL_OTP_ATTEMPTS, now);
   }
 
   const enableContract = {
@@ -341,11 +330,7 @@ export function twoFactor(opts: TwoFactorOptions = {}): PluginDef {
       if (!row?.enabled) return fail("AuthFailed", { reason: "invalid_credentials" });
       // Ensure email OTP is provisioned if caller needs a fresh code for step-up.
       if (row.method === "email_otp") {
-        const activeOtp = findActiveVerification(
-          verifications,
-          twoFactorEmailOtpIdentifier(userId),
-          now,
-        );
+        const activeOtp = await verifications.findActive(twoFactorEmailOtpIdentifier(userId), now);
         if (!activeOtp) await provisionEmailOtp(userId, now);
       }
       const ok = await verifyCurrentFactor(userId, input.code, now);
@@ -415,7 +400,7 @@ export function twoFactor(opts: TwoFactorOptions = {}): PluginDef {
         };
       }
       // email_otp pending — confirm with emailed code
-      const user = getUserById(identities, userId);
+      const user = await getUserById(identities, userId);
       const email =
         input.email ??
         current.email ??
@@ -483,16 +468,14 @@ export function twoFactor(opts: TwoFactorOptions = {}): PluginDef {
         return { ok: true as const, method: "totp" as const };
       }
       // Confirm email_otp by consuming the sealed OTP for this user.
-      const vRow = findActiveVerification(verifications, twoFactorEmailOtpIdentifier(userId), now);
+      const vRow = await verifications.findActive(twoFactorEmailOtpIdentifier(userId), now);
       if (!vRow) return fail("AuthFailed", { reason: "invalid_credentials" });
       const trimmed = input.code.trim().replace(/\s+/g, "");
       const hash = await hashChallenge(trimmed);
-      if (!constantTimeEqual(hash, vRow.value)) {
-        vRow.attempts += 1;
+      if (!(await verifications.redeem(vRow.id, hash, MAX_EMAIL_OTP_ATTEMPTS, now))) {
         grantStepUp(stepUp, userId, "change", now);
         return fail("AuthFailed", { reason: "invalid_credentials" });
       }
-      consumeVerification(vRow, now);
       // Invalidate old TOTP secret / recovery immediately.
       current.method = "email_otp";
       current.secret = "";
@@ -534,7 +517,7 @@ export function twoFactor(opts: TwoFactorOptions = {}): PluginDef {
       }
       const code = await provisionEmailOtp(userId, now);
       if (!code) return fail("AuthFailed", { reason: "invalid_credentials" });
-      const user = getUserById(identities, userId);
+      const user = await getUserById(identities, userId);
       const email = row.email ?? user?.email;
       if (email) {
         await fx.deliverOtp({

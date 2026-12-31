@@ -5,7 +5,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   createVerificationStore,
-  findActiveVerification,
   type VerificationStore,
 } from "../auth/verification.ts";
 import { openConsoleChannel } from "../drivers/channel-console.ts";
@@ -152,7 +151,7 @@ describe("otp() provider mode boot", () => {
 
     const phone = "+15551234567";
     expect((await app.fetch(jsonPost("/auth/otp/request", { phone }))).status).toBe(200);
-    const first = findActiveVerification(verifications, `otp:${phone}`, now);
+    const first = await verifications.findActive(`otp:${phone}`, now);
     expect(first?.value.startsWith("provider:")).toBe(true);
     expect(first?.sealedOtp).toBeNull();
     const firstId = first?.value.slice("provider:".length);
@@ -172,7 +171,7 @@ describe("otp() provider mode boot", () => {
     expect(resentBody.data.channel).toBe("sms");
     expect(resentBody.data.devOtp).toBeUndefined();
 
-    const second = findActiveVerification(verifications, `otp:${phone}`, now);
+    const second = await verifications.findActive(`otp:${phone}`, now);
     const secondId = second?.value.slice("provider:".length);
     expect(secondId).toBeDefined();
     expect(secondId).not.toBe(firstId);
@@ -180,7 +179,7 @@ describe("otp() provider mode boot", () => {
       throw new Error("expected provider request ids");
     }
     expect(requestIds).toEqual([firstId, secondId]);
-    expect(findActiveVerification(verifications, `otp:${phone}`, now)?.sealedOtp).toBeNull();
+    expect((await verifications.findActive(`otp:${phone}`, now))?.sealedOtp).toBeNull();
 
     await app.stop();
   });
@@ -222,9 +221,9 @@ describe("otp() app mode resend + sealed lifetime", () => {
     };
     expect(requested.data.devOtp).toMatch(/^\d{6}$/);
     const code = requested.data.devOtp;
-    const expiresAt = findActiveVerification(verifications, "otp:+15551234567", now)?.expiresAt;
+    const expiresAt = (await verifications.findActive("otp:+15551234567", now))?.expiresAt;
     expect(expiresAt).toBeDefined();
-    expect(findActiveVerification(verifications, "otp:+15551234567", now)?.sealedOtp).toBeTruthy();
+    expect((await verifications.findActive("otp:+15551234567", now))?.sealedOtp).toBeTruthy();
 
     const cool = await app.fetch(
       jsonPost("/auth/otp/resend", {
@@ -248,7 +247,7 @@ describe("otp() app mode resend + sealed lifetime", () => {
     const resentBody = (await resent.json()) as { data: { channel: string; devOtp?: string } };
     expect(resentBody.data.channel).toBe("email");
     expect(resentBody.data.devOtp).toBe(code);
-    expect(findActiveVerification(verifications, "otp:+15551234567", now)?.expiresAt).toBe(
+    expect((await verifications.findActive("otp:+15551234567", now))?.expiresAt).toBe(
       expiresAt,
     );
 
@@ -257,14 +256,13 @@ describe("otp() app mode resend + sealed lifetime", () => {
     );
     expect(verify.status).toBe(200);
 
-    const row = [...verifications.rows.values()].find((r) => r.identifier === "otp:+15551234567");
-    expect(row?.sealedOtp).toBeNull();
-    expect(row?.consumedAt).toBeTruthy();
+    // Used up: the sealed code is gone with it (the store suite reads the column).
+    expect(await verifications.findActive("otp:+15551234567", now)).toBeUndefined();
 
     await app.stop();
   });
 
-  test("expired challenge wipes sealed OTP", async () => {
+  test("an expired challenge is no longer active", async () => {
     let now = 1_000_000;
     const verifications = createVerificationStore();
     const app = oke({
@@ -287,15 +285,11 @@ describe("otp() app mode resend + sealed lifetime", () => {
     await app.boot({ env: "test" });
 
     await app.fetch(jsonPost("/auth/otp/request", { email: "ttl@example.com" }));
-    const active = findActiveVerification(verifications, "otp:ttl@example.com", now);
+    const active = await verifications.findActive("otp:ttl@example.com", now);
     expect(active?.sealedOtp).toBeTruthy();
 
     now += 2_000;
-    expect(findActiveVerification(verifications, "otp:ttl@example.com", now)).toBeUndefined();
-    const row = [...verifications.rows.values()].find(
-      (r) => r.identifier === "otp:ttl@example.com",
-    );
-    expect(row?.sealedOtp).toBeNull();
+    expect(await verifications.findActive("otp:ttl@example.com", now)).toBeUndefined();
 
     await app.stop();
   });

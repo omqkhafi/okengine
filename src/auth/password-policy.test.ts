@@ -258,6 +258,6 @@ describe("session idle / absolute / single-session", () => {
       plane: "user",
       scopes: [],
     });
-    expect(store.sessions.get(first.session.id)?.revokedAt).not.toBeNull();
+    expect((await store.find(first.session.id, 1_000_000))?.revokedAt).not.toBeNull();
   });
 });

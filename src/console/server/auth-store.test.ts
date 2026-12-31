@@ -107,7 +107,7 @@ describe("console auth store", () => {
     const auth = stores.find((s) => s.ref === CONSOLE_AUTH_STORE_REF);
     expect(auth?.name).toBe("oke_console");
     expect(auth?.children.map((c) => c.name)).toContain(AUTH_TABLES.operators);
-    expect(auth?.children.map((c) => c.name)).toContain(AUTH_TABLES.sessions);
+    expect(auth?.children.map((c) => c.name)).toContain(AUTH_TABLES.operatorSessions);
     expect(auth?.children.map((c) => c.name)).toContain("indexes");
     expect(auth?.warnings[0]?.code).toBe("operator-plane");
   });
@@ -130,7 +130,7 @@ describe("console auth store", () => {
     }
   });
 
-  test("browse is refused until OKE_CONSOLE_AUTH_STORE=1", () => {
+  test("browse is refused until OKE_CONSOLE_AUTH_STORE=1", async () => {
     expect(consoleAuthStoreEnabled({})).toBe(false);
     expect(consoleAuthStoreEnabled({ [CONSOLE_AUTH_STORE_ENV]: "1" })).toBe(true);
     expect(consoleAuthStoreEnabled({ [CONSOLE_AUTH_STORE_ENV]: "true" })).toBe(true);
@@ -138,16 +138,16 @@ describe("console auth store", () => {
     expect(() => requireConsoleAuthStore({ [CONSOLE_AUTH_STORE_ENV]: "1" })).not.toThrow();
   });
 
-  test("query masks credential hashes until reveal", () => {
+  test("query masks credential hashes until reveal", async () => {
     const src = source();
-    const masked = queryConsoleAuthStore(src, {
+    const masked = await queryConsoleAuthStore(src, {
       ref: CONSOLE_AUTH_STORE_REF,
       child: AUTH_TABLES.operatorCredentials,
     });
     expect(masked.rows?.[0]?.password_hash).toBe(PII_MASK);
     expect(masked.masked).toBe(true);
 
-    const clear = queryConsoleAuthStore(src, {
+    const clear = await queryConsoleAuthStore(src, {
       ref: CONSOLE_AUTH_STORE_REF,
       child: AUTH_TABLES.operatorCredentials,
       revealPii: true,
@@ -156,32 +156,32 @@ describe("console auth store", () => {
     expect(clear.masked).toBe(false);
   });
 
-  test("query projects operators, identities, and roles", () => {
+  test("query projects operators, identities, and roles", async () => {
     const src = source();
-    const ops = queryConsoleAuthStore(src, {
+    const ops = await queryConsoleAuthStore(src, {
       ref: CONSOLE_AUTH_STORE_REF,
       child: AUTH_TABLES.operators,
       revealPii: true,
     });
     expect(ops.rows?.[0]?.email).toBe("dev@oke.dev");
 
-    const identities = queryConsoleAuthStore(src, {
+    const identities = await queryConsoleAuthStore(src, {
       ref: CONSOLE_AUTH_STORE_REF,
       child: AUTH_TABLES.identities,
       revealPii: true,
     });
     expect(identities.rows?.[0]?.id).toBe("user_demo");
 
-    const roles = queryConsoleAuthStore(src, {
+    const roles = await queryConsoleAuthStore(src, {
       ref: CONSOLE_AUTH_STORE_REF,
       child: AUTH_TABLES.roles,
     });
     expect(roles.rows?.some((r) => r.id === "role_ops")).toBe(true);
   });
 
-  test("the indexes folder lists the declared keys", () => {
+  test("the indexes folder lists the declared keys", async () => {
     const src = source();
-    const indexes = queryConsoleAuthStore(src, {
+    const indexes = await queryConsoleAuthStore(src, {
       ref: CONSOLE_AUTH_STORE_REF,
       child: "indexes",
     });
@@ -189,7 +189,7 @@ describe("console auth store", () => {
     expect(indexes.masked).toBe(false);
   });
 
-  test("mutations against oke_console are refused", () => {
+  test("mutations against oke_console are refused", async () => {
     expect(isConsoleAuthStoreRef(CONSOLE_AUTH_STORE_REF)).toBe(true);
     expect(isConsoleAuthStoreRef("sql:db")).toBe(false);
     expect(() => rejectConsoleAuthMutation(CONSOLE_AUTH_STORE_REF)).toThrow(/read-only/);

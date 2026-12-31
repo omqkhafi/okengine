@@ -2,6 +2,8 @@
  * Shared verification / challenge store for magic-link, OTP, phone, etc.
  */
 
+import { constantTimeEqual } from "./constant-time.ts";
+
 /** Delivery channel for Tier-2 OTP challenges. */
 export type OtpChannel = "sms" | "whatsapp" | "email";
 
@@ -34,91 +36,139 @@ export interface VerificationRow {
   sessionId?: string | null;
 }
 
-/** In-memory verification store. */
-export interface VerificationStore {
-  rows: Map<string, VerificationRow>;
+/** Which challenge to use up by its secret. */
+export interface VerificationMatch {
+  /** Exact identifier, or give {@link identifierPrefix}. */
+  readonly identifier?: string;
+  readonly identifierPrefix?: string;
+  /** Stored value (a hash). */
+  readonly value: string;
+  /** Ceremony session the challenge is bound to (passkey). */
+  readonly sessionId?: string;
+}
+
+/** What a (re)delivery records on a challenge. */
+export interface VerificationDelivery {
+  readonly lastDeliveredAt: number;
+  readonly lastChannel: OtpChannel;
+  readonly email?: string | null;
+  readonly phone?: string | null;
 }
 
 /**
- * Create an empty verification store.
+ * Where challenges live. Memory without a SQL store, PostgreSQL with one.
+ * A code is used once and wrong guesses are counted, on every instance.
+ */
+export interface VerificationStore {
+  /** Store a new challenge (hashed value recommended). */
+  add(row: VerificationRow): Promise<void>;
+  /** The newest unused, unexpired challenge for an identifier. */
+  findActive(identifier: string, now: number): Promise<VerificationRow | undefined>;
+  /** Use up every unused challenge of an identifier (a fresh request). */
+  invalidate(identifier: string, now: number): Promise<void>;
+  /**
+   * Use up the active challenge that holds this secret, atomically.
+   *
+   * @returns It, to the one caller that used it
+   */
+  take(match: VerificationMatch, now: number): Promise<VerificationRow | undefined>;
+  /**
+   * One guess at a challenge, atomically: the right value uses it up, a wrong
+   * one counts, and the `maxAttempts`th wrong one uses it up.
+   *
+   * @returns True to the one caller with the right value
+   */
+  redeem(id: string, value: string, maxAttempts: number, now: number): Promise<boolean>;
+  /**
+   * Count one guess that something else checks (a provider's verify).
+   *
+   * @returns Guesses counted so far, or `undefined` when none is left
+   */
+  attempt(id: string, maxAttempts: number, now: number): Promise<number | undefined>;
+  /** Use a challenge up. False when another caller already had. */
+  consume(id: string, now: number): Promise<boolean>;
+  /** Record a delivery (resend cooldown, channel). */
+  recordDelivery(id: string, delivery: VerificationDelivery): Promise<void>;
+}
+
+/**
+ * Create an empty in-memory verification store (tests, apps with no SQL store).
  */
 export function createVerificationStore(): VerificationStore {
-  return { rows: new Map() };
-}
-
-/**
- * Wipe the sealed OTP copy (and clear the field). Safe to call repeatedly.
- *
- * @param row - Challenge row
- */
-export function wipeSealedOtp(row: VerificationRow): void {
-  row.sealedOtp = null;
-}
-
-/**
- * Store a challenge (hashed value recommended by callers).
- *
- * @param store - Store
- * @param row - Challenge row
- */
-export function putVerification(store: VerificationStore, row: VerificationRow): void {
-  store.rows.set(row.id, row);
-}
-
-/**
- * Find a non-consumed, non-expired challenge by identifier.
- * Expired active rows have their sealed OTP wiped before being skipped.
- *
- * @param store - Store
- * @param identifier - Email / phone / username key
- * @param now - Clock
- */
-export function findActiveVerification(
-  store: VerificationStore,
-  identifier: string,
-  now: number,
-): VerificationRow | undefined {
-  for (const row of store.rows.values()) {
-    if (row.identifier !== identifier) continue;
-    if (row.consumedAt !== null) continue;
-    if (row.expiresAt <= now) {
-      wipeSealedOtp(row);
-      continue;
-    }
-    return row;
-  }
-  return undefined;
-}
-
-/**
- * Consume a challenge: set `consumedAt`, wipe sealed OTP.
- *
- * @param row - Active challenge
- * @param now - Clock
- */
-export function consumeVerification(row: VerificationRow, now: number): void {
-  row.consumedAt = now;
-  wipeSealedOtp(row);
-}
-
-/**
- * Invalidate every non-consumed challenge for an identifier (fresh request).
- * Wipes sealed copies on the invalidated rows.
- *
- * @param store - Store
- * @param identifier - Challenge key
- * @param now - Clock
- */
-export function invalidateVerifications(
-  store: VerificationStore,
-  identifier: string,
-  now: number,
-): void {
-  for (const row of store.rows.values()) {
-    if (row.identifier === identifier && row.consumedAt === null) {
-      consumeVerification(row, now);
-    }
-  }
+  const rows = new Map<string, VerificationRow>();
+  /** Unused and unexpired; an expired row loses its sealed code on the way. */
+  const active = (row: VerificationRow, now: number): boolean => {
+    if (row.consumedAt !== null) return false;
+    if (row.expiresAt > now) return true;
+    row.sealedOtp = null;
+    return false;
+  };
+  const use = (row: VerificationRow, now: number): void => {
+    row.consumedAt = now;
+    row.sealedOtp = null;
+  };
+  return {
+    async add(row) {
+      for (const [id, old] of rows) if (old.expiresAt <= row.createdAt) rows.delete(id);
+      rows.set(row.id, { ...row });
+    },
+    async findActive(identifier, now) {
+      let newest: VerificationRow | undefined;
+      for (const row of rows.values()) {
+        if (row.identifier !== identifier || !active(row, now)) continue;
+        if (newest === undefined || row.createdAt >= newest.createdAt) newest = row;
+      }
+      return newest === undefined ? undefined : { ...newest };
+    },
+    async invalidate(identifier, now) {
+      for (const row of rows.values()) {
+        if (row.identifier === identifier && row.consumedAt === null) use(row, now);
+      }
+    },
+    async take(match, now) {
+      for (const row of rows.values()) {
+        if (match.identifier !== undefined && row.identifier !== match.identifier) continue;
+        if (
+          match.identifierPrefix !== undefined &&
+          !row.identifier.startsWith(match.identifierPrefix)
+        ) {
+          continue;
+        }
+        if (match.sessionId !== undefined && row.sessionId !== match.sessionId) continue;
+        if (!active(row, now) || !constantTimeEqual(row.value, match.value)) continue;
+        use(row, now);
+        return { ...row };
+      }
+      return undefined;
+    },
+    async redeem(id, value, maxAttempts, now) {
+      const row = rows.get(id);
+      if (!row || !active(row, now) || row.attempts >= maxAttempts) return false;
+      if (constantTimeEqual(row.value, value)) {
+        use(row, now);
+        return true;
+      }
+      row.attempts += 1;
+      if (row.attempts >= maxAttempts) use(row, now);
+      return false;
+    },
+    async attempt(id, maxAttempts, now) {
+      const row = rows.get(id);
+      if (!row || !active(row, now) || row.attempts >= maxAttempts) return undefined;
+      row.attempts += 1;
+      return row.attempts;
+    },
+    async consume(id, now) {
+      const row = rows.get(id);
+      if (!row || !active(row, now)) return false;
+      use(row, now);
+      return true;
+    },
+    async recordDelivery(id, delivery) {
+      const row = rows.get(id);
+      if (row) Object.assign(row, delivery);
+    },
+  };
 }
 
 /**

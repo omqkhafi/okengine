@@ -1,8 +1,9 @@
 /**
- * Auth tables the host schema owns: API keys, identities, and credentials.
+ * Auth tables the host schema owns: API keys, identities, credentials, sessions, refresh
+ * tokens and verification challenges.
  * Spread `okeAuthTables` when the app enables the auth element's SQL stores.
  */
-import { index, table, t } from "okmodel/pg";
+import { index, sql, table, t } from "okmodel/pg";
 
 import { engineTable, ms } from "./engine.ts";
 
@@ -59,9 +60,15 @@ const identities = table(
     updatedAt: ms().sqlName("updated_at"),
     extraJson: t.text().default("{}").sensitive().sqlName("extra_json"),
   },
-  engineTable(["select", "insert", "update"], {
-    select: ["id", "email_verified", "status", "created_at", "updated_at"],
-  }),
+  {
+    ...engineTable(["select", "insert", "update"], {
+      select: ["id", "email_verified", "status", "created_at", "updated_at"],
+    }),
+    // One user per email, on every instance. A sign-in without an email has `''`.
+    indexes: (c) => [
+      index(c.email).unique().name("oke_identities_email_idx").where(sql`${c.email} <> ''`),
+    ],
+  },
 );
 
 /** Sign-in methods linked to an identity. */
@@ -82,11 +89,120 @@ const credentials = table(
       select: ["id", "user_id", "provider", "created_at", "updated_at"],
     }),
     indexes: (c) => [
-      index(c.provider, c.providerAccountId).name("oke_credentials_provider_idx"),
+      // One account per provider id, on every instance.
+      index(c.provider, c.providerAccountId).unique().name("oke_credentials_provider_idx"),
       index(c.userId).name("oke_credentials_user_idx"),
     ],
   },
 );
 
+/** User-plane sessions. */
+// app grant: inserted at sign-in, updated on revoke and activity, deleted once expired.
+const sessions = table(
+  "oke_sessions",
+  {
+    id: t.text().primaryKey(),
+    plane: t.text(),
+    principalId: t.text().sqlName("principal_id"),
+    familyId: t.text().sqlName("family_id"),
+    revokedAt: ms().nullable().sqlName("revoked_at"),
+    createdAt: ms().sqlName("created_at"),
+    expiresAt: ms().sqlName("expires_at"),
+    lastActiveAt: ms().sqlName("last_active_at"),
+    scopes: t.text().default("[]"),
+    audience: t.text().nullable(),
+  },
+  {
+    ...engineTable(["select", "insert", "update", "delete"]),
+    indexes: (c) => [
+      index(c.plane, c.principalId).name("oke_sessions_principal_idx"),
+      index(c.familyId).name("oke_sessions_family_idx"),
+      index(c.expiresAt).name("oke_sessions_expires_idx"),
+    ],
+  },
+);
+
+/** Refresh tokens, hashed at rest. */
+// app grant: inserted at issue, marked used or revoked by rotation, deleted with their
+// expired session.
+const refreshTokens = table(
+  "oke_refresh_tokens",
+  {
+    id: t.text().primaryKey(),
+    sessionId: t.text().sqlName("session_id"),
+    familyId: t.text().sqlName("family_id"),
+    hash: t.text().hidden(),
+    expiresAt: ms().sqlName("expires_at"),
+    usedAt: ms().nullable().sqlName("used_at"),
+    revokedAt: ms().nullable().sqlName("revoked_at"),
+    tid: t.text().nullable(),
+  },
+  {
+    ...engineTable(["select", "insert", "update", "delete"], {
+      select: [
+        "id",
+        "session_id",
+        "family_id",
+        "expires_at",
+        "used_at",
+        "revoked_at",
+        "tid",
+      ],
+    }),
+    indexes: (c) => [
+      index(c.hash).unique().name("oke_refresh_tokens_hash_idx"),
+      index(c.familyId).name("oke_refresh_tokens_family_idx"),
+      index(c.sessionId).name("oke_refresh_tokens_session_idx"),
+    ],
+  },
+);
+
+/** Challenges of the sign-in plugins: codes, magic links, OAuth state. */
+// app grant: inserted per challenge, updated when used or guessed at, deleted once expired.
+const verifications = table(
+  "oke_verifications",
+  {
+    id: t.text().primaryKey(),
+    identifier: t.text().sensitive(),
+    value: t.text().hidden(),
+    expiresAt: ms().sqlName("expires_at"),
+    createdAt: ms().sqlName("created_at"),
+    consumedAt: ms().nullable().sqlName("consumed_at"),
+    attempts: t.integer().default(0),
+    sealedOtp: t.text().nullable().hidden().sqlName("sealed_otp"),
+    lastDeliveredAt: ms().nullable().sqlName("last_delivered_at"),
+    lastChannel: t.text().nullable().sqlName("last_channel"),
+    email: t.text().nullable().sensitive(),
+    phone: t.text().nullable().sensitive(),
+    sessionId: t.text().nullable().sqlName("session_id"),
+  },
+  {
+    ...engineTable(["select", "insert", "update", "delete"], {
+      select: [
+        "id",
+        "expires_at",
+        "created_at",
+        "consumed_at",
+        "attempts",
+        "last_delivered_at",
+        "last_channel",
+        "session_id",
+      ],
+    }),
+    indexes: (c) => [
+      index(c.identifier).name("oke_verifications_identifier_idx"),
+      index(c.value).name("oke_verifications_value_idx"),
+      index(c.expiresAt).name("oke_verifications_expires_idx"),
+    ],
+  },
+);
+
 /** Host auth tables. */
-export const okeAuthTables = [apiKeys, identities, credentials] as const;
+export const okeAuthTables = [
+  apiKeys,
+  identities,
+  credentials,
+  sessions,
+  refreshTokens,
+  verifications,
+] as const;

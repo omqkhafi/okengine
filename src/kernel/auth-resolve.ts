@@ -18,6 +18,7 @@ import type { OAuthResourceBinding, PluginOAuthResource } from "../auth/oauth-as
 import type { ApiKeyRow } from "../auth/tables.ts";
 import {
   createSessionStore,
+  SessionError,
   verifyAccess,
   type AccessClaims,
   type SessionStore,
@@ -160,13 +161,14 @@ export async function verifyBearerToken(
       : narrowTo(claims.scopes, await user.ofUser(claims.sub, claims.tid ?? null, claims.sid));
   if (user !== undefined) principal = { ...principal, scopes: await current() };
   const held = [...(principal.scopes ?? [])];
-  const session = auth.sessions.sessions.get(claims.sid);
+  const session = await auth.sessions.find(claims.sid, auth.now());
   leases.set(principal, {
     expiresAt: Math.min(claims.exp, session?.expiresAt ?? claims.exp),
-    valid: () => {
-      const row = auth.sessions.sessions.get(claims.sid);
+    valid: async () => {
+      // Fresh: the check runs once a minute, so a cached row could double the delay.
+      const row = await auth.sessions.find(claims.sid, auth.now(), { fresh: true });
       if (!row || row.revokedAt !== null || row.principalId !== claims.sub) return false;
-      return user === undefined ? true : current().then((scopes) => holds(scopes, held));
+      return user === undefined ? true : holds(await current(), held);
     },
   });
   return principal;
@@ -327,6 +329,8 @@ export async function verifyBearerOrApiKey(
   try {
     return await verifyBearerToken(auth, token);
   } catch (err) {
+    // Only a refused token is tried as something else; an outage stays an outage.
+    if (!(err instanceof SessionError)) throw err;
     // An AS access token is a JWT; a key secret is `oke_…` and never is.
     if (auth.oauth !== undefined && token.split(".").length === 3) {
       try {

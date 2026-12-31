@@ -12,6 +12,8 @@ export const AUTH_TABLES = {
   operatorSsoLinks: "oke_operator_sso_links",
   operatorRoles: "oke_operator_roles",
   operatorInvites: "oke_operator_invites",
+  operatorSessions: "oke_operator_sessions",
+  operatorRefreshTokens: "oke_operator_refresh_tokens",
   // User plane
   identities: "oke_identities",
   credentials: "oke_credentials",
@@ -20,7 +22,7 @@ export const AUTH_TABLES = {
   roles: "oke_roles",
   roleGrants: "oke_role_grants",
   apiKeys: "oke_api_keys",
-  // Session tables (auth element owns these)
+  // User-plane sessions (the operator plane has its own pair above)
   sessions: "oke_sessions",
   refreshTokens: "oke_refresh_tokens",
   // Challenges / OTP / magic-link (Gate auth + method plugins)

@@ -36,10 +36,9 @@ import type { Fx } from "../kernel/fx.ts";
 import type { AnyFlowDef } from "../kernel/flow.ts";
 import { identityFailureReason, oauthLink } from "./oauth/link.ts";
 import {
-  consumeOauthFlow,
   createOAuthFlowStore,
-  findOauthFlow,
   putOauthFlow,
+  takeOauthFlow,
 } from "./oauth/flow-store.ts";
 import {
   mintPkcePair,
@@ -188,11 +187,10 @@ export function oauth(options: OAuthOptions = {}) {
 
       // Mix-up defense layer 1 — rows are keyed `oauth:{provider}:{hash}`,
       // so a state minted for another provider never matches this route.
-      const record = await findOauthFlow(verifications, input.provider, state, t);
+      const record = await takeOauthFlow(verifications, input.provider, state, t);
       if (!record || record.provider !== input.provider) {
         return fail("AuthFailed", { reason: "invalid_state" });
       }
-      await consumeOauthFlow(verifications, input.provider, state, t);
 
       const p = providers.find((c) => c.id === record.provider);
       if (!p) return fail("AuthFailed", { reason: "invalid_state" });

@@ -185,10 +185,7 @@ async function bootSteps(
   const available = buildAvailableNeedTokens({
     elements: {
       storeSql: elementNeeds.store || stores.some((s) => s.facet === "sql"),
-      storeKv:
-        elementNeeds.store ||
-        stores.some((s) => s.facet === "kv") ||
-        gateConfig.auth?.secondaryStorage.enabled === true,
+      storeKv: elementNeeds.store || stores.some((s) => s.facet === "kv"),
       storeFiles: elementNeeds.store || stores.some((s) => s.facet === "files"),
       storeIndex: elementNeeds.store || stores.some((s) => s.facet === "index"),
       signal: elementNeeds.signal,
@@ -355,9 +352,9 @@ async function finishBoot(
     const { bindHostApiKeySqlFromStore } = await import("../../auth/api-key-sql.ts");
     await bindHostApiKeySqlFromStore(result.store, gateConfig.auth.apiKeyStore);
   }
-  if (gateConfig.auth?.identities && result.store) {
-    const { bindHostIdentitySqlFromStore } = await import("../../auth/identity-sql.ts");
-    await bindHostIdentitySqlFromStore(result.store, gateConfig.auth.identities);
+  if (gateConfig.auth && result.store) {
+    const { bindHostAuthSqlFromStore } = await import("../../auth/host-sql.ts");
+    await bindHostAuthSqlFromStore(result.store, gateConfig.auth);
   }
   const decisionManifest = overrides?.manifest ?? options.manifest;
   const declaredDecisions = decisionManifest?.ai?.decisions;

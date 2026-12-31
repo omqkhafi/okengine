@@ -84,11 +84,9 @@ describe("completeVerifiedEmailSignIn — pre-account reclaim", () => {
     expect(result.credentialsCompromised).toBe(true);
     expect(result.created).toBe(true);
 
-    const credential = [...identities.accounts.values()].find(
-      (a) => a.provider === "credential" && a.userId === planted.id,
-    );
+    const credential = await identities.findAccount("credential", "hijack@example.com");
     expect(credential?.passwordHash).toBeNull();
-    expect(attackerSession.session.revokedAt).toBe(5_000_000);
+    expect((await sessions.find(attackerSession.session.id, now()))?.revokedAt).toBe(5_000_000);
   });
 
   test("verified owner re-auth attaches passwordless without purging password", async () => {
@@ -102,9 +100,7 @@ describe("completeVerifiedEmailSignIn — pre-account reclaim", () => {
       emailVerified: true,
       now,
     });
-    const beforeHash = [...identities.accounts.values()].find(
-      (a) => a.provider === "credential",
-    )?.passwordHash;
+    const beforeHash = (await identities.findAccount("credential", "owner@example.com"))?.passwordHash;
     expect(beforeHash).toBeTruthy();
 
     const result = await completeVerifiedEmailSignIn(identities, sessions, {
@@ -116,9 +112,7 @@ describe("completeVerifiedEmailSignIn — pre-account reclaim", () => {
 
     expect(result.user.id).toBe(owner.id);
     expect(result.credentialsCompromised).toBe(false);
-    const afterHash = [...identities.accounts.values()].find(
-      (a) => a.provider === "credential",
-    )?.passwordHash;
+    const afterHash = (await identities.findAccount("credential", "owner@example.com"))?.passwordHash;
     expect(afterHash).toBe(beforeHash);
   });
 });
@@ -137,7 +131,7 @@ describe("CVE-2026-67327 — HTTP pre-account hijack", () => {
     );
     expect(signUp.status).toBe(200);
     const planted = (await signUp.json()) as { data: { userId: string; refreshToken: string } };
-    expect(identities.users.get(planted.data.userId)?.emailVerified).toBe(false);
+    expect((await identities.findUser(planted.data.userId))?.emailVerified).toBe(false);
 
     const req = await app.fetch(
       jsonPost("/auth/magic-link/request", { email: "hijack@example.com" }),
@@ -151,11 +145,9 @@ describe("CVE-2026-67327 — HTTP pre-account hijack", () => {
     expect(verify.status).toBe(200);
     const session = (await verify.json()) as { data: { userId: string; accessToken: string } };
     expect(session.data.userId).toBe(planted.data.userId);
-    expect(identities.users.get(planted.data.userId)?.emailVerified).toBe(true);
+    expect((await identities.findUser(planted.data.userId))?.emailVerified).toBe(true);
 
-    const credential = [...identities.accounts.values()].find(
-      (a) => a.provider === "credential" && a.userId === planted.data.userId,
-    );
+    const credential = await identities.findAccount("credential", "hijack@example.com");
     expect(credential?.passwordHash).toBeNull();
 
     const signIn = await app.fetch(
@@ -202,11 +194,9 @@ describe("CVE-2026-67327 — HTTP pre-account hijack", () => {
     expect(verify.status).toBe(200);
     const session = (await verify.json()) as { data: { userId: string } };
     expect(session.data.userId).toBe(planted.data.userId);
-    expect(identities.users.get(planted.data.userId)?.emailVerified).toBe(true);
+    expect((await identities.findUser(planted.data.userId))?.emailVerified).toBe(true);
 
-    const credential = [...identities.accounts.values()].find(
-      (a) => a.provider === "credential" && a.userId === planted.data.userId,
-    );
+    const credential = await identities.findAccount("credential", "otp-hijack@example.com");
     expect(credential?.passwordHash).toBeNull();
 
     const signIn = await app.fetch(

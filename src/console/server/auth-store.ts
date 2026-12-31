@@ -214,7 +214,7 @@ const AUTH_TABLE_SPECS: readonly AuthTableSpec[] = [
     },
   },
   {
-    name: AUTH_TABLES.sessions,
+    name: AUTH_TABLES.operatorSessions,
     description: "Hybrid sessions (short JWT + revocable refresh)",
     piiColumns: [],
     columns: {
@@ -231,7 +231,7 @@ const AUTH_TABLE_SPECS: readonly AuthTableSpec[] = [
     },
   },
   {
-    name: AUTH_TABLES.refreshTokens,
+    name: AUTH_TABLES.operatorRefreshTokens,
     description: "Hashed refresh tokens (rotation + reuse detection)",
     piiColumns: ["hash"],
     columns: {
@@ -242,6 +242,7 @@ const AUTH_TABLE_SPECS: readonly AuthTableSpec[] = [
       expires_at: "Expiry (epoch ms)",
       used_at: "Used (epoch ms)",
       revoked_at: "Revoked (epoch ms)",
+      tid: "Tenant stamped on the token",
     },
   },
   {
@@ -319,10 +320,10 @@ export function projectConsoleAuthStore(): ConsoleStoreRow {
  * @param source - Operator / session / role maps
  * @param input - Store query (child = physical table name)
  */
-export function queryConsoleAuthStore(
+export async function queryConsoleAuthStore(
   source: ConsoleAuthStoreSource,
   input: StoreQueryInput,
-): StoreQueryResult {
+): Promise<StoreQueryResult> {
   const table = input.child;
   const catalog = table ? sqlCatalogKind(table) : null;
   if (catalog) {
@@ -344,7 +345,7 @@ export function queryConsoleAuthStore(
     return { facet: "sql", rows: [], masked: !input.revealPii };
   }
   const limit = input.limit ?? 50;
-  const raw = rowsForTable(source, table);
+  const raw = await rowsForTable(source, table);
   const reveal = input.revealPii === true;
   const rows = raw.slice(0, limit).map((row) => maskRow(row, spec.piiColumns, reveal));
   return { facet: "sql", rows, masked: !reveal };
@@ -360,7 +361,10 @@ export function rejectConsoleAuthMutation(ref: string): void {
   throw new Error("oke_console is the operator-plane auth schema — read-only from Store browse");
 }
 
-function rowsForTable(source: ConsoleAuthStoreSource, table: string): Record<string, unknown>[] {
+async function rowsForTable(
+  source: ConsoleAuthStoreSource,
+  table: string,
+): Promise<Record<string, unknown>[]> {
   switch (table) {
     case AUTH_TABLES.operators:
       return [...source.operators.operators.values()].map((op) => ({
@@ -456,8 +460,8 @@ function rowsForTable(source: ConsoleAuthStoreSource, table: string): Record<str
         last_used_at: k.lastUsedAt,
         revoked_at: k.revokedAt,
       }));
-    case AUTH_TABLES.sessions:
-      return [...source.sessions.sessions.values()].map((s) => ({
+    case AUTH_TABLES.operatorSessions:
+      return (await source.sessions.list()).sessions.map((s) => ({
         id: s.id,
         plane: s.plane,
         principal_id: s.principalId,
@@ -469,8 +473,8 @@ function rowsForTable(source: ConsoleAuthStoreSource, table: string): Record<str
         scopes: [...s.scopes],
         audience: s.audience ?? null,
       }));
-    case AUTH_TABLES.refreshTokens:
-      return [...source.sessions.refresh.values()].map((t) => ({
+    case AUTH_TABLES.operatorRefreshTokens:
+      return (await source.sessions.list()).refresh.map((t) => ({
         id: t.id,
         session_id: t.sessionId,
         family_id: t.familyId,
@@ -478,6 +482,7 @@ function rowsForTable(source: ConsoleAuthStoreSource, table: string): Record<str
         expires_at: t.expiresAt,
         used_at: t.usedAt,
         revoked_at: t.revokedAt,
+        tid: t.tid ?? null,
       }));
     case AUTH_TABLES.verifications:
       return [];

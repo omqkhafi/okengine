@@ -259,8 +259,8 @@ describe("GHSA-6g38-8j4p-j3pr — unverified email hijack", () => {
     expect(err.reason).toBe("email_in_use");
 
     // Victim untouched; attacker gained no credential row.
-    expect(identities.byEmail.get(victimEmail)).toBe(victim.userId);
-    expect(identities.byProvider.has("oauth:facebook:fb-evildoer")).toBe(false);
+    expect((await identities.findUserByEmail(victimEmail))?.id).toBe(victim.userId);
+    expect((await identities.findAccount("oauth:facebook", "fb-evildoer")) !== undefined).toBe(false);
     expect(calls.urls.some((u) => u.includes("/me"))).toBe(true);
 
     // Victim's original credential still authenticates.
@@ -292,10 +292,10 @@ describe("GHSA-6g38-8j4p-j3pr — unverified email hijack", () => {
     const body = (await res.json()) as { data: { userId: string; accessToken: string } };
     expect(body.data.accessToken).toBeTruthy();
 
-    const userId = identities.byEmail.get("fresh-fb@example.com");
-    expect(userId).toBe(body.data.userId);
+    const user = await identities.findUserByEmail("fresh-fb@example.com");
+    expect(user?.id).toBe(body.data.userId);
     // Locked-decision trust matrix: Facebook attests nothing → unverified.
-    expect(identities.users.get(userId!)?.emailVerified).toBe(false);
+    expect(user?.emailVerified).toBe(false);
 
     await app.stop();
   });
@@ -333,7 +333,7 @@ describe("GHSA-6g38-8j4p-j3pr — unverified email hijack", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { data: { userId: string } };
     expect(body.data.userId).toBe(owner.userId);
-    expect(identities.byProvider.has("oauth:facebook:fb-linker")).toBe(true);
+    expect((await identities.findAccount("oauth:facebook", "fb-linker")) !== undefined).toBe(true);
 
     await app.stop();
   });
@@ -425,7 +425,7 @@ describe("Mix-up attack defense", () => {
     // Defense layer 1 fired before any provider call — no profile fetches,
     // no identity writes.
     expect(calls.urls.some((u) => u.includes("api.github.com"))).toBe(false);
-    expect(identities.byProvider.has("oauth:github:666")).toBe(false);
+    expect((await identities.findAccount("oauth:github", "666")) !== undefined).toBe(false);
 
     await app.stop();
   });
@@ -464,7 +464,7 @@ describe("Mix-up attack defense", () => {
 
     expect(res.status).toBeGreaterThanOrEqual(400);
     expect((await readError(res)).reason).toBe("issuer_mismatch");
-    expect(identities.byProvider.has("oauth:google:evil-sub")).toBe(false);
+    expect((await identities.findAccount("oauth:google", "evil-sub")) !== undefined).toBe(false);
 
     await app.stop();
   });

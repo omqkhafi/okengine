@@ -195,7 +195,6 @@ async function issueOperatorSession(
       scopes: ["console:*"],
     },
   );
-  await state.persistSessions();
   return issued;
 }
 
