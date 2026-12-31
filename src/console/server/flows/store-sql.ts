@@ -22,7 +22,9 @@ import {
   StoreSqlAdviseIn,
   StoreKvStatsIn,
 } from "./store-sql-schemas.ts";
+import { classifySql } from "../../sql-statement.ts";
 import { refusalData } from "../statement-error.ts";
+import { requireStoreWrite } from "../store-refusal.ts";
 import { requireTenantIfDeclared, consoleStoreRls } from "./store.ts";
 
 export function createStoreSql(state: ConsoleState) {
@@ -50,8 +52,26 @@ export function createStoreSql(state: ConsoleState) {
             tenant: input.tenant,
           });
         }
+        const statement = classifySql(input.sql);
+        const write = statement.kind === "write";
+        const preview = input.preview === true;
+        // What `console.store.edit` needs: a typed phrase and a reason, in production.
+        const confirmed = write && !preview && state.production;
+        if (
+          confirmed &&
+          statement.statements === 1 &&
+          (input.confirmation !== "EDIT" || (input.reason?.trim().length ?? 0) < 3)
+        ) {
+          requireStoreWrite([...fx.auth.scopes]);
+          return fail("ConfirmRequired", {
+            phrase: "EDIT" as const,
+            reason: "a typed write is not a flow execution — typed confirmation required",
+          });
+        }
+        const reason = confirmed ? input.reason!.trim() : "console: sql";
         const result = await state.runStoreSql(input.ref as ResourceRef, input.sql, {
-          allowWrite: input.allowWrite === true,
+          operatorScopes: [...fx.auth.scopes],
+          ...(write ? { preview, reason } : {}),
           revealPii: input.revealPii === true,
           tenant: input.tenant,
           operator: fx.operator.id,
@@ -59,10 +79,23 @@ export function createStoreSql(state: ConsoleState) {
           ...(input.asUserId !== undefined ? { asUserId: input.asUserId } : {}),
           ...(assumed.rls ? { rls: assumed.rls } : {}),
         });
+        if (result.affected !== undefined) {
+          // Never the statement or its rows: both hold values.
+          fx.log.info("console.store.sql.write", {
+            operatorId: fx.operator.id,
+            ref: input.ref,
+            tenant: input.tenant,
+            command: statement.command,
+            table: statement.target?.name,
+            preview,
+            affected: result.affected,
+            reason,
+          });
+          return result;
+        }
         fx.log.info("console.store.sql", {
           operatorId: fx.operator.id,
           ref: input.ref,
-          allowWrite: input.allowWrite === true,
           revealPii: input.revealPii === true,
           asGate: input.asGate ?? null,
           asUserId: input.asUserId ?? null,

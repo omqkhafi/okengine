@@ -1058,6 +1058,8 @@ export type StoreListStore = {
 
 /** Store list payload (`GET /console/store`). */
 export type StoreListPayload = {
+  /** The operator holds `console:store.sql:write`. */
+  readonly canWrite: boolean;
   readonly tenancyDeclared: boolean;
   readonly tenants: readonly string[];
   readonly stores: readonly StoreListStore[];
@@ -1250,12 +1252,16 @@ export async function storeDelete(
   });
 }
 
-/** Request body for `POST /console/store/sql`. */
+/** Request body for `POST /console/store/sql`. A write needs the operator's write scope. */
 export type StoreSqlInput = {
   readonly ref: string;
   readonly sql: string;
   readonly tenant?: string;
-  readonly allowWrite?: boolean;
+  /** Run a write and roll it back. */
+  readonly preview?: boolean;
+  /** `EDIT`, for a write in production that is not a preview. */
+  readonly confirmation?: string;
+  readonly reason?: string;
   /** When true, classified columns return cleartext (audited). Default masks. */
   readonly revealPii?: boolean;
   /** View rows as this Gate: its principal is signed into the read. */
@@ -1266,8 +1272,12 @@ export type StoreSqlInput = {
 /** Success payload from `POST /console/store/sql` (matches server `StoreSqlOut`). */
 export type StoreSqlResult = {
   readonly rows: ReadonlyArray<Readonly<Record<string, unknown>>>;
-  /** Set when a read stopped at this many rows. */
+  /** Set when the statement returned more than this many rows. */
   readonly truncatedAt?: number;
+  /** Rows a write changed, or would change. Absent for a read. */
+  readonly affected?: number;
+  /** Set on a write: `true` when it was rolled back. */
+  readonly preview?: boolean;
   readonly masked: boolean;
   readonly routedRole: "primary" | "replica";
   readonly asGate: string | null;
@@ -1281,7 +1291,7 @@ export type StoreSqlResult = {
 };
 
 /**
- * POST /console/store/sql — raw SQL console (read-only unless `allowWrite`).
+ * POST /console/store/sql — raw SQL console: reads, and one write in one tenant.
  * PII-classified columns stay masked unless `revealPii` is true.
  *
  * @param body - Store ref + SQL

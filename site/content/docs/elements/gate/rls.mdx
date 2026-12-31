@@ -295,9 +295,10 @@ No Console login skips row-level security. Reads go to the read-only viewer logi
 | Operator, editing        | `oke_console`, `role: oke_app` | The row, inside its tenant.                   |
 | Editing as a user / Gate | `oke_app`                      | What that principal may change.               |
 | SQL box read             | `oke_viewer`                   | What the statement returns, up to 500 rows.   |
+| SQL box write            | `oke_console`, `role: oke_app` | One write, inside the selected tenant.        |
 | Catalogs and statistics  | `oke_app`, read-only           | Fixed queries. Never text you typed.          |
 
-An edit is signed with `console:store.sql:write` only when the operator holds it. A write the policies refuse changes no row, and the Console says so.
+Every write needs `console:store.sql:write` or `console:*`: a SQL box write, a row, key or file edit or delete, and their previews. Without it the Console refuses before it reaches a database, whether or not the schema has `access()`. A write the policies refuse changes no row, and the Console says so.
 
 **Your own policies apply to the operator too.** A policy written by hand that checks only the owner hides those rows, and the Console says above the grid that the app's policies apply. To let an operator read them, add the scope to the policy:
 
@@ -314,13 +315,30 @@ Columns marked `.hidden()` are never shown, and the viewer has no grant on them,
 
 ### SQL box
 
-The SQL box needs PostgreSQL and only reads. A plain `EXPLAIN` runs in a read-only transaction. With `rlsTenancy` the box can also view as a principal: the principal is signed into the read. With `columnTenancy` browse the table instead.
+The SQL box needs PostgreSQL. It runs reads, and one `INSERT`, `UPDATE`, `DELETE` or `MERGE` at a time. A read runs read-only on the viewer login. A plain `EXPLAIN` runs in a read-only transaction. With `rlsTenancy` the box can also view as a principal: the principal is signed into the read. With `columnTenancy` browse the table instead.
 
-A write is refused before it reaches the database, and `EXPLAIN ANALYZE` counts as one because it runs the statement. Without `console:store.sql:write` the message names the scope; with it, the message is:
+A write goes through OKModel's [`writeSql()`](https://github.com/omqkhafi/okmodel/blob/v0.12.5/site/content/docs/operate/typed-in-writes.mdx): as the app role, signed for you with the write scope, in the selected tenant. Your policies, triggers, constraints and the audit log apply. OKModel's validation, hooks and trait behavior do not: `delete from` removes the rows of a soft-delete table.
 
-```text
-Writing from the SQL box needs OKModel 0.12.5. Edit the row in its table instead: that keeps the tenant and the audit log right.
-```
+1. **Run** previews the write. It runs and is rolled back: you see how many rows would change and what `RETURNING` gives, and nothing is saved. A sequence may move, and the rows are locked while it runs.
+2. **Apply** sends the same text to the same tenant. **Discard**, an edit of the text or another tenant drops the preview.
+3. The result shows how many rows changed. It can differ from the preview, since rows can change in between.
+
+0 rows means no row matched: a policy, the tenant or the scope can hide them. In production, Apply asks you to type `EDIT` and a reason, which goes to `writeSql()` and the log. The log names the operator, the command, the table and the row count, and never the text or the values.
+
+| Refused                                                | Why, and what to do                                                                                                   |
+| ------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| DDL, `GRANT`, `CALL`, `EXPLAIN ANALYZE`, `SET`, …      | The box changes rows only. Change the database in the schema and a migration.                                         |
+| A write beside any other statement                     | Each statement commits on its own. Run one at a time.                                                                 |
+| A write without `console:store.sql:write`              | The box says it only reads.                                                                                           |
+| No tenant selected, on a schema with tenancy           | A write changes one tenant.                                                                                           |
+| View as is on                                          | The box writes as you, the operator.                                                                                  |
+| Column or composite tenancy                            | `writeSql()` would write every tenant there. Edit the row in its table.                                               |
+| PGlite                                                 | It has no login of its own to write on. Edit the row in its table.                                                    |
+| A table in schema `oke` or `oke_console`               | The engine writes its own tables.                                                                                     |
+| `RETURNING` in a text that names a hidden-column table | `RETURNING` runs as the app role, which can read those columns. Run the write without it.                             |
+| What `writeSql()` refuses (a `WITH` that writes, …)    | [OKM1714](https://github.com/omqkhafi/okmodel/blob/v0.12.5/site/content/docs/reference/errors.mdx), in its own words. |
+
+The `RETURNING` rule guards against a mistake, not against an operator set on reading a hidden column: a write can still copy it elsewhere, and a database error can quote a value. Give the write scope only to someone who may change what the app can.
 
 ### Policies, extensions and indexes
 

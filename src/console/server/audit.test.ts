@@ -134,20 +134,6 @@ for (const variant of variants) {
       expect(page.next).toBeUndefined();
     });
 
-    test("a refused write from the SQL box leaves the rows and the log as they were", async () => {
-      const rows = async () =>
-        (await queryStore(box.runtime, null, { ref: "sql:db", child: "invoices", ...OPERATOR }))
-          .rows;
-      const before = [await rows(), await read()];
-      await expect(
-        runStoreSql(box.runtime, "sql:db", "UPDATE invoices SET title = 'x'", {
-          allowWrite: true,
-          ...OPERATOR,
-        }),
-      ).rejects.toThrow("Writing from the SQL box needs OKModel 0.12.5.");
-      expect([await rows(), await read()]).toEqual(before);
-    });
-
     test("filters by table, person, tenant, operation and period", async () => {
       expect(await summary({ person: "u2" })).toEqual(["u2 insert b"]);
       expect(await summary({ tenant: "a", op: "insert" })).toEqual(["u1 insert a"]);
@@ -202,6 +188,37 @@ for (const variant of variants) {
         op: "update",
         principal: "operator:test",
         changes: { title: ["two", "dos"] },
+      });
+    });
+
+    test("a typed write is recorded under the operator, and a preview is not", async () => {
+      // The tests above deleted the seeded row of `b`.
+      await write("u2", "b").insert({ title: "two" }, { returning: false });
+      const rows = async () =>
+        (await queryStore(box.runtime, null, { ref: "sql:db", child: "invoices", ...OPERATOR }))
+          .rows;
+      const before = [await rows(), await read()];
+      const update = (preview: boolean) =>
+        runStoreSql(box.runtime, "sql:db", "UPDATE invoices SET title = 'typed'", {
+          tenant: "b",
+          preview,
+          ...OPERATOR,
+        });
+      if (variant.name !== "postgres, rls tenancy") {
+        await expect(update(false)).rejects.toThrow(
+          variant.name === "pglite" ? "needs PostgreSQL" : "column or composite tenancy",
+        );
+        expect([await rows(), await read()]).toEqual(before);
+        return;
+      }
+      expect((await update(true)).affected).toBe(1);
+      expect([await rows(), await read()]).toEqual(before);
+      expect((await update(false)).affected).toBe(1);
+      expect((await read()).entries[0]).toMatchObject({
+        op: "update",
+        tenant: "b",
+        principal: "operator:test",
+        changes: { title: ["two", "typed"] },
       });
     });
   });

@@ -1,5 +1,6 @@
 /**
- * Words of the Store page's view-only lists, refusals and view-as, in English and Arabic.
+ * Words of the Store page's view-only lists, refusals, typed writes and view-as, in English and
+ * Arabic.
  */
 
 /** Creates the statement statistics. Only a database administrator may run it. */
@@ -40,10 +41,19 @@ const EN = {
   catalogError: "Row-level security could not be read",
   // One per `StoreRefusalKind` in `server/store-refusal.ts`.
   refusal: {
-    sqlWrite:
-      "Writing from the SQL box needs OKModel 0.12.5. Edit the row in its table instead: that keeps the tenant and the audit log right.",
+    writeScope: "A write needs console:store.sql:write.",
     sqlPglite:
-      "The SQL box needs PostgreSQL: PGlite has no read-only login to run a statement on. Browse the table instead.",
+      "The SQL box needs PostgreSQL: PGlite has no login of its own to run a statement on. Browse the table instead.",
+    sqlOther:
+      "The SQL box runs reads, INSERT, UPDATE, DELETE and MERGE. Change the database in the app's schema and a migration.",
+    sqlBatch:
+      "Run one statement at a time when one of them writes: each statement commits on its own.",
+    sqlTenant: "Select a tenant: a write changes one tenant.",
+    sqlTenancy:
+      "With column or composite tenancy a typed write would change every tenant. Edit the row in its table instead.",
+    sqlViewAs: "The SQL box writes as you, the operator. Turn view as off to write.",
+    sqlEngine: "This is an engine table: the Console only reads it.",
+    sqlHidden: "RETURNING could show hidden columns. Run the write without it. Hidden:",
     noDatabase:
       "No database is connected to this store: the Console has the app's Manifest, not a running app.",
   } as Readonly<Record<string, string>>,
@@ -55,6 +65,22 @@ const EN = {
   asPublic: "The read is signed with no user and no scopes.",
   asGate: "The read is signed with this gate's scopes, and no user.",
   asUser: "The read is signed as this user, with their scopes.",
+  readOnlyBox: "This box only reads: writing needs console:store.sql:write.",
+  wouldChange: (rows: number) => `${rows} ${rows === 1 ? "row" : "rows"} would change`,
+  changed: (rows: number) => `${rows} ${rows === 1 ? "row" : "rows"} changed`,
+  notSaved: "Nothing is saved yet.",
+  changedDiffers: (previewed: number) =>
+    `Rows changed in between: the preview showed ${previewed}.`,
+  noRows: "A row policy, the tenant or the scope can hide the rows.",
+  apply: "Apply",
+  applying: "Applying…",
+  discard: "Discard",
+  applyTitle: "Apply this write",
+  applyDescription: "It changes rows directly. It is not a flow execution.",
+  copySql: "Copy SQL",
+  copied: "Copied",
+  sqlNotRun: "The Console does not run this. Put it in the app's schema and a migration.",
+  editableBeforeCopy: "Editable before you copy it",
 };
 
 /** Every string of this list. */
@@ -89,10 +115,18 @@ const AR: StoreText = {
   },
   catalogError: "تعذّرت قراءة أمان الصفوف",
   refusal: {
-    sqlWrite:
-      "الكتابة من مربع SQL تحتاج إلى OKModel 0.12.5. عدّل الصف في جدوله بدلاً من ذلك، فهذا يحافظ على صحة المستأجر وسجل التدقيق.",
+    writeScope: "تحتاج الكتابة إلى الصلاحية console:store.sql:write.",
     sqlPglite:
-      "يحتاج مربع SQL إلى PostgreSQL، فليس في PGlite حساب للقراءة فقط لتشغيل العبارة. تصفّح الجدول بدلاً من ذلك.",
+      "يحتاج مربع SQL إلى PostgreSQL، فليس في PGlite حساب خاص لتشغيل العبارة. تصفّح الجدول بدلاً من ذلك.",
+    sqlOther:
+      "يشغّل مربع SQL القراءة وINSERT وUPDATE وDELETE وMERGE. غيّر قاعدة البيانات في مخطط التطبيق ثم بترحيل.",
+    sqlBatch: "شغّل عبارة واحدة في كل مرة إذا كانت إحداها تكتب، فكل عبارة تُثبَّت وحدها.",
+    sqlTenant: "اختر مستأجراً، فالكتابة تغيّر مستأجراً واحداً.",
+    sqlTenancy:
+      "مع عزل المستأجرين بالأعمدة أو المركّب تغيّر العبارة المكتوبة كل المستأجرين. عدّل الصف في جدوله بدلاً من ذلك.",
+    sqlViewAs: "يكتب مربع SQL باسمك أنت المشغّل. أوقف «العرض كـ» لتكتب.",
+    sqlEngine: "هذا جدول خاص بالمحرّك، ووحدة التحكم تقرؤه فقط.",
+    sqlHidden: "قد تكشف RETURNING أعمدة مخفية. شغّل الكتابة من دونها. المخفي:",
     noDatabase:
       "لا توجد قاعدة بيانات متصلة بهذا المخزن: لدى وحدة التحكم Manifest التطبيق، لا تطبيق يعمل.",
   },
@@ -104,7 +138,32 @@ const AR: StoreText = {
   asPublic: "تُوقَّع القراءة بلا مستخدم وبلا صلاحيات.",
   asGate: "تُوقَّع القراءة بصلاحيات هذه البوابة، وبلا مستخدم.",
   asUser: "تُوقَّع القراءة باسم هذا المستخدم وبصلاحياته.",
+  readOnlyBox: "هذا المربع للقراءة فقط: تحتاج الكتابة إلى الصلاحية console:store.sql:write.",
+  wouldChange: (rows: number) => `سيتغيّر ${arabicRows(rows)}`,
+  changed: (rows: number) => `تغيّر ${arabicRows(rows)}`,
+  notSaved: "لم يُحفَظ شيء بعد.",
+  changedDiffers: (previewed: number) =>
+    `تغيّرت الصفوف في الأثناء: أظهرت المعاينة ${arabicRows(previewed)}.`,
+  noRows: "قد تخفي الصفوفَ سياسةُ صفوف أو المستأجرُ أو الصلاحية.",
+  apply: "تطبيق",
+  applying: "يجري التطبيق…",
+  discard: "تجاهل",
+  applyTitle: "تطبيق هذه الكتابة",
+  applyDescription: "تغيّر الصفوف مباشرة، وليست تشغيلاً لتدفّق.",
+  copySql: "نسخ SQL",
+  copied: "نُسخ",
+  sqlNotRun: "لا تشغّل وحدة التحكم هذا. ضعه في مخطط التطبيق ثم بترحيل.",
+  editableBeforeCopy: "يمكن تعديله قبل نسخه",
 };
+
+/** A count of rows with its Arabic plural. */
+function arabicRows(rows: number): string {
+  if (rows === 0) return "0 صف";
+  if (rows === 1) return "صف واحد";
+  if (rows === 2) return "صفّان";
+  const tens = rows % 100;
+  return `${rows} ${tens >= 3 && tens <= 10 ? "صفوف" : "صفاً"}`;
+}
 
 /** Language, direction and words. */
 export interface StoreLocale {
@@ -136,9 +195,9 @@ export function storeErrorText(
   error: { readonly code: string; readonly message?: string; readonly data?: unknown },
   text: StoreText,
 ): string {
-  const { kind, reason, ref } = (error.data ?? {}) as Readonly<Record<string, unknown>>;
+  const { kind, reason, ref, detail } = (error.data ?? {}) as Readonly<Record<string, unknown>>;
   const known = typeof kind === "string" ? text.refusal[kind] : undefined;
-  if (known !== undefined) return known;
+  if (known !== undefined) return typeof detail === "string" ? `${known} ${detail}` : known;
   const said = [reason, ref, error.message].find((part) => typeof part === "string" && part !== "");
   return (said as string | undefined) ?? error.code;
 }

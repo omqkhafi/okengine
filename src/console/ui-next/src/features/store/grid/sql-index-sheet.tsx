@@ -3,7 +3,6 @@
  */
 
 import { useEffect, useMemo, useState, type JSX, type KeyboardEvent } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { Key01Icon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Input } from "@/components/ui/input";
@@ -35,8 +34,7 @@ import {
 } from "@/components/ui/sheet";
 import { Switch } from "@/components/motion/switch.tsx";
 import { cn } from "@/lib/utils.ts";
-import { useStoreSql } from "../data/use-store-sql.ts";
-import { STORE_QUERY_KEY } from "../data/use-store-query.ts";
+import { storeLocale } from "../lib/store-text.ts";
 import { SqlStyleEditor } from "../query/sql-style-editor.tsx";
 import { CatalogAdvancedToggle, CatalogTemplateStrip } from "./catalog-advanced.tsx";
 import {
@@ -54,23 +52,17 @@ const METHODS: readonly SqlIndexMethod[] = ["btree", "hash", "gin", "gist", "bri
 export interface SqlIndexSheetProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  readonly storeRef: string;
   readonly tables: readonly string[];
 }
 
 /**
  * Sheet to review and run `CREATE INDEX`.
  *
- * @param props - Store + table names
+ * @param props - Table names
  */
-export function SqlIndexSheet({
-  open,
-  onOpenChange,
-  storeRef,
-  tables,
-}: SqlIndexSheetProps): JSX.Element {
-  const qc = useQueryClient();
-  const { mutate, isPending, reset } = useStoreSql();
+export function SqlIndexSheet({ open, onOpenChange, tables }: SqlIndexSheetProps): JSX.Element {
+  const locale = storeLocale();
+  const [copied, setCopied] = useState(false);
   const [name, setName] = useState("");
   const [table, setTable] = useState(tables[0] ?? "");
   const [columns, setColumns] = useState("column_name");
@@ -141,8 +133,8 @@ export function SqlIndexSheet({
         columns: "column_name",
       }),
     );
-    reset();
-  }, [open, tables, reset]);
+    setCopied(false);
+  }, [open, tables]);
 
   useEffect(() => {
     setSql(built);
@@ -158,27 +150,19 @@ export function SqlIndexSheet({
   };
 
   const submit = (): void => {
-    if (!isCreateIndexSql(sql)) {
-      setError("This sheet runs CREATE INDEX only");
-      return;
-    }
-    setError(null);
-    mutate(
-      { ref: storeRef, sql, allowWrite: true },
-      {
-        onSuccess: () => {
-          void qc.invalidateQueries({ queryKey: STORE_QUERY_KEY });
-          onOpenChange(false);
-        },
-        onError: (err) => setError(err instanceof Error ? err.message : String(err)),
-      },
-    );
+    if (!isCreateIndexSql(sql)) return;
+    void navigator.clipboard?.writeText(sql).then(() => {
+      setError(null);
+      setCopied(true);
+    });
   };
+
+  useEffect(() => setCopied(false), [sql]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (!(event.metaKey || event.ctrlKey) || event.key !== "Enter") return;
     event.preventDefault();
-    if (!isPending) submit();
+    submit();
   };
 
   return (
@@ -196,8 +180,8 @@ export function SqlIndexSheet({
             </div>
             <div className="min-w-0">
               <SheetTitle className="text-sm">Create index</SheetTitle>
-              <SheetDescription className="text-[11px]">
-                Review the `CREATE INDEX` SQL before it runs
+              <SheetDescription className="text-[11px]" dir={locale.dir} lang={locale.lang}>
+                {locale.text.sqlNotRun}
               </SheetDescription>
             </div>
           </div>
@@ -325,11 +309,11 @@ export function SqlIndexSheet({
           ) : null}
         </div>
         <div className="shrink-0 border-t border-border/50" data-slot="sql-index-sql-dock">
-          <SheetChapter label="SQL" hint="Editable before it runs" />
+          <SheetChapter label="SQL" hint={locale.text.editableBeforeCopy} />
           <SqlStyleEditor
             value={sql}
             onChange={setSql}
-            onSubmit={isPending ? undefined : submit}
+            onSubmit={submit}
             label="CREATE INDEX SQL"
             className="min-h-36 max-h-48"
           />
@@ -342,11 +326,11 @@ export function SqlIndexSheet({
           </SheetFooterButton>
           <SheetFooterButton
             variant="default"
-            disabled={isPending || !isCreateIndexSql(sql)}
+            disabled={!isCreateIndexSql(sql)}
             onClick={submit}
             data-slot="sql-index-submit"
           >
-            {isPending ? "Creating…" : "Create index"}
+            {copied ? locale.text.copied : locale.text.copySql}
           </SheetFooterButton>
         </SheetFooter>
       </SheetContent>

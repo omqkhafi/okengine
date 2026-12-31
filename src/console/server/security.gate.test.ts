@@ -367,6 +367,41 @@ describe("console security gates (whole surface)", () => {
     expect(audit?.data?.operatorId).toBe(operatorId);
   }, 30_000);
 
+  test("5e2. the read scope alone writes through none of the store routes", async () => {
+    await useBookings([{ id: "b4", seats: 2 }]);
+    const reader = await issueSession(
+      handle.state.sessions,
+      { secret: handle.state.secret, now: handle.state.now },
+      { id: operatorId, plane: "operator", scopes: ["console:store.sql:read"] },
+    );
+    const row = { ref: "sql:db", child: "bookings" };
+    // The bookings schema has no access() policy: only the route's own check stands.
+    const calls: readonly (readonly [string, object])[] = [
+      ["sql", { ref: "sql:db", sql: "DELETE FROM bookings", preview: true }],
+      ["sql", { ref: "sql:db", sql: "DELETE FROM bookings", allowWrite: true }],
+      ["edit", { ...row, id: "b4", patch: { seats: 9 } }],
+      ["edit", { ...row, id: "b4", patch: { seats: 9 }, commit: true }],
+      ["preview", { ...row, id: "b4", patch: { seats: 9 } }],
+      ["delete", { ...row, ids: ["b4"] }],
+    ];
+    for (const [route, body] of calls) {
+      const res = await handle.app.fetch(
+        new Request(`http://console.test/console/store/${route}`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${reader.accessToken}`,
+          },
+          body: JSON.stringify(body),
+        }),
+      );
+      expect([route, await res.json()]).toMatchObject([
+        route,
+        { error: { code: "StoreRefused", data: { kind: "writeScope" } } },
+      ]);
+    }
+  }, 30_000);
+
   test("5f. store SQL lock reveal is audited as console.store.sql.stats.reveal", async () => {
     const res = await handle.app.fetch(
       new Request("http://console.test/console/store/sql/locks", {

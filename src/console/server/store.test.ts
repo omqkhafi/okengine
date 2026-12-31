@@ -8,10 +8,9 @@ import type { Manifest } from "../../manifest/types.ts";
 import { BOOKINGS_MANIFEST, bookingsRuntime } from "./bookings-store.fixture.ts";
 import {
   createManifestStoreRuntime,
-  deleteStore,
-  editStore,
+  deleteStore as deleteAs,
+  editStore as editAs,
   isKnownConsoleSqlGate,
-  isStoreSqlWrite,
   projectStoresList,
   getStoreFile,
   queryStore,
@@ -69,6 +68,13 @@ const MANIFEST_NO_TENANCY: Manifest = {
   tenancy: undefined,
   app: "notes-shaped",
 };
+
+/** The operator of this suite may write. */
+const WRITER = ["console:*"];
+const editStore: typeof editAs = (runtime, manifest, input, options) =>
+  editAs(runtime, manifest, { operatorScopes: WRITER, ...input }, options);
+const deleteStore: typeof deleteAs = (runtime, input) =>
+  deleteAs(runtime, { operatorScopes: WRITER, ...input });
 
 describe("tenancyDeclared", () => {
   test("true only when manifest.tenancy is set", () => {
@@ -249,8 +255,8 @@ describe("SQL rows on PGlite", () => {
       { ref: "sql:db", child: "bookings", ...input },
       { production: false, dryRun },
     );
-  const sqlBox = (text: string, allowWrite = false) =>
-    runStoreSql(box.runtime, "sql:db", text, { allowWrite });
+  const sqlBox = (text: string, operatorScopes: readonly string[] = ["console:*"]) =>
+    runStoreSql(box.runtime, "sql:db", text, { operatorScopes });
 
   beforeEach(async () => {
     box = await bookingsRuntime([ROW]);
@@ -357,17 +363,15 @@ describe("SQL rows on PGlite", () => {
     await expect(sqlBox("SELECT id FROM bookings")).rejects.toThrow("The SQL box needs PostgreSQL");
   });
 
-  test("a write is refused with the write scope too, and changes nothing", async () => {
-    for (const text of [
-      "UPDATE bookings SET seats = 8",
-      "DELETE FROM bookings",
-      "EXPLAIN ANALYZE DELETE FROM bookings",
-      "CREATE TABLE t (id text)",
-    ]) {
-      await expect(sqlBox(text)).rejects.toThrow("console:store.sql:write");
-      await expect(sqlBox(text, true)).rejects.toThrow(
-        "Writing from the SQL box needs OKModel 0.12.5.",
+  test("a write needs the write scope, then PostgreSQL; DDL never runs", async () => {
+    for (const text of ["UPDATE bookings SET seats = 8", "DELETE FROM bookings"]) {
+      await expect(sqlBox(text, ["console:store.sql:read"])).rejects.toThrow(
+        "console:store.sql:write",
       );
+      await expect(sqlBox(text)).rejects.toThrow("The SQL box needs PostgreSQL");
+    }
+    for (const text of ["EXPLAIN ANALYZE DELETE FROM bookings", "CREATE TABLE t (id text)"]) {
+      await expect(sqlBox(text)).rejects.toThrow("schema and a migration");
     }
     expect((await browse({ revealPii: true })).rows).toEqual([ROW]);
   });
@@ -392,7 +396,7 @@ describe("a Manifest with no live app", () => {
         'no database is connected to store "db"',
       );
     }
-    await expect(runStoreSql(runtime, "sql:db", "SELECT 1", { allowWrite: false })).rejects.toThrow(
+    await expect(runStoreSql(runtime, "sql:db", "SELECT 1", {})).rejects.toThrow(
       "no database is connected",
     );
     await runtime.close();
@@ -577,17 +581,6 @@ describe("queryStore files + object get/put", () => {
       afterDry.some((k) => k.includes("вложения") || /docs\/file-[0-9a-f]{8}\.png$/.test(k)),
     ).toBe(false);
     await runtime.close();
-  });
-});
-
-describe("isStoreSqlWrite", () => {
-  test("matches DML, DDL, and EXPLAIN ANALYZE", () => {
-    expect(isStoreSqlWrite("SELECT 1")).toBe(false);
-    expect(isStoreSqlWrite("EXPLAIN SELECT 1")).toBe(false);
-    expect(isStoreSqlWrite("EXPLAIN ANALYZE SELECT 1")).toBe(true);
-    expect(isStoreSqlWrite("CREATE TABLE t (id text)")).toBe(true);
-    expect(isStoreSqlWrite("GRANT SELECT ON t TO public")).toBe(true);
-    expect(isStoreSqlWrite("ANALYZE t")).toBe(true);
   });
 });
 

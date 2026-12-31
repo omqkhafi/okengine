@@ -606,20 +606,18 @@ export function BrowseSection({
         <SqlIndexSheet
           open={indexOpen}
           onOpenChange={setIndexOpen}
-          storeRef={store.ref}
           tables={groupSqlChildren(store.children).tables.map((row) => row.name)}
         />
       ) : null}
 
       {functionCatalog && store.ref !== "sql:oke_console" ? (
-        <SqlFunctionSheet open={functionOpen} onOpenChange={setFunctionOpen} storeRef={store.ref} />
+        <SqlFunctionSheet open={functionOpen} onOpenChange={setFunctionOpen} />
       ) : null}
 
       {triggerCatalog && store.ref !== "sql:oke_console" ? (
         <SqlTriggerSheet
           open={triggerOpen}
           onOpenChange={setTriggerOpen}
-          storeRef={store.ref}
           tables={groupSqlChildren(store.children).tables.map((row) => row.name)}
         />
       ) : null}

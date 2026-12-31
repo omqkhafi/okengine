@@ -64,6 +64,8 @@ export interface ConsoleLoginOptions {
   readonly session: object;
   /** `connect({ readOnly: { role } })`: the reporting role this login is. */
   readonly readOnly?: { readonly role: string };
+  /** `connect({ writeSql: true })`: the login that runs a write an operator typed. */
+  readonly writeSql?: true;
 }
 
 /** Lifecycle of the OKModel clients of one store runtime. */
@@ -192,6 +194,7 @@ async function openModelClient(
       ? {
           session: target.console.session,
           ...(target.console.readOnly !== undefined ? { readOnly: target.console.readOnly } : {}),
+          ...(target.console.writeSql === true ? { writeSql: true } : {}),
           errors: { includeValues: true },
         }
       : {}),

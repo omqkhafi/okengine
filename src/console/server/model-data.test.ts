@@ -356,19 +356,24 @@ function catalogTests(open: () => Case, table: string): void {
   });
 }
 
-/** A SQL box write is refused with the scope, and before the database without PostgreSQL too. */
-async function expectWritesRefused(box: Case, table: string): Promise<void> {
-  for (const text of [
-    `UPDATE ${table} SET tenant_id = 'x'`,
-    `EXPLAIN ANALYZE DELETE FROM ${table}`,
-    `DROP TABLE ${table}`,
-  ]) {
-    await expect(
-      runStoreSql(box.runtime, "sql:db", text, { allowWrite: false, ...OPERATOR }),
-    ).rejects.toThrow("console:store.sql:write");
-    await expect(
-      runStoreSql(box.runtime, "sql:db", text, { allowWrite: true, ...OPERATOR }),
-    ).rejects.toThrow("Writing from the SQL box needs OKModel 0.12.5.");
+/**
+ * Column tenancy takes no typed write: `writeSql()` would change every tenant. PGlite takes
+ * none either, and DDL and `EXPLAIN ANALYZE` never run.
+ */
+async function expectWritesRefused(box: Case, table: string, pglite: boolean): Promise<void> {
+  const run = (text: string, scopes: readonly string[] = OPERATOR.operatorScopes) =>
+    runStoreSql(box.runtime, "sql:db", text, {
+      operator: "operator:test",
+      operatorScopes: scopes,
+      tenant: "acme",
+    });
+  const update = `UPDATE ${table} SET tenant_id = 'x'`;
+  await expect(run(update, ["console:store.sql:read"])).rejects.toThrow("console:store.sql:write");
+  await expect(run(update)).rejects.toThrow(
+    pglite ? "needs PostgreSQL" : "column or composite tenancy",
+  );
+  for (const text of [`EXPLAIN ANALYZE DELETE FROM ${table}`, `DROP TABLE ${table}`]) {
+    await expect(run(text)).rejects.toThrow("schema and a migration");
   }
 }
 
@@ -456,6 +461,7 @@ for (const variant of variants) {
         child: "user_accounts",
         tenant: "acme",
         ids: [String(added.id)],
+        ...OPERATOR,
       });
       expect(await emails({ tenant: "acme" })).toEqual(["a@acme.test"]);
       await expect(edit({ id: "999999", patch: { age: "1" } })).rejects.toThrow(
@@ -486,7 +492,7 @@ for (const variant of variants) {
 
     test("a write from the SQL box is refused and changes nothing", async () => {
       const before = (await browse()).rows;
-      await expectWritesRefused(box, "user_accounts");
+      await expectWritesRefused(box, "user_accounts", variant.name === "pglite");
       expect((await browse()).rows).toEqual(before!);
     });
 
@@ -494,7 +500,7 @@ for (const variant of variants) {
 
     test("the SQL console refuses view as", async () => {
       await expect(
-        runStoreSql(box.runtime, "sql:db", "SELECT 1", { allowWrite: false, ...as("u1", "acme") }),
+        runStoreSql(box.runtime, "sql:db", "SELECT 1", { ...as("u1", "acme") }),
       ).rejects.toThrow(
         variant.name === "pglite" ? "needs PostgreSQL" : "row-level security tenancy",
       );
@@ -521,7 +527,6 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
       );
     const sqlBox = (text: string, extra: Partial<Parameters<typeof runStoreSql>[3]> = {}) =>
       runStoreSql(box.runtime, "sql:db", text, {
-        allowWrite: false,
         manifest,
         operator: "operator:test",
         ...extra,
@@ -633,19 +638,105 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
       expect(await column("invoices", "memo")).toEqual(["u1-acme", "u1-globex", "u2-acme"]);
     });
 
-    test("an operator without the write scope changes nothing", async () => {
-      const id = await idOf("invoices", "memo", "u2-acme");
+    test("an operator with the read scope alone is refused, with access() and without", async () => {
       const reader = { operatorScopes: ["console:store.sql:read"] };
-      await expect(edit("invoices", { id, patch: { memo: "x" }, ...reader })).rejects.toThrow(
-        "no row was changed",
-      );
-      await expect(
-        edit("invoices", { tenant: "acme", patch: { owner_id: "u9", memo: "x" }, ...reader }),
-      ).rejects.toThrow();
-      await expect(
-        deleteStore(box.runtime, { ref: "sql:db", child: "invoices", ids: [id], ...reader }),
-      ).rejects.toThrow("no row was changed");
+      const refused = "A write needs console:store.sql:write.";
+      const invoice = await idOf("invoices", "memo", "u2-acme");
+      // `notes` has no access() policy: only this check stands.
+      const note = await idOf("notes", "title", "a");
+      for (const [child, id, patch] of [
+        ["invoices", invoice, { memo: "x" }],
+        ["notes", note, { title: "x" }],
+      ] as const) {
+        for (const dryRun of [false, true]) {
+          await expect(edit(child, { id, patch, ...reader }, dryRun)).rejects.toThrow(refused);
+        }
+        await expect(
+          deleteStore(box.runtime, { ref: "sql:db", child, ids: [id], ...reader }),
+        ).rejects.toThrow(refused);
+      }
+      for (const preview of [true, false]) {
+        await expect(
+          sqlBox("DELETE FROM notes", { ...reader, tenant: "acme", preview }),
+        ).rejects.toThrow(refused);
+      }
+      expect(await column("notes", "title")).toEqual(["a", "g"]);
       expect(await column("invoices", "memo")).toEqual(["u1-acme", "u1-globex", "u2-acme"]);
+    });
+
+    /** A write of the SQL box by an operator with the write scope, in `acme`. */
+    const write = (text: string, extra: Partial<Parameters<typeof runStoreSql>[3]> = {}) =>
+      sqlBox(text, { ...OPERATOR, tenant: "acme", ...extra });
+
+    test("a typed write is previewed, then changes the selected tenant only", async () => {
+      const text = "UPDATE notes SET title = 'z'";
+      expect(await write(text, { preview: true })).toMatchObject({
+        affected: 1,
+        preview: true,
+        rows: [],
+      });
+      expect(await column("notes", "title")).toEqual(["a", "g"]);
+      expect(await write(`-- why\n${text};`)).toMatchObject({ affected: 1, preview: false });
+      expect(await column("notes", "title")).toEqual(["g", "z"]);
+      const back = "WITH old AS (SELECT 'a'::text AS t) UPDATE notes SET title = old.t FROM old";
+      expect((await write(back)).affected).toBe(1);
+      expect(await column("notes", "title")).toEqual(["a", "g"]);
+    });
+
+    test("a typed insert for another tenant is refused", async () => {
+      await expect(
+        write("INSERT INTO notes (title, tenant_id) VALUES ('x', 'globex')"),
+      ).rejects.toThrow("row-level security");
+      expect(await column("notes", "title")).toEqual(["a", "g"]);
+    });
+
+    test("RETURNING is refused beside a table with hidden columns, and works without one", async () => {
+      for (const text of [
+        "UPDATE notes SET title = title RETURNING *",
+        "UPDATE notes AS n SET title = title RETURNING n.secret AS shown",
+        'DELETE FROM "notes" RETURNING id',
+        "UPDATE catalogs SET name = name RETURNING (SELECT secret FROM invoices LIMIT 1)",
+      ]) {
+        await expect(write(text, { preview: true })).rejects.toThrow(/Hidden: \w+ \(secret\)/);
+      }
+      const returned = await write(
+        "UPDATE catalogs SET name = name RETURNING id, name, 'a@acme.test' AS body",
+      );
+      expect(returned).toMatchObject({ affected: 1, masked: true });
+      // `diaries.body` is classified, so a returned `body` is masked, as in a read.
+      expect(returned.rows).toEqual([{ id: "c1", name: "Shared", body: "[redacted]" }]);
+      expect(await column("notes", "title")).toEqual(["a", "g"]);
+    });
+
+    test("a write no row takes changes 0 rows", async () => {
+      expect((await write("UPDATE diaries SET body = 'x'")).affected).toBe(0);
+    });
+
+    test("what the box does not write is refused, with the reason", async () => {
+      const update = "UPDATE notes SET title = 'x'";
+      await expect(write(update, { tenant: undefined })).rejects.toThrow("Select a tenant");
+      await expect(write(update, as("u1", "acme"))).rejects.toThrow("Turn view as off");
+      await expect(write(`${update}; SELECT 1`)).rejects.toThrow("one statement");
+      for (const text of [
+        "CREATE TABLE t (id text)",
+        "GRANT SELECT ON notes TO PUBLIC",
+        "EXPLAIN ANALYZE DELETE FROM notes",
+      ]) {
+        await expect(write(text)).rejects.toThrow("schema and a migration");
+      }
+      for (const table of [
+        "oke.anything",
+        '"oke_console".anything',
+        "oke_crons",
+        "public.oke_audit",
+      ]) {
+        await expect(write(`DELETE FROM ${table}`)).rejects.toThrow("engine table");
+      }
+      // OKModel's own refusal comes through.
+      await expect(
+        write("WITH d AS (DELETE FROM notes RETURNING 1) DELETE FROM notes"),
+      ).rejects.toThrow();
+      expect(await column("notes", "title")).toEqual(["a", "g"]);
     });
 
     test("the SQL box reads every tenant, read-only, and says why a statement failed", async () => {
@@ -663,7 +754,6 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
       await expect(
         sqlBox("WITH d AS (DELETE FROM notes RETURNING 1) SELECT * FROM d"),
       ).rejects.toThrow();
-      await expect(sqlBox("DELETE FROM notes")).rejects.toThrow("console:store.sql:write");
       expect(await column("notes", "title")).toEqual(["a", "g"]);
     });
 
@@ -683,12 +773,6 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
         "one statement",
       );
       await expect(sqlBox("EXPLAIN DELETE FROM notes")).rejects.toThrow("permission denied");
-    });
-
-    test("a write from the SQL box is refused and changes nothing", async () => {
-      const before = (await browse("notes")).rows;
-      await expectWritesRefused(box, "notes");
-      expect((await browse("notes")).rows).toEqual(before!);
     });
 
     test("the SQL box masks a classified column until the read reveals it", async () => {
@@ -765,6 +849,35 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
   },
 );
 
+const PLAIN_SOURCE = `import { schema, table, t } from "okmodel/pg";
+export const plain = schema({
+  casing: "snake",
+  tables: [table("todos", { id: t.identity(), title: t.text() })],
+});
+`;
+
+test.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
+  "with no tenancy and no session, the SQL box writes on the editor login",
+  async () => {
+    const todos = table("todos", { id: t.identity(), title: t.text() });
+    const plain = schema({ casing: "snake", tables: [todos] });
+    const box = await postgresCase(PLAIN_SOURCE, plain as unknown as typeof columnSchema);
+    try {
+      const run = (text: string, preview = false) =>
+        runStoreSql(box.runtime, "sql:db", text, { ...OPERATOR, preview });
+      const insert = "INSERT INTO todos (title) VALUES ('one') RETURNING title";
+      const titles = async () => (await run("SELECT title FROM todos")).rows;
+      expect(await run(insert, true)).toMatchObject({ affected: 1, rows: [{ title: "one" }] });
+      expect(await titles()).toEqual([]);
+      expect((await run(insert)).affected).toBe(1);
+      expect(await titles()).toEqual([{ title: "one" }]);
+    } finally {
+      await box.close();
+    }
+  },
+  90_000,
+);
+
 describe("Console data browser, column types", () => {
   test("a bigint, a numeric and a date are written from form text as the client takes them", async () => {
     const items = table("items", {
@@ -782,7 +895,7 @@ describe("Console data browser, column types", () => {
       modelConnect: async () => lease.connect,
     });
     runtime.register(store.sql("db", { schema: itemsSchema }));
-    const at = { ref: "sql:db", child: "items" } as const;
+    const at = { ref: "sql:db", child: "items", ...OPERATOR } as const;
     const apply = { production: false, dryRun: false };
     try {
       await editStore(runtime, null, { ...at, patch: { id: "5", count: "6", code: "7" } }, apply);

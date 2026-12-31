@@ -12,6 +12,7 @@
  * - **Edits** (`CONSOLE_DATABASE_URL`, `oke_console`): each transaction sets the role
  *   `oke_app`, always inside the row's tenant, so row-level security applies to an edit.
  *   An edit while viewing as a principal runs on the app login, as that principal's flow would.
+ *   A write typed into the SQL box runs on this login too, through `writeSql()`.
  *
  * PGlite has no roles: the store's own client serves both.
  */
@@ -25,8 +26,10 @@ import { throwOke } from "../../kernel/errors.ts";
 import { newId } from "../../kernel/new-id.ts";
 import { identityOf, type Principal } from "../../kernel/principal.ts";
 import type { ResourceRef } from "../../manifest/types.ts";
+import { classifySql, sqlTokens, type SqlClass } from "../sql-statement.ts";
 import { consoleDatabaseUrl, viewerDatabaseUrl } from "./console-db.ts";
 import { statementError } from "./statement-error.ts";
+import { holdsStoreWrite, STORE_WRITE_SCOPE, StoreRefusal } from "./store-refusal.ts";
 
 /** Why the operator's cross-tenant clients are unscoped (on the OKModel call record). */
 const BROWSE_REASON = "console: browse";
@@ -34,7 +37,6 @@ const SQL_REASON = "console: sql";
 
 /** The operator scopes `access()` policies open reads and writes to. */
 const READ_SCOPE = "console:store.sql:read";
-const WRITE_SCOPE = "console:store.sql:write";
 
 /** Rows the SQL console returns at most. */
 export const SQL_CONSOLE_ROWS = 500;
@@ -122,6 +124,15 @@ type Client = Record<string, unknown> & {
     text: string,
     options: { readonly limit: number },
   ): Promise<{
+    readonly columns: readonly string[];
+    readonly rows: readonly (readonly (string | null)[])[];
+    readonly truncated: boolean;
+  }>;
+  writeSql(
+    text: string,
+    options: { readonly reason: string; readonly preview: boolean; readonly limit: number },
+  ): Promise<{
+    readonly affected: number;
     readonly columns: readonly string[];
     readonly rows: readonly (readonly (string | null)[])[];
     readonly truncated: boolean;
@@ -259,11 +270,8 @@ async function ownRoot(runtime: StoreRuntime, decl: SqlStoreDecl): Promise<Store
  * @param write - Sign the write scope too, when the operator holds it
  */
 function operatorPrincipal(access: ModelAccess, tenant: string | null, write: boolean): Principal {
-  const held = access.scopes ?? [];
   const scopes =
-    write && (held.includes(WRITE_SCOPE) || held.includes("console:*"))
-      ? [READ_SCOPE, WRITE_SCOPE]
-      : [READ_SCOPE];
+    write && holdsStoreWrite(access.scopes) ? [READ_SCOPE, STORE_WRITE_SCOPE] : [READ_SCOPE];
   const facts = { userId: null, operatorId: access.operator ?? "operator:console", scopes };
   return identityOf("console", newId(), tenant, facts);
 }
@@ -576,9 +584,6 @@ async function hiddenColumnHint(decl: ModelTable["decl"], text: string): Promise
   return hints.length === 0 ? "" : `. ${hints.join("; ")}: name the columns you select`;
 }
 
-/** `EXPLAIN` without `ANALYZE` (either spelling). */
-const EXPLAIN = /^explain\b/i;
-
 /**
  * `readSql()` refuses `EXPLAIN`: it runs in a `READ ONLY` transaction on the viewer login.
  * One statement only, so nothing can follow a `COMMIT`.
@@ -593,6 +598,20 @@ async function explain(text: string): Promise<Record<string, unknown>[]> {
   } finally {
     await sql.close();
   }
+}
+
+/** Cells by column name. A join can repeat one; a later one is numbered so none is lost. */
+function namedRows(result: {
+  readonly columns: readonly string[];
+  readonly rows: readonly (readonly (string | null)[])[];
+}): Record<string, unknown>[] {
+  const seen = new Map<string, number>();
+  const names = result.columns.map((name) => {
+    const nth = (seen.get(name) ?? 0) + 1;
+    seen.set(name, nth);
+    return nth === 1 ? name : `${name}_${nth}`;
+  });
+  return result.rows.map((cells) => Object.fromEntries(names.map((n, i) => [n, cells[i]])));
 }
 
 /** What a read in the SQL console returns. */
@@ -631,17 +650,11 @@ export async function readModelSql(
         )) as unknown as Client;
     let rows: Record<string, unknown>[];
     let truncated = false;
-    if (EXPLAIN.test(text)) rows = await explain(text);
+    // `readSql()` refuses `EXPLAIN`.
+    if (classifySql(text).command === "EXPLAIN") rows = await explain(text);
     else {
       const result = await client.readSql(text, { limit: SQL_CONSOLE_ROWS });
-      // A join can repeat a column name; a later one is numbered so none is lost.
-      const seen = new Map<string, number>();
-      const names = result.columns.map((name) => {
-        const nth = (seen.get(name) ?? 0) + 1;
-        seen.set(name, nth);
-        return nth === 1 ? name : `${name}_${nth}`;
-      });
-      rows = result.rows.map((cells) => Object.fromEntries(names.map((n, i) => [n, cells[i]])));
+      rows = namedRows(result);
       truncated = result.truncated;
     }
     return {
@@ -656,5 +669,88 @@ export async function readModelSql(
     const message = statementError(error);
     const hint = /permission denied/i.test(message) ? await hiddenColumnHint(decl, text) : "";
     throw new Error(`${message}${hint}`, { cause: error });
+  }
+}
+
+/**
+ * `RETURNING` runs as the app role, which may read a `.hidden()` column the SQL box refuses to
+ * show, and `*` or an alias gets past a filter on names. So a text with a `RETURNING` anywhere
+ * that names a table with hidden columns is refused.
+ */
+async function refuseHiddenReturning(decl: ModelTable["decl"], text: string): Promise<void> {
+  const names = new Set<string>();
+  let returning = false;
+  for (const token of sqlTokens(text)) {
+    if (token.kind !== "word" && token.kind !== "ident") continue;
+    if (token.kind === "word" && token.text === "returning") returning = true;
+    names.add(token.text.toLowerCase());
+  }
+  if (!returning) return;
+  const found: string[] = [];
+  for (const shape of (await shapesOf(decl.schema)).values()) {
+    const hidden = shape.columns.filter((c) => c.hidden).map((c) => c.name);
+    if (hidden.length === 0 || !names.has(shape.name.toLowerCase())) continue;
+    found.push(`${shape.name} (${hidden.join(", ")})`);
+  }
+  if (found.length === 0) return;
+  const detail = found.join("; ");
+  throw new StoreRefusal(
+    "sqlHidden",
+    `RETURNING could show hidden columns. Run the write without it. Hidden: ${detail}`,
+    detail,
+  );
+}
+
+/** What a write in the SQL console returns. */
+export interface ModelSqlWrite extends ModelSqlRead {
+  /** Rows the statement changed, or would change. */
+  readonly affected: number;
+}
+
+/**
+ * One write of the SQL console: `writeSql()` on the editor login, as the app role, signed for
+ * the operator with the write scope, inside the selected tenant. A preview is rolled back.
+ *
+ * @param runtime - Store runtime
+ * @param decl - OKModel store on postgres, with `rlsTenancy` or no tenancy
+ * @param text - One `INSERT`, `UPDATE`, `DELETE` or `MERGE`
+ * @param options - Operator, tenant, the text's target, reason, preview and reveal
+ */
+export async function writeModelSql(
+  runtime: StoreRuntime,
+  decl: ModelTable["decl"],
+  text: string,
+  options: ModelAccess & {
+    readonly target: SqlClass["target"];
+    readonly reason: string;
+    readonly preview: boolean;
+    readonly revealPii?: boolean;
+  },
+): Promise<ModelSqlWrite> {
+  await refuseHiddenReturning(decl, text);
+  try {
+    const root = await editorRoot(runtime, decl);
+    const tenant = decl.schema.tenancy === undefined ? null : (options.tenant ?? null);
+    const client = scopeModelClient(
+      root,
+      decl.schema,
+      operatorPrincipal(options, tenant, true),
+    ) as unknown as Client;
+    const result = await client.writeSql(text, {
+      reason: options.reason,
+      preview: options.preview,
+      limit: SQL_CONSOLE_ROWS,
+    });
+    return {
+      affected: result.affected,
+      rows: maskRows(namedRows(result), {
+        classifications: buildClassificationMap(decl.classify ?? {}),
+        table: options.target?.name,
+        revealPii: options.revealPii === true,
+      }),
+      truncated: result.truncated,
+    };
+  } catch (error) {
+    throw new Error(statementError(error), { cause: error });
   }
 }

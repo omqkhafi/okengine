@@ -41,6 +41,8 @@ import type { ConsoleSignalRow } from "./signals.ts";
 import type {
   ConsoleStoreRow,
   StoreDeleteInput,
+  StoreSqlOptions,
+  StoreSqlResult,
   StoreEditInput,
   StoreEditResult,
   StoreFileGetInput,
@@ -284,29 +286,8 @@ export interface ConsoleState {
   runStoreSql: (
     ref: ResourceRef,
     sqlText: string,
-    options: {
-      readonly allowWrite: boolean;
-      readonly revealPii?: boolean;
-      readonly tenant?: string;
-      readonly asGate?: string;
-      readonly asUserId?: string;
-      readonly rls?: import("./view-as.ts").ConsoleViewAs;
-      readonly operator?: string;
-    },
-  ) => Promise<{
-    readonly rows: readonly Record<string, unknown>[];
-    readonly truncatedAt?: number;
-    readonly masked: boolean;
-    readonly routedRole: "primary" | "replica";
-    readonly asGate: string | null;
-    readonly asUserId: string | null;
-    readonly gateApplied: boolean;
-    readonly rls: {
-      readonly gate: string | null;
-      readonly userId: string;
-      readonly applied: boolean;
-    };
-  }>;
+    options: Omit<StoreSqlOptions, "manifest">,
+  ) => Promise<StoreSqlResult>;
   /** Engine-native pg_stat_statements + KPIs. */
   queryStoreSqlStats: (ref: ResourceRef) => Promise<import("./store-stats.ts").StoreSqlStatsResult>;
   /** Live lock blocking (query text collapsed unless reveal). */

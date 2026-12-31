@@ -16,7 +16,11 @@ export const StoreSqlIn = z.object({
   ref: z.string().min(1),
   sql: z.string().min(1),
   tenant: z.string().optional(),
-  allowWrite: z.boolean().optional(),
+  /** Run a write and roll it back. */
+  preview: z.boolean().optional(),
+  /** `EDIT`, for a write in production that is not a preview. */
+  confirmation: z.string().optional(),
+  reason: z.string().optional(),
   revealPii: z.boolean().optional(),
   asGate: z.string().min(1).optional(),
   asUserId: z.string().min(1).optional(),
@@ -31,6 +35,8 @@ export const StoreSqlOut = z.object({
   gateApplied: z.boolean(),
   rls: StoreRlsOut.optional(),
   truncatedAt: z.number().optional(),
+  affected: z.number().optional(),
+  preview: z.boolean().optional(),
 });
 
 export const StoreSqlStatsIn = z.object({

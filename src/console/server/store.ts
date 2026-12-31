@@ -34,6 +34,7 @@ import {
   readModelSql,
   SQL_CONSOLE_ROWS,
   writeModelRow,
+  writeModelSql,
   type ModelAccess,
   type ModelTable,
 } from "./model-data.ts";
@@ -57,7 +58,8 @@ import {
   sqlCatalogKind,
   sqlCatalogStoreChildren,
 } from "./sql-catalog.ts";
-import { StoreRefusal } from "./store-refusal.ts";
+import { classifySql, type SqlClass } from "../sql-statement.ts";
+import { requireStoreWrite, StoreRefusal } from "./store-refusal.ts";
 import { statementError } from "./statement-error.ts";
 import type { ConsoleViewAs } from "./view-as.ts";
 
@@ -951,6 +953,7 @@ export async function editStore(
     readonly dryRun?: boolean;
   },
 ): Promise<StoreEditResult> {
+  requireStoreWrite(input.operatorScopes);
   refuseEngineTable(input.ref, input.child);
   const effectRef = (
     input.child && input.ref.startsWith("sql:") ? `sql:${input.child}` : input.ref
@@ -1176,6 +1179,7 @@ export async function deleteStore(
   runtime: StoreRuntime,
   input: StoreDeleteInput,
 ): Promise<{ readonly deleted: number }> {
+  requireStoreWrite(input.operatorScopes);
   const [facet] = input.ref.split(":") as [StoreFacet, string];
   refuseEngineTable(input.ref, input.child);
   let deleted = 0;
@@ -1256,77 +1260,28 @@ export function isKnownConsoleSqlGate(manifest: Manifest | null, name: string): 
   return gate.kind !== "rate" && !name.startsWith("rate:");
 }
 
-/** DML / DDL heads — keep in sync with `isSqlWrite` in the query console. */
-const STORE_SQL_WRITE_HEADS = new Set([
-  "INSERT",
-  "UPDATE",
-  "DELETE",
-  "DROP",
-  "ALTER",
-  "CREATE",
-  "TRUNCATE",
-  "REPLACE",
-  "GRANT",
-  "REVOKE",
-  "VACUUM",
-  "COMMENT",
-  "COPY",
-  "CALL",
-  "REFRESH",
-  "MERGE",
-]);
-
-/**
- * True when console SQL mutates the store (DML / DDL / `EXPLAIN ANALYZE`).
- *
- * @param sql - One statement (already trimmed)
- */
-export function isStoreSqlWrite(sql: string): boolean {
-  const trimmed = sql.trim().replace(/;+\s*$/, "");
-  const head = /^([A-Za-z]+)/.exec(trimmed)?.[1]?.toUpperCase() ?? "";
-  if (head === "EXPLAIN") return /\bANALYZE\b/i.test(trimmed);
-  if (head === "ANALYZE") return true;
-  return STORE_SQL_WRITE_HEADS.has(head);
+/** Options of {@link runStoreSql}. */
+export interface StoreSqlOptions {
+  readonly revealPii?: boolean;
+  readonly tenant?: string;
+  readonly asGate?: string;
+  readonly asUserId?: string;
+  /** The principal signed into the read. */
+  readonly rls?: ConsoleViewAs;
+  /** The operator asking, for the signed context of an OKModel store. */
+  readonly operator?: string;
+  /** The scopes the operator's session holds: a write needs the write scope. */
+  readonly operatorScopes?: readonly string[];
+  /** Run a write and roll it back. */
+  readonly preview?: boolean;
+  /** Why a write runs. Default `"console: sql"`. */
+  readonly reason?: string;
+  /** Manifest (tenancy), for view as. */
+  readonly manifest?: Manifest | null;
 }
 
-/**
- * The one place a write from the SQL box is refused. It comes back with OKModel 0.12.5, which
- * runs one statement in one tenant with a preview.
- */
-function refuseSqlWrite(): never {
-  throw new StoreRefusal(
-    "sqlWrite",
-    "Writing from the SQL box needs OKModel 0.12.5. Edit the row in its table instead: that keeps the tenant and the audit log right.",
-  );
-}
-
-/**
- * Run one read of the SQL box on the viewer login, whose policies and signed context the
- * database applies to the text itself.
- *
- * @param runtime - Store runtime
- * @param ref - SQL store ref
- * @param sqlText - SQL
- * @param options - Write allow + reveal + optional view-as
- */
-export async function runStoreSql(
-  runtime: StoreRuntime,
-  ref: ResourceRef,
-  sqlText: string,
-  options: {
-    readonly allowWrite: boolean;
-    readonly revealPii?: boolean;
-    readonly tenant?: string;
-    readonly asGate?: string;
-    readonly asUserId?: string;
-    /** The principal signed into the read. */
-    readonly rls?: ConsoleViewAs;
-    /** The operator asking, for the signed context of an OKModel store. */
-    readonly operator?: string;
-    /** Manifest (tenancy), for view as. */
-    readonly manifest?: Manifest | null;
-  },
-): Promise<{
+/** What {@link runStoreSql} returns. */
+export interface StoreSqlResult {
   readonly rows: readonly Record<string, unknown>[];
   readonly masked: boolean;
   readonly routedRole: "primary" | "replica";
@@ -1338,25 +1293,117 @@ export async function runStoreSql(
     readonly userId: string;
     readonly applied: boolean;
   };
-  /** Set when the read stopped at this many rows. */
+  /** Set when the statement returned more than this many rows. */
   readonly truncatedAt?: number;
-}> {
+  /** Rows a write changed, or would change. Absent for a read. */
+  readonly affected?: number;
+  /** Set on a write: `true` when it was rolled back. */
+  readonly preview?: boolean;
+}
+
+/** PostgreSQL schemas of the engine's own tables. */
+const ENGINE_SCHEMAS = new Set(["oke", "oke_console"]);
+
+/** The one write the SQL box runs, or the refusal that says why not. */
+async function writeStoreSql(
+  runtime: StoreRuntime,
+  text: string,
+  statement: SqlClass,
+  model: ModelTable["decl"],
+  options: StoreSqlOptions,
+): Promise<StoreSqlResult> {
+  const tenancy = model.schema.tenancy;
+  if (options.rls) {
+    throw new StoreRefusal(
+      "sqlViewAs",
+      "The SQL box writes as you, the operator. Turn view as off to write.",
+    );
+  }
+  if (tenancy !== undefined && tenancy.strategy !== "rls") {
+    throw new StoreRefusal(
+      "sqlTenancy",
+      "With column or composite tenancy a typed write would change every tenant. Edit the row in its table instead.",
+    );
+  }
+  if (tenancy !== undefined && !options.tenant) {
+    throw new StoreRefusal("sqlTenant", "Select a tenant: a write changes one tenant.");
+  }
+  const { target } = statement;
+  if (target && (ENGINE_SCHEMAS.has(target.schema ?? "") || isEngineTable(target.name))) {
+    throw new StoreRefusal(
+      "sqlEngine",
+      "This is an engine table: the Console only reads it.",
+      target.name,
+    );
+  }
+  const preview = options.preview === true;
+  const written = await writeModelSql(runtime, model, text, {
+    tenant: options.tenant,
+    ...(options.operator !== undefined ? { operator: options.operator } : {}),
+    ...(options.operatorScopes !== undefined ? { scopes: options.operatorScopes } : {}),
+    target,
+    reason: options.reason ?? "console: sql",
+    preview,
+    revealPii: options.revealPii === true,
+  });
+  if (!preview && target) {
+    runtime.onWriteEffects({ writes: [`sql:${target.name}` as ResourceRef] });
+  }
+  return {
+    rows: written.rows,
+    masked: !options.revealPii,
+    routedRole: "primary",
+    asGate: null,
+    asUserId: null,
+    gateApplied: false,
+    rls: { gate: null, userId: "", applied: false },
+    affected: written.affected,
+    preview,
+    ...(written.truncated ? { truncatedAt: SQL_CONSOLE_ROWS } : {}),
+  };
+}
+
+/**
+ * Run the statement of the SQL box. A read runs on the viewer login, whose policies and signed
+ * context the database applies to the text itself. One `INSERT`, `UPDATE`, `DELETE` or `MERGE`
+ * runs through `writeSql()` in one tenant. Anything else is refused.
+ *
+ * @param runtime - Store runtime
+ * @param ref - SQL store ref
+ * @param sqlText - SQL
+ * @param options - Operator, tenant, reveal, view-as, preview
+ */
+export async function runStoreSql(
+  runtime: StoreRuntime,
+  ref: ResourceRef,
+  sqlText: string,
+  options: StoreSqlOptions,
+): Promise<StoreSqlResult> {
   const trimmed = sqlText.trim().replace(/;+\s*$/, "");
-  if (isStoreSqlWrite(trimmed)) {
-    if (!options.allowWrite) {
-      throw new Error(
-        "SQL console is read-only by default — write requires console:store.sql:write",
-      );
-    }
-    refuseSqlWrite();
+  const statement = classifySql(trimmed);
+  if (statement.kind === "write") requireStoreWrite(options.operatorScopes);
+  if (statement.kind !== "read" && statement.statements > 1) {
+    throw new StoreRefusal(
+      "sqlBatch",
+      "Run one statement at a time when one of them writes: each statement commits on its own.",
+    );
+  }
+  if (statement.kind === "other") {
+    throw new StoreRefusal(
+      "sqlOther",
+      "The SQL box runs reads, INSERT, UPDATE, DELETE and MERGE. Change the database in the app's schema and a migration.",
+    );
   }
   const rls = options.rls;
   const model = modelStore(runtime, ref);
   if (runtime.modelUrl(model.name) === undefined) {
     throw new StoreRefusal(
       "sqlPglite",
-      "The SQL box needs PostgreSQL: PGlite has no read-only login to run a statement on. Browse the table instead.",
+      "The SQL box needs PostgreSQL: PGlite has no login of its own to run a statement on. Browse the table instead.",
     );
+  }
+  if (statement.kind === "write") {
+    return writeStoreSql(runtime, trimmed, statement, model, options);
   }
   if (rls && model.schema.tenancy?.strategy !== "rls") {
     // Other tenancy filters in the client, which cannot filter a text.
