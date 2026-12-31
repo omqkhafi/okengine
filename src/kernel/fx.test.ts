@@ -534,6 +534,13 @@ describe("fx — wholesale swap", () => {
         upsertTenantRole: async () => {
           throw new Error("auth.upsertTenantRole must not be used");
         },
+        setMemberRole: async () => {
+          throw new Error("auth.setMemberRole must not be used");
+        },
+        removeTenantRole: async () => {
+          throw new Error("auth.removeTenantRole must not be used");
+        },
+        listTenantRoles: async () => [],
       },
       operator: { id: null },
       principal: { userId: "u1", operatorId: null, scopes: new Set(["a"]) },

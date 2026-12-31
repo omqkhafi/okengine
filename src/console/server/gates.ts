@@ -7,16 +7,15 @@
  * ephemeral memory KV so production counters are untouched.
  */
 
+import { createApiKeyStore, type ApiKeyStore } from "../../auth/index.ts";
 import {
-  createApiKeyStore,
   createRoleStore,
   listRoleGrants,
   scopesForRoles,
   setRoleGrants,
   upsertRole,
-  type ApiKeyStore,
   type RoleStore,
-} from "../../auth/index.ts";
+} from "../../auth/roles.ts";
 import { memoryKvDriver } from "../../drivers/memory.ts";
 import {
   createGateRuntime,

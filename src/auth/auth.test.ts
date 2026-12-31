@@ -22,7 +22,6 @@ import {
   createApiKeyStore,
   createOperator,
   createOperatorStore,
-  createRoleStore,
   createSessionStore,
   CrossPlaneError,
   invokeAs,
@@ -30,14 +29,12 @@ import {
   linkOperatorSso,
   removeOperatorCredential,
   rotateRefresh,
-  setRoleGrants,
-  scopesForRoles,
   SessionError,
-  upsertRole,
   updateApiKey,
   userPrincipal,
   assertPlaneAccess,
 } from "./index.ts";
+import { createRoleStore, setRoleGrants, scopesForRoles, upsertRole } from "./roles.ts";
 
 describe("API key allowlist", () => {
   test("hostname entry matches the resolved client IP", async () => {

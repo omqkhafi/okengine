@@ -304,7 +304,9 @@ export function inferEffects(options: InferEffectsOptions): InferredEffects {
     if (chain.rootMethod === "auth" && call === chain.rootCall) {
       const method = chain.methods[1];
       if (method === "listApiKeys") reads.add("auth:api-keys");
-      if (method === "listTenants" || method === "listMembers") reads.add("auth:tenants");
+      if (method === "listTenants" || method === "listMembers" || method === "listTenantRoles") {
+        reads.add("auth:tenants");
+      }
       if (
         method === "createApiKey" ||
         method === "revokeApiKey" ||
@@ -318,8 +320,10 @@ export function inferEffects(options: InferEffectsOptions): InferredEffects {
         method === "createTenant" ||
         method === "deleteTenant" ||
         method === "addMember" ||
+        method === "setMemberRole" ||
         method === "removeMember" ||
-        method === "upsertTenantRole"
+        method === "upsertTenantRole" ||
+        method === "removeTenantRole"
       ) {
         writes.add("auth:tenants");
       }

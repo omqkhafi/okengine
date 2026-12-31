@@ -233,13 +233,15 @@ gate: {
   no longer gives the user. A refresh does the same, so it never brings back a scope the user lost.
   A scope the user gains applies from the next sign-in.
 - The answer is cached for at most **60 s** per session. A role, grant, API key, or tenant-membership
-  change drops the cache at once (`emitAuthChange`; `setRoleGrants`, `revokeApiKey`, `removeMember`
+  change drops the cache at once (`emitAuthChange`; `revokeApiKey`, `removeMember`, `setMemberRole`
   and the other writers in `okengine/auth` call it). The signal is in-process: another instance sees
   the change when its entry expires.
 - A key revoked in another process (a durable key store with `reload`) stops within 60 s. In the
   same process it stops on the next request.
-- Removing a member from a tenant ends that user's sessions in that tenant. Their sessions in other
-  tenants keep working.
+- Removing a member from a tenant ends that user's sessions in that tenant and revokes the API keys
+  they made for it, together with the removal. Their sessions in other tenants keep working.
+- A request's tenant claim is trusted without a membership query; a header, subdomain, or `resolve`
+  is checked. See [Tenancy](/docs/elements/gate/tenancy).
 
 Without `gate.auth.scopes`, a session keeps the scopes it was minted with.
 

@@ -4,7 +4,7 @@
 
 import { describe, expect, test } from "bun:test";
 import type { Manifest } from "../../manifest/types.ts";
-import { createRoleStore } from "../../auth/index.ts";
+import { createRoleStore } from "../../auth/roles.ts";
 import {
   DEV_IDENTITY_LADDER,
   KEEL_SCOPES,

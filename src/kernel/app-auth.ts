@@ -9,8 +9,7 @@ import type { ResolvedGateAuth } from "../auth/config.ts";
 import { auth as authPlugin } from "../auth/plugin.ts";
 import { createAuthHttpBindings, type AuthHttpMaterialization } from "../auth/bindings.ts";
 import { tokenFromCookieHeader } from "../auth/cookies.ts";
-import { createLiveScopes, onAuthChange } from "../auth/live-scopes.ts";
-import { revokeTenantSessions } from "../auth/sessions.ts";
+import { createLiveScopes } from "../auth/live-scopes.ts";
 import { setActiveGateAuthContext, type ActiveGateAuthContext } from "../auth/method-context.ts";
 import type { ResolvedGateConfig } from "../elements/gate/config.ts";
 import {
@@ -117,18 +116,6 @@ export function wireGateAuth(options: WireGateAuthOptions): WiredGateAuth {
     now: auth.now ?? options.now,
     ...(liveScopes !== undefined ? { liveScopes } : {}),
     ...(auth.oauthResource !== undefined ? { oauth: auth.oauthResource } : {}),
-  });
-
-  // A member removed from a tenant, or a tenant deleted, ends that tenant's sessions.
-  onAuthChange((change) => {
-    if (change.kind === "membership" && change.removed === true) {
-      void revokeTenantSessions(
-        authBinding.sessions,
-        change.tenantId,
-        change.userId,
-        authBinding.now(),
-      ).catch((error) => console.error("oke auth: revoking a tenant's sessions failed", error));
-    }
   });
 
   let plugged: PluginDef["oauthResource"];

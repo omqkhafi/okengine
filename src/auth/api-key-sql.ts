@@ -32,7 +32,7 @@ export async function persistApiKeyRow(
   table: string = engineRef(AUTH_TABLES.apiKeys),
 ): Promise<void> {
   await sql.execute(
-    `INSERT INTO ${table} (
+    `INSERT INTO ${table} AS k (
       id, plane, hash, name, scopes, expires_at, rate_limit, ip_allowlist,
       creator_id, creator_scopes, created_at, last_used_at, revoked_at, tenant_id
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -46,7 +46,8 @@ export async function persistApiKeyRow(
       creator_id = excluded.creator_id,
       creator_scopes = excluded.creator_scopes,
       last_used_at = excluded.last_used_at,
-      revoked_at = excluded.revoked_at,
+      -- A revocation is final: a copy read before it must not undo it.
+      revoked_at = COALESCE(k.revoked_at, excluded.revoked_at),
       tenant_id = excluded.tenant_id`,
     [
       row.id,

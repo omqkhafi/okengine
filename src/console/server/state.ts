@@ -10,9 +10,9 @@ import {
   type ApiKeyStore,
   type OperatorInviteStore,
   type OperatorStore,
-  type RoleStore,
   type SessionStore,
 } from "../../auth/index.ts";
+import { type RoleStore } from "../../auth/roles.ts";
 import type {
   AccessEffectivePermissions,
   AccessKeyBlastRadius,
@@ -897,7 +897,6 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
             apiKeys: state.apiKeys,
             invites: state.invites,
             identities: state.identities,
-            roleMembers: state.roleMembers,
           },
           input,
         );

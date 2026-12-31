@@ -21,14 +21,12 @@ import {
   revokePrincipalSessions,
   rotateApiKey,
   updateApiKey,
-  setRoleGrants,
-  scopesForRoles,
   type ApiKeyStore,
   type OperatorInviteStore,
   type OperatorStore,
-  type RoleStore,
   type SessionStore,
 } from "../../auth/index.ts";
+import { setRoleGrants, scopesForRoles, type RoleStore } from "../../auth/roles.ts";
 import { deriveModuleActions } from "../../elements/gate.ts";
 import type { Manifest } from "../../manifest/types.ts";
 import type { WideEvent } from "../../runs/types.ts";

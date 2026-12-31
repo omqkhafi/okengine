@@ -237,6 +237,8 @@ const BUILTIN_RESOURCES: Readonly<Record<string, ScopeResource>> = {
   store: { fields: ["sql", "kv", "files", "index"], actions: ["read", "write"] },
   signals: { actions: ["replay"] },
   vault: { actions: ["read"] },
+  // Valid inside a tenant (`gate.auth.tenant`). An app's `tenant` unit or table adds to it.
+  tenant: { actions: ["members", "roles", "delete"] },
 };
 
 /** Operator scopes that come from Console flows rather than {@link OPERATOR_SCOPES}. */

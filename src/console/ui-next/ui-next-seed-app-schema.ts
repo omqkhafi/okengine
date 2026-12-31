@@ -57,11 +57,13 @@ function authTablesFromSchema(): Record<string, Table> {
       action: col("text"),
     },
   };
-  tables[AUTH_TABLES.identityRoles] = {
+  // The Console's operator plane keeps its roles; an app's are declared with `roles()`.
+  tables[AUTH_TABLES.roles] = {
     columns: {
       id: col("text", { primaryKey: true }),
-      identity_id: col("text"),
-      role_id: col("text"),
+      name: col("text"),
+      plane: col("text"),
+      description: col("text", { nullable: true }),
     },
   };
   return tables;
@@ -265,19 +267,6 @@ export const UI_NEXT_SEED_APP_SYSTEM_ROWS: Readonly<Record<string, readonly obje
     created_at: NOW,
     updated_at: NOW,
   })),
-  [AUTH_TABLES.identityRoles]: [
-    ...LADDER.filter((p) => p.role !== "guest").map((p) => ({
-      id: `ir_${p.id}_${p.role}`,
-      identity_id: p.id,
-      role_id: `role_${p.role}`,
-    })),
-    ...STORY.map((p) => ({
-      id: `ir_${p.id}_member`,
-      identity_id: p.id,
-      role_id: "role_member",
-    })),
-    { id: "ir_idn_aria_pm", identity_id: "idn_aria", role_id: "role_project_manager" },
-  ],
   [AUTH_TABLES.roles]: Object.keys(KEEL_LADDER_GRANTS).map((role) => ({
     id: `role_${role}`,
     name: role,

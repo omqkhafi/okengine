@@ -142,8 +142,13 @@ on(
 | `fx.auth.updateApiKey(id, …)`                                                  | `write` `auth:api-keys` | Name / scopes / expiry / allowlist / rate. Re-attenuates                                           |
 | `fx.auth.listTenants()`                                                        | `read` `auth:tenants`   | Memberships for the live session. Session only                                                     |
 | `fx.auth.switchTenant(id)`                                                     | `write` `auth:tenants`  | New access+refresh, new family, `tid` on both. Never Set-Cookie. Session only                      |
-| `fx.auth.createTenant({ name, slug?, id? })`                                   | `write` `auth:tenants`  | Creator becomes a member. Session only                                                             |
-| `fx.auth.upsertTenantRole({ tenantId, roleName, scopes })`                     | `write` `auth:tenants`  | Application scopes only — `console:*` is unknown_scope                                             |
+| `fx.auth.createTenant({ name, slug?, id? })`                                   | `write` `auth:tenants`  | Creator becomes `owner`. Session only                                                              |
+| `fx.auth.deleteTenant(id)`                                                     | `write` `auth:tenants`  | Needs `tenant:delete`. Ends its sessions and keys                                                  |
+| `fx.auth.addMember({ tenantId, userId, role? })` / `.setMemberRole`            | `write` `auth:tenants`  | Needs `tenant:members`. `addMember` never changes a role                                           |
+| `fx.auth.removeMember(tenantId, userId, { keepKeys? })`                        | `write` `auth:tenants`  | Needs `tenant:members`, or be that member. The last owner stays                                    |
+| `fx.auth.listMembers(id)` / `.listTenantRoles(id)`                             | `read` `auth:tenants`   | Members only                                                                                       |
+| `fx.auth.upsertTenantRole({ tenantId, roleName, scopes })`                     | `write` `auth:tenants`  | Needs `tenant:roles`. Application scopes only — `console:*` is unknown_scope                       |
+| `fx.auth.removeTenantRole(id, roleName)`                                       | `write` `auth:tenants`  | Needs `tenant:roles`. Refused while a member has it                                                |
 
 `fx.call` starts the callee with an **empty** `fx.auth` (fail-closed) and propagates `fx.tenant.id`.
 Read `fx.principal` for audit — it does not copy into `fx.auth`. Passing a Flow handle types

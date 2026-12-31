@@ -28,6 +28,7 @@ const ENTRIES: readonly { readonly src: string; readonly out: string }[] = [
   { src: "src/kernel/fx-runtime.ts", out: "dist/fx-runtime.js" },
   { src: "src/kernel/client-descriptor.ts", out: "dist/client-descriptor.js" },
   { src: "src/auth/config.ts", out: "dist/auth-config.js" },
+  { src: "src/auth/tenant-host.ts", out: "dist/auth-tenant-host.js" },
   { src: "src/kernel/fx-auth-keys.ts", out: "dist/fx-auth-keys.js" },
   { src: "src/kernel/fx-auth-tenants.ts", out: "dist/fx-auth-tenants.js" },
   { src: "src/kernel/fx-tenant-store.ts", out: "dist/fx-tenant-store.js" },

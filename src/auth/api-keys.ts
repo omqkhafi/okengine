@@ -9,11 +9,13 @@
  */
 
 import { lookup as dnsLookup } from "node:dns/promises";
+import { engineRef } from "../drivers/engine-schema.ts";
+import type { SqlConnection } from "../drivers/types.ts";
 import { parseDurationMs } from "../elements/clock/duration.ts";
 import { assertAttenuated } from "./attenuation.ts";
 import { emitAuthChange, SCOPE_CACHE_TTL_MS } from "./live-scopes.ts";
 import type { AuthPlane } from "./planes.ts";
-import type { ApiKeyRow } from "./tables.ts";
+import { AUTH_TABLES, type ApiKeyRow } from "./tables.ts";
 import { newId } from "../kernel/new-id.ts";
 
 /** Capability / Manifest resource for `fx.auth` key methods. */
@@ -306,6 +308,45 @@ export async function revokeUserApiKeys(
     await persistRow(store, row);
     emitAuthChange({ kind: "key", keyId: row.id });
   }
+}
+
+/**
+ * Revoke the API keys of a tenant: those `userId` made for it, or all of them.
+ * With `within`, the table is written on that transaction and the returned
+ * work brings this process up to date after the commit.
+ *
+ * @param store - Key store
+ * @param tenantId - Tenant of the keys
+ * @param userId - Creator (user plane), or every key of the tenant
+ * @param at - Revocation time
+ * @param within - Open SQL transaction
+ */
+export async function revokeTenantApiKeys(
+  store: ApiKeyStore,
+  tenantId: string,
+  userId: string | undefined,
+  at: number,
+  within?: SqlConnection,
+): Promise<() => Promise<void>> {
+  if (within) {
+    await within.query(
+      `UPDATE ${engineRef(AUTH_TABLES.apiKeys)} SET revoked_at = ?
+       WHERE tenant_id = ? AND revoked_at IS NULL${
+         userId === undefined ? "" : " AND plane = 'user' AND creator_id = ?"
+       }`,
+      userId === undefined ? [at, tenantId] : [at, tenantId, userId],
+    );
+  }
+  return async () => {
+    if (!within) await store.reload?.();
+    for (const row of store.keys.values()) {
+      if (row.tenantId !== tenantId || row.revokedAt !== null) continue;
+      if (userId !== undefined && (row.plane !== "user" || row.creatorId !== userId)) continue;
+      row.revokedAt = at;
+      await persistRow(store, row);
+      emitAuthChange({ kind: "key", keyId: row.id });
+    }
+  };
 }
 
 /**

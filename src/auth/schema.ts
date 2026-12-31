@@ -38,7 +38,6 @@ export type AuthCoreModel =
   | "session"
   | "refreshToken"
   | "verification"
-  | "roles"
   | "apiKeys";
 
 /** Default logical → physical field map per model. */
@@ -101,12 +100,6 @@ export const AUTH_MODEL_DEFAULT_FIELDS: Readonly<
     phone: "phone",
     sessionId: "session_id",
   },
-  roles: {
-    id: "id",
-    name: "name",
-    plane: "plane",
-    description: "description",
-  },
   apiKeys: {
     id: "id",
     plane: "plane",
@@ -131,7 +124,6 @@ export const AUTH_MODEL_DEFAULT_TABLES: Readonly<Record<AuthCoreModel, string>> 
   session: AUTH_TABLES.sessions,
   refreshToken: AUTH_TABLES.refreshTokens,
   verification: AUTH_TABLES.verifications,
-  roles: AUTH_TABLES.roles,
   apiKeys: AUTH_TABLES.apiKeys,
 };
 
@@ -171,7 +163,6 @@ export interface AuthSchemaOptions {
   readonly session?: AuthModelOptions;
   readonly refreshToken?: AuthModelOptions;
   readonly verification?: AuthModelOptions;
-  readonly roles?: AuthModelOptions;
   readonly apiKeys?: AuthModelOptions;
 }
 
@@ -199,7 +190,6 @@ const CORE_SQL_TYPES: Readonly<Record<string, AuthColumnSqlType>> = {
   usedAt: "INTEGER",
   identifier: "TEXT",
   value: "TEXT",
-  description: "TEXT",
   scopes: "TEXT",
   audience: "TEXT",
   lastUsedAt: "INTEGER",

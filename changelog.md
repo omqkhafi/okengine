@@ -16,6 +16,21 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### App auth
 
+- **Tenants live in the database, and they were only in memory before.** An app with `gate.auth.tenant` and a `store.sql` needs `okeTenantTables` (with `okeAuthTables`) from `okengine/tables` in its schema, or boot stops with `OKE1115`. **Before the new version starts**, run `oke db generate` and `oke migrate`, then insert your tenants and one owner each. Until a tenant's row exists its id is free: the first person to call `createTenant({ id: "acme" })` owns `acme`, and your rows with that tenant id are theirs. Take ids and user ids from your own data:
+
+  ```sql
+  insert into oke.oke_tenants (id, name, slug, created_at, created_by)
+  values ('acme', 'Acme', 'acme', (extract(epoch from now()) * 1000)::bigint, '<owner user id>');
+
+  insert into oke.oke_tenant_members (id, tenant_id, user_id, role, created_at)
+  values (gen_random_uuid()::text, 'acme', '<owner user id>', 'owner', (extract(epoch from now()) * 1000)::bigint);
+  ```
+
+  Run the SQL as the migration role, once per tenant. Other members and the tenant's own roles can be added afterwards with `addMember` and `upsertTenantRole`.
+
+- **What a member may do is checked, not only that they are a member.** The creator of a tenant is its `owner`. Adding, changing and removing members needs `tenant:members`, roles need `tenant:roles`, deleting needs `tenant:delete`; `owner` has all three. Nobody gives or takes away scopes they do not hold, the last owner stays, and an unknown role or user is refused. A deleted tenant's id is never reused. `addMember` no longer changes an existing member's role (use `setMemberRole`). `upsertTenantRole` refuses a name declared in code (`owner` and `member` without `gate.auth.tenant.roles`). See [Tenancy](/docs/elements/gate/tenancy).
+- **Removing a member ends their API keys for the tenant** (`keepKeys: true` keeps them), with their sessions there, in one transaction.
+- **Changed exports.** The tenant functions of `okengine/auth` (`createTenant`, `deleteTenant`, `addMember`, `removeMember`, `isMember`, `getMember`, `listMembers`, `listTenantIds`, `listTenantsForUser`, `upsertTenantRole`) return promises. `TenantStore` no longer has `tenants`, `members` or `roles` maps. `tenantScopesForMember` and `tenantRoleForMember` are removed. New: `roles()`, `TeamRoles`, `TENANT_SCOPES`, `OWNER_ROLE`, `setMemberRole`, `removeTenantRole`, `listTenantRoles`, `createSqlTenantStore`. The role store is no longer public: `createRoleStore`, `upsertRole`, `setRoleGrants`, the other role functions, `RoleRow` and `RoleGrantRow` are removed, as are the `gate.auth.roles` model option and `oke_roles` / `oke_role_grants` from `oke schema generate`. A custom `SessionStore` needs `revokeTenant(tenantId, userId, at, within?)`.
 - **The MCP OAuth server keeps its grants in the database.** An app that plugs `mcpOauth()` and has a `store.sql` needs `okeOauthTables` (with `okeAuthTables`) from `okengine/tables` in its schema, or boot stops with `OKE1115`. Run `oke db generate` and `oke migrate` before the new version starts. Clients sign in once more: the old grants were in process memory. It also needs `gate.auth.secret` or `OKE_AUTH_SECRET`, which seals the signing key.
 - **`mcpOauthConsentFlows(...).view` takes `{ pendingId, userId }`** and refuses another user's request.
 - **Client metadata is fetched from public addresses only**, without redirects. A `client_id` on the issuer's own host or a private network is refused; pass `fetchDoc` to allow one.
@@ -199,6 +214,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - `oke dev` writes `OKE_CONTEXT_KEY` to `.env.local`; `oke doctor` reports a missing or short key, a key table the app login can reach, and clock skew.
 
 ### ✨ Added
+
+#### App auth
+
+- **Roles of a tenant in code.** `roles()` from `okengine/auth`, passed as `gate.auth.tenant.roles`; plain data, checked at boot, never copied to the database. `fx.auth.setMemberRole`, `removeTenantRole` and `listTenantRoles`. `okeTenantTables` in `okengine/tables`.
 
 #### Audit log
 
@@ -771,6 +790,14 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - The run record's `principal` is now the Principal's id (`fx.identity.id`) on every surface: `service:<key id>` for an API key call, `system:<handler>` for a worker or Clock job, the user id for an operator acting as a user. Before, it was the signed-in user (or the operator on the operator plane), so a key call showed the key's creator. The record gains `actor` (and a Parquet column) when the Principal has one: the operator for view-as, the creator for an API key. `subjectId` for crypto-shredding is unchanged.
 
 ### 🔒 Security
+
+#### Tenants
+
+- **Any member of a tenant was its admin, in v0.24.1 too.** Only membership was checked. A member could give their own role any scope of the app with `upsertTenantRole`, change a role with `addMember`, remove the creator, and delete the tenant.
+- **A tenant could be taken over after a restart, in v0.24.1 too.** The registry was in process memory, so after a restart or deploy, anyone signed in could call `createTenant` with an existing tenant's id and become its member, with the app's rows of that tenant.
+- **Per-tenant schedules stopped on a restart, in v0.24.1 too.** Boot knew no tenant ids and marked the rows orphaned.
+- **A tenant could be left with no member, and a member could have a role that does not exist, in v0.24.1 too.**
+- **A revoked API key could work again, in v0.24.1 too.** An instance that had not seen the revocation wrote the key back when it recorded a use. A revocation is now never cleared by a later write.
 
 #### Sign-ins
 

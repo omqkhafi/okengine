@@ -239,6 +239,7 @@ async function executeInLocale(
             gateConfig.auth.tenantStore,
             flowTenantScoped,
             flowDef.plane,
+            now,
           ) as object)
         : {}),
     });

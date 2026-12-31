@@ -6,6 +6,7 @@
  * something the app does not have, or sits on the wrong plane.
  */
 
+import type { TeamRoles } from "./team-roles.ts";
 import type { GateDecl } from "../elements/gate.ts";
 import type { ClockDecl } from "../elements/clock.ts";
 import type { SignalDecl } from "../elements/signal.ts";
@@ -27,6 +28,8 @@ export interface BootScopeInput {
   /** `access()` policies on an OKModel schema name scopes too. */
   readonly stores?: readonly StoreDecl[];
   readonly manifest?: Manifest;
+  /** `gate.auth.tenant.roles`. */
+  readonly tenantRoles?: TeamRoles;
   /** What the app has. Default: derived from the Manifest; without one, grammar and plane only. */
   readonly scopes?: ScopeCatalog;
 }
@@ -38,6 +41,11 @@ export interface BootScopeInput {
  */
 export function declaredScopesOf(input: BootScopeInput): DeclaredScope[] {
   const out: DeclaredScope[] = [];
+  for (const name of input.tenantRoles?.names ?? []) {
+    for (const scope of input.tenantRoles!.scopesOf(name)) {
+      out.push({ scope, where: `gate.auth.tenant.roles "${name}"`, plane: "user" });
+    }
+  }
   for (const g of input.gates ?? []) {
     if (g.kind !== "policy") continue;
     for (const scope of g.scopes ?? []) out.push({ scope, where: `gate "${g.name}"` });

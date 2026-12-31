@@ -17,8 +17,7 @@ export const AUTH_TABLES = {
   // User plane
   identities: "oke_identities",
   credentials: "oke_credentials",
-  identityRoles: "oke_identity_roles",
-  // Shared grammar, separate grants
+  // The Console's operator roles; an app's roles are declared with `roles()`
   roles: "oke_roles",
   roleGrants: "oke_role_grants",
   apiKeys: "oke_api_keys",

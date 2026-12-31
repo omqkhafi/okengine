@@ -11,7 +11,7 @@ import { resolveRequestTenant } from "./tenant-resolve.ts";
 describe("resolveRequestTenant", () => {
   test("claim trusts tid without a membership query", async () => {
     const store = createTenantStore();
-    const result = resolveRequestTenant({
+    const result = await resolveRequestTenant({
       config: resolveTenantAuth(true),
       auth: { userId: "u1", scopes: new Set() },
       claimTenantId: "not-a-member",
@@ -24,7 +24,7 @@ describe("resolveRequestTenant", () => {
   test("header never trusts a non-member", async () => {
     const store = createTenantStore();
     await createTenant(store, { name: "Acme", createdBy: "owner", id: "acme" });
-    const result = resolveRequestTenant({
+    const result = await resolveRequestTenant({
       config: resolveTenantAuth({ source: "header" }),
       auth: { userId: "u1", scopes: new Set() },
       claimTenantId: null,
@@ -45,7 +45,7 @@ describe("resolveRequestTenant", () => {
   test("header accepts a real membership", async () => {
     const store = createTenantStore();
     await createTenant(store, { name: "Acme", createdBy: "u1", id: "acme" });
-    const result = resolveRequestTenant({
+    const result = await resolveRequestTenant({
       config: resolveTenantAuth({ source: "header" }),
       auth: { userId: "u1", scopes: new Set() },
       claimTenantId: null,
@@ -55,9 +55,9 @@ describe("resolveRequestTenant", () => {
     expect(result.id).toBe("acme");
   });
 
-  test("required + authenticated + no tenant is Forbidden tenant_required", () => {
+  test("required + authenticated + no tenant is Forbidden tenant_required", async () => {
     const store = createTenantStore();
-    const result = resolveRequestTenant({
+    const result = await resolveRequestTenant({
       config: resolveTenantAuth({ required: true }),
       auth: { userId: "u1", scopes: new Set() },
       claimTenantId: null,
@@ -74,7 +74,7 @@ describe("resolveRequestTenant", () => {
 
   test("resolve callback still checks membership unless authoritative", async () => {
     const store = createTenantStore();
-    const denied = resolveRequestTenant({
+    const denied = await resolveRequestTenant({
       config: resolveTenantAuth({
         source: "resolve",
         resolve: () => "ghost",
@@ -86,7 +86,7 @@ describe("resolveRequestTenant", () => {
     expect(denied.failure && isFlowFailure(denied.failure)).toBe(true);
 
     await createTenant(store, { name: "Acme", createdBy: "u1", id: "acme" });
-    const trusted = resolveRequestTenant({
+    const trusted = await resolveRequestTenant({
       config: resolveTenantAuth({
         source: "resolve",
         authoritative: true,
