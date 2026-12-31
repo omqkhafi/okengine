@@ -62,6 +62,13 @@ export interface VerificationDelivery {
 export interface VerificationStore {
   /** Store a new challenge (hashed value recommended). */
   add(row: VerificationRow): Promise<void>;
+  /**
+   * Store a challenge under a fixed id, atomically, unless an unused, unexpired
+   * one already holds it: then that one stays, with its guesses.
+   */
+  renew(row: VerificationRow): Promise<void>;
+  /** An unused, unexpired challenge by its id. */
+  find(id: string, now: number): Promise<VerificationRow | undefined>;
   /** The newest unused, unexpired challenge for an identifier. */
   findActive(identifier: string, now: number): Promise<VerificationRow | undefined>;
   /** Use up every unused challenge of an identifier (a fresh request). */
@@ -111,6 +118,14 @@ export function createVerificationStore(): VerificationStore {
     async add(row) {
       for (const [id, old] of rows) if (old.expiresAt <= row.createdAt) rows.delete(id);
       rows.set(row.id, { ...row });
+    },
+    async renew(row) {
+      const old = rows.get(row.id);
+      if (!old || !active(old, row.createdAt)) rows.set(row.id, { ...row });
+    },
+    async find(id, now) {
+      const row = rows.get(id);
+      return row && active(row, now) ? { ...row } : undefined;
     },
     async findActive(identifier, now) {
       let newest: VerificationRow | undefined;

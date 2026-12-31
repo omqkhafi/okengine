@@ -206,6 +206,8 @@ export function createSqlSessionStore(
         return [];
       }
       // One session per principal: a lock makes two sign-ins take turns.
+      const mine = (row: SessionRow): boolean =>
+        row.plane === session.plane && row.principalId === session.principalId;
       const replace = async (conn: SqlConnection): Promise<readonly string[]> => {
         await ask(conn, "SELECT pg_advisory_xact_lock(hashtext(?))", [
           `oke.session:${session.plane}:${session.principalId}`,
@@ -214,7 +216,7 @@ export function createSqlSessionStore(
           principalFamilies,
           [session.plane, session.principalId],
           session.createdAt,
-          (row) => row.plane === session.plane && row.principalId === session.principalId,
+          mine,
           conn,
         );
         await insert(conn, session, token);
@@ -225,6 +227,10 @@ export function createSqlSessionStore(
       } catch (error) {
         if (error instanceof AuthStoreUnavailableError) throw error;
         throw new AuthStoreUnavailableError(error);
+      } finally {
+        // Until the commit, another connection still reads the old session as
+        // valid: what was cached meanwhile is dropped too.
+        forget(mine);
       }
     },
 

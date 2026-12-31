@@ -9,6 +9,7 @@ import type { SqlConnection } from "../drivers/types.ts";
 import type { ResolvedGateAuth } from "./config.ts";
 import { hostBinding } from "./host-stores.ts";
 import { createSqlIdentityStore } from "./identity-sql.ts";
+import { createSqlPasskeyStore } from "./passkey-sql.ts";
 import {
   AUTH_MODEL_DEFAULT_FIELDS,
   AUTH_MODEL_DEFAULT_TABLES,
@@ -16,12 +17,13 @@ import {
 } from "./schema.ts";
 import { createSqlSessionStore } from "./session-sql.ts";
 import { AUTH_TABLES } from "./tables.ts";
+import { createSqlTwoFactorStore } from "./two-factor-sql.ts";
 import { createSqlVerificationStore } from "./verification-sql.ts";
 
 /** The parts of `gate.auth` boot binds. */
 export type HostAuthStores = Pick<
   ResolvedGateAuth,
-  "sessions" | "identities" | "verifications" | "schema"
+  "sessions" | "identities" | "verifications" | "twoFactors" | "passkeys" | "schema"
 >;
 
 /** Models the engine writes under fixed table and column names. */
@@ -74,14 +76,20 @@ export async function bindHostAuthSql(conn: SqlConnection, auth: HostAuthStores)
   const identities = hostBinding(auth.identities);
   const sessions = auth.sessions === undefined ? undefined : hostBinding(auth.sessions);
   const verifications = hostBinding(auth.verifications);
+  const twoFactors = hostBinding(auth.twoFactors);
+  const passkeys = hostBinding(auth.passkeys);
   await requireEngineTables(conn, "built-in auth", [
     ...(identities ? [engineRef(AUTH_TABLES.identities), engineRef(AUTH_TABLES.credentials)] : []),
     ...(sessions ? [engineRef(AUTH_TABLES.sessions), engineRef(AUTH_TABLES.refreshTokens)] : []),
     ...(verifications ? [engineRef(AUTH_TABLES.verifications)] : []),
+    ...(twoFactors ? [engineRef(AUTH_TABLES.twoFactor)] : []),
+    ...(passkeys ? [engineRef(AUTH_TABLES.passkeys)] : []),
   ]);
   identities?.(createSqlIdentityStore(conn));
   sessions?.(createSqlSessionStore(conn));
   verifications?.(createSqlVerificationStore(conn));
+  twoFactors?.(createSqlTwoFactorStore(conn));
+  passkeys?.(createSqlPasskeyStore(conn));
 }
 
 /** Runtime that can open the app's shared primary SQL connection. */

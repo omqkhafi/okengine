@@ -276,116 +276,193 @@ export function getUserById(
   return store.findUser(id);
 }
 
-/** Options for {@link linkOrProvision}. */
-export interface LinkOrProvisionOptions {
-  /** Provider name (`magic-link`, `otp`, `passkey`, `username`, `anonymous`). */
+/** A sign-in method: the provider and its id for the account. */
+export interface SignInMethod {
+  /** Provider name (`otp`, `passkey`, `username`, `anonymous`, `oauth:google`, …). */
   readonly provider: string;
   /** Provider-scoped subject (email, phone, username, credential id). */
   readonly providerAccountId: string;
-  /** Email to attach to a freshly provisioned user (normalized by the store). */
-  readonly email?: string;
-  /** Email-verified claim (only when provisioning). */
-  readonly emailVerified?: boolean;
-  /** Display name when provisioning. */
-  readonly name?: string;
-  /** Optional password hash for the account row. */
-  readonly passwordHash?: string | null;
-  /** Currently authenticated `fx.auth.userId`, when the request is authenticated. */
-  readonly currentUserId?: string;
-  /** Injectable clock. */
-  readonly now?: () => number;
 }
 
-/** Result of {@link linkOrProvision}. */
+/** A user and the sign-in method that leads to them. */
 export interface LinkedCredential {
   readonly user: UserIdentityRow;
   readonly account: UserAccountRow;
-  /** `true` when a new account was written (vs plain sign-in resolution). */
+  /** `true` when this call wrote the account. */
   readonly created: boolean;
 }
 
 /**
- * The single shared credential-write path across Gate auth method plugins.
- *
- * Enforces the locked account-linking rule centrally:
- * - An existing `provider:providerAccountId` resolves to its user (sign-in).
- * - A new credential may attach to an existing user ONLY when the request is
- *   already authenticated as that user (`currentUserId` matches).
- * - An unauthenticated new credential whose email is already owned by another
- *   user is REFUSED (`email_in_use`) — never auto-linked by email match alone.
+ * Who a **proven** sign-in belongs to. Call it only once the caller has proved
+ * they hold the method (password, code, provider assertion): the answer is a
+ * user to sign in. It writes nothing.
  *
  * @param store - Shared identity store
- * @param options - Credential + linking context
+ * @param method - Proven sign-in method
+ * @returns `undefined` when no user has this method
  */
-export async function linkOrProvision(
+export async function resolveSignIn(
   store: IdentityStore,
-  options: LinkOrProvisionOptions,
+  method: SignInMethod,
+): Promise<LinkedCredential | undefined> {
+  const account = await store.findAccount(method.provider, method.providerAccountId);
+  if (!account) return undefined;
+  const user = await store.findUser(account.userId);
+  return user ? { user, account, created: false } : undefined;
+}
+
+/** Options for {@link linkAccount}. */
+export interface LinkAccountOptions extends SignInMethod {
+  /** The **signed-in** user the method is added to. */
+  readonly userId: string;
+  /** Email the method asserts; refused when another user has it. */
+  readonly email?: string;
+  /** Injectable clock. */
+  readonly now?: () => number;
+}
+
+/**
+ * Add a sign-in method to the signed-in user. A method the user already has is
+ * left as it is. One that belongs to someone else is refused.
+ *
+ * @param store - Shared identity store
+ * @param options - Signed-in user and the method
+ * @throws IdentityError `account_taken` or `email_conflict`
+ */
+export async function linkAccount(
+  store: IdentityStore,
+  options: LinkAccountOptions,
 ): Promise<LinkedCredential> {
   try {
     return await linkOnce(store, options);
   } catch (err) {
-    // A concurrent caller wrote the same email or provider id: read again.
+    // A concurrent caller wrote the same user or provider id: read again.
     if (!isTaken(err)) throw err;
     return linkOnce(store, options);
   }
 }
 
-function isTaken(err: unknown): boolean {
-  return err instanceof IdentityError && /^(email|account)_taken$/.test(err.code);
-}
-
 async function linkOnce(
   store: IdentityStore,
-  options: LinkOrProvisionOptions,
+  options: LinkAccountOptions,
 ): Promise<LinkedCredential> {
-  const { provider, providerAccountId } = options;
-  const now = options.now ?? (() => Date.now());
-
-  // 1. Existing credential → plain sign-in resolution (no linking needed).
+  const { userId, provider, providerAccountId } = options;
   const linked = await store.findAccount(provider, providerAccountId);
-  if (linked) {
-    const user = await store.findUser(linked.userId);
-    if (user) return { user, account: linked, created: false };
+  if (linked && linked.userId !== userId) {
+    throw new IdentityError("account_taken", "sign-in method already registered");
   }
+  const existing = await store.findUser(userId);
+  if (linked && existing) return { user: existing, account: linked, created: false };
 
   const email = options.email ? normalizeEmail(options.email) : undefined;
   const emailOwner = email ? await store.findUserByEmail(email) : undefined;
-  if (emailOwner) {
-    if (options.currentUserId) {
-      if (emailOwner.id !== options.currentUserId) {
-        throw new IdentityError("email_conflict", "email belongs to another user");
-      }
-    } else {
-      throw new IdentityError("email_in_use", "email already registered to another credential");
-    }
+  if (emailOwner && emailOwner.id !== userId) {
+    throw new IdentityError("email_conflict", "email belongs to another user");
   }
 
-  const t = now();
-  const userId = options.currentUserId ?? newId();
-  const existingUser = await store.findUser(userId);
-  const user: UserIdentityRow = existingUser ?? {
-    id: userId,
-    email: email ?? "",
-    name: options.name?.trim() || (email ? email.split("@")[0] || "user" : "user"),
-    emailVerified: options.emailVerified === true,
-    status: "active",
-    createdAt: t,
-    updatedAt: t,
-    extra: {},
-  };
+  const t = (options.now ?? (() => Date.now()))();
   const account: UserAccountRow = {
     id: newId(),
     userId,
+    provider,
+    providerAccountId,
+    passwordHash: null,
+    createdAt: t,
+    updatedAt: t,
+  };
+  if (existing) {
+    await store.createAccount(account);
+    return { user: existing, account, created: true };
+  }
+  const user = newUser({ id: userId, ...(email ? { email } : {}), now: t });
+  await store.createUser(user, account);
+  return { user, account, created: true };
+}
+
+/** Options for {@link provisionUser}. */
+export interface ProvisionUserOptions extends SignInMethod {
+  /** Email of the new user. */
+  readonly email?: string;
+  /** Whether the email is proven. */
+  readonly emailVerified?: boolean;
+  /** Display name. */
+  readonly name?: string;
+  /** Password hash kept on the account row. */
+  readonly passwordHash?: string | null;
+  /** Injectable clock. */
+  readonly now?: () => number;
+}
+
+/**
+ * Create a **new** user with its first sign-in method, in one write. It never
+ * returns a user that was already there.
+ *
+ * @param store - Shared identity store
+ * @param options - Method and profile
+ * @throws IdentityError `account_taken` when the method exists, `email_in_use`
+ *   when another user has the email
+ */
+export async function provisionUser(
+  store: IdentityStore,
+  options: ProvisionUserOptions,
+): Promise<LinkedCredential> {
+  const { provider, providerAccountId } = options;
+  if (await store.findAccount(provider, providerAccountId)) {
+    throw new IdentityError("account_taken", "sign-in method already registered");
+  }
+  const email = options.email ? normalizeEmail(options.email) : undefined;
+  const inUse = () =>
+    new IdentityError("email_in_use", "email already registered to another credential");
+  if (email && (await store.findUserByEmail(email))) throw inUse();
+
+  const t = (options.now ?? (() => Date.now()))();
+  const user = newUser({
+    id: newId(),
+    now: t,
+    ...(email ? { email } : {}),
+    ...(options.name !== undefined ? { name: options.name } : {}),
+    emailVerified: options.emailVerified === true,
+  });
+  const account: UserAccountRow = {
+    id: newId(),
+    userId: user.id,
     provider,
     providerAccountId,
     passwordHash: options.passwordHash ?? null,
     createdAt: t,
     updatedAt: t,
   };
-
-  if (existingUser) await store.createAccount(account);
-  else await store.createUser(user, account);
+  try {
+    await store.createUser(user, account);
+  } catch (err) {
+    if (err instanceof IdentityError && err.code === "email_taken") throw inUse();
+    throw err;
+  }
   return { user, account, created: true };
+}
+
+function newUser(input: {
+  readonly id: string;
+  readonly now: number;
+  readonly email?: string;
+  readonly name?: string;
+  readonly emailVerified?: boolean;
+}): UserIdentityRow {
+  const email = input.email ?? "";
+  return {
+    id: input.id,
+    email,
+    name: input.name?.trim() || (email ? email.split("@")[0] || "user" : "user"),
+    emailVerified: input.emailVerified === true,
+    status: "active",
+    createdAt: input.now,
+    updatedAt: input.now,
+    extra: {},
+  };
+}
+
+function isTaken(err: unknown): boolean {
+  return err instanceof IdentityError && /^(email|account)_taken$/.test(err.code);
 }
 
 /** Options for {@link completeVerifiedEmailSignIn}. */
@@ -398,6 +475,11 @@ export interface CompleteVerifiedEmailSignInOptions {
   readonly email: string;
   /** Injectable clock. */
   readonly now?: () => number;
+  /**
+   * Run while reclaiming an unverified account, before the email is marked
+   * proven: drop what the planter added (second factor, passkeys).
+   */
+  readonly onReclaim?: (userId: string) => Promise<void>;
 }
 
 /** Result of {@link completeVerifiedEmailSignIn}. */
@@ -412,7 +494,7 @@ export interface VerifiedEmailSignInResult extends LinkedCredential {
 /**
  * Complete a proven-email passwordless sign-in (magic-link / email OTP).
  *
- * Unlike {@link linkOrProvision}, this path may reclaim an existing email
+ * Unlike {@link linkAccount}, this path may reclaim an existing email
  * owner because the challenge consumption proved inbox ownership:
  * - Existing `provider:email` → re-auth (ensure `emailVerified`).
  * - Unverified email owner → revoke sessions, clear password hashes, mark
@@ -473,6 +555,7 @@ async function completeOnce(
       // The password goes first, so it cannot open a session after the revoke.
       await store.clearPasswords(emailOwner.id, t);
       await revokePrincipalSessions(sessions, "user", emailOwner.id, t);
+      await options.onReclaim?.(emailOwner.id);
       await store.verifyEmail(emailOwner.id, t);
       Object.assign(emailOwner, { emailVerified: true, updatedAt: t });
     }

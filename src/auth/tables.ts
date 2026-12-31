@@ -27,6 +27,9 @@ export const AUTH_TABLES = {
   refreshTokens: "oke_refresh_tokens",
   // Challenges / OTP / magic-link (Gate auth + method plugins)
   verifications: "oke_verifications",
+  // Second factors and passkeys of the user plane
+  twoFactor: "oke_two_factor",
+  passkeys: "oke_passkeys",
 } as const;
 
 /** Plane column values stored on shared tables. */

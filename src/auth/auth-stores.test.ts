@@ -1,5 +1,5 @@
 /**
- * The session, identity and verification stores: one behaviour suite, run on
+ * The session, identity, verification, two-factor and passkey stores: one behaviour suite, run on
  * memory and on SQL (PGlite; real PostgreSQL when `OKE_TEST_POSTGRES_URL` is set).
  */
 
@@ -16,10 +16,14 @@ import {
 } from "../tables/test-helpers.ts";
 import { assertAuthSchemaHonoured } from "./host-sql.ts";
 import { createSqlIdentityStore } from "./identity-sql.ts";
+import { createSqlPasskeyStore } from "./passkey-sql.ts";
+import { createPasskeyStore, type PasskeyStore } from "./passkey-store.ts";
 import {
   createIdentityStore,
   createUserWithPassword,
-  linkOrProvision,
+  linkAccount,
+  provisionUser,
+  resolveSignIn,
   type IdentityStore,
   type UserAccountRow,
   type UserIdentityRow,
@@ -40,6 +44,12 @@ import {
 } from "./sessions.ts";
 import { resolveAuthSchema } from "./schema.ts";
 import { AUTH_TABLES } from "./tables.ts";
+import { createSqlTwoFactorStore } from "./two-factor-sql.ts";
+import {
+  createTwoFactorStore,
+  type TwoFactorPending,
+  type TwoFactorStore,
+} from "./two-factor-store.ts";
 import { createSqlVerificationStore } from "./verification-sql.ts";
 import {
   createVerificationStore,
@@ -51,6 +61,8 @@ interface Stores {
   readonly sessions: SessionStore;
   readonly identities: IdentityStore;
   readonly verifications: VerificationStore;
+  readonly factors: TwoFactorStore;
+  readonly passkeys: PasskeyStore;
   /** The SQL connection, for the SQL-only checks. */
   readonly sql?: SqlConnection;
   close(): Promise<void>;
@@ -60,6 +72,8 @@ const sqlStores = (sql: SqlConnection, close: () => Promise<void>): Stores => ({
   sessions: createSqlSessionStore(sql),
   identities: createSqlIdentityStore(sql),
   verifications: createSqlVerificationStore(sql),
+  factors: createSqlTwoFactorStore(sql),
+  passkeys: createSqlPasskeyStore(sql),
   sql,
   close,
 });
@@ -73,6 +87,8 @@ const variants: ReadonlyArray<readonly [string, () => Promise<Stores>]> = [
       sessions: createSessionStore(),
       identities: createIdentityStore(),
       verifications: createVerificationStore(),
+      factors: createTwoFactorStore(),
+      passkeys: createPasskeyStore(),
       close: async () => {},
     }),
   ],
@@ -316,11 +332,34 @@ describe.each(variants)("auth stores — %s", (_name, open) => {
       expect(lost.reason.code).toBe("email_taken");
     });
 
-    test("two links of one provider id at once resolve to one user", async () => {
-      const link = () =>
-        linkOrProvision(stores.identities, { provider: "otp", providerAccountId: "+1555" });
-      const [a, b] = await Promise.all([link(), link()]);
-      expect(a.user.id).toBe(b.user.id);
+    test("two users of one provider id at once: one, the other account_taken", async () => {
+      const method = { provider: "username", providerAccountId: `name-${id()}` };
+      const make = () => provisionUser(stores.identities, method);
+      const results = await Promise.allSettled([make(), make()]);
+      expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+      const lost = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+      expect(lost.reason.code).toBe("account_taken");
+    });
+
+    test("resolving reads, creating and linking never hand back another user", async () => {
+      const method = { provider: "oauth:github", providerAccountId: `sub-${id()}` };
+      expect(await resolveSignIn(stores.identities, method)).toBeUndefined();
+      const owner = await provisionUser(stores.identities, method);
+      expect((await resolveSignIn(stores.identities, method))?.user.id).toBe(owner.user.id);
+      await expect(provisionUser(stores.identities, method)).rejects.toMatchObject({
+        code: "account_taken",
+      });
+      const other = await provisionUser(stores.identities, {
+        provider: "anonymous",
+        providerAccountId: id(),
+      });
+      await expect(
+        linkAccount(stores.identities, { ...method, userId: other.user.id }),
+      ).rejects.toMatchObject({ code: "account_taken" });
+      // The owner linking it again changes nothing.
+      expect(
+        await linkAccount(stores.identities, { ...method, userId: owner.user.id }),
+      ).toMatchObject({ created: false, user: { id: owner.user.id } });
     });
 
     test("verify an email and drop passwords", async () => {
@@ -463,6 +502,126 @@ describe.each(variants)("auth stores — %s", (_name, open) => {
     await stores.verifications.findActive(expired.identifier, expired.expiresAt);
     expect(await sealed(used.id)).toBeNull();
     expect(await sealed(expired.id)).toBeNull();
+  });
+  describe("second factors", () => {
+    const totp = (secret = "sealed-a"): TwoFactorPending => ({
+      method: "totp",
+      secret,
+      recoveryHashes: ["h1", "h2"],
+    });
+
+    test("an offer is active once it is confirmed; a newer one replaces it", async () => {
+      const userId = id();
+      await stores.factors.offer(userId, totp(), T0);
+      expect(await stores.factors.find(userId)).toMatchObject({ enabled: false, pending: totp() });
+      expect(await stores.factors.useStep(userId, 1)).toBe(false);
+      expect(await stores.factors.useRecovery(userId, "h1")).toBe(false);
+
+      await stores.factors.offer(userId, totp("sealed-b"), T0 + 1);
+      expect(await stores.factors.confirm(userId, totp(), 10, T0 + 2)).toBe(false);
+      expect(await stores.factors.confirm(userId, totp("sealed-b"), 10, T0 + 2)).toBe(true);
+      const row = await stores.factors.find(userId);
+      expect(row).toEqual({
+        userId,
+        method: "totp",
+        secret: "sealed-b",
+        enabled: true,
+        recoveryHashes: ["h1", "h2"],
+        lastStep: 10,
+      });
+
+      // A later offer leaves the active factor as it is.
+      await stores.factors.offer(
+        userId,
+        { method: "email_otp", secret: "", recoveryHashes: [], email: "a@b.co" },
+        T0 + 3,
+      );
+      expect(await stores.factors.find(userId)).toMatchObject({
+        method: "totp",
+        secret: "sealed-b",
+        enabled: true,
+        pending: { method: "email_otp", email: "a@b.co" },
+      });
+    });
+
+    test("a time step only goes up and a recovery code works once, also at once", async () => {
+      const userId = id();
+      await stores.factors.offer(userId, totp(), T0);
+      await stores.factors.confirm(userId, totp(), 10, T0);
+      expect(await stores.factors.useStep(userId, 10)).toBe(false);
+      const steps = await Promise.all([1, 2].map(() => stores.factors.useStep(userId, 11)));
+      expect(steps.sort()).toEqual([false, true]);
+      expect(await stores.factors.useStep(userId, 9)).toBe(false);
+
+      const codes = await Promise.all([1, 2].map(() => stores.factors.useRecovery(userId, "h1")));
+      expect(codes.sort()).toEqual([false, true]);
+      expect((await stores.factors.find(userId))?.recoveryHashes).toEqual(["h2"]);
+      await stores.factors.remove(userId);
+      expect(await stores.factors.find(userId)).toBeUndefined();
+    });
+  });
+
+  describe("passkeys", () => {
+    const credential = (userId: string, counter = 0) => ({
+      credentialId: id(),
+      userId,
+      publicKey: "spki",
+      counter,
+      createdAt: T0,
+    });
+
+    test("a credential id is registered once", async () => {
+      const first = credential(id());
+      expect(await stores.passkeys.add(first)).toBe(true);
+      expect(await stores.passkeys.add({ ...first, userId: id() })).toBe(false);
+      expect(await stores.passkeys.find(first.credentialId)).toEqual(first);
+      await stores.passkeys.remove(first.credentialId);
+      expect(await stores.passkeys.find(first.credentialId)).toBeUndefined();
+    });
+
+    test("the counter only goes up, also at once; one that stays 0 is accepted", async () => {
+      const synced = credential(id());
+      await stores.passkeys.add(synced);
+      expect(await stores.passkeys.advance(synced.credentialId, 0)).toBe(true);
+      const both = await Promise.all(
+        [1, 2].map(() => stores.passkeys.advance(synced.credentialId, 5)),
+      );
+      expect(both.sort()).toEqual([false, true]);
+      expect(await stores.passkeys.advance(synced.credentialId, 4)).toBe(false);
+      expect(await stores.passkeys.advance(synced.credentialId, 0)).toBe(false);
+      expect((await stores.passkeys.find(synced.credentialId))?.counter).toBe(5);
+    });
+
+    test("every passkey of a user is removed", async () => {
+      const userId = id();
+      const mine = [credential(userId), credential(userId)];
+      const other = credential(id());
+      for (const row of [...mine, other]) await stores.passkeys.add(row);
+      await stores.passkeys.removeUser(userId);
+      for (const row of mine) expect(await stores.passkeys.find(row.credentialId)).toBeUndefined();
+      expect(await stores.passkeys.find(other.credentialId)).toBeDefined();
+    });
+  });
+
+  describe("a fixed verification row", () => {
+    test("renew keeps an active row and replaces a used or expired one", async () => {
+      const row = newChallenge();
+      await stores.verifications.renew(row);
+      expect(await stores.verifications.attempt(row.id, 5, T0)).toBe(1);
+      await stores.verifications.renew({ ...row, value: "next" });
+      expect(await stores.verifications.find(row.id, T0)).toMatchObject({
+        value: "right",
+        attempts: 1,
+      });
+      await stores.verifications.consume(row.id, T0);
+      expect(await stores.verifications.find(row.id, T0)).toBeUndefined();
+      await stores.verifications.renew({ ...row, value: "next" });
+      expect(await stores.verifications.find(row.id, T0)).toMatchObject({
+        value: "next",
+        attempts: 0,
+      });
+      expect(await stores.verifications.find(row.id, row.expiresAt)).toBeUndefined();
+    });
   });
 });
 

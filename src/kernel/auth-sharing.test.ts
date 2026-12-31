@@ -12,7 +12,7 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { linkOrProvision, type IdentityStore } from "../auth/identity.ts";
+import { linkAccount, provisionUser, resolveSignIn, type IdentityStore } from "../auth/identity.ts";
 import { oke } from "./app.ts";
 import { resetFlowSeq } from "./flow.ts";
 import { resetBindings } from "./on.ts";
@@ -91,7 +91,7 @@ describe("locked account-linking rule (never email-match auto-link)", () => {
     const identities = app.identities as IdentityStore;
 
     // Provision a magic-link user with an email.
-    const first = await linkOrProvision(identities, {
+    const first = await provisionUser(identities, {
       provider: "magic-link",
       providerAccountId: "linkme@example.com",
       email: "linkme@example.com",
@@ -104,7 +104,7 @@ describe("locked account-linking rule (never email-match auto-link)", () => {
     // NOT auto-linked to the magic-link user by email match.
     let refused: string | undefined;
     try {
-      await linkOrProvision(identities, {
+      await provisionUser(identities, {
         provider: "otp",
         providerAccountId: "linkme@example.com",
         email: "linkme@example.com",
@@ -170,10 +170,10 @@ describe("locked account-linking rule (never email-match auto-link)", () => {
 
     // Authenticated linking: attach an OTP credential to the same user while
     // holding the user's session (matching the passkey precedent).
-    const linked = await linkOrProvision(identities, {
+    const linked = await linkAccount(identities, {
       provider: "otp",
       providerAccountId: "linked_phone",
-      currentUserId: created.data.userId,
+      userId: created.data.userId,
       now: () => 4_000_000,
     });
     expect(linked.user.id).toBe(created.data.userId);
@@ -181,13 +181,12 @@ describe("locked account-linking rule (never email-match auto-link)", () => {
     expect(linked.created).toBe(true);
 
     // Signing in via the new credential resolves to the SAME user.
-    const res = await linkOrProvision(identities, {
+    const res = await resolveSignIn(identities, {
       provider: "otp",
       providerAccountId: "linked_phone",
-      now: () => 4_000_001,
     });
-    expect(res.user.id).toBe(created.data.userId);
-    expect(res.created).toBe(false);
+    expect(res?.user.id).toBe(created.data.userId);
+    expect(res?.created).toBe(false);
 
     await app.stop();
   });

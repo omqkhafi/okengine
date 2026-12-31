@@ -16,6 +16,13 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### App auth
 
+- **The sign-in plugins keep their data.** `username()`, `otp()`, `passkey()` and `twoFactor()` now read and write the database. `okeAuthTables` gains `oke_two_factor` and `oke_passkeys`: run `oke db generate` and `oke migrate` before the new version starts. Users of two-factor and passkeys enrol again.
+- **An account is created or signed in to, never both.** `linkOrProvision` and `LinkOrProvisionOptions` are removed from `okengine/auth`; use `resolveSignIn` (a proven sign-in), `linkAccount` (add a method to the signed-in user) or `provisionUser` (a new account). Signing up a name that exists is refused, and so is linking an account that belongs to another user.
+- **Removed exports and options.** `createUsernameStore`, `UsernameStore`, `UsernameRow` and `username({ usernames })`; `createPhoneStore`, `PhoneStore` and `otp({ phones })`; `createPendingTwoFactorStore`, `createStepUpStore`, `PendingTwoFactorStore`, `StepUpStore`, `StepUpGrant` and `twoFactor({ pending, stepUp })`; `issueChallenge`, `getChallenge`, `findActiveForUser`, `hasActiveChallenge`, `consumeChallenge`, `invalidateActiveForUser`, `grantStepUp`, `consumeStepUp`, `hasStepUp` and `IssueChallengeOptions`. `TwoFactorStore` and `PasskeyStore` are now async with new methods (`createTwoFactorStore`, `createPasskeyStore`), and a custom `VerificationStore` needs `renew` and `find`.
+- **Two-factor enrolment is confirmed.** `POST /auth/two-factor/enable` no longer turns two-factor on. Send a code from the authenticator to `POST /auth/two-factor/confirm-change`.
+- **Changed responses.** `POST /auth/magic-link/verify` and `POST /auth/otp/verify` answer a session or a two-factor challenge (`{ twoFactorRequired, challengeId, method, userId }`), like password sign-in. Every sign-in now gets the scopes `gate.auth.scopes` gives the user; plugin sign-ins got none.
+- **Two-factor codes.** The fifth wrong code ends a challenge, for TOTP and recovery codes too, and a TOTP code works once.
+
 - **Sign-ins live in the database.** An app with `gate.auth` and a `store.sql` keeps sessions, refresh tokens and verification codes in `oke_sessions`, `oke_refresh_tokens` and `oke_verifications`, and reads users by key when it needs them. A restart or deploy no longer signs everyone out, and instances on one database share sign-ins. Before the new version starts, run `oke db generate` and `oke migrate`. Users sign in once more after it: the old sessions were in process memory.
   - Before: a sign-in lasted as long as the process. After: a sign-out reaches the same instance on the next request and another instance within 60 s, and a database that cannot be reached answers 503, not 401.
   - `oke_identities` gets a unique email and `oke_credentials` a unique provider id. `oke db generate` asks for the reason (OKM1529). Find rows that would break them first:
@@ -755,6 +762,12 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - The run record's `principal` is now the Principal's id (`fx.identity.id`) on every surface: `service:<key id>` for an API key call, `system:<handler>` for a worker or Clock job, the user id for an operator acting as a user. Before, it was the signed-in user (or the operator on the operator plane), so a key call showed the key's creator. The record gains `actor` (and a Parquet column) when the Principal has one: the operator for view-as, the creator for an API key. `subjectId` for crypto-shredding is unchanged.
 
 ### 🔒 Security
+
+#### Sign-ins
+
+- **Two-factor was forgotten on a restart, in v0.24.1 too.** `twoFactor()` kept factors in process memory, so after a restart or deploy, and on every other instance, a user who had two-factor on signed in with the password alone. Factors are now in `oke_two_factor`. After upgrading, ask users of two-factor and passkeys to enrol again: the old data was only in memory.
+- Magic link and `otp()` sign-ins ask for the second factor. Before, only password sign-ins did.
+- A TOTP secret is stored sealed with a key derived from the auth secret, and recovery codes as hashes.
 
 - Console view-as has a ceiling. Running a flow as a seeded user, a Gate, or the public now needs `console:view-as` on the operator's credential when the flow only reads, and `console:view-as:write` when it declares anything beyond reads. Below it the invoke is refused with the typed error `ViewAsDenied` (`scope`, `access`, `reason`) and the flow does not run; the check comes before the identity is looked up. Before, any operator could run any flow as any user. An Operator invoke (as no one) is unchanged.
 - The identity runs with its own scopes and tenant only: never the operator's scopes (an identity that holds a `console:…` scope is refused), never the operator's tenant (the identity's `tenantId`, or none). The run record carries `view_as_operator`, `view_as_user`, `view_as_gate`, `view_as_access`, and `view_as_scope`. `resolveInvokeAs` takes the acting operator as a fourth argument.

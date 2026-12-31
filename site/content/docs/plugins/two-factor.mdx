@@ -5,9 +5,9 @@ icon: "LockKeyhole"
 source: "docs/spec/unified-theory.md"
 ---
 
-`twoFactor()` adds a second factor after password (or username) sign-in: RFC 6238
-TOTP or email OTP. When 2FA is enabled, first-factor success withholds session
-tokens and returns a **method-locked** challenge.
+`twoFactor()` adds a second factor to sign-in: RFC 6238 TOTP or email OTP. When a
+user has it on, a proven first factor gets a **method-locked** challenge instead
+of session tokens.
 
 <Callout title="The one rule">
   Enable `gate.auth`, then `.plug(twoFactor())`. Login challenges lock the configured method (`totp`
@@ -36,18 +36,24 @@ export const app = oke({
 </Step>
 
 <Step>
-### First-time enable (session required)
+### Enrol (session required)
 
 Wire Bearer on `createClient` (`auth.getToken` / `memorySession`) — calls take input only.
 
 ```typescript
 const { data } = await api.auth.twoFactorEnable({});
 // data.secret, data.otpauthUrl, data.recoveryCodes, data.method === "totp"
+
+// Show the QR, then confirm a code from the authenticator app.
+await api.auth.twoFactorConfirmChange({ code: "123456" });
 ```
 
-`POST /auth/two-factor/enable` — writes `oke_two_factor`. Store recovery codes once.
-Re-enrollment when 2FA is already enabled requires step-up first
-(`twoFactorStepUp`). An active login challenge → `Forbidden` / `active_2fa_challenge`.
+Paths: `POST /auth/two-factor/enable`, `POST /auth/two-factor/confirm-change`. `enable` offers a
+TOTP secret; two-factor is on only after `confirm-change` accepts a code from it, so a user who never
+scanned the QR is not locked out. Show the recovery codes once.
+
+When two-factor is already on, `enable` needs a step-up first (`twoFactorStepUp`). An active login
+challenge → `Forbidden` / `active_2fa_challenge`.
 
 </Step>
 
@@ -73,10 +79,42 @@ if ("twoFactorRequired" in signIn.data && signIn.data.twoFactorRequired) {
 
 </Steps>
 
+## Which sign-ins ask
+
+| Sign-in                      | Asks for the second factor                                      |
+| ---------------------------- | --------------------------------------------------------------- |
+| Email and password, username | Yes                                                             |
+| Magic link, OTP (email, SMS) | Yes; see below for an emailed second factor                     |
+| Passkey                      | No. The device checks the user (`UV`)                           |
+| OAuth                        | No. The provider authenticates the user                         |
+| Sign-up, anonymous           | No. Two-factor is turned on by a user who already has a session |
+
+With `email_otp` as the second factor, a magic link or emailed code to **that same address** is not
+followed by another code to it. A password, a phone code, or a link to another address is.
+
+Every sign-in gets the user's current scopes from `gate.auth.scopes`.
+
+## Rules for codes
+
+- Five wrong codes end a login challenge, counted across instances, for TOTP, emailed and recovery
+  codes. The next sign-in opens a new one. Step-up stops after five wrong codes within its window.
+- A TOTP code works once: the time step it belongs to, and earlier ones, are refused afterwards.
+- A recovery code works once.
+- A new sign-in replaces the user's earlier login challenge.
+- Challenges and step-up grants last 10 and 5 minutes.
+
+## Where it is kept
+
+With a `store.sql`, the factor is a row in `oke_two_factor` (from `okeAuthTables`; see
+[Engine tables](/docs/reference/engine-tables)). The TOTP secret is sealed with a key derived from
+the auth secret, and recovery codes are stored as hashes. **Changing the auth secret makes the sealed
+TOTP secrets unreadable:** users have to enrol again. Challenges and grants are rows in
+`oke_verifications`. Without a `store.sql`, all of it is kept in the process and a restart forgets
+it. A database that cannot be reached answers `503`: sign-in never goes on without the second factor.
+
 ## Method lock
 
-When a login challenge is issued, the active method is recorded on the pending
-challenge. Until that challenge is consumed or expires:
+When a login challenge is issued, the active method is recorded on it. Until that challenge is consumed or expires:
 
 - Only codes for the **locked** method are accepted.
 - `twoFactorEnable`, `twoFactorChangeMethod`, `twoFactorConfirmChange`, and
@@ -91,7 +129,7 @@ TOTP enrollment mid email-OTP challenge without proving the current factor).
 1. `POST /auth/two-factor/step-up` — `{ code, purpose }` verifies the **current**
    method and grants a short-lived step-up (`enroll` | `change` | `disable`).
 2. `POST /auth/two-factor/change-method` — `{ method, email? }` provisions the new
-   method in a pending state (TOTP QR or email OTP). Requires step-up.
+   method as a pending offer (TOTP QR, or a code sent to the address). Requires step-up.
 3. `POST /auth/two-factor/confirm-change` — `{ code }` activates the new method and
    **immediately invalidates** the old secret / recovery codes.
 
@@ -99,17 +137,15 @@ Disable also requires step-up when 2FA is already enabled.
 
 ## Options
 
-| Option          | Type                    | Default    | Meaning                                      |
-| --------------- | ----------------------- | ---------- | -------------------------------------------- |
-| `secret`        | `string`                | active\*   | HMAC secret (\*from `gate.auth`)             |
-| `sessions`      | `SessionStore`          | active\*   | Session store                                |
-| `now`           | `() => number`          | `Date.now` | Injectable clock                             |
-| `factors`       | `TwoFactorStore`        | new        | Per-user method + TOTP / recovery            |
-| `issuer`        | `string`                | `"oke"`    | Label in `otpauth://` URLs                   |
-| `pending`       | `PendingTwoFactorStore` | active\*   | Login challenges                             |
-| `stepUp`        | `StepUpStore`           | active\*   | Privileged-op grants                         |
-| `verifications` | `VerificationStore`     | active\*   | Email OTP as second factor (`2fa:{userId}`)  |
-| `exposeDevOtp`  | `boolean`               | `false`    | Return `devOtp` on email_otp challenge paths |
+| Option          | Type                | Default    | Meaning                                            |
+| --------------- | ------------------- | ---------- | -------------------------------------------------- |
+| `secret`        | `string`            | active\*   | Auth secret (\*from `gate.auth`): HMAC and sealing |
+| `sessions`      | `SessionStore`      | active\*   | Session store                                      |
+| `now`           | `() => number`      | `Date.now` | Injectable clock                                   |
+| `factors`       | `TwoFactorStore`    | active\*   | Per-user method, TOTP secret and recovery hashes   |
+| `issuer`        | `string`            | `"oke"`    | Label in `otpauth://` URLs                         |
+| `verifications` | `VerificationStore` | active\*   | Login challenges, step-up grants and emailed codes |
+| `exposeDevOtp`  | `boolean`           | `false`    | Return `devOtp` on email_otp challenge paths       |
 
 ## Surfaces
 
@@ -123,9 +159,9 @@ Disable also requires step-up when 2FA is already enabled.
 | `auth.twoFactorRequestEmailOtp` | `POST /auth/two-factor/request-email-otp` | public + otp rate        |
 | `auth.twoFactorDisable`         | `POST /auth/two-factor/disable`           | session + bearer         |
 
-**Consequence:** email/password and username sign-in return
+**Consequence:** the sign-ins that ask return
 `{ twoFactorRequired, challengeId, method, userId }` (no tokens) when the
-account has 2FA enabled. Complete login only via `twoFactorVerify`.
+account has 2FA on. Complete login only via `twoFactorVerify`.
 
 Email OTP as second factor sends `auth-2fa-email` (`{{otp}}`, EN/AR `catalog` on
 the template). Overlay copy the same way as other Channel templates.
@@ -141,22 +177,22 @@ an unresolved challenge exists for that user.
 </Accordion>
 <Accordion title="twoFactorEnable returns Forbidden step_up_required">
 
-2FA is already enabled. Call `twoFactorStepUp` with a valid current-method code
+2FA is already on. Call `twoFactorStepUp` with a valid current-method code
 (`purpose: "enroll"`), then enable again.
 
 </Accordion>
 <Accordion title="twoFactorEnable returns AuthFailed unauthenticated">
 
 Wire a session into `createClient` (`auth.getToken` / `memorySession`) first —
-enable is gated on Bearer. First-time enroll must happen **before** 2FA is
-required on sign-in (or after a full session from a completed challenge).
+enable is gated on Bearer.
 
 </Accordion>
 <Accordion title="verify always fails">
 
 Submit `{ challengeId, code }` from the sign-in challenge response. TOTP must be
-six digits (±1 window). Email OTP uses the code from the locked `email_otp`
-challenge. A recovery code works once for TOTP, then is consumed.
+six digits (±1 window) and newer than the last one used. For `email_otp`, call
+`twoFactorRequestEmailOtp({ challengeId })` to send the code. After five wrong
+codes the challenge is gone: sign in again.
 
 </Accordion>
 </Accordions>

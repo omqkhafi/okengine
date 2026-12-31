@@ -2,8 +2,8 @@
  * Anonymous sign-in Gate auth method plugin.
  */
 
-import { IdentityError, linkOrProvision } from "../auth/identity.ts";
-import { issueSessionWithScopes } from "../auth/sessions.ts";
+import { finishSignIn } from "../auth/finish-sign-in.ts";
+import { IdentityError, provisionUser } from "../auth/identity.ts";
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
 import {
   bindPublicAuth,
@@ -45,7 +45,7 @@ export function anonymous(opts: AnonymousPluginOptions = {}): PluginDef {
       let userId: string;
       try {
         userId = (
-          await linkOrProvision(identities, {
+          await provisionUser(identities, {
             provider: "anonymous",
             providerAccountId: newId(),
             now: runtime.now,
@@ -57,17 +57,11 @@ export function anonymous(opts: AnonymousPluginOptions = {}): PluginDef {
         }
         throw err;
       }
-      const issued = await issueSessionWithScopes(runtime.sessions, runtime.crypto, {
-        id: userId,
-        plane: "user",
-        scopes: [],
-      });
-      return {
-        accessToken: issued.accessToken,
-        refreshToken: issued.refreshToken,
-        accessExpiresAt: issued.accessExpiresAt,
+      return finishSignIn(
+        { sessions: runtime.sessions, crypto: runtime.crypto, context: runtime.context },
         userId,
-      };
+        false,
+      );
     },
   });
 

@@ -29,7 +29,7 @@ import {
 } from "./auth/shared.ts";
 import { bindAuthHttp } from "../auth/bindings.ts";
 import { hashChallenge } from "../auth/verification.ts";
-import { issueSessionWithScopes } from "../auth/sessions.ts";
+import { finishSignIn } from "../auth/finish-sign-in.ts";
 import type { BoundaryContract } from "../kernel/boundary-contract.ts";
 import type { Binding } from "../kernel/on.ts";
 import type { Fx } from "../kernel/fx.ts";
@@ -246,17 +246,12 @@ export function oauth(options: OAuthOptions = {}) {
           fx,
         );
       }
-      const issued = await issueSessionWithScopes(runtime.sessions, runtime.crypto, {
-        id: linked.userId,
-        plane: "user",
-        scopes: [],
-      });
-      return {
-        accessToken: issued.accessToken,
-        refreshToken: issued.refreshToken,
-        accessExpiresAt: issued.accessExpiresAt,
-        userId: linked.userId,
-      };
+      // The second factor is the provider's job.
+      return finishSignIn(
+        { sessions: runtime.sessions, crypto: runtime.crypto, context: runtime.context },
+        linked.userId,
+        false,
+      );
     },
   });
 

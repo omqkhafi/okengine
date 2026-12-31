@@ -1,10 +1,16 @@
 /**
- * Identity bridge — every successful OAuth callback routes through
- * `linkOrProvision`; driver assertions never write identities directly.
+ * Identity bridge — every successful OAuth callback routes through here; driver
+ * assertions never write identities directly.
  * `IdentityError` codes map onto the typed `AuthFailed` error surface.
  */
 
-import { IdentityError, linkOrProvision, type IdentityStore } from "../../auth/identity.ts";
+import {
+  IdentityError,
+  linkAccount,
+  provisionUser,
+  resolveSignIn,
+  type IdentityStore,
+} from "../../auth/identity.ts";
 import type { OAuthAssertion } from "../../drivers/oauth-types.ts";
 import type { OAuthProviderId } from "./shared.ts";
 
@@ -24,12 +30,13 @@ export interface OauthLinkResult {
 }
 
 /**
- * Route a verified assertion through `linkOrProvision`.
+ * The user of a verified assertion. With `currentUserId` (the link route) the
+ * provider account is added to that signed-in user, and refused when it belongs
+ * to another. Without it this is a sign-in: the account's user, else a new one.
  *
  * GHSA-6g38-8j4p-j3pr defense: `emailVerified` comes verbatim from the
- * driver trust matrix (default false), and `linkOrProvision` refuses to take
- * over an existing email (`email_in_use`) unless `currentUserId` proves the
- * caller already owns the account.
+ * driver trust matrix (default false), and a new user is refused an email
+ * another user has (`email_in_use`): nothing is linked by email match.
  *
  * @param identities - Shared identity store
  * @param provider - Provider id
@@ -42,15 +49,31 @@ export async function oauthLink(
   assertion: OAuthAssertion,
   currentUserId?: string,
 ): Promise<OauthLinkResult> {
-  const { user } = await linkOrProvision(identities, {
+  const method = {
     provider: oauthCredentialProvider(provider),
     providerAccountId: assertion.subject,
-    ...(assertion.email !== undefined ? { email: assertion.email } : {}),
-    emailVerified: assertion.emailVerified,
-    ...(assertion.name !== undefined ? { name: assertion.name } : {}),
-    ...(currentUserId !== undefined ? { currentUserId } : {}),
-  });
-  return { userId: user.id };
+  };
+  const email = assertion.email !== undefined ? { email: assertion.email } : {};
+  if (currentUserId !== undefined) {
+    const { user } = await linkAccount(identities, { ...method, ...email, userId: currentUserId });
+    return { userId: user.id };
+  }
+  const found = await resolveSignIn(identities, method);
+  if (found) return { userId: found.user.id };
+  try {
+    const { user } = await provisionUser(identities, {
+      ...method,
+      ...email,
+      emailVerified: assertion.emailVerified,
+      ...(assertion.name !== undefined ? { name: assertion.name } : {}),
+    });
+    return { userId: user.id };
+  } catch (err) {
+    // A second callback of the same account got here first.
+    const winner = await resolveSignIn(identities, method);
+    if (winner) return { userId: winner.user.id };
+    throw err;
+  }
 }
 
 /**

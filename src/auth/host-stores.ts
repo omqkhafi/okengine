@@ -8,7 +8,9 @@
  */
 
 import { createIdentityStore, type IdentityStore } from "./identity.ts";
+import { createPasskeyStore, type PasskeyStore } from "./passkey-store.ts";
 import { createSessionStore, type SessionStore } from "./sessions.ts";
+import { createTwoFactorStore, type TwoFactorStore } from "./two-factor-store.ts";
 import { createVerificationStore, type VerificationStore } from "./verification.ts";
 
 const bind = Symbol("oke.auth.bind");
@@ -30,6 +32,10 @@ function hostStore<T extends object>(memory: T): T {
 export const hostSessionStore = (): SessionStore => hostStore(createSessionStore());
 /** The app's identity store. */
 export const hostIdentityStore = (): IdentityStore => hostStore(createIdentityStore());
+/** The app's second factors. */
+export const hostTwoFactorStore = (): TwoFactorStore => hostStore(createTwoFactorStore());
+/** The app's passkeys. */
+export const hostPasskeyStore = (): PasskeyStore => hostStore(createPasskeyStore());
 /** The app's verification store. */
 export const hostVerificationStore = (): VerificationStore => hostStore(createVerificationStore());
 

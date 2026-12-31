@@ -3,14 +3,13 @@
  */
 
 import { assertNotBreached, BreachCheckError, type BreachCheckFn } from "../auth/breach-check.ts";
-import { getActiveGateAuthContext } from "../auth/method-context.ts";
-import { IdentityError, linkOrProvision } from "../auth/identity.ts";
+import { finishSignIn } from "../auth/finish-sign-in.ts";
+import { IdentityError, provisionUser, resolveSignIn } from "../auth/identity.ts";
 import {
   assertPasswordPolicy,
   PasswordPolicyError,
   type PasswordPolicyOptions,
 } from "../auth/password-policy.ts";
-import { issueSessionWithScopes } from "../auth/sessions.ts";
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
 import { createBunCrypto } from "../runtime/primitives.ts";
 import type { PasswordHashOptions } from "../runtime/types.ts";
@@ -24,27 +23,6 @@ import {
   z,
   type AuthMethodOptions,
 } from "./auth/shared.ts";
-
-/** In-memory username credential row. */
-export interface UsernameRow {
-  readonly userId: string;
-  readonly username: string;
-  passwordHash: string;
-  createdAt: number;
-}
-
-/** Username → credential map. */
-export interface UsernameStore {
-  readonly byUsername: Map<string, UsernameRow>;
-  readonly byUserId: Map<string, UsernameRow>;
-}
-
-/**
- * Create an empty username store.
- */
-export function createUsernameStore(): UsernameStore {
-  return { byUsername: new Map(), byUserId: new Map() };
-}
 
 /** Default allowed charset after normalize (`a-z`, digits, `.`, `_`, `-`). */
 export const DEFAULT_USERNAME_ALLOWED_CHARS = "abcdefghijklmnopqrstuvwxyz0123456789._-" as const;
@@ -250,8 +228,6 @@ export class UsernamePolicyError extends Error {
 
 /** Options for {@link username}. */
 export interface UsernamePluginOptions extends AuthMethodOptions {
-  /** Shared username credential store. */
-  readonly usernames?: UsernameStore;
   /**
    * Username length / charset / character-class / shape policy
    * (defaults: 3–64 chars from `a-z0-9._-`, edge + consecutive symbols forbidden).
@@ -298,9 +274,9 @@ function mergeAllowedChars(base: string, extra?: string): string {
 }
 
 /**
- * Username + password sign-up / sign-in (`oke_usernames`).
+ * Username + password sign-up / sign-in (`oke_credentials`, provider `username`).
  *
- * @param opts - Secret / session / store / policy overrides
+ * @param opts - Secret / session / policy overrides
  */
 export function username(opts: UsernamePluginOptions = {}): PluginDef {
   const UsernameIn = z.object({
@@ -310,8 +286,8 @@ export function username(opts: UsernamePluginOptions = {}): PluginDef {
 
   const { AuthFailed, AuthRateLimited, SessionTokensOut, SignInOut } = authSchemas();
   const runtime = createMethodRuntime(opts);
-  const active = getActiveGateAuthContext();
-  const usernames = opts.usernames ?? createUsernameStore();
+  const active = runtime.context;
+  const signInDeps = { sessions: runtime.sessions, crypto: runtime.crypto, context: active };
   const identities = resolveSharedIdentities(opts);
   const usernamePolicy = opts.usernamePolicy ?? {};
   const passwordPolicy = opts.passwordPolicy ?? active?.passwordPolicy ?? {};
@@ -361,46 +337,25 @@ export function username(opts: UsernamePluginOptions = {}): PluginDef {
         }
         throw err;
       }
-      if (usernames.byUsername.has(key)) {
-        return fail("AuthFailed", { reason: "invalid_credentials" });
-      }
-      const passwordHashValue = await crypto.hashPassword(input.password, passwordHash);
-      let user: { id: string };
+      let userId: string;
       try {
-        user = (
-          await linkOrProvision(identities, {
+        userId = (
+          await provisionUser(identities, {
             provider: "username",
             providerAccountId: key,
             name: key,
-            passwordHash: passwordHashValue,
+            passwordHash: await crypto.hashPassword(input.password, passwordHash),
             now: runtime.now,
           })
-        ).user;
+        ).user.id;
       } catch (err) {
+        // A taken name answers like any other failure.
         if (err instanceof IdentityError) {
           return fail("AuthFailed", { reason: "invalid_credentials" });
         }
         throw err;
       }
-      const row: UsernameRow = {
-        userId: user.id,
-        username: key,
-        passwordHash: passwordHashValue,
-        createdAt: runtime.now(),
-      };
-      usernames.byUsername.set(key, row);
-      usernames.byUserId.set(user.id, row);
-      const issued = await issueSessionWithScopes(runtime.sessions, runtime.crypto, {
-        id: user.id,
-        plane: "user",
-        scopes: [],
-      });
-      return {
-        accessToken: issued.accessToken,
-        refreshToken: issued.refreshToken,
-        accessExpiresAt: issued.accessExpiresAt,
-        userId: user.id,
-      };
+      return finishSignIn(signInDeps, userId, false);
     },
   });
 
@@ -413,41 +368,17 @@ export function username(opts: UsernamePluginOptions = {}): PluginDef {
   const signIn = flow("auth.signInUsername", {
     plane: "user",
     do: async (input) => {
-      const key = normalizeUsername(input.username);
-      const row = usernames.byUsername.get(key);
-      const hash = row?.passwordHash ?? (await dummyHash(crypto));
-      const ok = await crypto.verifyPassword(input.password, hash);
-      if (!ok || !row) return fail("AuthFailed", { reason: "invalid_credentials" });
-      const userId = row.userId;
-      try {
-        await linkOrProvision(identities, {
-          provider: "username",
-          providerAccountId: key,
-          currentUserId: userId,
-          now: runtime.now,
-        });
-      } catch (err) {
-        if (err instanceof IdentityError) {
-          return fail("AuthFailed", { reason: "invalid_credentials" });
-        }
-        throw err;
-      }
-      const bridge = getActiveGateAuthContext()?.twoFactor;
-      if (bridge?.isEnabled(userId)) {
-        const challenge = await bridge.beginLoginChallenge(userId);
-        if (challenge) return challenge;
-      }
-      const issued = await issueSessionWithScopes(runtime.sessions, runtime.crypto, {
-        id: userId,
-        plane: "user",
-        scopes: [],
+      const found = await resolveSignIn(identities, {
+        provider: "username",
+        providerAccountId: normalizeUsername(input.username),
       });
-      return {
-        accessToken: issued.accessToken,
-        refreshToken: issued.refreshToken,
-        accessExpiresAt: issued.accessExpiresAt,
-        userId,
-      };
+      // An unknown name pays for a verify too.
+      const hash = found?.account.passwordHash ?? (await dummyHash(crypto));
+      const ok = await crypto.verifyPassword(input.password, hash);
+      if (!ok || !found?.account.passwordHash || found.user.status !== "active") {
+        return fail("AuthFailed", { reason: "invalid_credentials" });
+      }
+      return finishSignIn(signInDeps, found.user.id, {});
     },
   });
 

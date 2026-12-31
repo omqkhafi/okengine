@@ -9,13 +9,12 @@
 import type { PasswordHashOptions } from "../runtime/types.ts";
 import type { BreachCheckFn } from "./breach-check.ts";
 import type { IdentityStore } from "./identity.ts";
+import type { LiveScopes } from "./live-scopes.ts";
+import type { PasskeyStore } from "./passkey-store.ts";
 import type { PasswordPolicyOptions } from "./password-policy.ts";
-import type { SessionStore } from "./sessions.ts";
-import type {
-  PendingTwoFactorStore,
-  StepUpStore,
-  TwoFactorRequiredOut,
-} from "./two-factor-challenge.ts";
+import type { SessionCrypto, SessionStore } from "./sessions.ts";
+import type { TwoFactorRequiredOut } from "./two-factor-challenge.ts";
+import type { TwoFactorStore } from "./two-factor-store.ts";
 import type { VerificationStore } from "./verification.ts";
 
 /**
@@ -23,13 +22,16 @@ import type { VerificationStore } from "./verification.ts";
  * tokens and issue a method-locked pending challenge.
  */
 export interface TwoFactorAuthBridge {
-  /** Whether the user has an enabled second factor. */
-  isEnabled(userId: string): boolean;
   /**
    * Issue a locked login challenge (and email OTP when method is email_otp).
-   * Returns null when 2FA is not enabled for the user.
+   * Returns null when the user has no second factor to ask for.
+   *
+   * @throws AuthStoreUnavailableError when that cannot be read
    */
-  beginLoginChallenge(userId: string): Promise<TwoFactorRequiredOut | null>;
+  beginLoginChallenge(
+    userId: string,
+    first: { readonly provenEmail?: string },
+  ): Promise<TwoFactorRequiredOut | null>;
 }
 
 /** Shared context for auth method plugins. */
@@ -39,18 +41,24 @@ export interface ActiveGateAuthContext {
   /** Shared identity/credential store — method plugins resolve users here. */
   readonly identities?: IdentityStore;
   readonly now?: () => number;
+  /** TTLs, single-session policy and audience of `gate.auth` sessions. */
+  readonly session?: Omit<SessionCrypto, "secret" | "now">;
+  /** `gate.auth.scopes`: what a new session is minted with. */
+  readonly liveScopes?: LiveScopes;
   /** From `gate.auth.passwordPolicy` — shared by credential method plugins. */
   readonly passwordPolicy?: PasswordPolicyOptions;
   /** From `gate.auth.password` — Bun.password cost knobs. */
   readonly password?: PasswordHashOptions;
   /** From `gate.auth.breachCheck` — optional breach checker. */
   readonly breachCheck?: BreachCheckFn;
-  /** Shared pending login 2FA challenges (created at Gate auth wire). */
-  readonly pendingTwoFactor?: PendingTwoFactorStore;
-  /** Shared step-up grants for privileged 2FA ops. */
-  readonly stepUp?: StepUpStore;
   /** Challenge store shared by the method plugins. */
   readonly verifications?: VerificationStore;
+  /** Second factors, for `twoFactor()`. */
+  readonly factors?: TwoFactorStore;
+  /** Passkeys, for `passkey()`. */
+  readonly passkeys?: PasskeyStore;
+  /** Run when a proven email reclaims an unverified account. */
+  readonly reclaim: Array<(userId: string) => Promise<void>>;
   /** Registered by `.plug(twoFactor())`. */
   twoFactor?: TwoFactorAuthBridge;
 }
@@ -74,14 +82,26 @@ export function getActiveGateAuthContext(): ActiveGateAuthContext | undefined {
 }
 
 /**
- * Mutate the active context in place (e.g. register `twoFactor` bridge).
+ * Mutate the active context in place (e.g. register `twoFactor` bridge), so
+ * whoever holds it sees the change.
  *
  * @param patch - Fields to merge onto the active context
  */
 export function patchActiveGateAuthContext(
   patch: Partial<ActiveGateAuthContext>,
 ): ActiveGateAuthContext | undefined {
-  if (!active) return undefined;
-  active = { ...active, ...patch };
-  return active;
+  return active && Object.assign(active, patch);
+}
+
+/**
+ * Drop what was added to an account before its email was proven.
+ *
+ * @param context - The app's auth context
+ */
+export function reclaimOf(
+  context: ActiveGateAuthContext | undefined,
+): (userId: string) => Promise<void> {
+  return async (userId) => {
+    for (const drop of context?.reclaim ?? []) await drop(userId);
+  };
 }

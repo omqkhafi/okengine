@@ -4,7 +4,7 @@
  * Real HTTP against a booted app whose drivers talk to a mock IdP
  * (injectable fetch). Covers the two locked threat classes:
  * - GHSA-6g38-8j4p-j3pr — unverified-email account takeover blocked at
- *   `linkOrProvision`; authenticated linking still succeeds (control).
+ *   `provisionUser`; authenticated linking still succeeds (control).
  * - Mix-up (RFC 9700 §4.4 / RFC 9207) — cross-provider state replay and
  *   wrong-issuer ID tokens rejected; flow rows are single-use.
  */
@@ -336,6 +336,45 @@ describe("GHSA-6g38-8j4p-j3pr — unverified email hijack", () => {
     const body = (await res.json()) as { data: { userId: string } };
     expect(body.data.userId).toBe(owner.userId);
     expect((await identities.findAccount("oauth:facebook", "fb-linker")) !== undefined).toBe(true);
+
+    await app.stop();
+  });
+
+  test("linking a provider account that belongs to another user is refused", async () => {
+    const { app, identities } = await bootHarness(
+      mockFetch([
+        jsonRoute((u) => u.href.startsWith("https://graph.facebook.com/v21.0/oauth/access_token"), {
+          access_token: "fb-at",
+        }),
+        jsonRoute((u) => u.href.startsWith("https://graph.facebook.com/v21.0/me"), {
+          id: "fb-taken",
+          name: "First",
+          email: "first-fb@example.com",
+        }),
+      ]),
+    );
+
+    const first = await startOAuth(app, "facebook");
+    const signedIn = await app.fetch(callbackGet("facebook", first.state));
+    const holder = (await signedIn.json()) as { data: { userId: string } };
+
+    const other = await signUpViaPassword(app, "other@example.com");
+    const linkRes = await app.fetch(
+      jsonPost(
+        "/auth/oauth/facebook/link",
+        { provider: "facebook" },
+        { authorization: `Bearer ${other.accessToken}` },
+      ),
+    );
+    const linkBody = (await linkRes.json()) as { data: { authorizationUrl: string } };
+    const state = new URL(linkBody.data.authorizationUrl).searchParams.get("state");
+
+    const res = await app.fetch(callbackGet("facebook", state!));
+    expect(res.status).toBeGreaterThanOrEqual(400);
+    expect((await readError(res)).reason).toBe("account_taken");
+    expect((await identities.findAccount("oauth:facebook", "fb-taken"))?.userId).toBe(
+      holder.data.userId,
+    );
 
     await app.stop();
   });

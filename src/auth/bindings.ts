@@ -24,13 +24,12 @@ import {
   type IdentityStore,
 } from "./identity.ts";
 import type { LiveScopes } from "./live-scopes.ts";
-import { getActiveGateAuthContext } from "./method-context.ts";
+import { finishSignIn } from "./finish-sign-in.ts";
+import type { ActiveGateAuthContext } from "./method-context.ts";
 import { PasswordPolicyError } from "./password-policy.ts";
 import {
-  AuthStoreUnavailableError,
   createSessionStore,
   hashSessionToken,
-  issueSessionWithScopes,
   revokeFamily,
   rotateRefresh,
   SessionError,
@@ -216,6 +215,8 @@ export function createAuthHttpBindings(
     readonly sessions?: SessionStore;
     readonly identities?: IdentityStore;
     readonly liveScopes?: LiveScopes;
+    /** The app's auth context: second factor and scopes at sign-in. */
+    readonly context?: ActiveGateAuthContext;
   } = {},
 ): AuthHttpMaterialization {
   const {
@@ -260,6 +261,11 @@ export function createAuthHttpBindings(
   };
 
   const base = config.basePath;
+  const signInDeps = () => ({
+    sessions,
+    crypto: ctx.sessionCrypto(),
+    context: options.context,
+  });
 
   const refreshContract = {
     in: RefreshIn,
@@ -286,7 +292,6 @@ export function createAuthHttpBindings(
           // Enumeration-safe: same error shape for unknown / reused / expired.
           return fail("AuthFailed", { reason: "invalid_refresh" });
         }
-        if (err instanceof AuthStoreUnavailableError) return fail("ServiceUnavailable", {});
         throw err;
       }
     },
@@ -304,13 +309,8 @@ export function createAuthHttpBindings(
       if (input.refreshToken) {
         // Revoking an unknown token is a no-op; a store that cannot answer is
         // not a sign-out.
-        try {
-          const found = await sessions.findRefresh(await hashSessionToken(input.refreshToken));
-          if (found) await revokeFamily(sessions, found.token.familyId, ctx.now());
-        } catch (err) {
-          if (err instanceof AuthStoreUnavailableError) return fail("ServiceUnavailable", {});
-          throw err;
-        }
+        const found = await sessions.findRefresh(await hashSessionToken(input.refreshToken));
+        if (found) await revokeFamily(sessions, found.token.familyId, ctx.now());
       }
       return { ok: true as const };
     },
@@ -378,22 +378,7 @@ export function createAuthHttpBindings(
         if (config.emailAndPassword.requireEmailVerification && !user.emailVerified) {
           return fail("AuthFailed", { reason: "invalid_credentials" });
         }
-        const bridge = getActiveGateAuthContext()?.twoFactor;
-        if (bridge?.isEnabled(user.id)) {
-          const challenge = await bridge.beginLoginChallenge(user.id);
-          if (challenge) return challenge;
-        }
-        const issued = await issueSessionWithScopes(sessions, ctx.sessionCrypto(), {
-          id: user.id,
-          plane: "user",
-          scopes: (await ctx.liveScopes?.read(user.id, null)) ?? [],
-        });
-        return {
-          accessToken: issued.accessToken,
-          refreshToken: issued.refreshToken,
-          accessExpiresAt: issued.accessExpiresAt,
-          userId: user.id,
-        };
+        return finishSignIn(signInDeps(), user.id, {});
       },
     });
 
@@ -423,17 +408,7 @@ export function createAuthHttpBindings(
               name: user.name,
             });
           }
-          const issued = await issueSessionWithScopes(sessions, ctx.sessionCrypto(), {
-            id: user.id,
-            plane: "user",
-            scopes: (await ctx.liveScopes?.read(user.id, null)) ?? [],
-          });
-          return {
-            accessToken: issued.accessToken,
-            refreshToken: issued.refreshToken,
-            accessExpiresAt: issued.accessExpiresAt,
-            userId: user.id,
-          };
+          return await finishSignIn(signInDeps(), user.id, false);
         } catch (err) {
           if (err instanceof PasswordPolicyError) {
             return fail("AuthFailed", {

@@ -7,14 +7,18 @@
  * UV=false and cloned-authenticator counters are rejected.
  */
 
-import { getActiveGateAuthContext } from "../auth/method-context.ts";
-import { IdentityError, linkOrProvision } from "../auth/identity.ts";
+import { finishSignIn } from "../auth/finish-sign-in.ts";
+import { IdentityError, linkAccount } from "../auth/identity.ts";
+import {
+  createPasskeyStore,
+  type PasskeyCredential,
+  type PasskeyStore,
+} from "../auth/passkey-store.ts";
 import {
   createVerificationStore,
   hashChallenge,
   type VerificationStore,
 } from "../auth/verification.ts";
-import { issueSessionWithScopes } from "../auth/sessions.ts";
 import { plugin, type PluginDef } from "../kernel/plugin.ts";
 import {
   bindPublicAuth,
@@ -29,29 +33,6 @@ import {
 } from "./auth/shared.ts";
 import { verifyWebAuthnCeremony } from "./passkey-webauthn.ts";
 import { newId } from "../kernel/new-id.ts";
-
-/** Stored passkey credential. */
-export interface PasskeyCredential {
-  readonly credentialId: string;
-  readonly userId: string;
-  /** Base64url SPKI public key (ECDSA P-256). */
-  readonly publicKey: string;
-  counter: number;
-  readonly createdAt: number;
-}
-
-/** In-memory passkey store. */
-export interface PasskeyStore {
-  readonly byCredentialId: Map<string, PasskeyCredential>;
-  readonly byUserId: Map<string, PasskeyCredential[]>;
-}
-
-/**
- * Create an empty passkey store.
- */
-export function createPasskeyStore(): PasskeyStore {
-  return { byCredentialId: new Map(), byUserId: new Map() };
-}
 
 /** Options for {@link passkey}. */
 export interface PasskeyOptions extends AuthMethodOptions {
@@ -79,21 +60,6 @@ function authFailedReason(reason: string): string {
 }
 
 /**
- * Remove a credential from both indexes (clone / revoke).
- *
- * @param store - Passkey store
- * @param cred - Credential to drop
- */
-function removeCredential(store: PasskeyStore, cred: PasskeyCredential): void {
-  store.byCredentialId.delete(cred.credentialId);
-  const list = store.byUserId.get(cred.userId);
-  if (!list) return;
-  const next = list.filter((c) => c.credentialId !== cred.credentialId);
-  if (next.length === 0) store.byUserId.delete(cred.userId);
-  else store.byUserId.set(cred.userId, next);
-}
-
-/**
  * Passkey register / authenticate with cryptographic WebAuthn verify (`oke_passkeys`).
  *
  * @param opts - Stores / RP id / allowed origins
@@ -114,9 +80,10 @@ export function passkey(opts: PasskeyOptions = {}): PluginDef {
   const { AuthFailed, AuthRateLimited, SessionTokensOut } = authSchemas();
   const runtime = createMethodRuntime(opts);
   const identities = resolveSharedIdentities(opts);
-  const passkeys = opts.passkeys ?? createPasskeyStore();
-  const challenges =
-    opts.challenges ?? getActiveGateAuthContext()?.verifications ?? createVerificationStore();
+  const passkeys = opts.passkeys ?? runtime.context?.passkeys ?? createPasskeyStore();
+  const challenges = opts.challenges ?? runtime.context?.verifications ?? createVerificationStore();
+  // A planted passkey must not outlive the reclaim of an unverified account.
+  runtime.context?.reclaim.push((userId) => passkeys.removeUser(userId));
   const rpId = opts.rpId ?? "localhost";
   const origins = opts.origins ?? ["http://localhost", "https://localhost"];
 
@@ -190,39 +157,39 @@ export function passkey(opts: PasskeyOptions = {}): PluginDef {
       if (!verified.ok) {
         return fail("AuthFailed", { reason: authFailedReason(verified.reason) });
       }
-      if (passkeys.byCredentialId.has(input.credentialId)) {
-        return fail("AuthFailed", { reason: "invalid_credentials" });
-      }
-      let userId: string;
+      // Refused before anything is written when another user holds this id.
       try {
-        userId = (
-          await linkOrProvision(identities, {
-            provider: "passkey",
-            providerAccountId: input.credentialId,
-            currentUserId: sessionUser,
-            now: runtime.now,
-          })
-        ).user.id;
+        await linkAccount(identities, {
+          provider: "passkey",
+          providerAccountId: input.credentialId,
+          userId: sessionUser,
+          now: runtime.now,
+        });
       } catch (err) {
         if (err instanceof IdentityError) {
           return fail("AuthFailed", { reason: "invalid_credentials" });
         }
         throw err;
       }
-      const cred: PasskeyCredential = {
+      const added = await passkeys.add({
         credentialId: input.credentialId,
-        userId,
+        userId: sessionUser,
         publicKey: input.publicKey,
         counter: verified.signCount,
         createdAt: runtime.now(),
-      };
-      passkeys.byCredentialId.set(cred.credentialId, cred);
-      const list = passkeys.byUserId.get(cred.userId) ?? [];
-      list.push(cred);
-      passkeys.byUserId.set(cred.userId, list);
+      });
+      if (!added) return fail("AuthFailed", { reason: "invalid_credentials" });
       return { ok: true as const };
     },
   });
+
+  async function removeClone(cred: PasskeyCredential) {
+    console.warn(
+      `[passkey] possible cloned authenticator: credentialId=${cred.credentialId} userId=${cred.userId}`,
+    );
+    await passkeys.remove(cred.credentialId);
+    return fail("AuthFailed", { reason: "reregister_required" });
+  }
 
   const authenticateOptionsContract = {
     in: z.object({ email: z.string().optional() }),
@@ -269,7 +236,7 @@ export function passkey(opts: PasskeyOptions = {}): PluginDef {
   const authenticate = flow("auth.passkeyAuthenticate", {
     plane: "user",
     do: async (input) => {
-      const cred = passkeys.byCredentialId.get(input.credentialId);
+      const cred = await passkeys.find(input.credentialId);
       if (!cred) return fail("AuthFailed", { reason: "invalid_credentials" });
 
       const bucket = input.email?.trim().toLowerCase() || "anonymous";
@@ -294,28 +261,19 @@ export function passkey(opts: PasskeyOptions = {}): PluginDef {
         previousSignCount: cred.counter,
       });
       if (!verified.ok) {
-        if (verified.reason === "cloned_authenticator") {
-          console.warn(
-            `[passkey] possible cloned authenticator: credentialId=${cred.credentialId} userId=${cred.userId}`,
-          );
-          removeCredential(passkeys, cred);
-          return fail("AuthFailed", { reason: "reregister_required" });
-        }
+        if (verified.reason === "cloned_authenticator") return removeClone(cred);
         return fail("AuthFailed", { reason: authFailedReason(verified.reason) });
       }
-      cred.counter = verified.signCount;
-
-      const issued = await issueSessionWithScopes(runtime.sessions, runtime.crypto, {
-        id: cred.userId,
-        plane: "user",
-        scopes: [],
-      });
-      return {
-        accessToken: issued.accessToken,
-        refreshToken: issued.refreshToken,
-        accessExpiresAt: issued.accessExpiresAt,
-        userId: cred.userId,
-      };
+      // Another instance may have moved the counter past this one since the read.
+      if (!(await passkeys.advance(cred.credentialId, verified.signCount))) {
+        return removeClone(cred);
+      }
+      // A passkey checks the user on the device: no second factor.
+      return finishSignIn(
+        { sessions: runtime.sessions, crypto: runtime.crypto, context: runtime.context },
+        cred.userId,
+        false,
+      );
     },
   });
 
@@ -353,3 +311,5 @@ async function consumeChallenge(
   const value = await hashChallenge(challenge);
   return (await store.take({ identifier, value, sessionId }, now)) !== undefined;
 }
+
+export { createPasskeyStore, type PasskeyCredential, type PasskeyStore };

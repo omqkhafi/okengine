@@ -1,6 +1,6 @@
 /**
  * Auth tables the host schema owns: API keys, identities, credentials, sessions, refresh
- * tokens and verification challenges.
+ * tokens, verification challenges, second factors and passkeys.
  * Spread `okeAuthTables` when the app enables the auth element's SQL stores.
  */
 import { index, sql, table, t } from "okmodel/pg";
@@ -192,6 +192,57 @@ const verifications = table(
   },
 );
 
+/** Second factors: one per user who offered or confirmed one. */
+// app grant: inserted at enrolment, updated on confirm and each use, deleted on disable.
+const twoFactor = table(
+  "oke_two_factor",
+  {
+    userId: t.text().primaryKey().sqlName("user_id"),
+    method: t.text(),
+    secret: t.text().hidden(),
+    enabled: t.integer().default(0),
+    recoveryHashes: t.text().default("[]").hidden().sqlName("recovery_hashes"),
+    email: t.text().nullable().sensitive(),
+    lastStep: ms().nullable().sqlName("last_step"),
+    pendingMethod: t.text().nullable().sqlName("pending_method"),
+    pendingSecret: t.text().nullable().hidden().sqlName("pending_secret"),
+    pendingRecoveryHashes: t.text().nullable().hidden().sqlName("pending_recovery_hashes"),
+    pendingEmail: t.text().nullable().sensitive().sqlName("pending_email"),
+    createdAt: ms().sqlName("created_at"),
+    updatedAt: ms().sqlName("updated_at"),
+  },
+  engineTable(["select", "insert", "update", "delete"], {
+    select: [
+      "user_id",
+      "method",
+      "enabled",
+      "last_step",
+      "pending_method",
+      "created_at",
+      "updated_at",
+    ],
+  }),
+);
+
+/** Passkeys, one per registered credential. */
+// app grant: inserted at registration, counter updated at sign-in, deleted on a clone.
+const passkeys = table(
+  "oke_passkeys",
+  {
+    credentialId: t.text().primaryKey().sensitive().sqlName("credential_id"),
+    userId: t.text().sqlName("user_id"),
+    publicKey: t.text().hidden().sqlName("public_key"),
+    counter: ms().default(0),
+    createdAt: ms().sqlName("created_at"),
+  },
+  {
+    ...engineTable(["select", "insert", "update", "delete"], {
+      select: ["user_id", "counter", "created_at"],
+    }),
+    indexes: (c) => [index(c.userId).name("oke_passkeys_user_idx")],
+  },
+);
+
 /** Host auth tables. */
 export const okeAuthTables = [
   apiKeys,
@@ -200,4 +251,6 @@ export const okeAuthTables = [
   sessions,
   refreshTokens,
   verifications,
+  twoFactor,
+  passkeys,
 ] as const;

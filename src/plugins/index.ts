@@ -26,7 +26,6 @@ export {
 export { maintenanceMode, type MaintenanceModeOptions } from "./maintenance-mode.ts";
 export { mena, menaChannels, type MenaChannelOptions } from "./mena.ts";
 export {
-  createPhoneStore,
   otp,
   otpCatalog,
   otpEmailTemplate,
@@ -35,15 +34,13 @@ export {
   type OtpAppModeOptions,
   type OtpOptions,
   type OtpProviderModeOptions,
-  type PhoneStore,
 } from "./otp.ts";
+export { passkey, type PasskeyOptions } from "./passkey.ts";
 export {
   createPasskeyStore,
-  passkey,
   type PasskeyCredential,
-  type PasskeyOptions,
   type PasskeyStore,
-} from "./passkey.ts";
+} from "../auth/passkey-store.ts";
 export { oauth, type OAuthOptions } from "./oauth.ts";
 export {
   mcpOauth,
@@ -66,18 +63,16 @@ export {
   type HeadersOptions,
   type HstsOptions,
 } from "./headers.ts";
+export { twoFactor, verifyTotp, type TwoFactorOptions } from "./two-factor.ts";
 export {
   createTwoFactorStore,
-  twoFactor,
-  verifyTotp,
-  type TwoFactorOptions,
+  type TwoFactorPending,
   type TwoFactorRow,
   type TwoFactorStore,
-} from "./two-factor.ts";
+} from "../auth/two-factor-store.ts";
 export type { TwoFactorMethod } from "../auth/two-factor-challenge.ts";
 export {
   assertUsernamePolicy,
-  createUsernameStore,
   DEFAULT_RESERVED_USERNAMES,
   DEFAULT_USERNAME_ALLOWED_CHARS,
   DEFAULT_USERNAME_MAX_LENGTH,
@@ -88,6 +83,4 @@ export {
   type ResolvedUsernamePolicy,
   type UsernamePluginOptions,
   type UsernamePolicyOptions,
-  type UsernameRow,
-  type UsernameStore,
 } from "./username.ts";

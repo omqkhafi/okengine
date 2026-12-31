@@ -179,14 +179,18 @@ export function contextRefusalOf(error: unknown): ContextRefusal | undefined {
  * `OutcomeUnknownUnkeyed`, `unavailable` is an ordinary 503 `ServiceUnavailable`,
  * and `forbidden` is 403 `Forbidden` (OKE1116) with no SQL detail. A refused signed
  * context ({@link contextRefusalOf}) is 503 `ServiceUnavailable`: the reason is logged
- * (OKE1123) and the client is told nothing about it. Anything else is left to the caller.
+ * (OKE1123) and the client is told nothing about it. An auth store that could not answer
+ * is 503 `ServiceUnavailable` too. Anything else is left to the caller.
  *
  * @param error - Thrown value
  * @param keyed - Whether the request holds an idempotency claim
  */
 export function requestFailureOf(error: unknown, keyed: boolean): FlowFailure | undefined {
   if (isOutcomeUnknown(error)) return outcomeUnknownFailure(error, keyed);
-  if (isOkmUnavailable(error)) return fail("ServiceUnavailable", {});
+  // By name: this graph never imports the auth element.
+  if (isOkmUnavailable(error) || (error as Error | null)?.name === "AuthStoreUnavailableError") {
+    return fail("ServiceUnavailable", {});
+  }
   if (isOkmForbidden(error)) return fail("Forbidden", { oke: OKE_ERRORS.STORE_FORBIDDEN.code });
   const context = contextRefusalOf(error);
   if (context !== undefined) {
