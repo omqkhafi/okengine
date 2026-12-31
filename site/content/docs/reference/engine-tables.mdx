@@ -232,7 +232,7 @@ The five [vault tables](#vault-tables) and the six [Console tables](#console-tab
 | `oke_agent_event`         | select, insert, delete         | Events are appended and removed with their run               |
 | `oke_api_keys`            | select, insert, update         | Upserted (create, revoke, last use); never deleted           |
 | `oke_identities`          | select, insert, update         | Upserted; never deleted                                      |
-| `oke_credentials`         | select, insert, update         | Upserted; never deleted                                      |
+| `oke_credentials`         | select, insert, update, delete         | Upserted; deleted by account reclaim                                      |
 | `oke_sessions`            | select, insert, update, delete | Issued, revoked, touched; deleted once expired               |
 | `oke_refresh_tokens`      | select, insert, update, delete | Rotated in place; deleted with their expired session         |
 | `oke_verifications`       | select, insert, update, delete | Issued, used once, guesses counted; deleted once expired     |

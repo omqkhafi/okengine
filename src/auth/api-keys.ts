@@ -287,6 +287,28 @@ export function revokeApiKey(
 }
 
 /**
+ * Revoke every user-plane key a user made, and wait until that is written.
+ *
+ * @param store - Key store
+ * @param userId - Creator
+ * @param now - Clock
+ */
+export async function revokeUserApiKeys(
+  store: ApiKeyStore,
+  userId: string,
+  now: () => number = () => Date.now(),
+): Promise<void> {
+  // Another process may have made one.
+  await store.reload?.();
+  for (const row of store.keys.values()) {
+    if (row.plane !== "user" || row.creatorId !== userId || row.revokedAt !== null) continue;
+    row.revokedAt = now();
+    await persistRow(store, row);
+    emitAuthChange({ kind: "key", keyId: row.id });
+  }
+}
+
+/**
  * Rotate an API key secret — new value shown exactly once; old hash dies.
  *
  * @param store - Key store

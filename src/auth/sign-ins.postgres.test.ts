@@ -372,6 +372,21 @@ describe.skipIf(!db)("sign-ins in PostgreSQL", () => {
     await stop(b);
   }, 30_000);
 
+  test("a proven email drops the password of an unverified account, as oke_app", async () => {
+    const app = await boot("sign-ins-reclaim");
+    const planted = await signUp(app, "reclaim@example.com");
+    const asked = await post(app, "/auth/magic-link/request", { email: "reclaim@example.com" });
+    const proven = await post(app, "/auth/magic-link/verify", { token: asked.data["devToken"] });
+    expect(proven.status).toBe(200);
+    expect(proven.data["userId"]).toBe(planted.userId);
+    const again = await post(app, "/auth/sign-in/email", {
+      email: "reclaim@example.com",
+      password: PASSWORD,
+    });
+    expect(again.status).not.toBe(200);
+    await stop(app);
+  }, 30_000);
+
   test("one email signed up on both at once makes one user", async () => {
     const a = await boot("sign-ins-email");
     const b = await boot("sign-ins-email");

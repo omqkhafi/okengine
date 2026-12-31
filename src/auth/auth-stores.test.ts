@@ -362,15 +362,19 @@ describe.each(variants)("auth stores — %s", (_name, open) => {
       ).toMatchObject({ created: false, user: { id: owner.user.id } });
     });
 
-    test("verify an email and drop passwords", async () => {
+    test("verify an email and drop every other sign-in method", async () => {
       const user = newUser("proof@example.com");
       await stores.identities.createUser(user, newAccount(user.id, user.email));
+      const planted = { provider: "oauth:google", providerAccountId: `sub-${id()}` };
+      const proven = { provider: "magic-link", providerAccountId: user.email };
+      await linkAccount(stores.identities, { ...planted, userId: user.id });
+      await linkAccount(stores.identities, { ...proven, userId: user.id });
       await stores.identities.verifyEmail(user.id, T0 + 1);
-      await stores.identities.clearPasswords(user.id, T0 + 1);
+      await stores.identities.removeOtherAccounts(user.id, proven);
       expect((await stores.identities.findUser(user.id))?.emailVerified).toBe(true);
-      expect(
-        (await stores.identities.findAccount("credential", user.email))?.passwordHash,
-      ).toBeNull();
+      expect(await stores.identities.findAccount("credential", user.email)).toBeUndefined();
+      expect(await resolveSignIn(stores.identities, planted)).toBeUndefined();
+      expect((await resolveSignIn(stores.identities, proven))?.user.id).toBe(user.id);
     });
   });
 

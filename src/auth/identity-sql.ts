@@ -126,12 +126,12 @@ export function createSqlIdentityStore(
       ]);
     },
 
-    async clearPasswords(userId, at) {
+    async removeOtherAccounts(userId, keep) {
       await ask(
         sql,
-        `UPDATE ${accountTable} SET password_hash = NULL, updated_at = ?
-         WHERE user_id = ? AND password_hash IS NOT NULL`,
-        [at, userId],
+        `DELETE FROM ${accountTable}
+         WHERE user_id = ? AND NOT (provider = ? AND provider_account_id = ?)`,
+        [userId, keep.provider, keep.providerAccountId],
       );
     },
   };

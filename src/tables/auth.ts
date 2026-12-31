@@ -75,7 +75,8 @@ const identities = table(
 );
 
 /** Sign-in methods linked to an identity. */
-// app grant: credentials are upserted; never deleted.
+// app grant: credentials are upserted; deleted only when a proven email reclaims an
+// unverified account, which drops every other sign-in method.
 const credentials = table(
   "oke_credentials",
   {
@@ -88,7 +89,7 @@ const credentials = table(
     updatedAt: ms().sqlName("updated_at"),
   },
   {
-    ...engineTable(["select", "insert", "update"], {
+    ...engineTable(["select", "insert", "update", "delete"], {
       select: ["id", "user_id", "provider", "created_at", "updated_at"],
     }),
     indexes: (c) => [

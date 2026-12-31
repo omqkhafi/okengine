@@ -81,6 +81,7 @@ export function wireGateAuth(options: WireGateAuthOptions): WiredGateAuth {
     verifications: auth.verifications,
     factors: auth.twoFactors,
     passkeys: auth.passkeys,
+    apiKeys: auth.apiKeyStore,
     reclaim: [],
   };
   setActiveGateAuthContext(context);
