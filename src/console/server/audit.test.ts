@@ -3,7 +3,6 @@
  * PGlite and, when `OKE_TEST_POSTGRES_URL` is set, through the viewer login.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { connect } from "okmodel/pg/bun";
 
 import { memoryDrivers } from "../../drivers/memory.ts";
 import { pgliteDriver } from "../../drivers/pglite.ts";
@@ -64,8 +63,6 @@ async function postgresCase(tenancy: "rls" | "column"): Promise<Case> {
     drivers: { sql: postgresDriver, ...memoryDrivers },
     sql: { db: { name: "db", primary: { url: database.urls.app } } },
     modelAdapter: "bun",
-    modelConnect: async () => (url, options) =>
-      connect(url!, { ...(options as object), catalogDir: database.catalogDir } as never),
   });
   runtime.register(store.sql("db", { schema: auditSchema([KEY], { tenancy }).schema }));
   return {

@@ -7,9 +7,12 @@
  * - `once` rows are claimed with `find({ lock: Lock.update, wait: Wait.skip })`: a
  *   second consumer skips the row the first is claiming, so one row reaches one
  *   consumer. A lease that lapsed is reclaimed by the next claim.
- * - A row's `db_at` is the database clock at insert. OKModel's typed writes take
- *   no database-side expression, so the insert is the one `raw` statement here,
- *   and the fan-out cursor is read from the database clock the same way.
+ * - A row's `db_at` is the database clock, never this process's. OKModel's typed
+ *   writes take no database-side expression, so a commit's insert is a `raw`
+ *   statement, and the fan-out cursor is read from the database clock the same
+ *   way. An emit into the caller's `tx` may arrive on an `unscoped()` client,
+ *   which refuses raw writes (OKM1701): it reads the clock once and inserts
+ *   typed rows.
  * - Other instances wake on `tx.notify(channel)` / `listen(db, channel, options, fn)`
  *   (`okmodel/pg/listen`, imported on the first bus open). The listener polls when
  *   the connection cannot be pushed to (PGlite), at the interval the bus was opened with.
@@ -42,6 +45,11 @@ import {
   type EngineTables,
   type EngineTx,
 } from "./db.ts";
+
+/** The database clock, epoch ms. */
+class DatabaseClock {
+  db_now = 0;
+}
 
 /** Result row of the raw message insert (`RETURNING id`). */
 class InsertedMessage {
@@ -77,6 +85,18 @@ class MessageRow {
 /** A fan-out poll row: a message (none, when the table has no match) and the database clock. */
 class FanoutRow extends MessageRow {
   db_now = 0;
+}
+
+/** The database clock now, as `db_at` stores it. A raw read, so an `unscoped()` client allows it. */
+async function databaseClock(tx: EngineTables): Promise<number> {
+  const [row] = await raw(
+    trusted(tx.oke_signal_messages, "engine state: signal db_at from the database clock"),
+    DatabaseClock,
+    "read",
+    fragment`SELECT (extract(epoch from clock_timestamp())*1000)::bigint AS db_now`,
+  );
+  if (row === undefined) throw new Error("postgres signal: the database returned no clock");
+  return Number(row.db_now);
 }
 
 /** A stored `oke_signal_messages` row. */
@@ -237,8 +257,24 @@ export function createModelSignalTable(
     },
     async enqueue(tx, newMessages) {
       await mapped(async () => {
-        for (const m of newMessages) await insertMessage(tx, m);
-        if (newMessages.length === 0) await tx.notify(SIGNAL_CHANNEL);
+        if (newMessages.length > 0) {
+          const dbAt = await databaseClock(tx);
+          // A duplicate id is skipped, so a resend of the caller's commit queues nothing twice.
+          await tx.oke_signal_messages.insert(
+            newMessages.map((m) => ({
+              ...m,
+              attempts: 0,
+              failures: "[]",
+              status: "pending",
+              lockedBy: null,
+              leaseExpiresAt: null,
+              deliveredTo: "[]",
+              dbAt,
+            })),
+            { onConflict: "ignore", returning: false },
+          );
+        }
+        await tx.notify(SIGNAL_CHANNEL);
       });
     },
     async settle(id, settlement) {

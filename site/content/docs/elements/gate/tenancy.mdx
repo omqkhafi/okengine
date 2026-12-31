@@ -362,7 +362,8 @@ const all = await fx.store(db).unscoped("rebuild search index").tasks.find({ lim
   [audit log](/docs/elements/store/audit) records who changed each row, unscoped work included,
   with `kind` and `principal` from the signed context; the reason itself is on the run, not in the
   log.
-- Under row-level security an unscoped client is read-only; a write is OKModel's OKM1701.
+- Under row-level security an unscoped client writes `global()` tables through the typed API only;
+  any other write is OKModel's OKM1701.
 
 ## Raw SQL: `trusted`
 

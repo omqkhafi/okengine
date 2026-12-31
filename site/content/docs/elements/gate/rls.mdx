@@ -106,7 +106,7 @@ composite tenancy.
 
 ## Signed context
 
-`okeSession({ keys, maxAge })` is OKModel's [signed session](https://github.com/omqkhafi/okmodel/blob/v0.12.4/site/content/docs/operate/session-settings.mdx)
+`okeSession({ keys, maxAge })` is OKModel's [signed session](https://github.com/omqkhafi/okmodel/blob/v0.12.5/site/content/docs/operate/session-settings.mdx)
 with OKE's settings. The tenant and the caller travel as one HMAC-signed value the database verifies,
 so `set app.tenant`, `set app.unscoped` and a hand-written context do nothing on the app login.
 
@@ -350,7 +350,8 @@ On PGlite the lists show what the schema declares.
 </Accordion>
 
 <Accordion title="OKM1701 on a write">
-  An unscoped client is read-only under RLS. Write through a tenant client.
+  Under RLS an unscoped client writes `global()` tables through the typed API only. Write a tenant
+  table through a tenant client.
 </Accordion>
 
 <Accordion title="503 and OKE1123 in the log">

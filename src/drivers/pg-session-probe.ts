@@ -15,7 +15,7 @@ export interface SessionContextFacts {
 }
 
 /**
- * The verifier's age check, as `okmodel` writes it. 0.12.4 writes
+ * The verifier's age check, as `okmodel` writes it. 0.12.4 and 0.12.5 write
  * `<= maxAge) is not true`; a database that has not been migrated since still
  * holds the 0.12.3 function, which writes `> maxAge`.
  */

@@ -6,7 +6,6 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { index, schema, table, t } from "okmodel/pg";
-import { connect } from "okmodel/pg/bun";
 import { columnTenancy, global, rlsTenancy } from "okmodel/tenancy";
 
 import { memoryDrivers } from "../../drivers/memory.ts";
@@ -209,9 +208,6 @@ async function postgresCase(
     drivers: { sql: postgresDriver, ...memoryDrivers },
     sql: { db: { name: "db", primary: { url: database.urls.app } } },
     modelAdapter: "bun",
-    // The app's `.okm` folder is under the throwaway project, not the cwd.
-    modelConnect: async () => (url, options) =>
-      connect(url!, { ...(options as object), catalogDir: database.catalogDir } as never),
   });
   runtime.register(
     store.sql("db", { schema: declared, classify: { diaries: { body: { pii: true } } } }),

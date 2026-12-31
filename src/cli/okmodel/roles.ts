@@ -94,8 +94,9 @@ export async function provisionDevRoles(
       issue === undefined ? "okm roles apply failed" : `${issue.code}: ${issue.summary}`;
     return { ok: false, reason: scrub(`${detail}${issue?.fix ? ` — ${issue.fix}` : ""}`, secrets) };
   }
-  // The migrations run `create schema if not exists` for `oke` and `oke_console`, which
-  // needs CREATE on the database. Idempotent; run as the admin, once per start.
+  // `okm roles apply` creates the engine's schemas, so applying a migration needs no right on
+  // the database. `oke dev` also runs `okm push`, which can need a scratch schema, and that
+  // needs CREATE. Idempotent; run as the admin, once per start.
   const migrate = (options.roles ?? OKE_DB_ROLES).migrate;
   const admin = new Bun.SQL(options.adminUrl, { max: 1, connectionTimeout: 10 });
   try {

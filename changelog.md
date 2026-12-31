@@ -7,6 +7,12 @@ it, so a release is only announced once it is written here.
 Upcoming work lives under `## Unreleased`. `bun run bump` promotes that
 section into `## v<version> — <YYYY-MM-DD>`. Every bullet belongs to an
 `### ✨ Added` / `### 💥 Breaking Changes` / `### ♻️ Changed` / `### 🐛 Fixed`
+
+#### OKModel 0.12.5
+
+- **A `changed()` Flow on a tenant table under `rlsTenancy` runs.** It never did: the change feed queues through an `unscoped()` client, which refuses the raw insert there (OKM1701). A message queued into a caller's transaction is now a typed insert, after one read of the database clock.
+- The `CREATE TABLE` preview in the Console quotes the names PostgreSQL needs quoted, such as `order` or a name with capitals, and writes a table's schema when it is not `public`.
+
 group (also `### ⚠️ Deprecated` · `### 🔥 Removed` · `### 🔒 Security` when
 needed). Large groups add `####` area headings so the list stays scannable.
 
@@ -36,7 +42,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### Audit log
 
-- **`oke test` and Keel now read `OKE_CONTEXT_KEY`.** Keel's schema has an `okeSession()`, so it needs the key (`oke dev` writes one, `oke test` sets a random one for the run). Upgrading a Keel database that ran the earlier migrations needs `oke migrate --allow-protected` once, because `0009_audit-log` revokes `PUBLIC` from the audit functions.
+- **`oke test` and Keel now read `OKE_CONTEXT_KEY`.** Keel's schema has an `okeSession()`, so it needs the key (`oke dev` writes one, `oke test` sets a random one for the run).
 
 #### Engine tables live in schema `oke`
 
@@ -84,9 +90,16 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - **The SQL box needs PostgreSQL.** On PGlite it says so.
 - **A Manifest with no live app has no SQL rows.** Its SQL store lists the declared tables, and opening one says that no database is connected.
 
+#### OKModel 0.12.5
+
+- **`okmodel` `^0.12.5` is required.** OKModel renamed `adhoc()` to `readSql()` with no alias: rename it in code of your own, and compare a call record's method with `"readSql"`.
+- **Upgrade:** an app with `access()` or its own policies runs `oke db generate` and `oke migrate` before the new version starts. The migration can say `-- no steps`; until it is applied the start stops with OKM1825 or OKM1520. The [OKModel v0.12.5 upgrade notes](https://github.com/omqkhafi/okmodel/blob/v0.12.5/changelog.md) list the rest.
+- `okm migrate apply` no longer needs `grant create on database` for the migration role: `okm roles apply` creates the engine's schemas. `okm migrate verify` still needs it.
+- The `catalogHash` of the engine tables changed, because `describe()` now names each table's schema. No engine DDL changed.
+
 #### OKModel 0.12.4
 
-- **`okmodel` `^0.12.4` is required.** After upgrading, run `oke db generate` and apply the migration before the new app version starts: it replaces the context functions of a signed session, and with `roles.reporting` a policy without `to` also covers the reporting role. A database kept with `oke db push` needs one push, which rebuilds expression indexes that 0.12.3 built without part of their declaration. The [OKModel v0.12.4 upgrade notes](https://github.com/omqkhafi/okmodel/blob/v0.12.4/changelog.md) list the rest (partitioned tables, `auditDdl()`, `compositeTenancy()`).
+- **From OKModel 0.12.4.** After upgrading, run `oke db generate` and apply the migration before the new app version starts: it replaces the context functions of a signed session, and with `roles.reporting` a policy without `to` also covers the reporting role. A database kept with `oke db push` needs one push, which rebuilds expression indexes that 0.12.3 built without part of their declaration. The [OKModel v0.12.4 upgrade notes](https://github.com/omqkhafi/okmodel/blob/v0.12.4/changelog.md) list the rest (partitioned tables, `auditDdl()`, `compositeTenancy()`).
 - To drop an old signing key, deploy the app without `OKE_CONTEXT_KEY_PREVIOUS` first, then run `oke migrate`. The documented order was the reverse.
 
 #### Console — Store
@@ -151,7 +164,6 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - **`audit()` from `okengine/audit` records who changed which row, and when.** `audit(session, tables, { keep, reveal })` returns plain OKModel objects for `schema()`: the table `oke.oke_audit`, three statement triggers per table with transition tables, one `security definer` function, and `oke.oke_audit_prune()`. `.hidden()` and `.sensitive()` values are stored as `[redacted]`. The app prunes rows older than `keep` (default 13 months) at boot and hourly. See [Audit log](site/content/docs/elements/store/audit.mdx).
 - **The Console has an Audit page and a History tab on a data browser row,** in English and Arabic.
 - **`oke.oke_audit` is a new optional engine table,** and `OKE1126` is the error for a bad `audit()` call.
-- Known limit, in OKModel: a database it already provisioned needs `--allow-protected` when a migration adds or changes the audit functions, and so does `oke db push`.
 
 #### Row access rules
 

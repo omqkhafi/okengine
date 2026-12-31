@@ -305,7 +305,7 @@ export function schemaGraphToSql(tables: readonly SchemaGraphTable[]): string {
     if (primary.length > 1) lines.push(`PRIMARY KEY ${identList(primary.map((col) => col.name))}`);
     lines.push(...(table.foreignKeys ?? []).map(foreignKeySql));
     const body = lines.length > 0 ? `\n${lines.map((line) => `  ${line}`).join(",\n")}\n` : "\n";
-    blocks.push(`CREATE TABLE ${quoteIdent(table.name)} (${body});`);
+    blocks.push(`CREATE TABLE ${qualifiedName(table.schema, table.name)} (${body});`);
   }
   return blocks.join("\n\n");
 }
@@ -476,11 +476,7 @@ function isTenantColumn(column: string, table: SchemaGraphTable): boolean {
 
 /** `FOREIGN KEY (author) REFERENCES users (id) ON DELETE CASCADE`. */
 function foreignKeySql({ columns, references, onDelete }: TableForeignKey): string {
-  const { schema, table } = references;
-  const target =
-    schema === undefined || schema === "public"
-      ? quoteIdent(table)
-      : `${quoteIdent(schema)}.${quoteIdent(table)}`;
+  const target = qualifiedName(references.schema, references.table);
   const action = onDelete === undefined ? "" : ` ON DELETE ${onDelete.toUpperCase()}`;
   return `FOREIGN KEY ${identList(columns)} REFERENCES ${target} ${identList(references.columns)}${action}`;
 }
@@ -489,6 +485,38 @@ function identList(names: readonly string[]): string {
   return `(${names.map(quoteIdent).join(", ")})`;
 }
 
+/** A table name, with its schema when that is not `public`. */
+function qualifiedName(schema: string | undefined, table: string): string {
+  return schema === undefined || schema === "public"
+    ? quoteIdent(table)
+    : `${quoteIdent(schema)}.${quoteIdent(table)}`;
+}
+
+/**
+ * Words PostgreSQL 15 to 19 does not take as a bare name everywhere: every key word of
+ * `pg_get_keywords()` that is not unreserved.
+ */
+const KEY_WORDS: ReadonlySet<string> = new Set(
+  `all analyse analyze and any array as asc asymmetric authorization between bigint binary bit
+  boolean both case cast char character check coalesce collate collation column concurrently
+  constraint create cross current_catalog current_date current_role current_schema current_time
+  current_timestamp current_user dec decimal default deferrable desc distinct do else end except
+  exists extract false fetch float for foreign freeze from full grant greatest group grouping
+  having ilike in initially inner inout int integer intersect interval into is isnull join json
+  json_array json_arrayagg json_exists json_object json_objectagg json_query json_scalar
+  json_serialize json_table json_value lateral leading least left like limit localtime
+  localtimestamp merge_action national natural nchar none normalize not notnull null nullif
+  numeric offset on only or order out outer overlaps overlay placing position precision primary
+  real references returning right row select session_user setof similar smallint some substring
+  symmetric system_user table tablesample then time timestamp to trailing treat trim true union
+  unique user using values varchar variadic verbose when where window with xmlattributes
+  xmlconcat xmlelement xmlexists xmlforest xmlnamespaces xmlparse xmlpi xmlroot xmlserialize
+  xmltable`.split(/\s+/),
+);
+
+/** Quoted where PostgreSQL would read the bare name as something else. */
 function quoteIdent(name: string): string {
-  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `"${name.replaceAll('"', '""')}"`;
+  return /^[a-z_][a-z0-9_]*$/.test(name) && !KEY_WORDS.has(name)
+    ? name
+    : `"${name.replaceAll('"', '""')}"`;
 }

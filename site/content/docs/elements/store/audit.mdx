@@ -43,13 +43,6 @@ Then `oke db generate`, review the migration and `oke migrate`.
 - A table is audited because it is in the list. An engine table, or a table without a primary key, is refused by name.
 - `reveal` names tables and field keys. An unknown one, a `.hidden()` column or a bad `keep` span stops the schema from loading with [OKE1126](/docs/reference/errors).
 
-<Callout title="Adding it to a database that already has tables">
-  OKModel revokes `PUBLIC` from the audit functions, and it asks for a flag to do that on a database
-  it has already provisioned: `oke migrate --allow-protected`. A fresh database needs no flag. The
-  same applies to a later migration that changes the audit functions (a new audited table, a new
-  `.sensitive()` or `.hidden()` column, a renamed column), and to `oke db push` at any time.
-</Callout>
-
 ## What a row holds
 
 The log is `oke.oke_audit`.

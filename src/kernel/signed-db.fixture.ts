@@ -87,11 +87,6 @@ export interface SignedPostgres {
   /** The admin URL of the database. */
   readonly adminUrl: string;
   readonly names: RoleNames;
-  /**
-   * The app's `.okm` folder. `connect({ catalogDir })` needs it when a policy targets a
-   * role whose name is not its key, or OKModel 0.12.4 stops with OKM1520.
-   */
-  readonly catalogDir: string;
   /** Each role's login URL. */
   readonly urls: Readonly<Record<OkeDbRoleKey, string>>;
   /** The app directory `okm` runs in: its `migrations/` folder holds what was generated. */
@@ -166,7 +161,6 @@ export async function signedPostgres(
   return {
     adminUrl,
     names,
-    catalogDir: join(root, ".okm"),
     urls: {
       app: role[OKE_DB_URL_ENV.app]!,
       migrate: role[OKE_DB_URL_ENV.migrate]!,

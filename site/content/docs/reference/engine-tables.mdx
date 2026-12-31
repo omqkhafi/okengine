@@ -68,7 +68,7 @@ Schema `oke` is not on `search_path`: SQL you write by hand names it.
 select key, value from oke.oke_kv;
 ```
 
-The migration role creates both schemas. Its migration runs `create schema if not exists`, which needs `CREATE` on the database. `okm roles apply` does not grant that, so run this once as an admin (`oke dev` does it on its local database):
+`okm roles apply` creates both schemas, owned by the migration role, so applying a migration needs no right on the database. `okm migrate verify` replays the migrations into a scratch schema and does need `CREATE` on the database. Grant it as an admin before you run it (`oke dev` grants it on its local database):
 
 ```sql
 grant create on database your_database to oke_migrate;
@@ -96,7 +96,6 @@ As an admin. Schema `oke` already exists on most databases, owned by the login t
 
 ```sql
 alter schema oke owner to oke_migrate;
-grant create on database your_database to oke_migrate;
 ```
 
 </Step>

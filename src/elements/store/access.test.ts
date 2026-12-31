@@ -304,7 +304,6 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)("access() on PostgreSQL", (
     client = connect(database.urls.app, {
       schema,
       session: signed,
-      catalogDir: database.catalogDir,
     } as never) as unknown as Client;
     await client.connected;
     admin = new Bun.SQL(database.adminUrl, { max: 1 });
