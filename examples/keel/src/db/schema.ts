@@ -1,5 +1,5 @@
 /**
- * Keel's OKModel schema — the 23 workspace tables plus the engine's own (core, vault and Console).
+ * Keel's OKModel schema — the 23 workspace tables plus the engine's own (core, auth, vault and Console).
  *
  * `okmodel.config.ts` points `okm` here. Field keys are camelCase (`spaceId`);
  * `casing: "snake"` writes the SQL columns as `space_id`. The engine tables are
@@ -12,7 +12,7 @@
 import { audit } from "okengine/audit";
 import { arabicEnglish } from "okengine/search";
 import { okeSession } from "okengine/session-context";
-import { okeConsoleTables, okeTables, okeVaultTables } from "okengine/tables";
+import { okeAuthTables, okeConsoleTables, okeTables, okeVaultTables } from "okengine/tables";
 import { schema } from "okmodel/pg";
 import { columnTenancy } from "okmodel/tenancy";
 
@@ -106,6 +106,7 @@ export const appSchema = schema({
   defaults: { bigint: "number" },
   tables: [
     ...okeTables,
+    ...okeAuthTables,
     // The built-in vault (`drivers.vault.dev` in `oke.config.ts`).
     ...okeVaultTables,
     // The Console's operators and sessions, in schema `oke_console`.

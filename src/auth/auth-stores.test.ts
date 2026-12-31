@@ -6,6 +6,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
 import { engineRef } from "../drivers/engine-schema.ts";
+import { oke } from "../kernel/app.ts";
 import { connectPostgres } from "../drivers/postgres.ts";
 import type { SqlConnection } from "../drivers/types.ts";
 import {
@@ -423,6 +424,26 @@ describe.each(variants)("auth stores — %s", (_name, open) => {
     expect((await there.find(issued.session.id, T0 + 60_000))?.revokedAt).toBe(T0 + 1);
   });
 
+  test("SQL: a session asked for again costs no query", async () => {
+    if (!stores.sql) return;
+    let queries = 0;
+    const counted = createSqlSessionStore({
+      ...stores.sql,
+      query: (statement, params) => {
+        queries++;
+        return stores.sql!.query(statement, params);
+      },
+    });
+    const issued = await issueSession(stores.sessions, at(T0), {
+      id: "u-warm",
+      plane: "user",
+      scopes: [],
+    });
+    for (let i = 0; i < 3; i++)
+      await verifyAccess(counted, SECRET, issued.accessToken, { now: () => T0 });
+    expect(queries).toBe(1);
+  });
+
   test("SQL: a used-up or expired code keeps no sealed copy in the row", async () => {
     if (!stores.sql) return;
     const sealed = async (rowId: string) =>
@@ -463,4 +484,49 @@ test("a database that cannot answer is an outage, not a sign-out", async () => {
   await expect(verifyAccess(sessions, SECRET, issued.accessToken)).rejects.toBeInstanceOf(
     AuthStoreUnavailableError,
   );
+});
+
+test("over HTTP, a session store that is down answers 503 on a request and on refresh", async () => {
+  const down = async (): Promise<never> => {
+    throw new AuthStoreUnavailableError(new Error("connection refused"));
+  };
+  const memory = createSessionStore();
+  let broken = false;
+  const sessions: SessionStore = {
+    ...memory,
+    find: (...args) => (broken ? down() : memory.find(...args)),
+    findRefresh: (...args) => (broken ? down() : memory.findRefresh(...args)),
+  };
+  const app = oke({
+    name: `auth-down-${crypto.randomUUID()}`,
+    env: "test",
+    registry: "ignore",
+    gate: { auth: { secret: SECRET, sessions, emailAndPassword: { enabled: true } } },
+  });
+  await app.boot({ env: "test" });
+  const post = (path: string, body: unknown) =>
+    app.fetch(
+      new Request(`http://localhost${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+  const signUp = await post("/auth/sign-up/email", {
+    email: "down@example.com",
+    password: "CorrectHorse1!",
+  });
+  const { data } = (await signUp.json()) as {
+    data: { accessToken: string; refreshToken: string };
+  };
+  broken = true;
+  const me = await app.fetch(
+    new Request("http://localhost/auth/me", {
+      headers: { authorization: `Bearer ${data.accessToken}` },
+    }),
+  );
+  expect(me.status).toBe(503);
+  expect((await post("/auth/refresh", { refreshToken: data.refreshToken })).status).toBe(503);
+  expect((await post("/auth/revoke", { refreshToken: data.refreshToken })).status).toBe(503);
+  await app.stop();
 });
