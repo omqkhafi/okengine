@@ -50,7 +50,8 @@ export function searchSchema(tenancy: SearchTenancy, keys: OkeSessionOptions["ke
   const key = { key: "tenantId", type: "text" } as const;
   const appSchema = schema({
     // The engine tables set tenancy themselves, so a schema without one has none.
-    tables: tenancy === "none" ? tables : [...okeTables, ...okeAuthTables, ...okeTenantTables, ...tables],
+    tables:
+      tenancy === "none" ? tables : [...okeTables, ...okeAuthTables, ...okeTenantTables, ...tables],
     searchLanguages: [arabicEnglish],
     ...(tenancy === "none"
       ? {}
