@@ -485,6 +485,26 @@ describe.skipIf(!db)("sign-ins in PostgreSQL", () => {
     await stop(b);
   }, 30_000);
 
+  test("twenty wrong codes across challenges and instances refuse the right one for an hour", async () => {
+    const a = await boot("plugins-guess-user");
+    const b = await boot("plugins-guess-user");
+    const user = await careful(a, "guess-user");
+    const challenge = async () =>
+      (await signInName(a, "guess-user")).data["challengeId"] as string;
+    const send = (app: App, challengeId: string, code: string) =>
+      post(app, "/auth/two-factor/verify", { challengeId, code });
+    let id = "";
+    for (let i = 0; i < 20; i++) {
+      if (i % 5 === 0) id = await challenge();
+      expect((await send(i % 2 ? a : b, id, "000000")).status).not.toBe(200);
+    }
+    expect((await send(b, await challenge(), await totp(user.secret))).status).not.toBe(200);
+    now += 3_600_000;
+    expect((await send(b, await challenge(), await totp(user.secret))).status).toBe(200);
+    await stop(a);
+    await stop(b);
+  }, 30_000);
+
   test("one passkey assertion, and one counter value, work once", async () => {
     const a = await boot("plugins-passkey");
     const b = await boot("plugins-passkey");
