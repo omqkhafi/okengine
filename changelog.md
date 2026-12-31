@@ -7,12 +7,6 @@ it, so a release is only announced once it is written here.
 Upcoming work lives under `## Unreleased`. `bun run bump` promotes that
 section into `## v<version> — <YYYY-MM-DD>`. Every bullet belongs to an
 `### ✨ Added` / `### 💥 Breaking Changes` / `### ♻️ Changed` / `### 🐛 Fixed`
-
-#### OKModel 0.12.5
-
-- **A `changed()` Flow on a tenant table under `rlsTenancy` runs.** It never did: the change feed queues through an `unscoped()` client, which refuses the raw insert there (OKM1701). A message queued into a caller's transaction is now a typed insert, after one read of the database clock.
-- The `CREATE TABLE` preview in the Console quotes the names PostgreSQL needs quoted, such as `order` or a name with capitals, and writes a table's schema when it is not `public`.
-
 group (also `### ⚠️ Deprecated` · `### 🔥 Removed` · `### 🔒 Security` when
 needed). Large groups add `####` area headings so the list stays scannable.
 
@@ -546,6 +540,11 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Linting runs on Bun's built-in `bun lint --type-aware` instead of the `oxlint` and `oxlint-tsgolint` packages (`lint:repo`, `lint:fix`). `.oxlintrc.json` stays: Bun reads it, and `bun lint --doctor` reports 204 rules native, none in JavaScript. The effective root config is the same 111 rules at the same levels. The gate (`--quiet`, errors only) gives the same result as before, including on an injected `react/jsx-key` error. Warning counts differ on two rules, because Bun's engine is newer than `oxlint` 1.98: `typescript/no-meaningless-void-operator` 40 → 1 and `jsx-a11y/prefer-tag-over-role` 2 → 10 (827 → 796 warnings in all). The type-aware rules run without the `tsgolint` binary. `oxlint` and `oxlint-tsgolint` leave the root `devDependencies`.
 
 ### 🐛 Fixed
+
+#### OKModel 0.12.5
+
+- **A `changed()` Flow on a tenant table under `rlsTenancy` runs.** It never did: the change feed queues through an `unscoped()` client, which refuses the raw insert there (OKM1701). A message queued into a caller's transaction is now a typed insert, after one read of the database clock.
+- The `CREATE TABLE` preview in the Console quotes the names PostgreSQL needs quoted, such as `order` or a name with capitals, and writes a table's schema when it is not `public`.
 
 #### Console — Store
 
