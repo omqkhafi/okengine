@@ -13,12 +13,15 @@ permissions:
   pull-requests: write
   issues: read
 
-# Opening a pull request sends several events at once, not always in order. A run
-# in progress is never cancelled, and check-pr.ts reads the pull request from
-# the API, so whichever run finishes last reports the current metadata.
+# Opening a pull request sends several events at once, not always in order. Runs of
+# one pull request go one at a time and none is cancelled: without `queue: max` a
+# group keeps one pending run and cancels the one already waiting, which can leave
+# the required check without a result. check-pr.ts reads the pull request from the
+# API, so the run that finishes last reports the current metadata.
 concurrency:
   group: pr-meta-${{ github.event.pull_request.number }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   pr-meta:

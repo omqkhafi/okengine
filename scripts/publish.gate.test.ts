@@ -71,12 +71,17 @@ describe("publish workflow", () => {
     const prMeta = Bun.YAML.parse(readFileSync(PR_META_WORKFLOW, "utf-8")) as {
       on?: { push?: unknown; pull_request?: { types?: string[] } };
       jobs?: { "pr-meta"?: unknown };
+      concurrency?: { group?: string; "cancel-in-progress"?: boolean; queue?: string };
     };
     expect(prMeta.on?.push).toBeUndefined();
     expect(prMeta.on?.pull_request?.types).toEqual(
       expect.arrayContaining(["edited", "labeled", "unlabeled", "milestoned", "demilestoned"]),
     );
     expect(prMeta.jobs?.["pr-meta"]).toBeTruthy();
+    // Every event's run reports: none is cancelled, running or waiting.
+    expect(prMeta.concurrency?.group).toContain("github.event.pull_request.number");
+    expect(prMeta.concurrency?.["cancel-in-progress"]).toBe(false);
+    expect(prMeta.concurrency?.queue).toBe("max");
     expect(ci.jobs?.["publish-npm"]).toBeUndefined();
     expect(ci.jobs?.["publish-jsr"]).toBeUndefined();
 
