@@ -37,8 +37,7 @@ export const SESSION_CACHE_MAX = 10_000;
 
 const SESSION_COLUMNS =
   "id, plane, principal_id, family_id, revoked_at, created_at, expires_at, last_active_at, scopes, audience";
-const REFRESH_COLUMNS =
-  "id, session_id, family_id, hash, expires_at, used_at, revoked_at, tid";
+const REFRESH_COLUMNS = "id, session_id, family_id, hash, expires_at, used_at, revoked_at, tid";
 
 /** Options for {@link createSqlSessionStore}. */
 export interface SqlSessionStoreOptions {
@@ -267,7 +266,12 @@ export function createSqlSessionStore(
     },
 
     async revokeFamily(familyId, at) {
-      await revoke("SELECT ?::text AS family_id", [familyId], at, (row) => row.familyId === familyId);
+      await revoke(
+        "SELECT ?::text AS family_id",
+        [familyId],
+        at,
+        (row) => row.familyId === familyId,
+      );
     },
 
     revokePrincipal(plane, principalId, at) {

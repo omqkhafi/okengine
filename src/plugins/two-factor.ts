@@ -119,8 +119,7 @@ export function twoFactor(opts: TwoFactorOptions = {}): PluginDef {
   const active = getActiveGateAuthContext();
   const pending = opts.pending ?? active?.pendingTwoFactor ?? createPendingTwoFactorStore();
   const stepUp = opts.stepUp ?? active?.stepUp ?? createStepUpStore();
-  const verifications =
-    opts.verifications ?? active?.verifications ?? createVerificationStore();
+  const verifications = opts.verifications ?? active?.verifications ?? createVerificationStore();
   const exposeDevOtp = opts.exposeDevOtp === true;
 
   const TWO_FACTOR_EMAIL_BODIES = {

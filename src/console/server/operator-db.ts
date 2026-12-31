@@ -26,11 +26,7 @@ import { join } from "node:path";
 import { createOperatorStore, type OperatorStore } from "../../auth/operator.ts";
 import { createSqlSessionStore } from "../../auth/session-sql.ts";
 import type { SessionStore } from "../../auth/sessions.ts";
-import type {
-  OperatorCredentialRow,
-  OperatorRow,
-  OperatorSsoLinkRow,
-} from "../../auth/tables.ts";
+import type { OperatorCredentialRow, OperatorRow, OperatorSsoLinkRow } from "../../auth/tables.ts";
 import { AUTH_TABLES } from "../../auth/tables.ts";
 import { requireEngineTables } from "../../drivers/pg-ddl.ts";
 import { isPostgresUrl, OKE_DB_ROLES, OKE_DB_URL_ENV } from "../../drivers/pg-roles.ts";

@@ -255,7 +255,9 @@ export function resolveAuthSchema(options: AuthSchemaOptions = {}): ResolvedAuth
         sqlType: CORE_SQL_TYPES[logical] ?? "TEXT",
         primary: logical === "id",
         required:
-          logical === "id" || logical === "principalId" || (model === "user" && logical === "email"),
+          logical === "id" ||
+          logical === "principalId" ||
+          (model === "user" && logical === "email"),
       });
     }
     for (const [key, field] of Object.entries(additional)) {

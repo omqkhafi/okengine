@@ -411,7 +411,11 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
           { secret: persistence.secret },
           { id: "op-grants", plane: "operator", scopes: [] },
         );
-        await rotateRefresh(persistence.sessions, { secret: persistence.secret }, issued.refreshToken);
+        await rotateRefresh(
+          persistence.sessions,
+          { secret: persistence.secret },
+          issued.refreshToken,
+        );
         await revokeFamily(persistence.sessions, issued.session.familyId);
         const owner = await as(engineDb!.url, (sql) =>
           sql.unsafe(

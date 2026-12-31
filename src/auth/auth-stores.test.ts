@@ -151,9 +151,9 @@ describe.each(variants)("auth stores — %s", (_name, open) => {
     now: () => now,
     ...over,
   });
-  const signIn = (user = id(), over: Partial<SessionCrypto> = {}, tenantId?: string) =>
+  const signIn = (user: string = id(), over: Partial<SessionCrypto> = {}, tenantId?: string) =>
     issueSession(stores.sessions, at(T0, over), {
-      id: user,
+      id: user as ReturnType<typeof id>,
       plane: "user",
       scopes: ["notes:read"],
       ...(tenantId === undefined ? {} : { tenantId }),

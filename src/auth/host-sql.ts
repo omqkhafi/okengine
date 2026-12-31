@@ -9,7 +9,11 @@ import type { SqlConnection } from "../drivers/types.ts";
 import type { ResolvedGateAuth } from "./config.ts";
 import { hostBinding } from "./host-stores.ts";
 import { createSqlIdentityStore } from "./identity-sql.ts";
-import { AUTH_MODEL_DEFAULT_FIELDS, AUTH_MODEL_DEFAULT_TABLES, type AuthCoreModel } from "./schema.ts";
+import {
+  AUTH_MODEL_DEFAULT_FIELDS,
+  AUTH_MODEL_DEFAULT_TABLES,
+  type AuthCoreModel,
+} from "./schema.ts";
 import { createSqlSessionStore } from "./session-sql.ts";
 import { AUTH_TABLES } from "./tables.ts";
 import { createSqlVerificationStore } from "./verification-sql.ts";
@@ -71,9 +75,7 @@ export async function bindHostAuthSql(conn: SqlConnection, auth: HostAuthStores)
   const sessions = auth.sessions === undefined ? undefined : hostBinding(auth.sessions);
   const verifications = hostBinding(auth.verifications);
   await requireEngineTables(conn, "built-in auth", [
-    ...(identities
-      ? [engineRef(AUTH_TABLES.identities), engineRef(AUTH_TABLES.credentials)]
-      : []),
+    ...(identities ? [engineRef(AUTH_TABLES.identities), engineRef(AUTH_TABLES.credentials)] : []),
     ...(sessions ? [engineRef(AUTH_TABLES.sessions), engineRef(AUTH_TABLES.refreshTokens)] : []),
     ...(verifications ? [engineRef(AUTH_TABLES.verifications)] : []),
   ]);

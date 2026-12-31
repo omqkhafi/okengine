@@ -94,11 +94,7 @@ const cases: ReadonlyArray<readonly [string, string, Parameters<typeof stoppedWi
     "oke_api_keys",
     (sql) => bindHostApiKeySql(sql as unknown as SqlConnection, createApiKeyStore()),
   ],
-  [
-    "identity",
-    "oke_identities",
-    (sql) => bindAuth(sql),
-  ],
+  ["identity", "oke_identities", (sql) => bindAuth(sql)],
   ["sessions", "oke_refresh_tokens", (sql) => bindAuth(sql)],
   ["verifications", "oke_verifications", (sql) => bindAuth(sql, createSessionStore())],
   [

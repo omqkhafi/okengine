@@ -66,7 +66,10 @@ const identities = table(
     }),
     // One user per email, on every instance. A sign-in without an email has `''`.
     indexes: (c) => [
-      index(c.email).unique().name("oke_identities_email_idx").where(sql`${c.email} <> ''`),
+      index(c.email)
+        .unique()
+        .name("oke_identities_email_idx")
+        .where(sql`${c.email} <> ''`),
     ],
   },
 );
@@ -139,15 +142,7 @@ const refreshTokens = table(
   },
   {
     ...engineTable(["select", "insert", "update", "delete"], {
-      select: [
-        "id",
-        "session_id",
-        "family_id",
-        "expires_at",
-        "used_at",
-        "revoked_at",
-        "tid",
-      ],
+      select: ["id", "session_id", "family_id", "expires_at", "used_at", "revoked_at", "tid"],
     }),
     indexes: (c) => [
       index(c.hash).unique().name("oke_refresh_tokens_hash_idx"),

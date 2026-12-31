@@ -35,11 +35,7 @@ import type { Binding } from "../kernel/on.ts";
 import type { Fx } from "../kernel/fx.ts";
 import type { AnyFlowDef } from "../kernel/flow.ts";
 import { identityFailureReason, oauthLink } from "./oauth/link.ts";
-import {
-  createOAuthFlowStore,
-  putOauthFlow,
-  takeOauthFlow,
-} from "./oauth/flow-store.ts";
+import { createOAuthFlowStore, putOauthFlow, takeOauthFlow } from "./oauth/flow-store.ts";
 import {
   mintPkcePair,
   OAUTH_PROVIDER_IDS,

@@ -3,10 +3,7 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import {
-  createVerificationStore,
-  type VerificationStore,
-} from "../auth/verification.ts";
+import { createVerificationStore, type VerificationStore } from "../auth/verification.ts";
 import { openConsoleChannel } from "../drivers/channel-console.ts";
 import type { ChannelDriver, SmsOtpTransport, SmsTransport } from "../drivers/channel-types.ts";
 import { oke } from "../kernel/app.ts";
@@ -247,9 +244,7 @@ describe("otp() app mode resend + sealed lifetime", () => {
     const resentBody = (await resent.json()) as { data: { channel: string; devOtp?: string } };
     expect(resentBody.data.channel).toBe("email");
     expect(resentBody.data.devOtp).toBe(code);
-    expect((await verifications.findActive("otp:+15551234567", now))?.expiresAt).toBe(
-      expiresAt,
-    );
+    expect((await verifications.findActive("otp:+15551234567", now))?.expiresAt).toBe(expiresAt);
 
     const verify = await app.fetch(
       jsonPost("/auth/otp/verify", { phone: "+15551234567", otp: code }),

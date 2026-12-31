@@ -100,7 +100,8 @@ describe("completeVerifiedEmailSignIn — pre-account reclaim", () => {
       emailVerified: true,
       now,
     });
-    const beforeHash = (await identities.findAccount("credential", "owner@example.com"))?.passwordHash;
+    const beforeHash = (await identities.findAccount("credential", "owner@example.com"))
+      ?.passwordHash;
     expect(beforeHash).toBeTruthy();
 
     const result = await completeVerifiedEmailSignIn(identities, sessions, {
@@ -112,7 +113,8 @@ describe("completeVerifiedEmailSignIn — pre-account reclaim", () => {
 
     expect(result.user.id).toBe(owner.id);
     expect(result.credentialsCompromised).toBe(false);
-    const afterHash = (await identities.findAccount("credential", "owner@example.com"))?.passwordHash;
+    const afterHash = (await identities.findAccount("credential", "owner@example.com"))
+      ?.passwordHash;
     expect(afterHash).toBe(beforeHash);
   });
 });

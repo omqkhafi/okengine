@@ -260,7 +260,9 @@ describe("GHSA-6g38-8j4p-j3pr — unverified email hijack", () => {
 
     // Victim untouched; attacker gained no credential row.
     expect((await identities.findUserByEmail(victimEmail))?.id).toBe(victim.userId);
-    expect((await identities.findAccount("oauth:facebook", "fb-evildoer")) !== undefined).toBe(false);
+    expect((await identities.findAccount("oauth:facebook", "fb-evildoer")) !== undefined).toBe(
+      false,
+    );
     expect(calls.urls.some((u) => u.includes("/me"))).toBe(true);
 
     // Victim's original credential still authenticates.

@@ -80,7 +80,11 @@ export interface SessionStore {
   /** Revoke every session of a principal; returns the families revoked. */
   revokePrincipal(plane: AuthPlane, principalId: string, at: number): Promise<readonly string[]>;
   /** Revoke a tenant's sessions, of one user or of all; returns the families revoked. */
-  revokeTenant(tenantId: string, userId: string | undefined, at: number): Promise<readonly string[]>;
+  revokeTenant(
+    tenantId: string,
+    userId: string | undefined,
+    at: number,
+  ): Promise<readonly string[]>;
   /** Every row, for the Console's table browser and tests. Never on a request path. */
   list(): Promise<{
     readonly sessions: readonly SessionRow[];

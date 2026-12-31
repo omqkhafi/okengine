@@ -133,9 +133,9 @@ describe("console operator persistence", () => {
     await first.close();
 
     const second = await openConsolePersistence(cwd, { connection: sharedSql });
-    expect(
-      (await second.sessions.list()).sessions.map((row) => row.id),
-    ).toContain(issued.session.id);
+    expect((await second.sessions.list()).sessions.map((row) => row.id)).toContain(
+      issued.session.id,
+    );
     const claims = await verifyAccess(second.sessions, second.secret, issued.accessToken);
     expect(claims.sub).toBe(op.id);
     await second.close();

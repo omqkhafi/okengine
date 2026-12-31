@@ -37,21 +37,25 @@ export function createSqlVerificationStore(
   return {
     async add(row) {
       await purge(row.createdAt, row.createdAt);
-      await ask(sql, `INSERT INTO ${table} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
-        row.id,
-        row.identifier,
-        row.value,
-        row.expiresAt,
-        row.createdAt,
-        row.consumedAt,
-        row.attempts,
-        row.sealedOtp ?? null,
-        row.lastDeliveredAt ?? null,
-        row.lastChannel ?? null,
-        row.email ?? null,
-        row.phone ?? null,
-        row.sessionId ?? null,
-      ]);
+      await ask(
+        sql,
+        `INSERT INTO ${table} (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          row.id,
+          row.identifier,
+          row.value,
+          row.expiresAt,
+          row.createdAt,
+          row.consumedAt,
+          row.attempts,
+          row.sealedOtp ?? null,
+          row.lastDeliveredAt ?? null,
+          row.lastChannel ?? null,
+          row.email ?? null,
+          row.phone ?? null,
+          row.sessionId ?? null,
+        ],
+      );
     },
 
     async findActive(identifier, now) {
