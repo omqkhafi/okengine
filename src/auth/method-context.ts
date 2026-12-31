@@ -49,8 +49,8 @@ export interface ActiveGateAuthContext {
   readonly pendingTwoFactor?: PendingTwoFactorStore;
   /** Shared step-up grants for privileged 2FA ops. */
   readonly stepUp?: StepUpStore;
-  /** Shared verification store for 2FA email OTP (and injectable tests). */
-  readonly twoFactorVerifications?: VerificationStore;
+  /** Challenge store shared by the method plugins. */
+  readonly verifications?: VerificationStore;
   /** Registered by `.plug(twoFactor())`. */
   twoFactor?: TwoFactorAuthBridge;
 }

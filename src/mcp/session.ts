@@ -8,6 +8,7 @@
  */
 
 import {
+  AuthStoreUnavailableError,
   issueSessionWithScopes,
   verifyAccess,
   SessionError,
@@ -94,7 +95,7 @@ export async function authenticateMcpRequest(
       audience: MCP_AUDIENCE,
     });
   } catch (err) {
-    if (err instanceof SessionError) throw err;
+    if (err instanceof SessionError || err instanceof AuthStoreUnavailableError) throw err;
     throw new SessionError("MCP authentication failed");
   }
 

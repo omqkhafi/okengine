@@ -3,7 +3,7 @@
  * (multi-channel). Replaces emailOtp() + phoneNumber().
  */
 
-import { constantTimeEqual } from "../auth/constant-time.ts";
+import { getActiveGateAuthContext } from "../auth/method-context.ts";
 import {
   completeVerifiedEmailSignIn,
   IdentityError,
@@ -16,13 +16,9 @@ import type { OtpPluginConfig } from "../auth/otp-capability.ts";
 import { sealOtp, unsealOtp } from "../auth/otp-seal.ts";
 import { issueSessionWithScopes } from "../auth/sessions.ts";
 import {
-  consumeVerification,
   createVerificationStore,
-  findActiveVerification,
   generateOtp,
   hashChallenge,
-  invalidateVerifications,
-  putVerification,
   type OtpChannel,
   type VerificationStore,
 } from "../auth/verification.ts";
@@ -215,7 +211,8 @@ export function otp(opts: OtpOptions): PluginDef {
   const secret = resolveMethodSecret(opts);
   const phones = opts.phones ?? createPhoneStore();
   const identities = resolveSharedIdentities(opts);
-  const verifications = opts.verifications ?? createVerificationStore();
+  const verifications =
+    opts.verifications ?? getActiveGateAuthContext()?.verifications ?? createVerificationStore();
   const ttlMs = opts.ttlMs ?? DEFAULT_TTL_MS;
   const resendCooldownMs = opts.resendCooldownMs ?? DEFAULT_RESEND_COOLDOWN_MS;
   const channels = opts.mode === "app" ? opts.channels : ([] as const);
@@ -267,7 +264,7 @@ export function otp(opts: OtpOptions): PluginDef {
         if (!E164.test(phone)) return fail("AuthFailed", { reason: "invalid_phone" });
         const now = runtime.now();
         const identifier = `otp:${phone}`;
-        invalidateVerifications(verifications, identifier, now);
+        await verifications.invalidate(identifier, now);
 
         const requestId = newId();
         await fx.sendOtp({
@@ -276,7 +273,7 @@ export function otp(opts: OtpOptions): PluginDef {
           ...(input.lang ? { lang: input.lang } : {}),
         });
 
-        putVerification(verifications, {
+        await verifications.add({
           id: newId(),
           identifier,
           value: `provider:${requestId}`,
@@ -313,7 +310,7 @@ export function otp(opts: OtpOptions): PluginDef {
         const phone = input.phone.trim();
         if (!E164.test(phone)) return fail("AuthFailed", { reason: "invalid_phone" });
         const now = runtime.now();
-        const row = findActiveVerification(verifications, `otp:${phone}`, now);
+        const row = await verifications.findActive(`otp:${phone}`, now);
         if (!row || row.sealedOtp) {
           return fail("AuthFailed", { reason: "invalid_credentials" });
         }
@@ -327,8 +324,8 @@ export function otp(opts: OtpOptions): PluginDef {
           requestId,
           ...(input.lang ? { lang: input.lang } : {}),
         });
-        invalidateVerifications(verifications, `otp:${phone}`, now);
-        putVerification(verifications, {
+        await verifications.invalidate(`otp:${phone}`, now);
+        await verifications.add({
           id: newId(),
           identifier: `otp:${phone}`,
           value: `provider:${requestId}`,
@@ -362,12 +359,8 @@ export function otp(opts: OtpOptions): PluginDef {
         const phone = input.phone.trim();
         if (!E164.test(phone)) return fail("AuthFailed", { reason: "invalid_phone" });
         const now = runtime.now();
-        const row = findActiveVerification(verifications, `otp:${phone}`, now);
+        const row = await verifications.findActive(`otp:${phone}`, now);
         if (!row) return fail("AuthFailed", { reason: "invalid_credentials" });
-        if (row.attempts >= MAX_ATTEMPTS) {
-          consumeVerification(row, now);
-          return fail("AuthFailed", { reason: "invalid_credentials" });
-        }
 
         const prefix = row.value.startsWith("provider:")
           ? "provider:"
@@ -376,6 +369,9 @@ export function otp(opts: OtpOptions): PluginDef {
             : null;
         if (!prefix) return fail("AuthFailed", { reason: "invalid_credentials" });
         const requestId = row.value.slice(prefix.length);
+        // The guess is counted before the provider checks it, on every instance.
+        const guesses = await verifications.attempt(row.id, MAX_ATTEMPTS, now);
+        if (guesses === undefined) return fail("AuthFailed", { reason: "invalid_credentials" });
         try {
           await fx.verifyOtp({
             to: phone,
@@ -384,11 +380,12 @@ export function otp(opts: OtpOptions): PluginDef {
             ...(input.lang ? { lang: input.lang } : {}),
           });
         } catch {
-          row.attempts += 1;
-          if (row.attempts >= MAX_ATTEMPTS) consumeVerification(row, now);
+          if (guesses >= MAX_ATTEMPTS) await verifications.consume(row.id, now);
           return fail("AuthFailed", { reason: "invalid_credentials" });
         }
-        consumeVerification(row, now);
+        if (!(await verifications.consume(row.id, now))) {
+          return fail("AuthFailed", { reason: "invalid_credentials" });
+        }
 
         let userId = phones.byPhone.get(phone);
         if (!userId) {
@@ -463,10 +460,10 @@ export function otp(opts: OtpOptions): PluginDef {
       const otpCode = generateOtp(6);
       const now = runtime.now();
       const identifier = `otp:${principal}`;
-      invalidateVerifications(verifications, identifier, now);
+      await verifications.invalidate(identifier, now);
 
       const sealed = await sealOtp(secret, otpCode);
-      putVerification(verifications, {
+      await verifications.add({
         id: newId(),
         identifier,
         value: await hashChallenge(otpCode),
@@ -525,7 +522,7 @@ export function otp(opts: OtpOptions): PluginDef {
       if (!principal) return fail("AuthFailed", { reason: "invalid_credentials" });
 
       const now = runtime.now();
-      const row = findActiveVerification(verifications, `otp:${principal}`, now);
+      const row = await verifications.findActive(`otp:${principal}`, now);
       if (!row || !row.sealedOtp) {
         return fail("AuthFailed", { reason: "invalid_credentials" });
       }
@@ -557,10 +554,12 @@ export function otp(opts: OtpOptions): PluginDef {
         only: input.channel,
       });
 
-      row.lastDeliveredAt = now;
-      row.lastChannel = delivered.channel;
-      if (targetEmail) row.email = targetEmail;
-      if (targetPhone) row.phone = targetPhone;
+      await verifications.recordDelivery(row.id, {
+        lastDeliveredAt: now,
+        lastChannel: delivered.channel,
+        ...(targetEmail ? { email: targetEmail } : {}),
+        ...(targetPhone ? { phone: targetPhone } : {}),
+      });
 
       return {
         ok: true as const,
@@ -595,20 +594,13 @@ export function otp(opts: OtpOptions): PluginDef {
       if (!principal) return fail("AuthFailed", { reason: "invalid_credentials" });
 
       const now = runtime.now();
-      const row = findActiveVerification(verifications, `otp:${principal}`, now);
+      const row = await verifications.findActive(`otp:${principal}`, now);
       if (!row) return fail("AuthFailed", { reason: "invalid_credentials" });
-      if (row.attempts >= MAX_ATTEMPTS) {
-        consumeVerification(row, now);
-        return fail("AuthFailed", { reason: "invalid_credentials" });
-      }
 
       const hash = await hashChallenge(input.otp.trim());
-      if (!constantTimeEqual(hash, row.value)) {
-        row.attempts += 1;
-        if (row.attempts >= MAX_ATTEMPTS) consumeVerification(row, now);
+      if (!(await verifications.redeem(row.id, hash, MAX_ATTEMPTS, now))) {
         return fail("AuthFailed", { reason: "invalid_credentials" });
       }
-      consumeVerification(row, now);
 
       if (phone) {
         let userId = phones.byPhone.get(phone);

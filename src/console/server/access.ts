@@ -18,7 +18,7 @@ import {
   grantableScopes,
   isInviteExpired,
   revokeApiKey,
-  revokeFamily,
+  revokePrincipalSessions,
   rotateApiKey,
   updateApiKey,
   setRoleGrants,
@@ -464,19 +464,17 @@ export function accessSetRoleGrants(options: {
  *
  * @param options - Stores + key id
  */
-export function accessRevokeKey(options: {
+export async function accessRevokeKey(options: {
   readonly apiKeys: ApiKeyStore;
   readonly sessions: SessionStore;
   readonly keyId: string;
   readonly now?: () => number;
-}): AccessKeyRow | null {
+}): Promise<AccessKeyRow | null> {
   const now = options.now ?? (() => Date.now());
   const row = revokeApiKey(options.apiKeys, options.keyId, now);
   if (!row) return null;
-  for (const session of options.sessions.sessions.values()) {
-    if (session.principalId === options.keyId && session.revokedAt === null) {
-      revokeFamily(options.sessions, session.familyId, now());
-    }
+  for (const plane of ["user", "operator"] as const) {
+    await revokePrincipalSessions(options.sessions, plane, options.keyId, now());
   }
   return toKeyRow(row, now);
 }

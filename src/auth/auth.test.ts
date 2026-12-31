@@ -215,7 +215,7 @@ describe("hybrid sessions", () => {
     );
   });
 
-  test("scopes and audience survive on the session row across store instances", async () => {
+  test("scopes and audience stay on the session row across a rotation", async () => {
     const store = createSessionStore();
     let now = 2_000_000;
     const crypto = {
@@ -231,19 +231,14 @@ describe("hybrid sessions", () => {
     expect(issued.session.scopes).toEqual(["notes:write", "notes:read"]);
     expect(issued.session.audience).toBe("oke-app");
 
-    // Simulate process restart: copy rows into a fresh SessionStore (no module Maps).
-    const restored = createSessionStore();
-    for (const [id, row] of store.sessions) {
-      restored.sessions.set(id, { ...row, scopes: [...row.scopes] });
-    }
-    for (const [id, row] of store.refresh) {
-      restored.refresh.set(id, { ...row });
-    }
+    const row = await store.find(issued.session.id, now);
+    expect(row?.scopes).toEqual(["notes:write", "notes:read"]);
+    expect(row?.audience).toBe("oke-app");
 
     now += 1_000;
-    const rotated = await rotateRefresh(restored, crypto, issued.refreshToken);
+    const rotated = await rotateRefresh(store, crypto, issued.refreshToken);
     const { verifyAccess } = await import("./sessions.ts");
-    const claims = await verifyAccess(restored, crypto.secret, rotated.accessToken, {
+    const claims = await verifyAccess(store, crypto.secret, rotated.accessToken, {
       now: () => now,
       audience: "oke-app",
     });

@@ -5,12 +5,10 @@
  * rest (same hygiene as magic-link/OTP rows). Single-use via consume.
  */
 
+import { getActiveGateAuthContext } from "../../auth/method-context.ts";
 import {
   createVerificationStore,
-  findActiveVerification,
-  consumeVerification,
   hashChallenge,
-  putVerification,
   type VerificationStore,
 } from "../../auth/verification.ts";
 import type { OAuthProviderId } from "./shared.ts";
@@ -41,7 +39,7 @@ export interface OAuthFlowRecord {
  * @param existing - Shared store when the host app provides one
  */
 export function createOAuthFlowStore(existing?: VerificationStore): VerificationStore {
-  return existing ?? createVerificationStore();
+  return existing ?? getActiveGateAuthContext()?.verifications ?? createVerificationStore();
 }
 
 /**
@@ -56,7 +54,7 @@ export async function putOauthFlow(
   record: OAuthFlowRecord,
   now: number,
 ): Promise<void> {
-  putVerification(store, {
+  await store.add({
     id: `oauth:${record.provider}:${record.stateHash}`,
     identifier: `oauth:${record.provider}`,
     value: record.stateHash,
@@ -70,48 +68,28 @@ export async function putOauthFlow(
 }
 
 /**
- * Find the active (non-consumed, non-expired) flow row for `(provider, rawState)`.
+ * Take the flow row for `(provider, rawState)`: it is used up, atomically, so a
+ * replay on any instance finds nothing (`invalid_state`).
  *
  * @param store - Verification store
  * @param provider - Route provider id
  * @param rawState - Raw `state` query/form value
  * @param now - Epoch-ms
  */
-export async function findOauthFlow(
+export async function takeOauthFlow(
   store: VerificationStore,
   provider: OAuthProviderId,
   rawState: string,
   now: number,
 ): Promise<OAuthFlowRecord | undefined> {
-  const stateHash = await hashChallenge(rawState);
-  for (const row of store.rows.values()) {
-    if (row.identifier !== `oauth:${provider}`) continue;
-    if (row.consumedAt !== null || row.expiresAt <= now) continue;
-    if (row.value !== stateHash || row.email === undefined || row.email === null) continue;
-    try {
-      return JSON.parse(row.email) as OAuthFlowRecord;
-    } catch {
-      return undefined;
-    }
+  const row = await store.take(
+    { identifier: `oauth:${provider}`, value: await hashChallenge(rawState) },
+    now,
+  );
+  if (!row?.email) return undefined;
+  try {
+    return JSON.parse(row.email) as OAuthFlowRecord;
+  } catch {
+    return undefined;
   }
-  return undefined;
-}
-
-/**
- * Mark a flow row consumed (single-use — replay returns `invalid_state`).
- *
- * @param store - Verification store
- * @param provider - Route provider id
- * @param rawState - Raw state
- * @param now - Epoch-ms
- */
-export async function consumeOauthFlow(
-  store: VerificationStore,
-  provider: OAuthProviderId,
-  rawState: string,
-  now: number,
-): Promise<void> {
-  const stateHash = await hashChallenge(rawState);
-  const row = findActiveVerification(store, `oauth:${provider}`, now);
-  if (row && row.value === stateHash) consumeVerification(row, now);
 }

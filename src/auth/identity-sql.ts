@@ -1,290 +1,193 @@
 /**
- * SQL persist / hydrate for {@link UserIdentityRow} + {@link UserAccountRow}.
- *
- * Host path: schema `oke` on the app `store.sql()` connection
- * (`sharedSqlConn` / `DATABASE_URL`), mirroring `api-key-sql.ts`.
- * The identity store hydrates `oke_identities` / `oke_credentials` at host
- * boot and write-through-persists every user/account row thereafter.
+ * {@link IdentityStore} on `oke.oke_identities` / `oke.oke_credentials`, on the
+ * app's `store.sql()` connection. Rows are read by key; the unique indexes on
+ * the email and on the provider id hold across instances.
  */
 
-import { requireEngineTables } from "../drivers/pg-ddl.ts";
-import type { SqlConnection } from "../drivers/types.ts";
 import { engineRef } from "../drivers/engine-schema.ts";
+import type { SqlConnection } from "../drivers/types.ts";
+import {
+  IdentityError,
+  type IdentityStore,
+  type UserAccountRow,
+  type UserIdentityRow,
+} from "./identity.ts";
+import { AuthStoreUnavailableError } from "./sessions.ts";
+import { ask, numberOrNull } from "./sql-rows.ts";
 import { AUTH_TABLES } from "./tables.ts";
-import type { IdentityStore, UserAccountRow, UserIdentityRow } from "./identity.ts";
-
-/** Minimal SQL executor for the identity tables. */
-export interface IdentitySqlExec {
-  execute(sql: string, params: readonly unknown[]): Promise<void>;
-  all(sql: string): Promise<readonly Record<string, unknown>[]>;
-}
 
 const USER_COLUMNS = "id, email, name, email_verified, status, created_at, updated_at, extra_json";
 const ACCOUNT_COLUMNS =
   "id, user_id, provider, provider_account_id, password_hash, created_at, updated_at";
 
 /**
- * Persist one user row to `oke_identities`.
+ * Users and accounts on a SQL connection. The tables are made by the migration role.
  *
- * @param sql - Executor
- * @param row - User row
- * @param table - Physical table
- */
-export async function persistIdentityUserRow(
-  sql: IdentitySqlExec,
-  row: UserIdentityRow,
-  table: string = engineRef(AUTH_TABLES.identities),
-): Promise<void> {
-  await sql.execute(
-    `INSERT INTO ${table} (${USER_COLUMNS})
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET
-       email = excluded.email,
-       name = excluded.name,
-       email_verified = excluded.email_verified,
-       status = excluded.status,
-       created_at = excluded.created_at,
-       updated_at = excluded.updated_at,
-       extra_json = excluded.extra_json`,
-    [
-      row.id,
-      row.email,
-      row.name,
-      row.emailVerified ? 1 : 0,
-      row.status,
-      row.createdAt,
-      row.updatedAt,
-      JSON.stringify(row.extra),
-    ],
-  );
-}
-
-/**
- * Persist one account row to `oke_credentials`.
- *
- * @param sql - Executor
- * @param row - Account row
- * @param table - Physical table
- */
-export async function persistIdentityAccountRow(
-  sql: IdentitySqlExec,
-  row: UserAccountRow,
-  table: string = engineRef(AUTH_TABLES.credentials),
-): Promise<void> {
-  await sql.execute(
-    `INSERT INTO ${table} (${ACCOUNT_COLUMNS})
-     VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET
-       user_id = excluded.user_id,
-       provider = excluded.provider,
-       provider_account_id = excluded.provider_account_id,
-       password_hash = excluded.password_hash,
-       created_at = excluded.created_at,
-       updated_at = excluded.updated_at`,
-    [
-      row.id,
-      row.userId,
-      row.provider,
-      row.providerAccountId,
-      row.passwordHash,
-      row.createdAt,
-      row.updatedAt,
-    ],
-  );
-}
-
-/**
- * Bind write-through persist hooks on a store.
- *
- * @param store - Identity store
- * @param sql - Executor
+ * @param sql - Connection
  * @param userTable - Physical `oke_identities`
  * @param accountTable - Physical `oke_credentials`
  */
-export function bindIdentitySqlPersist(
-  store: IdentityStore,
-  sql: IdentitySqlExec,
+export function createSqlIdentityStore(
+  sql: SqlConnection,
   userTable: string = engineRef(AUTH_TABLES.identities),
   accountTable: string = engineRef(AUTH_TABLES.credentials),
-): void {
-  store.persistUser = (row) => persistIdentityUserRow(sql, row, userTable);
-  store.persistAccount = (row) => persistIdentityAccountRow(sql, row, accountTable);
-}
+): IdentityStore {
+  const userValues = (user: UserIdentityRow): unknown[] => [
+    user.id,
+    user.email,
+    user.name,
+    user.emailVerified ? 1 : 0,
+    user.status,
+    user.createdAt,
+    user.updatedAt,
+    JSON.stringify(user.extra),
+  ];
+  const accountValues = (account: UserAccountRow): unknown[] => [
+    account.id,
+    account.userId,
+    account.provider,
+    account.providerAccountId,
+    account.passwordHash,
+    account.createdAt,
+    account.updatedAt,
+  ];
 
-/**
- * Load every identity + credential row into a store, rebuilding derived maps.
- *
- * @param sql - Executor
- * @param store - Destination store
- * @param userTable - Physical `oke_identities`
- * @param accountTable - Physical `oke_credentials`
- */
-export async function hydrateIdentityStore(
-  sql: IdentitySqlExec,
-  store: IdentityStore,
-  userTable: string = engineRef(AUTH_TABLES.identities),
-  accountTable: string = engineRef(AUTH_TABLES.credentials),
-): Promise<void> {
-  const users = await sql.all(`SELECT * FROM ${userTable}`);
-  for (const raw of users) {
-    const row = userFromSql(raw);
-    if (!row) continue;
-    store.users.set(row.id, row);
-    if (row.email) store.byEmail.set(normalizeKey(row.email), row.id);
-  }
-  const accounts = await sql.all(`SELECT * FROM ${accountTable}`);
-  for (const raw of accounts) {
-    const row = accountFromSql(raw);
-    if (!row) continue;
-    store.accounts.set(row.id, row);
-    store.byProvider.set(`${row.provider}:${row.providerAccountId}`, row.id);
-  }
-}
-
-/**
- * Check public `oke_identities` / `oke_credentials` exist (`okeAuthTables`, made by the
- * migration role).
- *
- * @param conn - Shared SQL connection
- * @param userTable - Physical table
- * @param accountTable - Physical table
- * @throws OkeError `STORE_ENGINE_TABLES_MISSING` (OKE1115) when a table is missing
- */
-export async function requireIdentityTables(
-  conn: SqlConnection,
-  userTable: string = engineRef(AUTH_TABLES.identities),
-  accountTable: string = engineRef(AUTH_TABLES.credentials),
-): Promise<void> {
-  await requireEngineTables(conn, "built-in auth", [userTable, accountTable]);
-}
-
-/** Runtime that can open the app's shared primary SQL connection. */
-export interface HostIdentitySqlRuntime {
-  primarySql(): Promise<SqlConnection | undefined>;
-}
-
-/**
- * Adapt a driver connection to {@link IdentitySqlExec}.
- *
- * @param conn - Shared `store.sql()` connection
- */
-export function identitySqlExec(conn: SqlConnection): IdentitySqlExec {
-  return {
-    execute: async (sql, params) => {
-      await conn.exec(sql, params);
-    },
-    all: async (sql) => conn.query(sql),
-  };
-}
-
-/**
- * Hydrate and write-through-persist a host {@link IdentityStore} on `conn`.
- *
- * Leaves already-bound `persist` hooks in place (injected test stores).
- *
- * @param conn - App SQL connection (`sharedSqlConn`)
- * @param store - `gate.auth.identities`
- */
-export async function bindHostIdentitySql(
-  conn: SqlConnection,
-  store: IdentityStore,
-): Promise<void> {
-  await requireIdentityTables(conn);
-  const exec = identitySqlExec(conn);
-  await hydrateIdentityStore(exec, store);
-  if (!store.persistUser || !store.persistAccount) {
-    bindIdentitySqlPersist(store, exec);
-  }
-}
-
-/**
- * Bind host identity persist through {@link HostIdentitySqlRuntime.primarySql}.
- *
- * No-ops when the store runtime has no SQL driver (in-memory-only apps).
- *
- * @param runtime - Booted `store` element
- * @param store - `gate.auth.identities`
- */
-export async function bindHostIdentitySqlFromStore(
-  runtime: HostIdentitySqlRuntime,
-  store: IdentityStore,
-): Promise<void> {
-  const conn = await runtime.primarySql();
-  if (!conn) return;
-  await bindHostIdentitySql(conn, store);
-}
-
-function userFromSql(raw: Record<string, unknown>): UserIdentityRow | null {
-  const id = asString(raw.id ?? raw.ID);
-  const email = asString(raw.email);
-  if (!id || !email) return null;
-  return {
-    id,
-    email,
-    name: asString(raw.name) ?? "",
-    emailVerified: asBool(raw.email_verified ?? raw.emailVerified),
-    status: raw.status === "suspended" ? "suspended" : "active",
-    createdAt: asNumber(raw.created_at ?? raw.createdAt),
-    updatedAt: asNumber(raw.updated_at ?? raw.updatedAt),
-    extra: asExtra(raw.extra_json ?? raw.extra),
-  };
-}
-
-function accountFromSql(raw: Record<string, unknown>): UserAccountRow | null {
-  const id = asString(raw.id ?? raw.ID);
-  const userId = asString(raw.user_id ?? raw.userId);
-  const provider = asString(raw.provider);
-  const providerAccountId = asString(raw.provider_account_id ?? raw.providerAccountId);
-  if (!id || !userId || !provider || !providerAccountId) return null;
-  return {
-    id,
-    userId,
-    provider,
-    providerAccountId,
-    passwordHash: asNullableString(raw.password_hash ?? raw.passwordHash),
-    createdAt: asNumber(raw.created_at ?? raw.createdAt),
-    updatedAt: asNumber(raw.updated_at ?? raw.updatedAt),
-  };
-}
-
-function normalizeKey(email: string): string {
-  return email.trim().toLowerCase();
-}
-
-function asString(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function asNullableString(value: unknown): string | null {
-  return typeof value === "string" ? value : null;
-}
-
-function asNumber(value: unknown): number {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string" && value.length > 0) {
-    const n = Number(value);
-    return Number.isFinite(n) ? n : 0;
-  }
-  return 0;
-}
-
-function asBool(value: unknown): boolean {
-  return value === 1 || value === true || value === "1" || value === "true";
-}
-
-function asExtra(value: unknown): Record<string, unknown> {
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
-  }
-  if (typeof value === "string" && value.length > 0) {
+  /** An insert, with a unique violation told as the identity error it is. */
+  async function add(statement: string, params: readonly unknown[]): Promise<void> {
     try {
-      const parsed: unknown = JSON.parse(value);
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        return parsed as Record<string, unknown>;
+      await ask(sql, statement, params);
+    } catch (error) {
+      const said = uniqueViolation(error);
+      if (said === undefined) throw error;
+      if (said.includes("oke_identities_email")) {
+        throw new IdentityError("email_taken", "email already registered");
       }
-    } catch {
-      return {};
+      throw new IdentityError("account_taken", "sign-in method already registered");
     }
   }
-  return {};
+
+  return {
+    async findUser(id) {
+      const [raw] = await ask(sql, `SELECT ${USER_COLUMNS} FROM ${userTable} WHERE id = ?`, [id]);
+      return raw === undefined ? undefined : userFromSql(raw);
+    },
+
+    async findUserByEmail(email) {
+      if (email === "") return undefined;
+      const [raw] = await ask(
+        sql,
+        // `email <> ''` lets the partial unique index answer.
+        `SELECT ${USER_COLUMNS} FROM ${userTable} WHERE email = ? AND email <> ''`,
+        [email],
+      );
+      return raw === undefined ? undefined : userFromSql(raw);
+    },
+
+    async findAccount(provider, providerAccountId) {
+      const [raw] = await ask(
+        sql,
+        `SELECT ${ACCOUNT_COLUMNS} FROM ${accountTable} WHERE provider = ? AND provider_account_id = ?`,
+        [provider, providerAccountId],
+      );
+      return raw === undefined ? undefined : accountFromSql(raw);
+    },
+
+    async createUser(user, account) {
+      if (account === undefined) {
+        await add(
+          `INSERT INTO ${userTable} (${USER_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          userValues(user),
+        );
+        return;
+      }
+      // One statement, so one transaction: never a user without its sign-in method.
+      const [, , ...credential] = accountValues(account);
+      await add(
+        `WITH created AS (
+           INSERT INTO ${userTable} (${USER_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id
+         )
+         INSERT INTO ${accountTable} (${ACCOUNT_COLUMNS})
+         SELECT ?::text, id, ?::text, ?::text, ?::text, ?::bigint, ?::bigint FROM created`,
+        [...userValues(user), account.id, ...credential],
+      );
+    },
+
+    async createAccount(account) {
+      await add(
+        `INSERT INTO ${accountTable} (${ACCOUNT_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        accountValues(account),
+      );
+    },
+
+    async verifyEmail(userId, at) {
+      await ask(sql, `UPDATE ${userTable} SET email_verified = 1, updated_at = ? WHERE id = ?`, [
+        at,
+        userId,
+      ]);
+    },
+
+    async clearPasswords(userId, at) {
+      await ask(
+        sql,
+        `UPDATE ${accountTable} SET password_hash = NULL, updated_at = ?
+         WHERE user_id = ? AND password_hash IS NOT NULL`,
+        [at, userId],
+      );
+    },
+  };
+}
+
+/**
+ * What the database said when a unique index refused a row, or `undefined` for
+ * any other failure.
+ *
+ * @param error - What {@link ask} threw
+ */
+function uniqueViolation(error: unknown): string | undefined {
+  if (!(error instanceof AuthStoreUnavailableError)) return undefined;
+  const cause = error.cause as
+    | { code?: unknown; errno?: unknown; constraint?: unknown; message?: unknown }
+    | undefined;
+  if (cause === undefined) return undefined;
+  const said = `${String(cause.constraint ?? "")} ${String(cause.message ?? "")}`;
+  const duplicate = cause.code === "23505" || cause.errno === "23505" || /duplicate key/.test(said);
+  return duplicate ? said : undefined;
+}
+
+function userFromSql(raw: Record<string, unknown>): UserIdentityRow {
+  return {
+    id: String(raw["id"]),
+    email: String(raw["email"] ?? ""),
+    name: String(raw["name"] ?? ""),
+    emailVerified: Number(raw["email_verified"]) === 1,
+    status: raw["status"] === "suspended" ? "suspended" : "active",
+    createdAt: numberOrNull(raw["created_at"]) ?? 0,
+    updatedAt: numberOrNull(raw["updated_at"]) ?? 0,
+    extra: extraOf(raw["extra_json"]),
+  };
+}
+
+function accountFromSql(raw: Record<string, unknown>): UserAccountRow {
+  const hash = raw["password_hash"];
+  return {
+    id: String(raw["id"]),
+    userId: String(raw["user_id"]),
+    provider: String(raw["provider"]),
+    providerAccountId: String(raw["provider_account_id"]),
+    passwordHash: typeof hash === "string" ? hash : null,
+    createdAt: numberOrNull(raw["created_at"]) ?? 0,
+    updatedAt: numberOrNull(raw["updated_at"]) ?? 0,
+  };
+}
+
+function extraOf(value: unknown): Record<string, unknown> {
+  if (typeof value !== "string" || value.length === 0) return {};
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
 }

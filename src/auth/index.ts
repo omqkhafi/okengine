@@ -23,7 +23,6 @@ export {
   type EmailAndPasswordOptions,
   type AccountLinkingOptions,
   type AuthCookieOptions,
-  type AuthSecondaryStorageOptions,
   type AuthDatabaseHooks,
   type ResolvedGateAuth,
   type ResolveGateAuthOptions,
@@ -89,18 +88,13 @@ export {
   type IssueChallengeOptions,
 } from "./two-factor-challenge.ts";
 
-export { createAuthSecondaryStorage, type AuthKv } from "./secondary-storage.ts";
-
 export {
   createVerificationStore,
-  putVerification,
-  findActiveVerification,
-  consumeVerification,
-  invalidateVerifications,
-  wipeSealedOtp,
   hashChallenge,
   generateOtp,
   type VerificationStore,
+  type VerificationMatch,
+  type VerificationDelivery,
   type VerificationRow,
   type OtpChannel,
 } from "./verification.ts";
@@ -260,18 +254,9 @@ export {
   type HostApiKeySqlRuntime,
 } from "./api-key-sql.ts";
 
-export {
-  identitySqlExec,
-  bindIdentitySqlPersist,
-  bindHostIdentitySql,
-  bindHostIdentitySqlFromStore,
-  requireIdentityTables,
-  hydrateIdentityStore,
-  persistIdentityUserRow,
-  persistIdentityAccountRow,
-  type IdentitySqlExec,
-  type HostIdentitySqlRuntime,
-} from "./identity-sql.ts";
+export { createSqlIdentityStore } from "./identity-sql.ts";
+export { createSqlSessionStore } from "./session-sql.ts";
+export { createSqlVerificationStore } from "./verification-sql.ts";
 
 export {
   createOperatorInviteStore,
@@ -291,11 +276,13 @@ export {
   revokeFamily,
   revokePrincipalSessions,
   revokeTenantSessions,
-  bindSessionScopes,
-  bindSessionAudience,
   ACCESS_TTL_MS,
   REFRESH_TTL_MS,
   SessionError,
+  AuthStoreUnavailableError,
+  SESSION_TOUCH_INTERVAL_MS,
+  type FoundRefresh,
+  type SessionRotation,
   type AccessClaims,
   type IssuedSession,
   type SessionCrypto,

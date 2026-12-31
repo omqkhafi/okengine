@@ -14,6 +14,41 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 💥 Breaking Changes
 
+#### App auth
+
+- **Sign-ins live in the database.** An app with `gate.auth` and a `store.sql` keeps sessions, refresh tokens and verification codes in `oke_sessions`, `oke_refresh_tokens` and `oke_verifications`, and reads users by key when it needs them. A restart or deploy no longer signs everyone out, and instances on one database share sign-ins. Before the new version starts, run `oke db generate` and `oke migrate`. Users sign in once more after it: the old sessions were in process memory.
+  - Before: a sign-in lasted as long as the process. After: a sign-out reaches the same instance on the next request and another instance within 60 s, and a database that cannot be reached answers 503, not 401.
+  - `oke_identities` gets a unique email and `oke_credentials` a unique provider id. `oke db generate` asks for the reason (OKM1529). Find rows that would break them first:
+
+    ```sql
+    select email, count(*) from oke.oke_identities where email <> '' group by email having count(*) > 1;
+    select provider, provider_account_id, count(*) from oke.oke_credentials group by 1, 2 having count(*) > 1;
+    ```
+
+- **The Console's session tables are renamed** to `oke_operator_sessions` and `oke_operator_refresh_tokens`, in `oke_console`. **A schema that spreads `okeConsoleTables` takes two migrations.** One migration would move the old tables into `oke` (operator sessions inside the app's tables), or be refused (OKM1530). Operators sign in once more.
+  1. Leave the five new tables out, then run `oke db generate drop-console-sessions`. It only drops (and, if you already had `okeAuthTables`, adds the two unique indexes). Give the reason it asks for.
+
+     ```typescript
+     const later = [
+       "oke_sessions",
+       "oke_refresh_tokens",
+       "oke_verifications",
+       "oke_operator_sessions",
+       "oke_operator_refresh_tokens",
+     ];
+     const tables = [...okeAuthTables, ...okeConsoleTables].filter((t) => !later.includes(t.name));
+     ```
+
+     If your schema did not spread `okeAuthTables` before, leave it out of this step.
+
+  2. Restore the full spreads, run `oke db generate sign-ins`, then `oke migrate`.
+
+- **`gate.auth.secondaryStorage` is removed,** with `createAuthSecondaryStorage`, `AuthSecondaryStorageOptions` and `AuthKv`. Nothing read the cache. Delete the option.
+- **The auth stores are asynchronous interfaces.** `SessionStore`, `VerificationStore` and `IdentityStore` no longer have public `Map` fields: call their methods (`find`, `issue`, `rotate`, `revokeFamily`, `findUserByEmail`, `take`, `redeem`, …) and `await` them, as well as `revokeFamily`, `revokePrincipalSessions`, `revokeTenantSessions` and `getUserById`. `createSqlSessionStore`, `createSqlVerificationStore` and `createSqlIdentityStore` are the SQL implementations.
+  - Removed exports: `putVerification`, `findActiveVerification`, `consumeVerification`, `invalidateVerifications`, `wipeSealedOtp`, `bindSessionScopes`, `bindSessionAudience`, `identitySqlExec`, `bindIdentitySqlPersist`, `bindHostIdentitySql`, `bindHostIdentitySqlFromStore`, `requireIdentityTables`, `hydrateIdentityStore`, `persistIdentityUserRow`, `persistIdentityAccountRow`, and the types `IdentitySqlExec` and `HostIdentitySqlRuntime`.
+  - `twoFactorVerifications` on the auth method context is now `verifications`.
+- **A renamed auth table or column is refused at boot.** `gate.auth.user` / `account` / `session` / `refreshToken` / `verification` / `apiKeys` with a `modelName` or `fields` other than the default stops an app with a `store.sql`: the engine writes to the default names.
+
 #### Store
 
 - **`store.sql(name, { schema })` takes an OKModel schema and nothing else.** `schema` is required: a missing or other value throws where the store is declared, naming the store. `fx.store(db)` has one return type, the OKModel client.
@@ -542,6 +577,11 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Linting runs on Bun's built-in `bun lint --type-aware` instead of the `oxlint` and `oxlint-tsgolint` packages (`lint:repo`, `lint:fix`). `.oxlintrc.json` stays: Bun reads it, and `bun lint --doctor` reports 204 rules native, none in JavaScript. The effective root config is the same 111 rules at the same levels. The gate (`--quiet`, errors only) gives the same result as before, including on an injected `react/jsx-key` error. Warning counts differ on two rules, because Bun's engine is newer than `oxlint` 1.98: `typescript/no-meaningless-void-operator` 40 → 1 and `jsx-a11y/prefer-tag-over-role` 2 → 10 (827 → 796 warnings in all). The type-aware rules run without the `tsgolint` binary. `oxlint` and `oxlint-tsgolint` leave the root `devDependencies`.
 
 ### 🐛 Fixed
+
+#### App auth
+
+- An OAuth callback takes the flow that matches its `state`. It consumed the first active flow before, so two sign-ins at once could fail each other.
+- Keel and the `shorter` starter spread `okeAuthTables`, which `gate.auth` needs on PostgreSQL.
 
 #### OKModel 0.12.5
 

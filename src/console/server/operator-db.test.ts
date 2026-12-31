@@ -28,8 +28,8 @@ import {
 
 /** Console operator-plane tables wiped between shared-PGlite tests. */
 const CONSOLE_TABLES = [
-  consoleTable(AUTH_TABLES.refreshTokens),
-  consoleTable(AUTH_TABLES.sessions),
+  consoleTable(AUTH_TABLES.operatorRefreshTokens),
+  consoleTable(AUTH_TABLES.operatorSessions),
   consoleTable(AUTH_TABLES.operatorRoles),
   consoleTable(AUTH_TABLES.operatorSsoLinks),
   consoleTable(AUTH_TABLES.operatorCredentials),
@@ -104,7 +104,6 @@ describe("console operator persistence", () => {
         operators: second.operators,
         sessions: second.sessions,
         persistOperator: second.persistOperator,
-        persistSessions: second.persistSessions,
         silentClaim: false,
       });
       expect(app.state.setupClosed).toBe(true);
@@ -131,11 +130,12 @@ describe("console operator persistence", () => {
       { secret: first.secret },
       { id: op.id, plane: "operator", scopes: ["console:*"] },
     );
-    await first.persistSessions();
     await first.close();
 
     const second = await openConsolePersistence(cwd, { connection: sharedSql });
-    expect(second.sessions.sessions.size).toBe(1);
+    expect((await second.sessions.list()).sessions.map((row) => row.id)).toContain(
+      issued.session.id,
+    );
     const claims = await verifyAccess(second.sessions, second.secret, issued.accessToken);
     expect(claims.sub).toBe(op.id);
     await second.close();
@@ -152,7 +152,6 @@ describe("console operator persistence", () => {
       operators: firstPersist.operators,
       sessions: firstPersist.sessions,
       persistOperator: firstPersist.persistOperator,
-      persistSessions: firstPersist.persistSessions,
       silentClaim: true,
     });
     await bootConsoleApp(first);
@@ -187,7 +186,6 @@ describe("console operator persistence", () => {
       operators: secondPersist.operators,
       sessions: secondPersist.sessions,
       persistOperator: secondPersist.persistOperator,
-      persistSessions: secondPersist.persistSessions,
       silentClaim: true,
     });
     await bootConsoleApp(second);
@@ -225,7 +223,6 @@ describe("console operator persistence", () => {
       operators: persistence.operators,
       // Empty sessions — token cannot verify; public flow must still succeed.
       persistOperator: persistence.persistOperator,
-      persistSessions: persistence.persistSessions,
       silentClaim: true,
     });
     await bootConsoleApp(handle);

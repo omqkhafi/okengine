@@ -18,7 +18,7 @@ import { openConsolePersistence } from "../console/server/operator-db.ts";
 import { provisionDevRoles, provisionDevRolesIntoStack } from "../cli/okmodel/roles.ts";
 import { runOkm } from "../cli/okmodel/okm.ts";
 import { createOperator } from "../auth/operator.ts";
-import { issueSession } from "../auth/sessions.ts";
+import { issueSession, revokeFamily, rotateRefresh } from "../auth/sessions.ts";
 import { createPostgresJournalStore } from "../drivers/journal-postgres.ts";
 import { assertAppLogin } from "../elements/store/app-role.ts";
 import { builtinVaultDriver, openBuiltinVaultAdapter } from "../drivers/vault-builtin.ts";
@@ -405,8 +405,18 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
         envSecret: "test-secret",
       });
       try {
-        // The store is rewritten as `oke_console` with the narrowed grants on the session tables.
-        await persistence.persistSessions();
+        // Sign-in, activity and revoke, under the narrowed grants on the session tables.
+        const issued = await issueSession(
+          persistence.sessions,
+          { secret: persistence.secret },
+          { id: "op-grants", plane: "operator", scopes: [] },
+        );
+        await rotateRefresh(
+          persistence.sessions,
+          { secret: persistence.secret },
+          issued.refreshToken,
+        );
+        await revokeFamily(persistence.sessions, issued.session.familyId);
         const owner = await as(engineDb!.url, (sql) =>
           sql.unsafe(
             `SELECT tableowner FROM pg_tables WHERE schemaname = 'oke_console' AND tablename = 'oke_operators'`,
@@ -490,7 +500,6 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
           { secret: first.secret },
           { id: op.id, plane: "operator", scopes: ["console:*"] },
         );
-        await first.persistSessions();
       } finally {
         await first.close();
       }
@@ -500,7 +509,7 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
         expect([...second.operators.operators.values()].map((o) => o.email)).toEqual([
           "ops@example.com",
         ]);
-        expect(second.sessions.sessions.size).toBe(1);
+        expect((await second.sessions.list()).sessions.length).toBeGreaterThanOrEqual(1);
       } finally {
         await second.close();
       }
@@ -576,7 +585,7 @@ describe.skipIf(!available)("four database roles — real PostgreSQL", () => {
     const declared = (grant: unknown): readonly string[] =>
       typeof grant === "string" ? preset[grant as keyof typeof preset] : (grant as string[]);
     const all = [...okeTables, ...okeAuthTables, ...okeVaultTables, ...okeConsoleTables];
-    expect(all).toHaveLength(31);
+    expect(all).toHaveLength(34);
     const consoleNames = new Set<string>(okeConsoleTables.map((tbl) => tbl.name));
     // Read through the migration login: the app login cannot even name a Console table.
     await as(ENGINE_MIGRATE(), async (sql) => {

@@ -5,7 +5,7 @@
  * Only the Console touches them, as `oke_console` (`CONSOLE_DATABASE_URL`): `oke_app` is granted
  * nothing here, and `oke_console` the privileges listed per table.
  */
-import { table, t } from "okmodel/pg";
+import { index, table, t } from "okmodel/pg";
 
 import { consoleOnlyTable, ms } from "./engine.ts";
 
@@ -63,10 +63,10 @@ const operatorRoles = table(
   },
 );
 
-/** Hybrid sessions. */
-// console grant: the store is rewritten whole (delete, then insert).
+/** Operator sessions. */
+// console grant: inserted at sign-in, updated on revoke and activity, deleted once expired.
 const sessions = table(
-  "oke_sessions",
+  "oke_operator_sessions",
   {
     id: t.text().primaryKey(),
     plane: t.text(),
@@ -75,17 +75,24 @@ const sessions = table(
     revokedAt: ms().nullable().sqlName("revoked_at"),
     createdAt: ms().sqlName("created_at"),
     expiresAt: ms().sqlName("expires_at"),
-    lastActiveAt: ms().nullable().sqlName("last_active_at"),
+    lastActiveAt: ms().sqlName("last_active_at"),
     scopes: t.text().default("[]"),
     audience: t.text().nullable(),
   },
-  consoleOnlyTable(["select", "insert", "delete"]),
+  {
+    ...consoleOnlyTable(["select", "insert", "update", "delete"]),
+    indexes: (c) => [
+      index(c.plane, c.principalId).name("oke_operator_sessions_principal_idx"),
+      index(c.familyId).name("oke_operator_sessions_family_idx"),
+      index(c.expiresAt).name("oke_operator_sessions_expires_idx"),
+    ],
+  },
 );
 
-/** Refresh tokens, hashed at rest. */
-// console grant: the store is rewritten whole (delete, then insert).
+/** Operator refresh tokens, hashed at rest. */
+// console grant: inserted at issue, marked used or revoked, deleted with their expired session.
 const refreshTokens = table(
-  "oke_refresh_tokens",
+  "oke_operator_refresh_tokens",
   {
     id: t.text().primaryKey(),
     sessionId: t.text().sqlName("session_id"),
@@ -94,8 +101,16 @@ const refreshTokens = table(
     expiresAt: ms().sqlName("expires_at"),
     usedAt: ms().nullable().sqlName("used_at"),
     revokedAt: ms().nullable().sqlName("revoked_at"),
+    tid: t.text().nullable(),
   },
-  consoleOnlyTable(["select", "insert", "delete"]),
+  {
+    ...consoleOnlyTable(["select", "insert", "update", "delete"]),
+    indexes: (c) => [
+      index(c.hash).unique().name("oke_operator_refresh_tokens_hash_idx"),
+      index(c.familyId).name("oke_operator_refresh_tokens_family_idx"),
+      index(c.sessionId).name("oke_operator_refresh_tokens_session_idx"),
+    ],
+  },
 );
 
 /** Console operator-plane tables. */

@@ -7,8 +7,10 @@ import { describe, expect, test } from "bun:test";
 
 import { bindHostApiKeySql } from "../auth/api-key-sql.ts";
 import { createApiKeyStore } from "../auth/api-keys.ts";
-import { bindHostIdentitySql } from "../auth/identity-sql.ts";
-import { createIdentityStore } from "../auth/identity.ts";
+import { bindHostAuthSql } from "../auth/host-sql.ts";
+import { hostIdentityStore, hostSessionStore, hostVerificationStore } from "../auth/host-stores.ts";
+import { resolveAuthSchema } from "../auth/schema.ts";
+import { createSessionStore } from "../auth/sessions.ts";
 import { openConsolePersistence } from "../console/server/operator-db.ts";
 import { openPostgresChannelLedger } from "../elements/channel/sql-ledger.ts";
 import { createBuiltinVaultAdapter } from "../elements/vault/builtin-adapter.ts";
@@ -20,6 +22,15 @@ import { createPostgresCronStore } from "./clock-postgres.ts";
 import { createPostgresInstanceStore } from "./instances-postgres.ts";
 import { createPostgresJournalStore } from "./journal-postgres.ts";
 import type { SqlConnection } from "./types.ts";
+
+/** Bind what `gate.auth` makes itself, as boot does. */
+const bindAuth = (sql: unknown, sessions = hostSessionStore()) =>
+  bindHostAuthSql(sql as SqlConnection, {
+    identities: hostIdentityStore(),
+    sessions,
+    verifications: hostVerificationStore(),
+    schema: resolveAuthSchema({}),
+  });
 
 /** An empty database: the catalog knows no table, and every statement is recorded. */
 function emptyDatabase() {
@@ -83,11 +94,9 @@ const cases: ReadonlyArray<readonly [string, string, Parameters<typeof stoppedWi
     "oke_api_keys",
     (sql) => bindHostApiKeySql(sql as unknown as SqlConnection, createApiKeyStore()),
   ],
-  [
-    "identity",
-    "oke_identities",
-    (sql) => bindHostIdentitySql(sql as unknown as SqlConnection, createIdentityStore()),
-  ],
+  ["identity", "oke_identities", (sql) => bindAuth(sql)],
+  ["sessions", "oke_refresh_tokens", (sql) => bindAuth(sql)],
+  ["verifications", "oke_verifications", (sql) => bindAuth(sql, createSessionStore())],
   [
     "Console operators",
     "oke_operators",

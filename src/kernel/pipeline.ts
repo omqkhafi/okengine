@@ -244,7 +244,11 @@ export function createElementPipelineHooks(deps: PipelineDeps): {
           deps.telemetry.dimensions.api_key = principal.apiKeyId;
         }
         return applyTenant(deps, ctx);
-      } catch {
+      } catch (error) {
+        // The session store did not answer: an outage, not a sign-out.
+        if ((error as Error).name === "AuthStoreUnavailableError") {
+          return fail("ServiceUnavailable", {});
+        }
         // Forge / expiry / revoke → typed Unauthorized (never throw).
         return fail("Unauthorized", {});
       }

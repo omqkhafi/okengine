@@ -120,7 +120,7 @@ for it.
 | `secret`        | `string`            | active\* | HMAC secret (\*from `gate.auth`)         |
 | `sessions`      | `SessionStore`      | active\* | Session store                            |
 | `identities`    | `IdentityStore`     | active\* | Shared user store                        |
-| `verifications` | `VerificationStore` | new      | Flow-state store                         |
+| `verifications` | `VerificationStore` | active\* | Flow-state store                         |
 | `fetch`         | `typeof fetch`      | global   | Injectable transport (tests)             |
 
 Per-provider config: `enabled`, `clientId`, `redirectUri`, `scopes`,

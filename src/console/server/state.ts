@@ -456,11 +456,6 @@ export interface ConsoleState {
    */
   persistOperator: (operatorId: string) => void | Promise<void>;
   /**
-   * Persist sessions after issue / revoke (`oke_console` schema).
-   * No-op when persistence is disabled (tests / memory-only).
-   */
-  persistSessions: () => void | Promise<void>;
-  /**
    * Per-email login attempt timestamps for credential-check rate limiting
    * (console §10.4 — same 5/60s strategy as setup-claim).
    */
@@ -612,8 +607,6 @@ export interface CreateConsoleStateOptions {
   readonly sessions?: SessionStore;
   /** Persist hook after claim/create. */
   readonly persistOperator?: (operatorId: string) => void | Promise<void>;
-  /** Persist hook after session issue / revoke. */
-  readonly persistSessions?: () => void | Promise<void>;
   /** Shared host API key store (`oke dev` attach). */
   readonly apiKeys?: ApiKeyStore;
   /**
@@ -637,7 +630,6 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
   const sessions = options.sessions ?? createSessionStore();
   const liveSubscribers = new Set<(msg: ConsoleLiveMessage) => void>();
   const persistOperator = options.persistOperator ?? ((_operatorId: string) => {});
-  const persistSessions = options.persistSessions ?? (() => {});
 
   const signalConfig = createMemorySignalConfigStore();
   const gateAuth = createDefaultGateAuthStores();
@@ -1258,7 +1250,6 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
       return operators.operators.size > 0;
     },
     persistOperator,
-    persistSessions,
   };
 
   return state;

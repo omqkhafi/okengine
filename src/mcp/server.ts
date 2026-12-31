@@ -16,7 +16,7 @@ import {
 } from "../runtime/security.ts";
 import { HttpBodyRejected, parseBody } from "../compiler/http-parse.ts";
 import { MCP_PORT, type ServerHandle } from "../runtime/types.ts";
-import { SessionError, type SessionStore } from "../auth/sessions.ts";
+import { AuthStoreUnavailableError, SessionError, type SessionStore } from "../auth/sessions.ts";
 import { asData } from "./data.ts";
 import {
   acceptsMcpProtocolVersion,
@@ -116,6 +116,20 @@ export function createMcpServer(options: CreateMcpServerOptions): McpServer {
     try {
       requester = await authenticateMcpRequest(options.sessions, options.secret, bearer, now);
     } catch (err) {
+      if (err instanceof AuthStoreUnavailableError) {
+        const message = "authentication unavailable";
+        return respond(
+          jsonRpcHttp(
+            rpcError(
+              null,
+              RpcErrorCode.internal,
+              message,
+              asData({ reason: "auth-unavailable", message }, "error"),
+            ),
+            503,
+          ),
+        );
+      }
       const message = err instanceof SessionError ? err.message : "authentication failed";
       return respond(
         jsonRpcHttp(

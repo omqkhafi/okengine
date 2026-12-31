@@ -28,6 +28,14 @@ const MARKS: Record<string, Record<string, "hidden" | "sensitive">> = {
   oke_operator_credentials: { passwordHash: "hidden" },
   oke_operator_sso_links: { subject: "sensitive" },
   oke_refresh_tokens: { hash: "hidden" },
+  oke_verifications: {
+    identifier: "sensitive",
+    value: "hidden",
+    sealedOtp: "hidden",
+    email: "sensitive",
+    phone: "sensitive",
+  },
+  oke_operator_refresh_tokens: { hash: "hidden" },
   oke_idempotency: { responseHeaders: "sensitive", responseBody: "sensitive" },
   oke_channel_consent: { subject: "sensitive" },
   oke_channel_bounce: { subject: "sensitive" },
@@ -36,9 +44,10 @@ const MARKS: Record<string, Record<string, "hidden" | "sensitive">> = {
 
 const built = () => okeTestSchema({ auth: true, vault: true });
 
-/** `catalogHash` of {@link built}: unchanged by marks; moves with an engine DDL change or a change in what `describe()` records (last: OKModel 0.12.5 names each engine table's schema; no DDL changed). */
+/** `catalogHash` of {@link built}: unchanged by marks; moves with an engine DDL change or a change in what `describe()` records (last: the
+ * session, refresh-token and verification tables, and one user per email, in `okeAuthTables`). */
 const CATALOG_HASH_BEFORE_MARKS =
-  "6dcd58ecf76ca34a964ca3d8cafee670a3e33e70ec57175c09d8dd57ed66e64f";
+  "ca091e15eddf5b55cf0f6d784e03199c871b6b41682dbb7f81068f2c286e9a17";
 
 describe("engine table marks", () => {
   test("describe() reports exactly the marks above, and no other column is marked", () => {

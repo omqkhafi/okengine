@@ -333,7 +333,7 @@ describe("accessCreateKey / revoke", () => {
     ).rejects.toThrow();
 
     const sessions = createSessionStore();
-    const revoked = accessRevokeKey({
+    const revoked = await accessRevokeKey({
       apiKeys: store,
       sessions,
       keyId: created.row.id,

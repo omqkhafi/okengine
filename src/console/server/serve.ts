@@ -159,7 +159,6 @@ export async function serveConsole(
           operators: persistence.operators,
           sessions: persistence.sessions,
           persistOperator: persistence.persistOperator,
-          persistSessions: persistence.persistSessions,
         }
       : {}),
   });
@@ -341,7 +340,6 @@ export async function startConsoleApp(
           operators: persistence.operators,
           sessions: persistence.sessions,
           persistOperator: persistence.persistOperator,
-          persistSessions: persistence.persistSessions,
         }
       : {}),
   });

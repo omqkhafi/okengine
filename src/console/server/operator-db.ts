@@ -24,14 +24,9 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { createOperatorStore, type OperatorStore } from "../../auth/operator.ts";
-import { createSessionStore, type SessionStore } from "../../auth/sessions.ts";
-import type {
-  OperatorCredentialRow,
-  OperatorRow,
-  OperatorSsoLinkRow,
-  RefreshTokenRow,
-  SessionRow,
-} from "../../auth/tables.ts";
+import { createSqlSessionStore } from "../../auth/session-sql.ts";
+import type { SessionStore } from "../../auth/sessions.ts";
+import type { OperatorCredentialRow, OperatorRow, OperatorSsoLinkRow } from "../../auth/tables.ts";
 import { AUTH_TABLES } from "../../auth/tables.ts";
 import { requireEngineTables } from "../../drivers/pg-ddl.ts";
 import { isPostgresUrl, OKE_DB_ROLES, OKE_DB_URL_ENV } from "../../drivers/pg-roles.ts";
@@ -61,12 +56,10 @@ export interface ConsolePersistence {
   readonly secret: string;
   /** Hydrated operator Maps. */
   readonly operators: OperatorStore;
-  /** Hydrated session + refresh Maps. */
+  /** Operator sessions, read from `oke_console` by key. */
   readonly sessions: SessionStore;
   /** Persist (or update) one operator + credential + roles/sso. */
   readonly persistOperator: (operatorId: string) => Promise<void>;
-  /** Persist the full session store (issue / revoke). */
-  readonly persistSessions: () => Promise<void>;
   /** Close the SQL connection. */
   readonly close: () => Promise<void>;
 }
@@ -133,7 +126,7 @@ export async function resolveConsoleSecret(cwd: string, envSecret?: string): Pro
 }
 
 /**
- * Open Console operator DB, migrate schema, hydrate Maps.
+ * Open the Console operator DB and hydrate the operator Maps.
  *
  * @param cwd - Project root
  * @param options - Secret / URL / connection overrides
@@ -157,7 +150,12 @@ export async function openConsolePersistence(
     throw err;
   }
   const operators = await loadOperatorStore(sql);
-  const sessions = await loadSessionStore(sql);
+  const sessions = createSqlSessionStore(sql, {
+    tables: {
+      sessions: consoleTable(AUTH_TABLES.operatorSessions),
+      refresh: consoleTable(AUTH_TABLES.operatorRefreshTokens),
+    },
+  });
 
   return {
     secret,
@@ -165,9 +163,6 @@ export async function openConsolePersistence(
     sessions,
     async persistOperator(operatorId: string) {
       await persistOperator(sql, operators, operatorId);
-    },
-    async persistSessions() {
-      await persistSessions(sql, sessions);
     },
     async close() {
       if (owned) await sql.close();
@@ -234,8 +229,8 @@ export function operatorTables(): readonly string[] {
     consoleTable(AUTH_TABLES.operatorCredentials),
     consoleTable(AUTH_TABLES.operatorSsoLinks),
     consoleTable(AUTH_TABLES.operatorRoles),
-    consoleTable(AUTH_TABLES.sessions),
-    consoleTable(AUTH_TABLES.refreshTokens),
+    consoleTable(AUTH_TABLES.operatorSessions),
+    consoleTable(AUTH_TABLES.operatorRefreshTokens),
   ];
 }
 
@@ -269,122 +264,6 @@ function asNum(value: unknown): number | null {
   if (typeof value === "bigint") return Number(value);
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
-}
-
-/**
- * Hydrate a {@link SessionStore} from SQL.
- *
- * @param sql - Open connection
- */
-export async function loadSessionStore(sql: SqlConnection): Promise<SessionStore> {
-  const store = createSessionStore();
-  const sessions = consoleTable(AUTH_TABLES.sessions);
-  const refresh = consoleTable(AUTH_TABLES.refreshTokens);
-
-  const sessionRows = await sql.query(
-    `SELECT id, plane, principal_id, family_id, revoked_at, created_at, expires_at, last_active_at, scopes, audience
-     FROM ${sessions}`,
-  );
-
-  for (const row of sessionRows) {
-    let scopes: string[] = [];
-    const scopesRaw = row["scopes"];
-    if (typeof scopesRaw === "string" && scopesRaw.length > 0) {
-      try {
-        const parsed = JSON.parse(scopesRaw) as unknown;
-        if (Array.isArray(parsed)) scopes = parsed.map(String);
-      } catch {
-        scopes = [];
-      }
-    }
-    const createdAt = asNum(row["created_at"]) ?? 0;
-    const session: SessionRow = {
-      id: String(row["id"]),
-      plane: row["plane"] as SessionRow["plane"],
-      principalId: String(row["principal_id"]),
-      familyId: String(row["family_id"]),
-      revokedAt: asNum(row["revoked_at"]),
-      createdAt,
-      expiresAt: asNum(row["expires_at"]) ?? 0,
-      lastActiveAt: asNum(row["last_active_at"]) ?? createdAt,
-      scopes,
-      ...(typeof row["audience"] === "string" && row["audience"].length > 0
-        ? { audience: row["audience"] }
-        : {}),
-    };
-    store.sessions.set(session.id, session);
-  }
-
-  const refreshRows = await sql.query(
-    `SELECT id, session_id, family_id, hash, expires_at, used_at, revoked_at
-     FROM ${refresh}`,
-  );
-
-  for (const row of refreshRows) {
-    const token: RefreshTokenRow = {
-      id: String(row["id"]),
-      sessionId: String(row["session_id"]),
-      familyId: String(row["family_id"]),
-      hash: String(row["hash"]),
-      expiresAt: asNum(row["expires_at"]) ?? 0,
-      usedAt: asNum(row["used_at"]),
-      revokedAt: asNum(row["revoked_at"]),
-    };
-    store.refresh.set(token.id, token);
-  }
-
-  return store;
-}
-
-/**
- * Replace session tables with the in-memory store snapshot.
- *
- * @param sql - Open connection
- * @param store - In-memory session store
- */
-export async function persistSessions(sql: SqlConnection, store: SessionStore): Promise<void> {
-  const sessions = consoleTable(AUTH_TABLES.sessions);
-  const refresh = consoleTable(AUTH_TABLES.refreshTokens);
-
-  await sql.exec(`DELETE FROM ${refresh}`);
-  await sql.exec(`DELETE FROM ${sessions}`);
-
-  for (const session of store.sessions.values()) {
-    await sql.exec(
-      `INSERT INTO ${sessions}
-        (id, plane, principal_id, family_id, revoked_at, created_at, expires_at, last_active_at, scopes, audience)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        session.id,
-        session.plane,
-        session.principalId,
-        session.familyId,
-        session.revokedAt,
-        session.createdAt,
-        session.expiresAt,
-        session.lastActiveAt,
-        JSON.stringify(session.scopes ?? []),
-        session.audience ?? null,
-      ],
-    );
-  }
-
-  for (const token of store.refresh.values()) {
-    await sql.exec(
-      `INSERT INTO ${refresh}
-        (id, session_id, family_id, hash, expires_at, used_at, revoked_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [
-        token.id,
-        token.sessionId,
-        token.familyId,
-        token.hash,
-        token.expiresAt,
-        token.usedAt,
-        token.revokedAt,
-      ],
-    );
-  }
 }
 
 /**

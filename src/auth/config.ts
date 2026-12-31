@@ -11,7 +11,9 @@ import type { OAuthResourceBinding } from "./oauth-as/binding.ts";
 import type { SessionStore } from "./sessions.ts";
 import { createApiKeyStore, type ApiKeyStore } from "./api-keys.ts";
 import type { BreachCheckFn } from "./breach-check.ts";
-import { createIdentityStore, type IdentityStore } from "./identity.ts";
+import { hostIdentityStore, hostSessionStore, hostVerificationStore } from "./host-stores.ts";
+import type { IdentityStore } from "./identity.ts";
+import type { VerificationStore } from "./verification.ts";
 import type { PasswordPolicyOptions } from "./password-policy.ts";
 import {
   resolveAuthSchema,
@@ -52,13 +54,6 @@ export interface AuthCookieOptions {
   readonly domain?: string;
   readonly sameSite?: "strict" | "lax" | "none";
   readonly path?: string;
-}
-
-/** Secondary hot-path storage (Phase 1a) — uses `store.kv` when configured. */
-export interface AuthSecondaryStorageOptions {
-  readonly enabled?: boolean;
-  /** Kv namespace prefix (default `auth:`). */
-  readonly prefix?: string;
 }
 
 /** Lifecycle hooks (Phase 1a) — fx-safe, no side-channel I/O. */
@@ -111,8 +106,6 @@ export interface GateAuthOptions extends AuthSchemaOptions {
   readonly breachCheck?: BreachCheckFn;
   /** Opt-in HttpOnly cookie mirror (Phase 1a). */
   readonly cookies?: AuthCookieOptions;
-  /** Opt-in secondary kv storage (Phase 1a). */
-  readonly secondaryStorage?: AuthSecondaryStorageOptions;
   /** Lifecycle hooks (Phase 1a). */
   readonly hooks?: AuthDatabaseHooks;
   /**
@@ -200,12 +193,11 @@ export interface ResolvedGateAuth {
   readonly passwordPolicy: PasswordPolicyOptions | undefined;
   readonly breachCheck: BreachCheckFn | undefined;
   readonly cookies: ResolvedAuthCookies;
-  readonly secondaryStorage: {
-    readonly enabled: boolean;
-    readonly prefix: string;
-  };
   readonly hooks: AuthDatabaseHooks | undefined;
-  readonly sessions: SessionStore | undefined;
+  /** Sessions and refresh tokens: PostgreSQL once boot finds a SQL store. */
+  readonly sessions: SessionStore;
+  /** Challenges of the sign-in plugins. */
+  readonly verifications: VerificationStore;
   readonly apiKeyStore: ApiKeyStore;
   /** Shared identity store — the single user/credential source across Gate auth + method plugins. */
   readonly identities: IdentityStore;
@@ -277,7 +269,6 @@ export function resolveGateAuth(options: ResolveGateAuthOptions): ResolvedGateAu
 
   const basePath = normalizeBasePath(auth.basePath ?? "/auth");
   const cookies = auth.cookies ?? {};
-  const secondary = auth.secondaryStorage ?? {};
   const linking = auth.accountLinking ?? {};
 
   return {
@@ -317,14 +308,11 @@ export function resolveGateAuth(options: ResolveGateAuthOptions): ResolvedGateAu
       sameSite: cookies.sameSite ?? "lax",
       path: cookies.path ?? "/",
     },
-    secondaryStorage: {
-      enabled: secondary.enabled === true,
-      prefix: secondary.prefix ?? "auth:",
-    },
     hooks: auth.hooks,
-    sessions: auth.sessions,
+    sessions: auth.sessions ?? hostSessionStore(),
+    verifications: hostVerificationStore(),
     apiKeyStore: auth.apiKeyStore ?? createApiKeyStore({ pepper: secret }),
-    identities: auth.identities ?? createIdentityStore(),
+    identities: auth.identities ?? hostIdentityStore(),
     tenant: auth.tenant ? resolveTenantAuth(auth.tenant) : undefined,
     tenantStore: auth.tenant ? (auth.tenantStore ?? createTenantStore()) : auth.tenantStore,
     scopes: auth.scopes,

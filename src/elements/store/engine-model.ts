@@ -52,15 +52,22 @@ export const ENGINE_OPTIONAL_TABLES = {
     "oke_vault_master",
     "oke_vault_status",
   ],
-  auth: ["oke_api_keys", "oke_identities", "oke_credentials"],
+  auth: [
+    "oke_api_keys",
+    "oke_identities",
+    "oke_credentials",
+    "oke_sessions",
+    "oke_refresh_tokens",
+    "oke_verifications",
+  ],
   audit: ["oke_audit"],
   console: [
     "oke_operators",
     "oke_operator_credentials",
     "oke_operator_sso_links",
     "oke_operator_roles",
-    "oke_sessions",
-    "oke_refresh_tokens",
+    "oke_operator_sessions",
+    "oke_operator_refresh_tokens",
   ],
 } as const;
 

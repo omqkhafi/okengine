@@ -67,9 +67,7 @@ describe("shared identity store — method plugins share one store", () => {
     const created = (await signUp.json()) as { data: { userId: string } };
 
     // The identity store now holds the username credential account.
-    const usernameAccount = [...identities!.accounts.values()].find(
-      (a) => a.provider === "username",
-    );
+    const usernameAccount = await identities!.findAccount("username", "shared_store_user");
     expect(usernameAccount?.userId).toBe(created.data.userId);
 
     // A magic-link sign-in for the same email must NOT silently adopt the

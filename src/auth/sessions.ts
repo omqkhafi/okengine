@@ -17,10 +17,91 @@ export const ACCESS_TTL_MS = 14 * 60 * 1000;
 /** Default refresh-token TTL (30 days). */
 export const REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** Session store. */
+/**
+ * How often a session's `lastActiveAt` is written, at most. The idle timeout
+ * allows this much more, so a stored time that lags never ends a session early.
+ */
+export const SESSION_TOUCH_INTERVAL_MS = 60_000;
+
+/** A refresh token as looked up by hash, with the session it belongs to. */
+export interface FoundRefresh {
+  readonly token: RefreshTokenRow;
+  readonly session: SessionRow | undefined;
+}
+
+/** One rotation: spend `usedId`, add `next`. */
+export interface SessionRotation {
+  /** Id of the token presented. */
+  readonly usedId: string;
+  /** The token that replaces it. Its session, family and tenant are the used token's. */
+  readonly next: RefreshTokenRow;
+  readonly at: number;
+  /** Scopes the session holds from now on. */
+  readonly scopes: readonly string[];
+}
+
+/**
+ * Where sessions and refresh tokens live. Memory without a SQL store,
+ * PostgreSQL with one; callers cannot tell which.
+ */
 export interface SessionStore {
-  sessions: Map<string, SessionRow>;
-  refresh: Map<string, RefreshTokenRow>;
+  /**
+   * A session by id, revoked or not. An implementation may answer from a cache
+   * of at most 60 s; `fresh` reads the source.
+   */
+  find(
+    sessionId: string,
+    now: number,
+    options?: { readonly fresh?: boolean },
+  ): Promise<SessionRow | undefined>;
+  /** A refresh token by its hash, with its session. */
+  findRefresh(hash: string): Promise<FoundRefresh | undefined>;
+  /**
+   * Add a session and its first refresh token together.
+   *
+   * @returns Families revoked because `single` allows one session per principal
+   */
+  issue(
+    session: SessionRow,
+    token: RefreshTokenRow,
+    options: { readonly single?: boolean; readonly accessTtlMs: number },
+  ): Promise<readonly string[]>;
+  /**
+   * Spend an unused token and add its successor, atomically.
+   *
+   * @returns False when the token was already used or revoked, or the session
+   *   was revoked: nothing is written
+   */
+  rotate(rotation: SessionRotation): Promise<boolean>;
+  /** Record activity, at most once per {@link SESSION_TOUCH_INTERVAL_MS}. */
+  touch(sessionId: string, at: number): Promise<void>;
+  /** Revoke every session and token of a family. */
+  revokeFamily(familyId: string, at: number): Promise<void>;
+  /** Revoke every session of a principal; returns the families revoked. */
+  revokePrincipal(plane: AuthPlane, principalId: string, at: number): Promise<readonly string[]>;
+  /** Revoke a tenant's sessions, of one user or of all; returns the families revoked. */
+  revokeTenant(
+    tenantId: string,
+    userId: string | undefined,
+    at: number,
+  ): Promise<readonly string[]>;
+  /** Every row, for the Console's table browser and tests. Never on a request path. */
+  list(): Promise<{
+    readonly sessions: readonly SessionRow[];
+    readonly refresh: readonly RefreshTokenRow[];
+  }>;
+}
+
+/**
+ * The store could not answer. A request that meets it is an outage (503), never
+ * a sign-out.
+ */
+export class AuthStoreUnavailableError extends Error {
+  /** @param cause - What the database said */
+  constructor(cause: unknown) {
+    super("auth store unavailable", { cause });
+    this.name = "AuthStoreUnavailableError";
+  }
 }
 
 /** Issued session bundle. */
@@ -92,10 +173,97 @@ export interface VerifyAccessOptions {
 }
 
 /**
- * Create an empty session store.
+ * Create an empty in-memory session store (tests, apps with no SQL store).
  */
 export function createSessionStore(): SessionStore {
-  return { sessions: new Map(), refresh: new Map() };
+  const sessions = new Map<string, SessionRow>();
+  const refresh = new Map<string, RefreshTokenRow>();
+  const copy = (row: SessionRow): SessionRow => ({ ...row, scopes: [...row.scopes] });
+  const revoke = (families: ReadonlySet<string>, at: number): readonly string[] => {
+    for (const row of sessions.values()) {
+      if (families.has(row.familyId)) row.revokedAt ??= at;
+    }
+    for (const token of refresh.values()) {
+      if (families.has(token.familyId)) token.revokedAt ??= at;
+    }
+    return [...families];
+  };
+  const principalFamilies = (plane: AuthPlane, principalId: string): Set<string> => {
+    const families = new Set<string>();
+    for (const row of sessions.values()) {
+      if (row.plane === plane && row.principalId === principalId && row.revokedAt === null) {
+        families.add(row.familyId);
+      }
+    }
+    return families;
+  };
+  return {
+    async find(sessionId) {
+      const row = sessions.get(sessionId);
+      return row === undefined ? undefined : copy(row);
+    },
+    async findRefresh(hash) {
+      for (const token of refresh.values()) {
+        if (token.hash !== hash) continue;
+        const row = sessions.get(token.sessionId);
+        return { token: { ...token }, session: row === undefined ? undefined : copy(row) };
+      }
+      return undefined;
+    },
+    async issue(session, token, options) {
+      const revoked = options.single
+        ? revoke(principalFamilies(session.plane, session.principalId), session.createdAt)
+        : [];
+      // Expired rows go, as the SQL store deletes them.
+      const horizon = session.createdAt - Math.max(options.accessTtlMs, ACCESS_TTL_MS);
+      for (const [id, row] of sessions) {
+        if (row.expiresAt > horizon) continue;
+        sessions.delete(id);
+        for (const [tokenId, t] of refresh) if (t.sessionId === id) refresh.delete(tokenId);
+      }
+      sessions.set(session.id, copy(session));
+      refresh.set(token.id, { ...token });
+      return revoked;
+    },
+    async rotate({ usedId, next, at, scopes }) {
+      const used = refresh.get(usedId);
+      if (!used || used.usedAt !== null || used.revokedAt !== null) return false;
+      const session = sessions.get(used.sessionId);
+      if (!session || session.revokedAt !== null) return false;
+      used.usedAt = at;
+      used.revokedAt = at;
+      session.lastActiveAt = at;
+      session.scopes = [...scopes];
+      refresh.set(next.id, { ...next });
+      return true;
+    },
+    async touch(sessionId, at) {
+      const row = sessions.get(sessionId);
+      if (row && at - row.lastActiveAt >= SESSION_TOUCH_INTERVAL_MS) row.lastActiveAt = at;
+    },
+    async revokeFamily(familyId, at) {
+      revoke(new Set([familyId]), at);
+    },
+    async revokePrincipal(plane, principalId, at) {
+      return revoke(principalFamilies(plane, principalId), at);
+    },
+    async revokeTenant(tenantId, userId, at) {
+      const families = new Set<string>();
+      for (const token of refresh.values()) {
+        if (token.tid !== tenantId) continue;
+        const session = sessions.get(token.sessionId);
+        if (session === undefined) continue;
+        if (userId === undefined || session.principalId === userId) families.add(token.familyId);
+      }
+      return revoke(families, at);
+    },
+    async list() {
+      return {
+        sessions: [...sessions.values()].map(copy),
+        refresh: [...refresh.values()].map((t) => ({ ...t })),
+      };
+    },
+  };
 }
 
 /**
@@ -125,10 +293,6 @@ export async function issueSession(
   const sessionId = cryptoRandomId();
   const familyId = cryptoRandomId();
 
-  if (crypto.singleSessionPerUser) {
-    revokePrincipalSessions(store, principal.plane, principal.id, t);
-  }
-
   const session: SessionRow = {
     id: sessionId,
     plane: principal.plane,
@@ -141,7 +305,6 @@ export async function issueSession(
     scopes: [...principal.scopes],
     ...(crypto.audience !== undefined ? { audience: crypto.audience } : {}),
   };
-  store.sessions.set(sessionId, session);
 
   const refreshRaw = `rt_${cryptoRandomId()}`;
   const tid = principal.tenantId ?? undefined;
@@ -149,13 +312,17 @@ export async function issueSession(
     id: cryptoRandomId(),
     sessionId,
     familyId,
-    hash: await hashToken(refreshRaw),
+    hash: await hashSessionToken(refreshRaw),
     expiresAt: t + refreshTtl,
     usedAt: null,
     revokedAt: null,
     ...(tid !== undefined && tid !== "" ? { tid } : {}),
   };
-  store.refresh.set(refreshRow.id, refreshRow);
+  const revoked = await store.issue(session, refreshRow, {
+    single: crypto.singleSessionPerUser === true,
+    accessTtlMs: accessTtl,
+  });
+  for (const family of revoked) emitAuthChange({ kind: "session", familyId: family });
 
   const accessExpiresAt = t + accessTtl;
   const accessToken = await signAccess(crypto.secret, {
@@ -197,20 +364,20 @@ export async function rotateRefresh(
 ): Promise<IssuedSession> {
   const now = crypto.now ?? (() => Date.now());
   const t = now();
-  const hash = await hashToken(refreshToken);
-  const existing = [...store.refresh.values()].find((r) => r.hash === hash);
+  const found = await store.findRefresh(await hashSessionToken(refreshToken));
 
-  if (!existing) {
+  if (!found) {
     throw new SessionError("unknown refresh token");
   }
+  const { token: existing, session } = found;
 
-  // Reuse detection: token already consumed → revoke family.
-  if (existing.usedAt !== null || existing.revokedAt !== null) {
-    revokeFamily(store, existing.familyId, t);
+  const reused = async (): Promise<never> => {
+    await revokeFamily(store, existing.familyId, t);
     throw new SessionError("refresh token reuse detected; family revoked");
-  }
+  };
+  // Reuse detection: token already consumed → revoke family.
+  if (existing.usedAt !== null || existing.revokedAt !== null) return reused();
 
-  const session = store.sessions.get(existing.sessionId);
   if (!session || session.revokedAt !== null) {
     throw new SessionError("session revoked");
   }
@@ -220,20 +387,19 @@ export async function rotateRefresh(
   if (crypto.absoluteTtlMs !== undefined && session.createdAt + crypto.absoluteTtlMs <= t) {
     throw new SessionError("session absolute lifetime exceeded");
   }
-  const lastActive = session.lastActiveAt ?? session.createdAt;
-  if (crypto.idleTtlMs !== undefined && lastActive + crypto.idleTtlMs <= t) {
+  if (
+    crypto.idleTtlMs !== undefined &&
+    session.lastActiveAt + crypto.idleTtlMs + SESSION_TOUCH_INTERVAL_MS <= t
+  ) {
     throw new SessionError("session idle timeout exceeded");
   }
 
+  let scopes: readonly string[] = session.scopes;
   if (options.liveScopes !== undefined && session.plane === "user") {
     const live = await options.liveScopes(session.principalId, existing.tid ?? null);
     // Never re-mint a scope the user no longer holds (or one the session never had).
-    (session as { scopes: string[] }).scopes = narrowTo(session.scopes, live);
+    scopes = narrowTo(session.scopes, live);
   }
-
-  existing.usedAt = t;
-  existing.revokedAt = t;
-  session.lastActiveAt = t;
 
   const accessTtl = crypto.accessTtlMs ?? ACCESS_TTL_MS;
   const refreshTtl = crypto.refreshTtlMs ?? REFRESH_TTL_MS;
@@ -244,7 +410,7 @@ export async function rotateRefresh(
     id: cryptoRandomId(),
     sessionId: session.id,
     familyId: existing.familyId,
-    hash: await hashToken(newRefreshRaw),
+    hash: await hashSessionToken(newRefreshRaw),
     expiresAt: t + refreshTtl,
     usedAt: null,
     revokedAt: null,
@@ -252,7 +418,12 @@ export async function rotateRefresh(
       ? { tid: rotatedTid }
       : {}),
   };
-  store.refresh.set(newRefresh.id, newRefresh);
+  // One winner: a second use of the same token, here or on another instance, is reuse.
+  if (!(await store.rotate({ usedId: existing.id, next: newRefresh, at: t, scopes }))) {
+    return reused();
+  }
+  session.lastActiveAt = t;
+  session.scopes = [...scopes];
 
   const accessExpiresAt = t + accessTtl;
   const accessToken = await signAccess(crypto.secret, {
@@ -274,42 +445,6 @@ export async function rotateRefresh(
     refreshToken: newRefreshRaw,
     accessExpiresAt,
   };
-}
-
-/**
- * Remember scopes for refresh rotation (call after {@link issueSession}).
- * Scopes live on the session row — shared with any store hydrate/persist path.
- *
- * @param store - Session store
- * @param sessionId - Session id
- * @param scopes - Scopes
- */
-export function bindSessionScopes(
-  store: SessionStore,
-  sessionId: string,
-  scopes: Iterable<string>,
-): void {
-  const session = store.sessions.get(sessionId);
-  if (!session) return;
-  // Mutate in place — SessionRow is a store-owned mutable row.
-  (session as { scopes: string[] }).scopes = [...scopes];
-}
-
-/**
- * Remember audience for refresh rotation (call after {@link issueSession}).
- *
- * @param store - Session store
- * @param sessionId - Session id
- * @param audience - Audience claim
- */
-export function bindSessionAudience(
-  store: SessionStore,
-  sessionId: string,
-  audience: string,
-): void {
-  const session = store.sessions.get(sessionId);
-  if (!session) return;
-  (session as { audience?: string }).audience = audience;
 }
 
 /**
@@ -362,7 +497,8 @@ export async function verifyAccess(
       throw new SessionError(`access token audience mismatch: expected ${options.audience}`);
     }
   }
-  const session = store.sessions.get(claims.sid);
+  const at = now();
+  const session = await store.find(claims.sid, at);
   if (!session || session.revokedAt !== null) {
     throw new SessionError("session revoked");
   }
@@ -370,8 +506,10 @@ export async function verifyAccess(
   if (session.principalId !== claims.sub) {
     throw new SessionError("session does not belong to requester");
   }
-  // Touch idle clock on successful access verify.
-  session.lastActiveAt = now();
+  // Touch the idle clock. Not awaited: a request never waits for this write.
+  if (at - session.lastActiveAt >= SESSION_TOUCH_INTERVAL_MS) {
+    void store.touch(claims.sid, at).catch(() => undefined);
+  }
   return claims;
 }
 
@@ -382,38 +520,31 @@ export async function verifyAccess(
  * @param familyId - Family id
  * @param at - Timestamp
  */
-export function revokeFamily(store: SessionStore, familyId: string, at: number = Date.now()): void {
-  for (const session of store.sessions.values()) {
-    if (session.familyId === familyId) session.revokedAt = at;
-  }
-  for (const token of store.refresh.values()) {
-    if (token.familyId === familyId) token.revokedAt = at;
-  }
+export async function revokeFamily(
+  store: SessionStore,
+  familyId: string,
+  at: number = Date.now(),
+): Promise<void> {
+  await store.revokeFamily(familyId, at);
   emitAuthChange({ kind: "session", familyId });
 }
 
 /**
- * Revoke all active sessions for a principal (single-session-per-user).
+ * Revoke all active sessions for a principal ("revoke all").
  *
  * @param store - Session store
  * @param plane - Auth plane
  * @param principalId - Subject id
  * @param at - Timestamp
  */
-export function revokePrincipalSessions(
+export async function revokePrincipalSessions(
   store: SessionStore,
   plane: AuthPlane,
   principalId: string,
   at: number = Date.now(),
-): void {
-  for (const session of store.sessions.values()) {
-    if (
-      session.plane === plane &&
-      session.principalId === principalId &&
-      session.revokedAt === null
-    ) {
-      revokeFamily(store, session.familyId, at);
-    }
+): Promise<void> {
+  for (const familyId of await store.revokePrincipal(plane, principalId, at)) {
+    emitAuthChange({ kind: "session", familyId });
   }
 }
 
@@ -427,20 +558,15 @@ export function revokePrincipalSessions(
  * @param userId - Removed member, or all members when omitted
  * @param at - Timestamp
  */
-export function revokeTenantSessions(
+export async function revokeTenantSessions(
   store: SessionStore,
   tenantId: string,
   userId?: string,
   at: number = Date.now(),
-): void {
-  const families = new Set<string>();
-  for (const token of store.refresh.values()) {
-    if (token.tid !== tenantId) continue;
-    const session = store.sessions.get(token.sessionId);
-    if (session === undefined) continue;
-    if (userId === undefined || session.principalId === userId) families.add(token.familyId);
+): Promise<void> {
+  for (const familyId of await store.revokeTenant(tenantId, userId, at)) {
+    emitAuthChange({ kind: "session", familyId });
   }
-  for (const familyId of families) revokeFamily(store, familyId, at);
 }
 
 /** Session / token error. */
@@ -455,7 +581,12 @@ export class SessionError extends Error {
 /** Compact JWS algorithm for session access tokens (HMAC-SHA256). */
 const ACCESS_TOKEN_ALG = "HS256" as const;
 
-async function hashToken(raw: string): Promise<string> {
+/**
+ * SHA-256 hex of a refresh token: what the store holds instead of it.
+ *
+ * @param raw - Raw token
+ */
+export async function hashSessionToken(raw: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }

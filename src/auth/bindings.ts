@@ -27,7 +27,9 @@ import type { LiveScopes } from "./live-scopes.ts";
 import { getActiveGateAuthContext } from "./method-context.ts";
 import { PasswordPolicyError } from "./password-policy.ts";
 import {
+  AuthStoreUnavailableError,
   createSessionStore,
+  hashSessionToken,
   issueSessionWithScopes,
   revokeFamily,
   rotateRefresh,
@@ -284,6 +286,7 @@ export function createAuthHttpBindings(
           // Enumeration-safe: same error shape for unknown / reused / expired.
           return fail("AuthFailed", { reason: "invalid_refresh" });
         }
+        if (err instanceof AuthStoreUnavailableError) return fail("ServiceUnavailable", {});
         throw err;
       }
     },
@@ -299,12 +302,14 @@ export function createAuthHttpBindings(
     plane: "user",
     do: async (input) => {
       if (input.refreshToken) {
+        // Revoking an unknown token is a no-op; a store that cannot answer is
+        // not a sign-out.
         try {
-          const hash = await hashRefresh(input.refreshToken);
-          const row = [...sessions.refresh.values()].find((r) => r.hash === hash);
-          if (row) revokeFamily(sessions, row.familyId, ctx.now());
-        } catch {
-          /* ignore — revoke is idempotent */
+          const found = await sessions.findRefresh(await hashSessionToken(input.refreshToken));
+          if (found) await revokeFamily(sessions, found.token.familyId, ctx.now());
+        } catch (err) {
+          if (err instanceof AuthStoreUnavailableError) return fail("ServiceUnavailable", {});
+          throw err;
         }
       }
       return { ok: true as const };
@@ -318,10 +323,10 @@ export function createAuthHttpBindings(
 
   const me = flow("auth.me", {
     plane: "user",
-    do: (_input, fx) => {
+    do: async (_input, fx) => {
       const userId = fx.auth.userId;
       if (!userId) return fail("AuthFailed", { reason: "unauthenticated" });
-      const user = getUserById(identities, userId);
+      const user = await getUserById(identities, userId);
       if (!user) return fail("AuthFailed", { reason: "unauthenticated" });
       return {
         userId: user.id,
@@ -505,9 +510,4 @@ export function bindAuthHttp(trigger: HttpTrigger, flowDef: AnyFlowDef): Binding
     applyBoundaryContract(flowDef, stampBoundaryContract(normalized.contract));
   }
   return { trigger: normalized, flow: flowDef };
-}
-
-async function hashRefresh(raw: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }

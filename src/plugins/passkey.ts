@@ -7,12 +7,11 @@
  * UV=false and cloned-authenticator counters are rejected.
  */
 
-import { constantTimeEqual } from "../auth/constant-time.ts";
+import { getActiveGateAuthContext } from "../auth/method-context.ts";
 import { IdentityError, linkOrProvision } from "../auth/identity.ts";
 import {
   createVerificationStore,
   hashChallenge,
-  putVerification,
   type VerificationStore,
 } from "../auth/verification.ts";
 import { issueSessionWithScopes } from "../auth/sessions.ts";
@@ -116,7 +115,8 @@ export function passkey(opts: PasskeyOptions = {}): PluginDef {
   const runtime = createMethodRuntime(opts);
   const identities = resolveSharedIdentities(opts);
   const passkeys = opts.passkeys ?? createPasskeyStore();
-  const challenges = opts.challenges ?? createVerificationStore();
+  const challenges =
+    opts.challenges ?? getActiveGateAuthContext()?.verifications ?? createVerificationStore();
   const rpId = opts.rpId ?? "localhost";
   const origins = opts.origins ?? ["http://localhost", "https://localhost"];
 
@@ -138,7 +138,7 @@ export function passkey(opts: PasskeyOptions = {}): PluginDef {
       const challenge = newId();
       const sessionId = newId();
       const now = runtime.now();
-      putVerification(challenges, {
+      await challenges.add({
         id: newId(),
         identifier: `passkey-reg:${userId}`,
         value: await hashChallenge(challenge),
@@ -242,7 +242,7 @@ export function passkey(opts: PasskeyOptions = {}): PluginDef {
       const sessionId = newId();
       const now = runtime.now();
       const key = input.email?.trim().toLowerCase() || "anonymous";
-      putVerification(challenges, {
+      await challenges.add({
         id: newId(),
         identifier: `passkey-auth:${key}`,
         value: await hashChallenge(challenge),
@@ -350,14 +350,6 @@ async function consumeChallenge(
   sessionId: string,
   now: number,
 ): Promise<boolean> {
-  const hash = await hashChallenge(challenge);
-  for (const row of store.rows.values()) {
-    if (row.identifier !== identifier) continue;
-    if (row.consumedAt !== null || row.expiresAt <= now) continue;
-    if (row.sessionId !== sessionId) continue;
-    if (!constantTimeEqual(row.value, hash)) continue;
-    row.consumedAt = now;
-    return true;
-  }
-  return false;
+  const value = await hashChallenge(challenge);
+  return (await store.take({ identifier, value, sessionId }, now)) !== undefined;
 }

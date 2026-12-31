@@ -6,6 +6,7 @@
  * local DX without Mailpit / SMTP.
  */
 
+import { getActiveGateAuthContext } from "../auth/method-context.ts";
 import {
   completeVerifiedEmailSignIn,
   IdentityError,
@@ -17,7 +18,6 @@ import { issueSessionWithScopes } from "../auth/sessions.ts";
 import {
   createVerificationStore,
   hashChallenge,
-  putVerification,
   type VerificationStore,
 } from "../auth/verification.ts";
 import { channel } from "../elements/channel.ts";
@@ -101,7 +101,8 @@ export function magicLink(opts: MagicLinkOptions = {}): PluginDef {
   const { AuthFailed, AuthRateLimited, SessionTokensOut } = authSchemas();
   const runtime = createMethodRuntime(opts);
   const identities = resolveSharedIdentities(opts);
-  const verifications = opts.verifications ?? createVerificationStore();
+  const verifications =
+    opts.verifications ?? getActiveGateAuthContext()?.verifications ?? createVerificationStore();
   const ttlMs = opts.ttlMs ?? DEFAULT_TTL_MS;
   const baseUrl = (opts.baseUrl ?? process.env.OKE_APP_URL ?? DEFAULT_BASE_URL).replace(/\/$/, "");
   const tmpl =
@@ -131,7 +132,7 @@ export function magicLink(opts: MagicLinkOptions = {}): PluginDef {
       if (!email.includes("@")) return fail("AuthFailed", { reason: "invalid_email" });
       const token = `ml_${newId()}`;
       const now = runtime.now();
-      putVerification(verifications, {
+      await verifications.add({
         id: newId(),
         identifier: `magic:${email}`,
         value: await hashChallenge(token),
@@ -163,27 +164,8 @@ export function magicLink(opts: MagicLinkOptions = {}): PluginDef {
     do: async (input) => {
       const hash = await hashChallenge(input.token);
       const now = runtime.now();
-      let row:
-        | {
-            id: string;
-            identifier: string;
-            value: string;
-            expiresAt: number;
-            consumedAt: number | null;
-            attempts: number;
-          }
-        | undefined;
-      for (const candidate of verifications.rows.values()) {
-        if (!candidate.identifier.startsWith("magic:")) continue;
-        if (candidate.consumedAt !== null) continue;
-        if (candidate.expiresAt <= now) continue;
-        if (candidate.value === hash) {
-          row = candidate;
-          break;
-        }
-      }
+      const row = await verifications.take({ identifierPrefix: "magic:", value: hash }, now);
       if (!row) return fail("AuthFailed", { reason: "invalid_credentials" });
-      row.consumedAt = now;
       const email = row.identifier.slice("magic:".length);
       let user: UserIdentityRow;
       try {
