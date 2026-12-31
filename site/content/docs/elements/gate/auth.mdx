@@ -199,7 +199,6 @@ Key methods: `createApiKey` · `listApiKeys` · `revokeApiKey` · `rotateApiKey`
 | `session.absoluteTtlMs`                     | `number`               | off                | Absolute lifetime from creation                                       |
 | `session.singleSessionPerUser`              | `boolean`              | `false`            | One live family per user                                              |
 | `cookies`                                   | bag                    | off                | HttpOnly cookie mirror                                                |
-| `secondaryStorage`                          | bag                    | off                | Hot-path KV cache (`prefix` default `"auth:"`)                        |
 | `tenant`                                    | `true` \| bag          | off                | Multi-tenancy — see [Tenancy](/docs/elements/gate/tenancy)            |
 | `scopes`                                    | function               | off                | What a user holds now — see [Live scopes](#live-scopes)               |
 | `oauthResource`                             | `{ stores, resource }` | from `mcpOauth`    | Accept OAuth access tokens — see [OAuth tokens](#oauth-access-tokens) |
@@ -340,6 +339,25 @@ export const app = oke({
 **Freshness:** policies that require a recent sign-in should compare session age against
 `session.freshAgeMs` (default 24h). Step-up plugins (e.g. [two-factor](/docs/plugins/two-factor))
 build on the same window.
+
+## Where sign-ins are kept
+
+With a `store.sql`, users, credentials, sessions, refresh tokens and verification codes are rows in your database, read by key when a request needs them. Nothing is loaded at boot and there is no option to set. Spread `okeAuthTables` into your schema and migrate (see [Engine tables](/docs/reference/engine-tables)). Without a `store.sql`, they are kept in the process and a restart forgets them.
+
+| Question                                       | Answer                                                             |
+| ---------------------------------------------- | ------------------------------------------------------------------ |
+| Restart or deploy                              | Access and refresh tokens keep working; revoked sessions stay so   |
+| Sign-in on one instance, request on another    | Works at once                                                      |
+| Sign-out, "revoke all" or reuse, same instance | The next request is refused                                        |
+| The same, on another instance                  | Refused within 60 s; a live stream ends under the same rule        |
+| Two refreshes with one token                   | One gets a new pair; the other counts as reuse and ends the family |
+| Database unreachable                           | `503`, never `401`: clients keep their tokens and retry            |
+
+Each instance caches a session for up to 60 s, so a warm request runs no query for it. `last_active_at` is written at most once a minute per session and after the response is on its way, so an `idleTtlMs` timeout can end a session up to 60 s late, never early.
+
+Tokens and codes are stored as hashes. Expired sessions, refresh tokens and codes are deleted as new ones are written. Used refresh tokens stay until their family expires, so reuse can still be seen.
+
+Renaming an auth table or column with `modelName` / `fields` is refused at boot when the app has a `store.sql`.
 
 ## API Keys
 

@@ -84,6 +84,7 @@ export const AUTH_MODEL_DEFAULT_FIELDS: Readonly<
     expiresAt: "expires_at",
     usedAt: "used_at",
     revokedAt: "revoked_at",
+    tid: "tid",
   },
   verification: {
     id: "id",
@@ -91,6 +92,14 @@ export const AUTH_MODEL_DEFAULT_FIELDS: Readonly<
     value: "value",
     expiresAt: "expires_at",
     createdAt: "created_at",
+    consumedAt: "consumed_at",
+    attempts: "attempts",
+    sealedOtp: "sealed_otp",
+    lastDeliveredAt: "last_delivered_at",
+    lastChannel: "last_channel",
+    email: "email",
+    phone: "phone",
+    sessionId: "session_id",
   },
   roles: {
     id: "id",
@@ -121,7 +130,7 @@ export const AUTH_MODEL_DEFAULT_TABLES: Readonly<Record<AuthCoreModel, string>> 
   account: AUTH_TABLES.credentials,
   session: AUTH_TABLES.sessions,
   refreshToken: AUTH_TABLES.refreshTokens,
-  verification: "oke_verifications",
+  verification: AUTH_TABLES.verifications,
   roles: AUTH_TABLES.roles,
   apiKeys: AUTH_TABLES.apiKeys,
 };
@@ -198,6 +207,9 @@ const CORE_SQL_TYPES: Readonly<Record<string, AuthColumnSqlType>> = {
   ipAllowlist: "TEXT",
   creatorId: "TEXT",
   creatorScopes: "TEXT",
+  consumedAt: "INTEGER",
+  attempts: "INTEGER",
+  lastDeliveredAt: "INTEGER",
 };
 
 /**
@@ -242,7 +254,8 @@ export function resolveAuthSchema(options: AuthSchemaOptions = {}): ResolvedAuth
         sqlName,
         sqlType: CORE_SQL_TYPES[logical] ?? "TEXT",
         primary: logical === "id",
-        required: logical === "id" || logical === "email" || logical === "principalId",
+        required:
+          logical === "id" || logical === "principalId" || (model === "user" && logical === "email"),
       });
     }
     for (const [key, field] of Object.entries(additional)) {

@@ -14,6 +14,7 @@ import {
   isolatedPostgres,
   pgliteWithEngineTables,
 } from "../tables/test-helpers.ts";
+import { assertAuthSchemaHonoured } from "./host-sql.ts";
 import { createSqlIdentityStore } from "./identity-sql.ts";
 import {
   createIdentityStore,
@@ -37,6 +38,7 @@ import {
   type SessionCrypto,
   type SessionStore,
 } from "./sessions.ts";
+import { resolveAuthSchema } from "./schema.ts";
 import { AUTH_TABLES } from "./tables.ts";
 import { createSqlVerificationStore } from "./verification-sql.ts";
 import {
@@ -529,4 +531,20 @@ test("over HTTP, a session store that is down answers 503 on a request and on re
   expect((await post("/auth/refresh", { refreshToken: data.refreshToken })).status).toBe(503);
   expect((await post("/auth/revoke", { refreshToken: data.refreshToken })).status).toBe(503);
   await app.stop();
+});
+
+test("a renamed table or column is refused when the engine would write to it", () => {
+  expect(() => assertAuthSchemaHonoured(resolveAuthSchema({}))).not.toThrow();
+  expect(() =>
+    assertAuthSchemaHonoured(resolveAuthSchema({ session: { modelName: "my_sessions" } })),
+  ).toThrow("gate.auth.session.modelName");
+  expect(() =>
+    assertAuthSchemaHonoured(resolveAuthSchema({ user: { fields: { email: "mail" } } })),
+  ).toThrow("gate.auth.user.fields.email");
+  // Extra columns of your own are not ones the engine writes.
+  expect(() =>
+    assertAuthSchemaHonoured(
+      resolveAuthSchema({ user: { additionalFields: { locale: { type: "string" } } } }),
+    ),
+  ).not.toThrow();
 });

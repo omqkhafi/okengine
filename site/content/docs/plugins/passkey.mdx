@@ -100,7 +100,7 @@ missing → `user_not_verified`; cloned counter → `reregister_required`.
 | `sessions`   | `SessionStore`      | active\*                                   | Session store                    |
 | `now`        | `() => number`      | `Date.now`                                 | Injectable clock                 |
 | `passkeys`   | `PasskeyStore`      | new                                        | Credential → user mapping        |
-| `challenges` | `VerificationStore` | new                                        | Registration / auth challenges   |
+| `challenges` | `VerificationStore` | active\*                                   | Registration / auth challenges   |
 | `rpId`       | `string`            | `"localhost"`                              | Relying party id                 |
 | `origins`    | `string[]`          | `["http://localhost","https://localhost"]` | Allowed `clientDataJSON.origin`  |
 
