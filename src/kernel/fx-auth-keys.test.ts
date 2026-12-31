@@ -3,7 +3,6 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { AttenuationError } from "../auth/attenuation.ts";
 import { createApiKey, createApiKeyStore } from "../auth/api-keys.ts";
 import { isFlowFailure } from "./hooks.ts";
 import { createFx } from "./fx.ts";
@@ -22,9 +21,41 @@ describe("fx.auth key methods", () => {
     expect(created.secret.startsWith("oke_")).toBe(true);
     expect(store.keys.get(created.key.id)?.creatorId).toBe("u1");
 
-    await expect(fx.auth.createApiKey({ name: "wide", scopes: ["admin"] })).rejects.toBeInstanceOf(
-      AttenuationError,
-    );
+    await expect(fx.auth.createApiKey({ name: "wide", scopes: ["admin"] })).rejects.toMatchObject({
+      error: { code: "Forbidden", data: { reason: "exceeds_scopes", scope: "admin" } },
+    });
+  });
+
+  test("a token's ceiling stops it rotating a broader key or widening one", async () => {
+    const store = createApiKeyStore();
+    await createApiKey(store, {
+      plane: "user",
+      name: "broad",
+      scopes: ["notes:read", "notes:write"],
+      creatorId: "u1",
+      creatorScopes: ["notes:read", "notes:write"],
+      id: "key_broad",
+    });
+    const fx = createFx({
+      flow: "keys.oauth",
+      effects: { writes: ["auth:api-keys"] },
+      apiKeyStore: store,
+      auth: {
+        userId: "u1",
+        scopes: new Set(["notes:read"]),
+        ceiling: new Set(["notes:read"]),
+        apiKeyId: null,
+      },
+    });
+    for (const call of [
+      () => fx.auth.rotateApiKey("key_broad"),
+      () => fx.auth.updateApiKey("key_broad", { scopes: ["notes:write"] }),
+      () => fx.auth.createApiKey({ name: "x", scopes: ["notes:write"] }),
+    ]) {
+      await expect(call()).rejects.toMatchObject({
+        error: { data: { reason: "exceeds_scopes", scope: "notes:write" } },
+      });
+    }
   });
 
   test("key-authenticated caller cannot create / list / revoke / rotate / update", async () => {

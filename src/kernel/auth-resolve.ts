@@ -290,7 +290,8 @@ export function claimsToPrincipal(claims: AccessClaims): ResolvedPrincipal {
  * The key is its own principal (`service:<key id>`, the key's own scopes).
  * `userId` / `operatorId` stay the creator for ownership and the audit trail;
  * the Principal carries the creator as `actor`, and the creator's tenant roles
- * are never added to the key.
+ * are never added to the key. A key of a tenant holds a scope its maker had
+ * only from that role while the role gives it (`keyOwnScopes`).
  *
  * @param row - Authenticated key
  */
@@ -312,7 +313,7 @@ export function apiKeyRowToPrincipal(row: ApiKeyRow): ResolvedPrincipal {
     scopes: row.scopes,
     verified: true,
     apiKeyId: row.id,
-    ...(row.tenantId !== undefined ? { tenantId: row.tenantId } : {}),
+    ...(row.tenantId ? { tenantId: row.tenantId, keyOwnScopes: row.creatorScopes } : {}),
   };
 }
 

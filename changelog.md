@@ -30,6 +30,17 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 - **What a member may do is checked, not only that they are a member.** The creator of a tenant is its `owner`. Adding, changing and removing members needs `tenant:members`, roles need `tenant:roles`, deleting needs `tenant:delete`; `owner` has all three. Nobody gives or takes away scopes they do not hold, the last owner stays, and an unknown role or user is refused. A deleted tenant's id is never reused. `addMember` no longer changes an existing member's role (use `setMemberRole`). `upsertTenantRole` refuses a name declared in code (`owner` and `member` without `gate.auth.tenant.roles`). See [Tenancy](/docs/elements/gate/tenancy).
 - **Removing a member ends their API keys for the tenant** (`keepKeys: true` keeps them), with their sessions there, in one transaction.
+- **An API key works only in the tenant it was made in.** `fx.auth.createApiKey` inside a tenant now stores it (`key.tenantId`). Before: the key had no tenant and worked in any tenant its maker belonged to, and a key that had a tenant could name another. After: naming another is `Forbidden` (`auth:tenants`, `key_tenant`), and a scope the maker had only from the tenant role lasts while the role gives it. `keepKeys: true` keeps the key as it was at removal. A scope the caller cannot give is `Forbidden` with `exceeds_scopes`, not 500. See [Tenancy](/docs/elements/gate/tenancy#api-keys).
+  - **Revoke the keys already made inside a tenant.** They have no tenant stored, so nothing shows which one they came from, and they may carry that tenant's role scopes into another. This is needed by an app with `gate.auth.tenant` whose users create keys with `fx.auth.createApiKey`; their owners make new ones. A key made in the Console has no tenant either: leave those out. Run as the migration role:
+
+    ```sql
+    select id, name, creator_id, scopes, created_at, last_used_at from oke.oke_api_keys
+    where plane = 'user' and tenant_id is null and revoked_at is null
+    order by creator_id, created_at;
+
+    update oke.oke_api_keys set revoked_at = (extract(epoch from now()) * 1000)::bigint
+    where plane = 'user' and tenant_id is null and revoked_at is null;
+    ```
 - **Changed exports.** The tenant functions of `okengine/auth` (`createTenant`, `deleteTenant`, `addMember`, `removeMember`, `isMember`, `getMember`, `listMembers`, `listTenantIds`, `listTenantsForUser`, `upsertTenantRole`) return promises. `TenantStore` no longer has `tenants`, `members` or `roles` maps. `tenantScopesForMember` and `tenantRoleForMember` are removed. New: `roles()`, `TeamRoles`, `TENANT_SCOPES`, `OWNER_ROLE`, `setMemberRole`, `removeTenantRole`, `listTenantRoles`, `createSqlTenantStore`. The role store is no longer public: `createRoleStore`, `upsertRole`, `setRoleGrants`, the other role functions, `RoleRow` and `RoleGrantRow` are removed, as are the `gate.auth.roles` model option and `oke_roles` / `oke_role_grants` from `oke schema generate`. A custom `SessionStore` needs `revokeTenant(tenantId, userId, at, within?)`.
 - **The MCP OAuth server keeps its grants in the database.** An app that plugs `mcpOauth()` and has a `store.sql` needs `okeOauthTables` (with `okeAuthTables`) from `okengine/tables` in its schema, or boot stops with `OKE1115`. Run `oke db generate` and `oke migrate` before the new version starts. Clients sign in once more: the old grants were in process memory. It also needs `gate.auth.secret` or `OKE_AUTH_SECRET`, which seals the signing key.
 - **`mcpOauthConsentFlows(...).view` takes `{ pendingId, userId }`** and refuses another user's request.
@@ -790,6 +801,13 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - The run record's `principal` is now the Principal's id (`fx.identity.id`) on every surface: `service:<key id>` for an API key call, `system:<handler>` for a worker or Clock job, the user id for an operator acting as a user. Before, it was the signed-in user (or the operator on the operator plane), so a key call showed the key's creator. The record gains `actor` (and a Parquet column) when the Principal has one: the operator for view-as, the creator for an API key. `subjectId` for crypto-shredding is unchanged.
 
 ### 🔒 Security
+
+#### API keys
+
+- **A key from one tenant wrote in another, in v0.24.1 too.** A key made with `fx.auth.createApiKey` had no tenant, so a scope from the role in one tenant worked in every tenant its maker belonged to. A key that had a tenant was not held to it either: a header could name another.
+- **A key kept scopes its maker had lost with a tenant role, in v0.24.1 too.**
+- **A use of a key could undo a rotation or a scope change, in v0.24.1 too.** Each use wrote the whole row back, so an instance with an older copy restored the old secret or scopes. A use now writes only the time, and reads the stored hash, scopes and revocation.
+- An OAuth token could rotate an API key that had more scopes than the token, and get its secret. It is refused.
 
 #### Tenants
 

@@ -14,7 +14,8 @@ import type { InvocationContext } from "./hooks.ts";
 import { resolveRequestTenant } from "./tenant-resolve.ts";
 
 /**
- * Resolve tenant id and conditionally union tenant-role scopes.
+ * Resolve tenant id, then add a session's tenant-role scopes, or take from an
+ * API key the ones its maker's role no longer gives.
  *
  * @param deps - Pipeline deps (`tenant` must be set)
  * @param ctx - Invocation
@@ -40,23 +41,34 @@ export async function applyPipelineTenant(
     deps.principals.tenant.id = result.id;
     deps.principals.cacheRoles = [];
     const userId = auth.userId;
+    delete auth.roleScopes;
+    if (!result.id || !userId) return undefined;
+    // Role scopes exist on tenant-scoped user flows only.
+    const roles = tenant.flowTenantScoped && tenant.flowPlane !== "operator";
     // A key is its own principal: its creator's membership lends it nothing.
-    if (
-      !result.id ||
-      !userId ||
-      auth.apiKeyId ||
-      !tenant.flowTenantScoped ||
-      tenant.flowPlane === "operator"
-    ) {
+    if (auth.apiKeyId) {
+      const own = auth.keyOwnScopes;
+      if (own === undefined) return undefined;
+      const fromOwn = new Set(narrowTo(auth.scopes, [...own]));
+      if (fromOwn.size === auth.scopes.size) return undefined;
+      let kept = fromOwn;
+      if (roles) {
+        const held = await tenant.store.access(result.id, userId, tenant.now());
+        // Not a member and not revoked: kept with `keepKeys`, as it was then.
+        if (!held) return undefined;
+        const fromRole = tenantRoleScopes(tenant.store.roles, held.role, held.scopes);
+        kept = new Set(narrowTo(auth.scopes, [...own, ...fromRole]));
+      }
+      for (const scope of auth.scopes) if (!kept.has(scope)) auth.scopes.delete(scope);
       return undefined;
     }
+    if (!roles) return undefined;
     const access = await tenant.store.access(result.id, userId, tenant.now());
     if (!access) return undefined;
     const fromRole = tenantRoleScopes(tenant.store.roles, access.role, access.scopes);
     const ceiling = auth.ceiling;
-    for (const scope of ceiling ? narrowTo(fromRole, [...ceiling]) : fromRole) {
-      auth.scopes.add(scope);
-    }
+    auth.roleScopes = new Set(ceiling ? narrowTo(fromRole, [...ceiling]) : fromRole);
+    for (const scope of auth.roleScopes) auth.scopes.add(scope);
     deps.principals.cacheRoles = [access.role];
     return undefined;
   } catch (error) {

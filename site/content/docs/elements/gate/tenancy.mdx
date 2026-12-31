@@ -190,7 +190,7 @@ flow("billing.globalReport", {
 
 <Tab value="claim">
 
-Signed `tid` on the session / API key. Fast path — no membership query:
+Signed `tid` on the session, or the tenant of the API key. Fast path — no membership query:
 
 ```typescript
 tenant: true;
@@ -355,11 +355,32 @@ be read at boot, the boot fails.
    header or subdomain. The role's scopes apply to tenant-scoped flows.
 3. **Changed.** `setMemberRole` applies from the next request (within 60 s on another instance).
 4. **Removed.** `removeMember` ends the member's sessions in the tenant and revokes the API keys they
-   made for it, in the same transaction. `{ keepKeys: true }` keeps the keys and needs
+   made for it, in the same transaction. `{ keepKeys: true }` keeps the keys as they were and needs
    `tenant:members`. Deleting a tenant ends every session and key of it.
 
-`fx.auth.createApiKey` does not bind a key to a tenant. Keys bound to one are made with
-`createApiKey` from `okengine/auth` (`tenantId`) or in the Console.
+## API keys
+
+A key made with `fx.auth.createApiKey` while the request is in a tenant belongs to that tenant, and
+`key.tenantId` shows it. Server code passes `tenantId` to `createApiKey` from `okengine/auth`.
+Console keys have no tenant.
+
+**It works in that tenant only,** whatever the `source`. A request that names no tenant gets the
+key's. One that names another is `Forbidden` with `reason: "key_tenant"`. With `subdomain`, any host
+of three labels or more names a tenant, so call such a key on the tenant's host or on a shorter one.
+
+**A role scope lasts as long as the role gives it.** On each request the key holds a scope if its
+maker held it outside tenant roles when the key was made, or the maker's role in that tenant gives it
+now. Lower the role, or take the scope from the role, and the key loses it (within 60 s on another
+instance); give it back and the key has it again. As with a session, role scopes apply to
+tenant-scoped flows only. A database that does not answer is **503**.
+
+**`keepKeys` keeps the key as it was.** The former member's kept keys go on working in the tenant
+with what they could do when the member was removed. A scope the role had already taken is dropped
+from the key for good.
+
+A key never gains a scope it was not given. A key with no tenant never carries a scope its maker had
+only from a tenant role. `updateApiKey` and `rotateApiKey` keep the key's tenant; a role scope can be
+given to a key only from a request in its tenant.
 
 ## Options
 
@@ -509,6 +530,7 @@ await raw(trusted(fx.store(db), "backfill search column"), "update tasks set …
 | Header / subdomain / resolve, not a member | `Forbidden`    | `not_member`        |
 | Header / subdomain without session         | `Unauthorized` | —                   |
 | Tenant admin from API key                  | `Forbidden`    | `session_only`      |
+| API key of another tenant                  | `Forbidden`    | `key_tenant`        |
 
 ## Troubleshooting
 

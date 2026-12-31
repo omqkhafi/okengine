@@ -34,6 +34,10 @@ export interface ResolveRequestTenantOptions {
 /**
  * Resolve tenant id for this request.
  *
+ * An API key of a tenant works in that tenant only, whatever the source: a
+ * request that names none gets the key's, one that names another is refused.
+ * No membership query: a removal revokes the key, or keeps it (`keepKeys`).
+ *
  * Tier 1 (`claim`): signed `tid` / API-key `tenantId` — no membership query.
  * Tier 2 (`header` / `subdomain`): client-supplied — membership required.
  * Tier 3 (`resolve`): callback; membership required unless `authoritative`.
@@ -46,6 +50,17 @@ export async function resolveRequestTenant(
   const { config, auth, claimTenantId, request, store } = options;
   const userId = auth.userId;
   const supplied = sourceValue(config, claimTenantId, request, auth);
+
+  // For a key the claim is the tenant it was made in.
+  if (auth.apiKeyId && claimTenantId) {
+    if (supplied && supplied !== claimTenantId) {
+      return {
+        id: null,
+        failure: fail("Forbidden", { gate: "auth:tenants", reason: "key_tenant" }),
+      };
+    }
+    return { id: claimTenantId };
+  }
 
   if (supplied === null || supplied === "") {
     if (config.required && userId) {

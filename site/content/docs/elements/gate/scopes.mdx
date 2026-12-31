@@ -139,6 +139,11 @@ naming what was being granted and the scopes the grantor lacks.
 | Console role editor (`accessSetRoleGrants`)           | the editing operator's scopes |
 | Tenant roles and members (`fx.auth`)                  | the caller's tenant role      |
 
+`fx.auth.createApiKey`, `updateApiKey` and `rotateApiKey` refuse instead of throwing: `Forbidden`,
+`gate: "auth:api-keys"`, `reason: "exceeds_scopes"`, with the `scope`. An OAuth token creates, widens
+and rotates keys only within its own scopes. A scope from a tenant role stays on a key only while the
+role gives it: see [API keys](/docs/elements/gate/tenancy#api-keys).
+
 The role editor checks what a save _adds_: scopes the role already has stay, so an operator with
 fewer scopes can still edit the rest of a role.
 

@@ -15,6 +15,7 @@ import {
   type ApiKeyStore,
   type CreatedApiKey,
 } from "../auth/api-keys.ts";
+import { ungrantable } from "../auth/scopes.ts";
 import { parseDurationMs } from "../elements/clock/duration.ts";
 import type { EffectKind } from "./effects.ts";
 import { fail, type FlowFailure } from "./errors.ts";
@@ -33,6 +34,10 @@ export interface FxAuthIdentity {
    * `switchTenant` mints from this set so tenant grants never melt into the token.
    */
   readonly sessionScopes?: ReadonlySet<string>;
+  /** Scopes the tenant role added on this request. */
+  readonly roleScopes?: ReadonlySet<string>;
+  /** Scopes of an OAuth token: nothing done for it reaches past them. */
+  readonly ceiling?: ReadonlySet<string>;
   /** Whether the identity has completed verification (email / MFA). */
   readonly verified?: boolean;
   /** Authenticating API key id when Bearer was a key secret; otherwise null. */
@@ -79,6 +84,8 @@ export interface FxAuthKeyMethods {
 export interface AttachAuthKeyMethodsOptions {
   readonly auth: FxAuthIdentity;
   readonly store: ApiKeyStore | undefined;
+  /** Tenant of this request; a key made here belongs to it. */
+  readonly tenant: { readonly id: string | null };
   readonly now: () => number;
   readonly gated: <T>(kind: EffectKind, resource: string, body: () => T | Promise<T>) => Promise<T>;
 }
@@ -112,6 +119,17 @@ function requireOwned(
   return row;
 }
 
+/** Refuse the first scope of `wanted` that `held` cannot give. */
+function assertGivable(held: Iterable<string>, wanted: Iterable<string>): void {
+  const over = ungrantable(held, wanted)[0];
+  if (over === undefined) return;
+  throw fail("Forbidden", {
+    gate: AUTH_API_KEYS_RESOURCE,
+    reason: "exceeds_scopes",
+    scope: over,
+  });
+}
+
 function expiresAtFrom(expiresIn: string | undefined, now: () => number): number | undefined {
   if (expiresIn === undefined) return undefined;
   return now() + parseDurationMs(expiresIn);
@@ -131,12 +149,17 @@ export function attach(options: AttachAuthKeyMethodsOptions): FxAuthIdentity & F
         const denied = sessionOnly(auth);
         if (denied) throw denied;
         const store = requireStore(options.store);
+        assertGivable(auth.scopes, input.scopes);
+        const tenantId = options.tenant.id;
         const created: CreatedApiKey = await createApiKey(store, {
           plane: "user",
           name: input.name,
           scopes: input.scopes,
           creatorId: auth.userId!,
-          creatorScopes: auth.scopes,
+          ceiling: auth.scopes,
+          // Without the tenant role: its scopes are re-read on every use.
+          creatorScopes: auth.sessionScopes ?? auth.scopes,
+          ...(tenantId ? { tenantId } : {}),
           expiresAt: expiresAtFrom(input.expiresIn, now) ?? null,
           rateLimit: input.rateLimit ?? null,
           ipAllowlist: input.ipAllowlist,
@@ -169,7 +192,11 @@ export function attach(options: AttachAuthKeyMethodsOptions): FxAuthIdentity & F
         const denied = sessionOnly(auth);
         if (denied) throw denied;
         const store = requireStore(options.store);
-        requireOwned(store, id, auth.userId!);
+        // Another process may have narrowed it: the write below is the whole row.
+        await store.reload?.();
+        const row = requireOwned(store, id, auth.userId!)!;
+        // The answer is a working secret for every scope of the key.
+        if (auth.ceiling) assertGivable(auth.ceiling, row.scopes);
         const rotated = await rotateApiKey(store, id, { now });
         if (!rotated)
           throw fail("Forbidden", { gate: AUTH_API_KEYS_RESOURCE, reason: "not_owner" });
@@ -181,10 +208,16 @@ export function attach(options: AttachAuthKeyMethodsOptions): FxAuthIdentity & F
         const denied = sessionOnly(auth);
         if (denied) throw denied;
         const store = requireStore(options.store);
-        const existing = requireOwned(store, id, auth.userId!);
-        if (!existing)
-          throw fail("Forbidden", { gate: AUTH_API_KEYS_RESOURCE, reason: "not_owner" });
-        const ceiling = new Set([...existing.creatorScopes].filter((s) => auth.scopes.has(s)));
+        await store.reload?.();
+        const existing = requireOwned(store, id, auth.userId!)!;
+        // What the maker had outside tenant roles and still has, plus the role
+        // of the key's own tenant. Another tenant's role gives the key nothing.
+        const base = auth.sessionScopes ?? auth.scopes;
+        const ceiling = new Set(existing.creatorScopes.filter((s) => base.has(s)));
+        if (existing.tenantId && existing.tenantId === options.tenant.id) {
+          for (const scope of auth.roleScopes ?? []) ceiling.add(scope);
+        }
+        if (input.scopes !== undefined) assertGivable(ceiling, input.scopes);
         const row = updateApiKey(store, id, {
           ceiling,
           name: input.name,

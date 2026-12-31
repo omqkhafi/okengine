@@ -534,7 +534,9 @@ export function accessUpdateKey(
     );
   }
   const row = updateApiKey(store, input.keyId, {
-    ceiling: existing.creatorScopes,
+    // Keeping a scope the key has is not a grant: a tenant key holds role scopes
+    // beyond its maker's own, and each use still checks the role.
+    ceiling: [...existing.creatorScopes, ...existing.scopes],
     name: input.name,
     scopes: input.scopes,
     expiresAt: input.expiresAt,
