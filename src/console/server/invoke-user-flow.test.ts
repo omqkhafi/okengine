@@ -8,25 +8,13 @@ import {
   viewAsAccessOf,
   type InvokeAsOperator,
 } from "./invoke-user-flow.ts";
-import type { ConsoleIdentity } from "./state.ts";
 import type { Manifest } from "../../manifest/types.ts";
+import { directoryOf } from "./directory.fixture.ts";
 
-const IDENTITIES: readonly ConsoleIdentity[] = [
-  {
-    id: "user_demo",
-    email: "demo@example.com",
-    name: "Demo User",
-    status: "active",
-    scopes: ["member", "issue:write"],
-  },
-  {
-    id: "user_off",
-    email: "off@example.com",
-    name: "Off",
-    status: "disabled",
-    scopes: ["member"],
-  },
-];
+const IDENTITIES = await directoryOf([
+  { id: "user_demo", scopes: ["member", "issue:write"] },
+  { id: "user_off", scopes: ["member"], status: "suspended" },
+]);
 
 /** An operator whose credential holds every Console scope, reading. */
 const OPERATOR: InvokeAsOperator = { id: "op_1", scopes: ["console:*"], access: "read" };
@@ -164,8 +152,8 @@ describe("invokeResultFromExecute", () => {
 });
 
 describe("resolveInvokeAs", () => {
-  test("omitted gate and user is Operator bypass", () => {
-    const resolved = resolveInvokeAs({}, IDENTITIES, MANIFEST, OPERATOR);
+  test("omitted gate and user is Operator bypass", async () => {
+    const resolved = await resolveInvokeAs({}, IDENTITIES, MANIFEST, OPERATOR);
     expect(resolved.ok).toBe(true);
     if (!resolved.ok) return;
     expect(resolved.bypassGates).toBe(true);
@@ -173,8 +161,8 @@ describe("resolveInvokeAs", () => {
     expect(resolved.asGate).toBeNull();
   });
 
-  test("public is anonymous and not bypass", () => {
-    const resolved = resolveInvokeAs({ asGate: "public" }, IDENTITIES, MANIFEST, OPERATOR);
+  test("public is anonymous and not bypass", async () => {
+    const resolved = await resolveInvokeAs({ asGate: "public" }, IDENTITIES, MANIFEST, OPERATOR);
     expect(resolved.ok).toBe(true);
     if (!resolved.ok) return;
     expect(resolved.bypassGates).toBe(false);
@@ -183,8 +171,8 @@ describe("resolveInvokeAs", () => {
     expect(resolved.asUserId).toBe("public");
   });
 
-  test("as user uses identity scopes", () => {
-    const resolved = resolveInvokeAs(
+  test("as user uses identity scopes", async () => {
+    const resolved = await resolveInvokeAs(
       { asUserId: "user_demo", asGate: "member" },
       IDENTITIES,
       MANIFEST,
@@ -197,8 +185,8 @@ describe("resolveInvokeAs", () => {
     expect([...resolved.principal.scopes].sort()).toEqual(["issue:write", "member"]);
   });
 
-  test("as policy uses gate scopes", () => {
-    const resolved = resolveInvokeAs({ asGate: "member" }, IDENTITIES, MANIFEST, OPERATOR);
+  test("as policy uses gate scopes", async () => {
+    const resolved = await resolveInvokeAs({ asGate: "member" }, IDENTITIES, MANIFEST, OPERATOR);
     expect(resolved.ok).toBe(true);
     if (!resolved.ok) return;
     expect(resolved.asUserId).toBe("");
@@ -208,33 +196,35 @@ describe("resolveInvokeAs", () => {
     expect(resolved.principal.verified).toBe(true);
   });
 
-  test("unknown or rate gate is denied", () => {
-    expect(resolveInvokeAs({ asGate: "missing" }, IDENTITIES, MANIFEST, OPERATOR)).toEqual({
+  test("unknown or rate gate is denied", async () => {
+    expect(await resolveInvokeAs({ asGate: "missing" }, IDENTITIES, MANIFEST, OPERATOR)).toEqual({
       ok: false,
       code: "InvokeDenied",
       reason: "unknown gate: missing",
     });
-    expect(resolveInvokeAs({ asGate: "rate:api" }, IDENTITIES, MANIFEST, OPERATOR)).toEqual({
+    expect(await resolveInvokeAs({ asGate: "rate:api" }, IDENTITIES, MANIFEST, OPERATOR)).toEqual({
       ok: false,
       code: "InvokeDenied",
       reason: "unknown gate: rate:api",
     });
   });
 
-  test("disabled identity is denied", () => {
-    expect(resolveInvokeAs({ asUserId: "user_off" }, IDENTITIES, MANIFEST, OPERATOR)).toEqual({
-      ok: false,
-      code: "InvokeDenied",
-      reason: "identity not found or disabled",
-    });
+  test("disabled identity is denied", async () => {
+    expect(await resolveInvokeAs({ asUserId: "user_off" }, IDENTITIES, MANIFEST, OPERATOR)).toEqual(
+      {
+        ok: false,
+        code: "InvokeDenied",
+        reason: "identity not found or disabled",
+      },
+    );
   });
 });
 
 describe("resolveInvokeAs — the view-as ceiling", () => {
   const asDemo = { asUserId: "user_demo" };
 
-  test("reading as a user needs console:view-as", () => {
-    const refused = resolveInvokeAs(asDemo, IDENTITIES, MANIFEST, as([], "read"));
+  test("reading as a user needs console:view-as", async () => {
+    const refused = await resolveInvokeAs(asDemo, IDENTITIES, MANIFEST, as([], "read"));
     expect(refused).toEqual({
       ok: false,
       code: "ViewAsDenied",
@@ -242,12 +232,17 @@ describe("resolveInvokeAs — the view-as ceiling", () => {
       scope: "console:view-as",
       access: "read",
     });
-    const allowed = resolveInvokeAs(asDemo, IDENTITIES, MANIFEST, as(["console:view-as"], "read"));
+    const allowed = await resolveInvokeAs(
+      asDemo,
+      IDENTITIES,
+      MANIFEST,
+      as(["console:view-as"], "read"),
+    );
     expect(allowed.ok).toBe(true);
   });
 
-  test("writing as a user needs console:view-as:write", () => {
-    const refused = resolveInvokeAs(asDemo, IDENTITIES, MANIFEST, as([], "write"));
+  test("writing as a user needs console:view-as:write", async () => {
+    const refused = await resolveInvokeAs(asDemo, IDENTITIES, MANIFEST, as([], "write"));
     expect(refused).toMatchObject({
       ok: false,
       code: "ViewAsDenied",
@@ -255,62 +250,74 @@ describe("resolveInvokeAs — the view-as ceiling", () => {
       access: "write",
     });
     expect(
-      resolveInvokeAs(asDemo, IDENTITIES, MANIFEST, as(["console:view-as:write"], "write")).ok,
+      (await resolveInvokeAs(asDemo, IDENTITIES, MANIFEST, as(["console:view-as:write"], "write")))
+        .ok,
     ).toBe(true);
   });
 
-  test("the write scope does not cover reading, and the read scope does not cover writing", () => {
+  test("the write scope does not cover reading, and the read scope does not cover writing", async () => {
     expect(
-      resolveInvokeAs(asDemo, IDENTITIES, MANIFEST, as(["console:view-as:write"], "read")),
+      await resolveInvokeAs(asDemo, IDENTITIES, MANIFEST, as(["console:view-as:write"], "read")),
     ).toMatchObject({ ok: false, code: "ViewAsDenied", scope: "console:view-as" });
     expect(
-      resolveInvokeAs(asDemo, IDENTITIES, MANIFEST, as(["console:view-as"], "write")),
+      await resolveInvokeAs(asDemo, IDENTITIES, MANIFEST, as(["console:view-as"], "write")),
     ).toMatchObject({ ok: false, code: "ViewAsDenied", scope: "console:view-as:write" });
   });
 
-  test("console:* covers both", () => {
+  test("console:* covers both", async () => {
     for (const access of ["read", "write"] as const) {
-      expect(resolveInvokeAs(asDemo, IDENTITIES, MANIFEST, as(["console:*"], access)).ok).toBe(
-        true,
-      );
+      expect(
+        (await resolveInvokeAs(asDemo, IDENTITIES, MANIFEST, as(["console:*"], access))).ok,
+      ).toBe(true);
     }
   });
 
-  test("a Gate and the public are view-as too", () => {
+  test("a Gate and the public are view-as too", async () => {
     for (const input of [{ asGate: "member" }, { asGate: "public" }]) {
-      expect(resolveInvokeAs(input, IDENTITIES, MANIFEST, as([], "read"))).toMatchObject({
+      expect(await resolveInvokeAs(input, IDENTITIES, MANIFEST, as([], "read"))).toMatchObject({
         ok: false,
         code: "ViewAsDenied",
       });
     }
   });
 
-  test("the ceiling is checked before the identity is looked up, so it leaks nothing", () => {
+  test("the ceiling is checked before the identity is looked up, so it leaks nothing", async () => {
     const below = as(["console:store.sql:read"], "read");
-    expect(resolveInvokeAs({ asUserId: "nobody" }, IDENTITIES, MANIFEST, below)).toMatchObject({
+    expect(
+      await resolveInvokeAs({ asUserId: "nobody" }, IDENTITIES, MANIFEST, below),
+    ).toMatchObject({
       code: "ViewAsDenied",
     });
-    expect(resolveInvokeAs({ asUserId: "user_off" }, IDENTITIES, MANIFEST, below)).toMatchObject({
+    expect(
+      await resolveInvokeAs({ asUserId: "user_off" }, IDENTITIES, MANIFEST, below),
+    ).toMatchObject({
       code: "ViewAsDenied",
     });
-    expect(resolveInvokeAs({ asGate: "missing" }, IDENTITIES, MANIFEST, below)).toMatchObject({
-      code: "ViewAsDenied",
-    });
+    expect(await resolveInvokeAs({ asGate: "missing" }, IDENTITIES, MANIFEST, below)).toMatchObject(
+      {
+        code: "ViewAsDenied",
+      },
+    );
   });
 
-  test("the Operator invoke (no identity assumed) is not view-as", () => {
-    const resolved = resolveInvokeAs({}, IDENTITIES, MANIFEST, as([], "write"));
+  test("the Operator invoke (no identity assumed) is not view-as", async () => {
+    const resolved = await resolveInvokeAs({}, IDENTITIES, MANIFEST, as([], "write"));
     expect(resolved.ok).toBe(true);
     if (resolved.ok) expect(resolved.viewAs).toBeUndefined();
   });
 
-  test("the assumed identity runs with its own scopes and tenant, never the operator's", () => {
-    const identities: ConsoleIdentity[] = [
-      { ...IDENTITIES[0]!, id: "user_acme", scopes: ["member"], tenantId: "acme" },
-      { ...IDENTITIES[0]!, id: "user_bare", scopes: [] },
-    ];
+  test("the assumed identity runs with its own scopes and tenant, never the operator's", async () => {
+    const identities = await directoryOf([
+      { id: "user_acme", scopes: ["member"], tenant: "acme" },
+      { id: "user_bare", scopes: [] },
+    ]);
     const operator = as(["console:*", "console:sql", "console:team"], "write");
-    const acme = resolveInvokeAs({ asUserId: "user_acme" }, identities, MANIFEST, operator);
+    const acme = await resolveInvokeAs(
+      { asUserId: "user_acme", asTenantId: "acme" },
+      identities,
+      MANIFEST,
+      operator,
+    );
     expect(acme.ok).toBe(true);
     if (!acme.ok) return;
     expect([...acme.principal.scopes]).toEqual(["member"]);
@@ -323,25 +330,25 @@ describe("resolveInvokeAs — the view-as ceiling", () => {
       scope: "console:view-as:write",
     });
     // No tenant on the identity: none, not the operator's and not a default.
-    const bare = resolveInvokeAs({ asUserId: "user_bare" }, identities, MANIFEST, operator);
+    const bare = await resolveInvokeAs({ asUserId: "user_bare" }, identities, MANIFEST, operator);
     if (!bare.ok) throw new Error("expected ok");
     expect([...bare.principal.scopes]).toEqual([]);
     expect(bare.tenantId).toBeNull();
     // A Gate or the public has no tenant either.
-    const pub = resolveInvokeAs({ asGate: "public" }, identities, MANIFEST, operator);
+    const pub = await resolveInvokeAs({ asGate: "public" }, identities, MANIFEST, operator);
     if (!pub.ok) throw new Error("expected ok");
     expect(pub.tenantId).toBeNull();
   });
 
-  test("an identity that holds an operator scope is refused, not run with it", () => {
-    const identities: ConsoleIdentity[] = [
-      { ...IDENTITIES[0]!, id: "user_odd", scopes: ["member", "console:sql"] },
-    ];
-    expect(resolveInvokeAs({ asUserId: "user_odd" }, identities, MANIFEST, OPERATOR)).toEqual({
-      ok: false,
-      code: "InvokeDenied",
-      reason: "identity holds an operator scope (console:sql)",
-    });
+  test("an identity that holds an operator scope is refused, not run with it", async () => {
+    const identities = await directoryOf([{ id: "user_odd", scopes: ["member", "console:sql"] }]);
+    expect(await resolveInvokeAs({ asUserId: "user_odd" }, identities, MANIFEST, OPERATOR)).toEqual(
+      {
+        ok: false,
+        code: "InvokeDenied",
+        reason: "identity holds an operator scope (console:sql)",
+      },
+    );
   });
 });
 

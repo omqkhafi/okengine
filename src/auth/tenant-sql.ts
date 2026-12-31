@@ -12,6 +12,7 @@ import { engineRef } from "../drivers/engine-schema.ts";
 import { requireEngineTables } from "../drivers/pg-ddl.ts";
 import type { SqlConnection } from "../drivers/types.ts";
 import { onAuthChange, SCOPE_CACHE_TTL_MS } from "./live-scopes.ts";
+import { pageOf } from "./page.ts";
 import { AuthStoreUnavailableError } from "./sessions.ts";
 import { ask, numberOrNull, stringList } from "./sql-rows.ts";
 import type { TenantMemberRow, TenantRoleRow, TenantRow } from "./tables.ts";
@@ -166,6 +167,45 @@ export function createSqlTenantStore(sql: SqlConnection): TenantStore {
         [tenantId],
       );
       return rows.map(roleFromSql);
+    },
+
+    async list({ search, after, limit }) {
+      const where = ["deleted_at IS NULL"];
+      const params: unknown[] = [];
+      const said = search?.trim() ?? "";
+      if (after !== undefined) {
+        where.push('id COLLATE "C" > ?');
+        params.push(after);
+      }
+      if (said !== "") {
+        where.push(
+          "(id = ? OR strpos(lower(name), ?) > 0 OR strpos(lower(coalesce(slug, '')), ?) > 0)",
+        );
+        params.push(said, said.toLowerCase(), said.toLowerCase());
+      }
+      const rows = await ask(
+        sql,
+        `SELECT id, name, slug, created_at, created_by FROM ${T}
+         WHERE ${where.join(" AND ")} ORDER BY id COLLATE "C" LIMIT ?`,
+        [...params, limit + 1],
+      );
+      return pageOf(rows.map(tenantFromSql), limit);
+    },
+
+    async countRoles(tenantIds) {
+      if (tenantIds.length === 0) return [];
+      const rows = await ask(
+        sql,
+        `SELECT tenant_id, role, count(*) AS members FROM ${M}
+         WHERE tenant_id IN (${tenantIds.map(() => "?").join(", ")})
+         GROUP BY tenant_id, role`,
+        [...tenantIds],
+      );
+      return rows.map((r) => ({
+        tenantId: String(r["tenant_id"]),
+        role: String(r["role"]),
+        members: Number(r["members"]),
+      }));
     },
 
     async change<T_>(tenantId: string, body: (tx: TenantTx) => Promise<T_>) {

@@ -10,10 +10,8 @@ import { OkeError } from "../kernel/errors.ts";
 import { bootApplication } from "../kernel/boot.ts";
 import type { Manifest } from "../manifest/types.ts";
 import { attenuateScopes, expandHeldScopes } from "./attenuation.ts";
-import { createRoleStore, setRoleGrants, upsertRole, assertRolesOnPlane } from "./roles.ts";
 import {
   assertDeclaredScopes,
-  assertRolePlane,
   assertScopePlane,
   canGrant,
   checkScopes,
@@ -127,28 +125,6 @@ describe("scope grammar — plane rule", () => {
       codeOf(() => assertScopePlane("operator", ["console:sql", "console:*"])),
     ).toBeUndefined();
     expect(codeOf(() => assertScopePlane("user", ["invoices:read"]))).toBeUndefined();
-  });
-
-  test("a role is held on the plane it was made on", () => {
-    expect(codeOf(() => assertRolePlane({ id: "editor", plane: "user" }, "operator"))).toBe(1402);
-    expect(
-      codeOf(() => assertRolePlane({ id: "owner", plane: "operator" }, "operator")),
-    ).toBeUndefined();
-    const store = createRoleStore();
-    upsertRole(store, { id: "editor", plane: "user", name: "Editor" } as never);
-    upsertRole(store, { id: "owner", plane: "operator", name: "Owner" } as never);
-    expect(codeOf(() => assertRolesOnPlane(store, ["editor"], "operator"))).toBe(1402);
-    expect(codeOf(() => assertRolesOnPlane(store, ["owner"], "operator"))).toBeUndefined();
-  });
-
-  test("a role's grants must be on its plane", () => {
-    const store = createRoleStore();
-    upsertRole(store, { id: "editor", plane: "user", name: "Editor" } as never);
-    expect(codeOf(() => setRoleGrants(store, "editor", ["invoices:read", "console:sql"]))).toBe(
-      1402,
-    );
-    setRoleGrants(store, "editor", ["invoices:read"]);
-    expect([...(store.grants.get("editor") ?? [])]).toEqual(["invoices:read"]);
   });
 });
 

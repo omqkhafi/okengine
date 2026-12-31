@@ -178,7 +178,6 @@ export {
 
 export {
   assertDeclaredScopes,
-  assertRolePlane,
   assertScopePlane,
   canGrant,
   checkScopes,
@@ -247,15 +246,6 @@ export { createSqlSessionStore } from "./session-sql.ts";
 export { createSqlVerificationStore } from "./verification-sql.ts";
 
 export {
-  createOperatorInviteStore,
-  createOperatorInvite,
-  isInviteExpired,
-  INVITE_TTL_MS,
-  type CreateInviteOptions,
-  type OperatorInviteStore,
-} from "./invites.ts";
-
-export {
   createSessionStore,
   issueSession,
   issueSessionWithScopes,
@@ -281,7 +271,6 @@ export {
 export {
   createOperatorStore,
   createOperator,
-  assignOperatorRoles,
   removeOperatorCredential,
   linkOperatorSso,
   authenticateOperator,
@@ -296,7 +285,6 @@ export {
   AUTH_TABLES,
   type ApiKeyRow,
   type OperatorCredentialRow,
-  type OperatorInviteRow,
   type OperatorRow,
   type OperatorSsoLinkRow,
   type RefreshTokenRow,

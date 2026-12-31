@@ -86,6 +86,14 @@ export interface ApiKeyPublicRow {
   readonly ipAllowlist: readonly string[];
 }
 
+/** The fields of a key that can change after it was made. */
+export type ApiKeyChange = Partial<
+  Pick<
+    ApiKeyRow,
+    "hash" | "name" | "scopes" | "expiresAt" | "rateLimit" | "ipAllowlist" | "revokedAt"
+  >
+>;
+
 /**
  * API key store — in-memory Map, optionally HMAC-peppered.
  * SQL persist is a write-through adapter bound at boot.
@@ -96,6 +104,13 @@ export interface ApiKeyStore {
   pepper?: string;
   /** Optional write-through persist (SQL). */
   persist?: (row: ApiKeyRow) => void | Promise<void>;
+  /**
+   * Write the named fields of one key that is not revoked, and answer with the
+   * row the table then holds, or `null` when there is no such key. A change
+   * goes through this so an older copy in this process cannot undo another
+   * process's rotation, narrowing or revocation.
+   */
+  patch?: (id: string, change: ApiKeyChange) => Promise<ApiKeyRow | null>;
   /**
    * Reload rows from the durable table. `oke dev` keeps Console and the app
    * in separate processes; a miss on an `oke_` secret refreshes this cache.
@@ -155,6 +170,32 @@ export async function hashApiKeySecret(
 
 async function persistRow(store: ApiKeyStore, row: ApiKeyRow): Promise<void> {
   await store.persist?.(row);
+}
+
+/**
+ * Write `change` to one key: only those fields where the store can, else the
+ * whole row.
+ *
+ * @returns The row as it now is, or `null` when the key is gone or revoked
+ */
+async function writeChange(
+  store: ApiKeyStore,
+  row: ApiKeyRow,
+  change: ApiKeyChange,
+): Promise<ApiKeyRow | null> {
+  if (!store.patch) {
+    Object.assign(row, change);
+    await persistRow(store, row);
+  } else {
+    const kept = await store.patch(row.id, change);
+    if (!kept) {
+      await store.reload?.();
+      return null;
+    }
+    Object.assign(row, kept);
+  }
+  store.keys.set(row.id, row);
+  return row;
 }
 
 /**
@@ -296,17 +337,17 @@ export function getApiKey(store: ApiKeyStore, id: string): ApiKeyRow | undefined
  * @param id - Key id
  * @param now - Clock
  */
-export function revokeApiKey(
+export async function revokeApiKey(
   store: ApiKeyStore,
   id: string,
   now: () => number = () => Date.now(),
-): ApiKeyRow | null {
+): Promise<ApiKeyRow | null> {
+  await store.reload?.();
   const row = store.keys.get(id);
   if (!row || row.revokedAt !== null) return null;
-  row.revokedAt = now();
-  void persistRow(store, row);
-  emitAuthChange({ kind: "key", keyId: id });
-  return row;
+  const revoked = await writeChange(store, row, { revokedAt: now() });
+  if (revoked) emitAuthChange({ kind: "key", keyId: id });
+  return revoked;
 }
 
 /**
@@ -325,9 +366,9 @@ export async function revokeUserApiKeys(
   await store.reload?.();
   for (const row of store.keys.values()) {
     if (row.plane !== "user" || row.creatorId !== userId || row.revokedAt !== null) continue;
-    row.revokedAt = now();
-    await persistRow(store, row);
-    emitAuthChange({ kind: "key", keyId: row.id });
+    if (await writeChange(store, row, { revokedAt: now() })) {
+      emitAuthChange({ kind: "key", keyId: row.id });
+    }
   }
 }
 
@@ -363,8 +404,9 @@ export async function revokeTenantApiKeys(
     for (const row of store.keys.values()) {
       if (row.tenantId !== tenantId || row.revokedAt !== null) continue;
       if (userId !== undefined && (row.plane !== "user" || row.creatorId !== userId)) continue;
-      row.revokedAt = at;
-      await persistRow(store, row);
+      // `within` already wrote the table, unless this store is not on it.
+      if (within && store.patch) row.revokedAt = at;
+      else await writeChange(store, row, { revokedAt: at });
       emitAuthChange({ kind: "key", keyId: row.id });
     }
   };
@@ -415,8 +457,8 @@ export async function narrowTenantApiKeys(
       if (row.plane !== "user" || row.creatorId !== userId) continue;
       const next = narrowed(row);
       if (next.length === row.scopes.length) continue;
-      row.scopes = next;
-      if (!within) await persistRow(store, row);
+      if (within) row.scopes = next;
+      else await writeChange(store, row, { scopes: next });
       emitAuthChange({ kind: "key", keyId: row.id });
     }
   };
@@ -438,13 +480,14 @@ export async function rotateApiKey(
     readonly pepper?: string;
   } = {},
 ): Promise<CreatedApiKey | null> {
+  await store.reload?.();
   const row = store.keys.get(id);
   if (!row || row.revokedAt !== null) return null;
   const secret = options.secret ?? `oke_${id.replace(/-/g, "")}_${randomSecret()}`;
   const pepper = options.pepper ?? store.pepper ?? DEFAULT_PEPPER;
-  row.hash = await hashApiKeySecret(secret, pepper);
-  await persistRow(store, row);
-  return { row, secret };
+  const hash = await hashApiKeySecret(secret, pepper);
+  const rotated = await writeChange(store, row, { hash });
+  return rotated ? { row: rotated, secret } : null;
 }
 
 /**
@@ -454,24 +497,26 @@ export async function rotateApiKey(
  * @param id - Key id
  * @param options - Patch + attenuation ceiling
  */
-export function updateApiKey(
+export async function updateApiKey(
   store: ApiKeyStore,
   id: string,
   options: UpdateApiKeyOptions,
-): ApiKeyRow | null {
-  const row = store.keys.get(id);
-  if (!row || row.revokedAt !== null) return null;
+): Promise<ApiKeyRow | null> {
   if (options.scopes !== undefined) {
     assertAttenuated(options.ceiling, options.scopes, "api key");
-    row.scopes = [...options.scopes];
   }
-  if (options.name !== undefined) row.name = options.name;
-  if (options.expiresAt !== undefined) row.expiresAt = options.expiresAt;
-  if (options.rateLimit !== undefined) row.rateLimit = options.rateLimit;
-  if (options.ipAllowlist !== undefined) row.ipAllowlist = [...options.ipAllowlist];
-  void persistRow(store, row);
-  emitAuthChange({ kind: "key", keyId: id });
-  return row;
+  await store.reload?.();
+  const row = store.keys.get(id);
+  if (!row || row.revokedAt !== null) return null;
+  const updated = await writeChange(store, row, {
+    ...(options.scopes !== undefined ? { scopes: [...options.scopes] } : {}),
+    ...(options.name !== undefined ? { name: options.name } : {}),
+    ...(options.expiresAt !== undefined ? { expiresAt: options.expiresAt } : {}),
+    ...(options.rateLimit !== undefined ? { rateLimit: options.rateLimit } : {}),
+    ...(options.ipAllowlist !== undefined ? { ipAllowlist: [...options.ipAllowlist] } : {}),
+  });
+  if (updated) emitAuthChange({ kind: "key", keyId: id });
+  return updated;
 }
 
 /**

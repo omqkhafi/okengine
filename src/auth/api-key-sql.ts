@@ -11,7 +11,7 @@ import type { SqlConnection } from "../drivers/types.ts";
 import type { ApiKeyRow } from "./tables.ts";
 import { engineRef } from "../drivers/engine-schema.ts";
 import { AUTH_TABLES } from "./tables.ts";
-import type { ApiKeyStore } from "./api-keys.ts";
+import type { ApiKeyChange, ApiKeyStore } from "./api-keys.ts";
 
 /** Minimal SQL executor for the auth key table. */
 export interface ApiKeySqlExec {
@@ -77,6 +77,49 @@ export async function touchApiKeyRow(
   };
 }
 
+/** Column and SQL value of each field a change can name. */
+const CHANGE_COLUMNS = {
+  hash: ["hash", (v) => v],
+  name: ["name", (v) => v],
+  scopes: ["scopes", JSON.stringify],
+  expiresAt: ["expires_at", (v) => v],
+  rateLimit: ["rate_limit", (v) => (v ? JSON.stringify(v) : null)],
+  ipAllowlist: ["ip_allowlist", JSON.stringify],
+  revokedAt: ["revoked_at", (v) => v],
+} satisfies Record<keyof ApiKeyChange, readonly [string, (value: unknown) => unknown]>;
+
+/**
+ * Write the named columns of one key that is not revoked.
+ *
+ * @param sql - Executor
+ * @param id - Key id
+ * @param change - Fields to write
+ * @param table - Physical table
+ * @returns The row the table then holds, or `null` when no live key has this id
+ */
+export async function patchApiKeyRow(
+  sql: ApiKeySqlExec,
+  id: string,
+  change: ApiKeyChange,
+  table: string = engineRef(AUTH_TABLES.apiKeys),
+): Promise<ApiKeyRow | null> {
+  const columns: string[] = [];
+  const params: unknown[] = [];
+  for (const [field, value] of Object.entries(change)) {
+    const [column, encode] = CHANGE_COLUMNS[field as keyof ApiKeyChange];
+    columns.push(`${column} = ?`);
+    params.push(encode(value));
+  }
+  const where = "WHERE id = ? AND revoked_at IS NULL";
+  const [raw] = await sql.all(
+    columns.length === 0
+      ? `SELECT * FROM ${table} ${where}`
+      : `UPDATE ${table} SET ${columns.join(", ")} ${where} RETURNING *`,
+    [...params, id],
+  );
+  return raw ? rowFromSql(raw) : null;
+}
+
 const insertApiKey = (table: string): string =>
   `INSERT INTO ${table} AS k (
       id, plane, hash, name, scopes, expires_at, rate_limit, ip_allowlist,
@@ -134,6 +177,7 @@ export function bindApiKeySqlPersist(
   table: string = engineRef(AUTH_TABLES.apiKeys),
 ): void {
   store.persist = (row) => persistApiKeyRow(sql, row, table);
+  store.patch = (id, change) => patchApiKeyRow(sql, id, change, table);
   store.touch = (row) => touchApiKeyRow(sql, row, table);
   store.reload = () => hydrateApiKeyStore(sql, store, table);
 }

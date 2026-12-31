@@ -338,7 +338,7 @@ describe("pipeline — API key Bearer identity", () => {
       creatorScopes: ["member"],
       id: "key_revoked",
     });
-    revokeApiKey(apiKeys, revoked.row.id, () => 2_000);
+    await revokeApiKey(apiKeys, revoked.row.id, () => 2_000);
 
     const expired = await createApiKey(apiKeys, {
       plane: "user",

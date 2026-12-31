@@ -12,6 +12,7 @@ import { isoAt } from "../iso-at.ts";
 import { refusalData } from "../statement-error.ts";
 import { holdsStoreWrite, StoreRefusal } from "../store-refusal.ts";
 import type { ConsoleState } from "../state.ts";
+import { pickUser, type PickedUser } from "../directory.ts";
 import { resolveViewAs, type ConsoleViewAs } from "../view-as.ts";
 import { isKnownConsoleSqlGate, StoreFileNotFoundError, tenancyDeclared } from "../store.ts";
 import {
@@ -52,27 +53,31 @@ export function createStoreList(state: ConsoleState) {
   });
 }
 
-export function consoleStoreRls(
+export async function consoleStoreRls(
   state: ConsoleState,
-  input: { readonly asGate?: string; readonly asUserId?: string },
-):
+  input: {
+    readonly asGate?: string;
+    readonly asUserId?: string;
+    readonly asTenantId?: string;
+  },
+): Promise<
   | { readonly ok: true; readonly rls: ConsoleViewAs | null }
-  | { readonly ok: false; readonly reason: string } {
+  | { readonly ok: false; readonly reason: string }
+> {
   if (input.asGate !== undefined && !isKnownConsoleSqlGate(state.manifest, input.asGate)) {
     return { ok: false, reason: `unknown gate: ${input.asGate}` };
   }
+  let user: PickedUser | undefined;
   if (input.asUserId !== undefined) {
-    const identity = state.identities.find((row) => row.id === input.asUserId);
-    if (!identity || identity.status === "disabled") {
-      return { ok: false, reason: `unknown identity: ${input.asUserId}` };
-    }
+    const picked = await pickUser(state.directory, input.asUserId, input.asTenantId);
+    if ("error" in picked) return { ok: false, reason: picked.error };
+    user = picked.user;
   }
   return {
     ok: true,
     rls: resolveViewAs({
       asGate: input.asGate,
-      asUserId: input.asUserId,
-      identities: state.identities,
+      ...(user ? { user } : {}),
       manifest: state.manifest,
     }),
   };
@@ -103,7 +108,7 @@ export function createStoreQuery(state: ConsoleState) {
           tenant: input.tenant,
         });
       }
-      const assumed = consoleStoreRls(state, input);
+      const assumed = await consoleStoreRls(state, input);
       if (!assumed.ok) return fail("StoreNotFound", { ref: assumed.reason });
       return refused(() =>
         state.queryStore({
@@ -206,7 +211,7 @@ export function createStoreEdit(state: ConsoleState) {
       const tenantFail = requireTenantIfDeclared(state, input.tenant);
       if (tenantFail) return tenantFail;
 
-      const assumed = consoleStoreRls(state, input);
+      const assumed = await consoleStoreRls(state, input);
       if (!assumed.ok) return fail("StoreNotFound", { ref: assumed.reason });
       const rlsFields = {
         ...(input.asGate !== undefined ? { asGate: input.asGate } : {}),

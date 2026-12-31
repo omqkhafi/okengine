@@ -35,6 +35,7 @@ export interface SqlInsertSheetProps {
   readonly columns: readonly StoreGridColumn[];
   readonly asGate?: string | null;
   readonly asUserId?: string | null;
+  readonly asTenantId?: string | null;
 }
 
 /**
@@ -51,6 +52,7 @@ export function SqlInsertSheet({
   columns,
   asGate = null,
   asUserId = null,
+  asTenantId = null,
 }: SqlInsertSheetProps): JSX.Element {
   const { mutate, isPending, reset } = useStoreEdit();
   const fields = useMemo(() => insertFormColumns(columns), [columns]);
@@ -83,6 +85,7 @@ export function SqlInsertSheet({
         ...(tenant ? { tenant } : {}),
         ...(asGate ? { asGate } : {}),
         ...(asUserId ? { asUserId } : {}),
+        ...(asUserId && asTenantId ? { asTenantId } : {}),
         patch: built.patch,
         commit: true,
       },

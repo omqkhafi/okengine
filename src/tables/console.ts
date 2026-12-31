@@ -52,17 +52,6 @@ const operatorSsoLinks = table(
   },
 );
 
-/** Operator roles. */
-// console grant: roles are replaced per operator (delete, then insert).
-const operatorRoles = table(
-  "oke_operator_roles",
-  { operatorId: t.text().references("oke_operators").sqlName("operator_id"), role: t.text() },
-  {
-    ...consoleOnlyTable(["select", "insert", "delete"]),
-    primaryKey: ["operatorId", "role"],
-  },
-);
-
 /** Operator sessions. */
 // console grant: inserted at sign-in, updated on revoke and activity, deleted once expired.
 const sessions = table(
@@ -118,7 +107,6 @@ export const okeConsoleTables = [
   operators,
   operatorCredentials,
   operatorSsoLinks,
-  operatorRoles,
   sessions,
   refreshTokens,
 ] as const;

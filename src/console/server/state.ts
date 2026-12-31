@@ -4,22 +4,21 @@
 
 import {
   ACCESS_TTL_MS,
-  createOperatorInviteStore,
+  createApiKeyStore,
   createOperatorStore,
   createSessionStore,
   type ApiKeyStore,
-  type OperatorInviteStore,
   type OperatorStore,
   type SessionStore,
 } from "../../auth/index.ts";
-import { type RoleStore } from "../../auth/roles.ts";
 import type {
   AccessEffectivePermissions,
   AccessKeyBlastRadius,
   AccessKeyRow,
   AccessPanelProjection,
 } from "./access.ts";
-import { deriveModuleActions, type GateRuntime } from "../../elements/gate.ts";
+import type { Directory } from "./directory.ts";
+import type { GateRuntime } from "../../elements/gate.ts";
 import type {
   SignalBus,
   SignalDiscardOptions,
@@ -59,13 +58,6 @@ import type { CronStore } from "../../elements/clock/reconcile.ts";
 import type { ResourceRef } from "../../manifest/types.ts";
 import type { ConsoleClockList } from "./clock.ts";
 import {
-  defaultDevIdentities,
-  isKeelManifest,
-  refreshSeededIdentities,
-  seedKeelAccessRoles,
-} from "./dev-identities.ts";
-import {
-  createDefaultGateAuthStores,
   createManifestGateRuntime,
   type GatesPanelProjection,
   type SimulateGatesInput,
@@ -97,21 +89,8 @@ import {
   requireConsoleAuthStore,
 } from "./auth-store.ts";
 
-export { refreshSeededIdentities } from "./dev-identities.ts";
-
 /** How long a built-in Vault backend probe is reused across list polls. */
 const VAULT_BACKEND_TTL_MS = 15_000;
-
-/** User-plane identity row for the Flows invoke-as picker. */
-export interface ConsoleIdentity {
-  readonly id: string;
-  readonly email: string;
-  readonly name: string;
-  readonly status: "active" | "disabled";
-  readonly scopes: readonly string[];
-  /** The identity's own tenant, when the app is multi-tenant. Invoke-as runs in it, or in none. */
-  readonly tenantId?: string | null;
-}
 
 /** Mutable Console runtime state for one process. */
 export interface ConsoleState {
@@ -135,23 +114,29 @@ export interface ConsoleState {
    * {@link createConsoleState}; grows as panels are visited.
    */
   readonly constructedPanels: ReadonlySet<ConsolePanelId>;
-  /** Role store (data, not code) — Gates · Access. */
-  readonly roles: RoleStore;
+  /**
+   * The attached app's users, tenants and roles; `null` until one with a
+   * sign-in is attached.
+   */
+  directory: Directory | null;
   /** API key store — first-class principals. Shared with the host when attached. */
   apiKeys: ApiKeyStore;
-  /** Operator invitations — Access hygiene. */
-  readonly invites: OperatorInviteStore;
   /** Access-token TTL (ms) from auth config — residual revoke delay. */
   readonly accessTtlMs: number;
-  /** roleId → member principal ids. */
-  readonly roleMembers: Map<string, string[]>;
   /** Project Access panel (planes · grantable · hygiene). */
-  listAccess: (actorScopes: Iterable<string>) => Promise<AccessPanelProjection>;
+  listAccess: () => Promise<AccessPanelProjection>;
   /** Effective permissions with provenance. */
   accessEffective: (input: {
     readonly kind: "operator" | "user" | "role" | "key";
     readonly id: string;
+    readonly tenantId?: string;
   }) => Promise<AccessEffectivePermissions | null>;
+  /** One page of tenants with their members per role. */
+  accessRoleMembers: (input: {
+    readonly search?: string;
+    readonly after?: string;
+    readonly limit?: number;
+  }) => ReturnType<typeof import("./directory.ts").directoryRoleMembers>;
   /** Blast radius for a key from Runs. */
   accessKeyBlast: (keyId: string) => Promise<AccessKeyBlastRadius>;
   /** Create an attenuated API key (secret once). */
@@ -159,8 +144,12 @@ export interface ConsoleState {
     readonly plane: "user" | "operator";
     readonly name: string;
     readonly scopes: readonly string[];
-    readonly creatorId: string;
-    readonly creatorScopes: Iterable<string>;
+    /** The acting operator: issuer of an operator-plane key. */
+    readonly operatorId: string;
+    /** The user a user-plane key is for. */
+    readonly creatorUserId?: string;
+    /** The tenant a user-plane key works in. */
+    readonly tenantId?: string;
     readonly expiresAt?: number | null;
     readonly rateLimit?: { max: number; per: string } | null;
     readonly ipAllowlist?: readonly string[];
@@ -179,21 +168,7 @@ export interface ConsoleState {
     readonly expiresAt?: number | null;
     readonly rateLimit?: { max: number; per: string } | null;
     readonly ipAllowlist?: readonly string[];
-    /** The editing operator's scopes: an operator-plane key gains only what they hold. */
-    readonly actorScopes?: Iterable<string>;
   }) => Promise<AccessKeyRow | null>;
-  /** Replace role grants (grantable scopes only). */
-  accessSetRoleGrants: (input: {
-    readonly roleId: string;
-    readonly scopes: readonly string[];
-    readonly actorScopes: Iterable<string>;
-  }) => Promise<void>;
-  /** Invite an operator. */
-  accessCreateInvite: (input: { readonly email: string; readonly invitedBy: string }) => Promise<{
-    readonly id: string;
-    readonly email: string;
-    readonly expiresAt: number;
-  }>;
   /**
    * Live GateRuntime from host boot (A). Bound after boot; Manifest
    * reconstruction is the Console-only fallback.
@@ -207,6 +182,7 @@ export interface ConsoleState {
   powersForPrincipal: (input: {
     readonly kind: "role" | "key" | "user";
     readonly id: string;
+    readonly tenantId?: string;
   }) => Promise<{
     readonly scopes: readonly string[];
     readonly allowedFlowIds: readonly string[];
@@ -383,8 +359,6 @@ export interface ConsoleState {
   vaultRotateHandle: ConsoleVaultRotateHandle | null;
   /** True while the first rotate-master call is opening the adapter. */
   vaultRotateStarting: boolean;
-  /** User-plane identities available for invoke-as. */
-  readonly identities: ConsoleIdentity[];
   /** Whether this process is treated as production (typed confirm). */
   readonly production: boolean;
   /**
@@ -561,8 +535,6 @@ export interface CreateConsoleStateOptions {
   readonly manifest?: Manifest | null;
   /** Skip stdout claim print (`oke dev` paints the board; tests). Artifact still written. */
   readonly silentClaim?: boolean;
-  /** Seed identities for the invoke-as picker. */
-  readonly identities?: readonly ConsoleIdentity[];
   /** Production flag — irreversible invokes require typed confirm. */
   readonly production?: boolean;
   /** Access-token TTL override (ms) — residual revoke delay note. */
@@ -632,10 +604,7 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
   const persistOperator = options.persistOperator ?? ((_operatorId: string) => {});
 
   const signalConfig = createMemorySignalConfigStore();
-  const gateAuth = createDefaultGateAuthStores();
-  const invites = createOperatorInviteStore();
   const constructed = new Set<ConsolePanelId>();
-  let accessSeeded = false;
 
   const markPanel = async <T>(id: ConsolePanelId): Promise<T> => {
     constructed.add(id);
@@ -662,6 +631,14 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
     return value;
   };
 
+  const gatesUser: import("./gates.ts").FindGatesUser = async (id, tenantId) => {
+    const user = await state.directory?.findUser(id);
+    if (!user) return undefined;
+    const held = await state.directory!.signedIn(id, tenantId);
+    if (!held) return undefined;
+    return { status: user.status === "active" ? "active" : "disabled", scopes: held.all };
+  };
+
   const state: ConsoleState = {
     operators,
     sessions,
@@ -676,17 +653,11 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
     get constructedPanels() {
       return constructed;
     },
-    roles: gateAuth.roles,
-    apiKeys: options.apiKeys ?? gateAuth.apiKeys,
-    invites,
+    directory: null,
+    apiKeys: options.apiKeys ?? createApiKeyStore(),
     accessTtlMs: options.accessTtlMs ?? ACCESS_TTL_MS,
-    roleMembers: gateAuth.roleMembers,
-    listAccess: async (actorScopes) => {
+    listAccess: async () => {
       const access = await markPanel<typeof import("./access.ts")>("access");
-      if (!accessSeeded) {
-        seedAccessDemoData(state.apiKeys, state.invites, state.now);
-        accessSeeded = true;
-      }
       try {
         await state.apiKeys.reload?.();
       } catch {
@@ -694,13 +665,9 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
       }
       return access.projectAccessPanel({
         manifest: state.manifest,
-        roles: state.roles,
         apiKeys: state.apiKeys,
         operators: state.operators,
-        invites: state.invites,
-        identities: state.identities,
-        roleMembers: state.roleMembers,
-        actorScopes,
+        directory: state.directory,
         accessTtlMs: state.accessTtlMs,
         now: state.now,
       });
@@ -709,12 +676,14 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
       const access = await markPanel<typeof import("./access.ts")>("access");
       return access.effectivePermissions({
         ...input,
-        roles: state.roles,
         apiKeys: state.apiKeys,
         operators: state.operators,
-        identities: state.identities,
-        roleMembers: state.roleMembers,
+        directory: state.directory,
       });
+    },
+    accessRoleMembers: async (input) => {
+      const { directoryRoleMembers } = await import("./directory.ts");
+      return directoryRoleMembers(state.directory, input);
     },
     accessKeyBlast: async (keyId) => {
       const access = await markPanel<typeof import("./access.ts")>("access");
@@ -726,11 +695,22 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
         accessTtlMs: state.accessTtlMs,
       });
     },
-    accessCreateKey: async (input) => {
+    accessCreateKey: async ({ operatorId, creatorUserId, tenantId, ...input }) => {
       const access = await markPanel<typeof import("./access.ts")>("access");
+      const catalog = access.accessCatalog(state.manifest, state.apiKeys);
+      const issuer =
+        input.plane === "operator"
+          ? { creatorId: operatorId, creatorScopes: access.OPERATOR_SCOPES }
+          : await access.keyHolder(state.directory, creatorUserId, tenantId).then((holder) => ({
+              creatorId: holder.userId,
+              creatorScopes: holder.session,
+              ceiling: holder.all,
+              tenantId: holder.tenantId,
+            }));
       return access.accessCreateKey(state.apiKeys, {
         ...input,
-        catalog: accessCatalog(state),
+        ...issuer,
+        catalog,
         now: state.now,
       });
     },
@@ -745,54 +725,34 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
     },
     accessRotateKey: async (keyId) => {
       const access = await markPanel<typeof import("./access.ts")>("access");
+      await state.apiKeys.reload?.();
+      const key = state.apiKeys.keys.get(keyId);
+      // The answer is a working secret: its user must still be real.
+      if (key?.plane === "user") await access.keyMakerScopes(state.directory, key);
       return access.accessRotateKey(state.apiKeys, keyId);
     },
     accessUpdateKey: async (input) => {
       const access = await markPanel<typeof import("./access.ts")>("access");
+      await state.apiKeys.reload?.();
+      const key = state.apiKeys.keys.get(input.keyId);
       return access.accessUpdateKey(state.apiKeys, {
         ...input,
-        catalog: accessCatalog(state),
+        catalog: access.accessCatalog(state.manifest, state.apiKeys),
+        actorScopes: access.OPERATOR_SCOPES,
+        ...(key?.plane === "user"
+          ? { signedIn: await access.keyMakerScopes(state.directory, key) }
+          : {}),
       });
-    },
-    accessSetRoleGrants: async (input) => {
-      const access = await markPanel<typeof import("./access.ts")>("access");
-      access.accessSetRoleGrants({
-        roles: state.roles,
-        roleId: input.roleId,
-        scopes: input.scopes,
-        actorScopes: input.actorScopes,
-        catalog: accessCatalog(state),
-      });
-    },
-    accessCreateInvite: async (input) => {
-      const access = await markPanel<typeof import("./access.ts")>("access");
-      const row = access.accessCreateInvite(state.invites, {
-        ...input,
-        now: state.now,
-      });
-      return { id: row.id, email: row.email, expiresAt: row.expiresAt };
     },
     gateRuntime: options.gateRuntime ?? null,
     listGates: async () => {
       const { ensureConsolePanelRuntimes } = await import("./app.ts");
       await ensureConsolePanelRuntimes(state, "gates");
       const gates = await markPanel<typeof import("./gates.ts")>("gates");
-      const operatorRoles = new Map<string, readonly string[]>();
-      const ops = new Map<string, { name: string; email: string }>();
-      for (const [id, roleIds] of operators.roles) {
-        operatorRoles.set(id, roleIds);
-      }
-      for (const op of operators.operators.values()) {
-        ops.set(op.id, { name: op.name, email: op.email });
-      }
       return gates.projectGatesPanel({
         manifest: state.manifest,
-        roles: state.roles,
+        roles: state.directory?.roles() ?? [],
         apiKeys: state.apiKeys,
-        identities: state.identities,
-        operatorRoles,
-        operators: ops,
-        roleMembers: state.roleMembers,
         previousManifest: state.previousManifest,
       });
     },
@@ -802,9 +762,9 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
         ...input,
         manifest: state.manifest,
         gateRuntime: state.gateRuntime,
-        roles: state.roles,
+        roles: state.directory?.roles() ?? [],
         apiKeys: state.apiKeys,
-        identities: state.identities,
+        findUser: gatesUser,
         now: state.now,
       });
     },
@@ -814,9 +774,9 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
         ...input,
         manifest: state.manifest,
         gateRuntime: state.gateRuntime,
-        roles: state.roles,
+        roles: state.directory?.roles() ?? [],
         apiKeys: state.apiKeys,
-        identities: state.identities,
+        findUser: gatesUser,
         now: state.now,
       });
     },
@@ -893,10 +853,8 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
           {
             operators: state.operators,
             sessions: state.sessions,
-            roles: state.roles,
             apiKeys: state.apiKeys,
-            invites: state.invites,
-            identities: state.identities,
+            directory: state.directory,
           },
           input,
         );
@@ -1158,7 +1116,6 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
       const vault = await markPanel<typeof import("./vault.ts")>("vault");
       return runConsoleRotateMaster(state, vault, options);
     },
-    identities: [...(options.identities ?? defaultDevIdentities(options.manifest))],
     production: options.production ?? process.env.NODE_ENV === "production",
     aiRuntime: null,
     evalResults: [],
@@ -1304,8 +1261,6 @@ export function setManifest(state: ConsoleState, manifest: Manifest): void {
   const before = state.manifest;
   if (before) state.previousManifest = before;
   state.manifest = manifest;
-  refreshSeededIdentities(state.identities, manifest);
-  if (isKeelManifest(manifest)) seedKeelAccessRoles(state.roles, state.roleMembers);
   publishLive(state, { type: "manifest", manifest });
   if (before) {
     publishLive(state, { type: "manifest.diff", before, after: manifest });
@@ -1428,38 +1383,4 @@ export async function bindManifestGateRuntime(state: ConsoleState): Promise<void
   if (!hasGates) return;
   const { runtime } = await createManifestGateRuntime(state.manifest, state.now);
   state.gateRuntime = runtime;
-}
-
-function accessCatalog(state: ConsoleState): string[] {
-  if (state.manifest) return deriveModuleActions(state.manifest);
-  const set = new Set<string>();
-  for (const grants of state.roles.grants.values()) {
-    for (const g of grants) set.add(g);
-  }
-  for (const key of state.apiKeys.keys.values()) {
-    for (const s of key.scopes) set.add(s);
-  }
-  return [...set];
-}
-
-/**
- * Seed hygiene demos that do not close the setup wizard (no operators).
- * Never-signed-in operators appear once real invites land with lastSeenAt null.
- */
-function seedAccessDemoData(
-  _apiKeys: ApiKeyStore,
-  invites: OperatorInviteStore,
-  now: () => number,
-): void {
-  const t = now();
-  if (!invites.invites.has("invite_expired")) {
-    invites.invites.set("invite_expired", {
-      id: "invite_expired",
-      email: "expired@example.com",
-      invitedBy: "seed",
-      createdAt: t - 14 * 24 * 60 * 60 * 1000,
-      expiresAt: t - 24 * 60 * 60 * 1000,
-      acceptedAt: null,
-    });
-  }
 }

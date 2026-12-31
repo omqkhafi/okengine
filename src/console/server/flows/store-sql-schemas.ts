@@ -24,6 +24,8 @@ export const StoreSqlIn = z.object({
   revealPii: z.boolean().optional(),
   asGate: z.string().min(1).optional(),
   asUserId: z.string().min(1).optional(),
+  /** The tenant that user acts in. */
+  asTenantId: z.string().min(1).optional(),
 });
 
 export const StoreSqlOut = z.object({

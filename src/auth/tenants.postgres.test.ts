@@ -25,7 +25,12 @@ import { on, resetBindings } from "../kernel/on.ts";
 import { http } from "../kernel/triggers.ts";
 import { okeAuthTables, okeTables, okeTenantTables } from "../tables/index.ts";
 import { isolatedPostgres, OKE_TEST_POSTGRES_URL } from "../tables/test-helpers.ts";
-import { createApiKey } from "./api-keys.ts";
+import {
+  createDirectory,
+  directoryRoleMembers,
+  directoryUsers,
+} from "../console/server/directory.ts";
+import { createApiKey, rotateApiKey, updateApiKey } from "./api-keys.ts";
 import { roles as teamRoles } from "./team-roles.ts";
 
 const db = await isolatedPostgres();
@@ -274,6 +279,69 @@ describe.skipIf(!db)("tenants in PostgreSQL", () => {
     ).toBe(200);
     expect(await digest("acme")).toEqual([{ status: "orphaned" }]);
     await stop(second);
+  }, 30_000);
+
+  test("the Console reads users and roles a page at a time, after a restart too", async () => {
+    const first = await boot();
+    const ann = await signUp(first, "dir-ann@example.com");
+    const bob = await signUp(first, "dir-bob@example.com");
+    await call(first, "/tenants", ann.accessToken, { name: "Directory", id: "dir" });
+    await call(first, "/members", ann.accessToken, {
+      tenantId: "dir",
+      userId: bob.userId,
+      role: "viewer",
+    });
+    await stop(first);
+
+    const second = await boot();
+    const directory = createDirectory({
+      identities: second.identities!,
+      liveScopes: second.authBinding!.liveScopes!,
+      tenant: second.gateAuth!.tenant!,
+      tenantStore: second.gateAuth!.tenantStore!,
+    });
+    const page = await directoryUsers(directory, { search: "DIR-", limit: 1 });
+    const rest = await directoryUsers(directory, { search: "DIR-", limit: 1, after: page.next! });
+    expect([...page.users, ...rest.users].map((user) => user.id).sort()).toEqual(
+      [ann.userId, bob.userId].sort(),
+    );
+    expect(rest.next).toBeNull();
+    expect((await directoryUsers(directory, { search: bob.userId })).users[0]?.tenants).toEqual([
+      { id: "dir", name: "Directory", role: "viewer", scopes: ["notes:read"] },
+    ]);
+    expect((await directoryUsers(directory, { search: "%" })).users).toEqual([]);
+    expect((await directoryRoleMembers(directory, { search: "Directory" })).tenants).toEqual([
+      {
+        id: "dir",
+        name: "Directory",
+        roles: [
+          { role: "owner", members: 1 },
+          { role: "viewer", members: 1 },
+        ],
+      },
+    ]);
+    await stop(second);
+  }, 30_000);
+
+  test("a change from an older copy keeps another instance's rotation", async () => {
+    const a = await boot();
+    const owner = await signUp(a, "patch-owner@example.com");
+    const made = await createApiKey(a.apiKeys!, {
+      plane: "user",
+      name: "ci",
+      scopes: ["member"],
+      creatorId: owner.userId,
+      creatorScopes: ["member"],
+      now: () => now,
+    });
+    const b = await boot();
+    const rotated = await rotateApiKey(a.apiKeys!, made.row.id, { now: () => now });
+    await updateApiKey(b.apiKeys!, made.row.id, { name: "renamed", ceiling: ["member"] });
+    expect(
+      await rows(`SELECT name, hash FROM oke.oke_api_keys WHERE id = '${made.row.id}'`),
+    ).toEqual([{ name: "renamed", hash: rotated!.row.hash }]);
+    await stop(a);
+    await stop(b);
   }, 30_000);
 
   test("a removal on one instance ends the member's sessions and keys on the other", async () => {

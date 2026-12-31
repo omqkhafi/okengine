@@ -189,8 +189,6 @@ export const GatesListOut = z.object({
       name: z.string(),
       plane: z.enum(["user", "operator"]),
       scopes: z.array(z.string()),
-      memberCount: z.number().optional(),
-      email: z.string().optional(),
     }),
   ),
   violations: z.array(
@@ -205,7 +203,6 @@ export const GatesListOut = z.object({
   audit: z.object({
     unguardedFlows: z.array(z.string()),
     orphanPermissions: z.array(z.string()),
-    emptyRoles: z.array(z.string()),
     unattachedGates: z.array(z.string()),
   }),
   widenings: z.array(
@@ -347,6 +344,7 @@ export const GatesSimulateIn = z.object({
   principal: z.object({
     kind: z.enum(["role", "key", "user"]),
     id: z.string().min(1),
+    tenantId: z.string().min(1).optional(),
   }),
   meta: z
     .object({
@@ -382,6 +380,7 @@ export const GatesSimulateOut = z.object({
 export const GatesPowersIn = z.object({
   kind: z.enum(["role", "key", "user"]),
   id: z.string().min(1),
+  tenantId: z.string().min(1).optional(),
 });
 
 export const GatesPowersOut = z.object({

@@ -217,7 +217,7 @@ describe("watching an API key", () => {
     const a = await watched(revoked.secret);
     const b = await watched(expiring.secret);
     expect([a.ended, b.ended]).toEqual([false, false]);
-    revokeApiKey(keys, revoked.row.id);
+    await revokeApiKey(keys, revoked.row.id);
     expect([a.ended, b.ended]).toEqual([true, false]);
     await Bun.sleep(400);
     expect(b.ended).toBe(true);

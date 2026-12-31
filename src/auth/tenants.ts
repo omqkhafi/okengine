@@ -16,6 +16,7 @@ import type { SqlConnection } from "../drivers/types.ts";
 import { isApplicationScope } from "../elements/gate/permissions.ts";
 import { newId } from "../kernel/new-id.ts";
 import { emitAuthChange, narrowTo } from "./live-scopes.ts";
+import { pageInMemory, type Page, type PageQuery } from "./page.ts";
 import { ungrantable } from "./scopes.ts";
 import type { TenantMemberRow, TenantRoleRow, TenantRow } from "./tables.ts";
 import { DEFAULT_TENANT_ROLES, OWNER_ROLE, TENANT_SCOPES, type TeamRoles } from "./team-roles.ts";
@@ -124,6 +125,10 @@ export interface TenantStore {
   listForUser(userId: string): Promise<TenantPublicRow[]>;
   listMembers(tenantId: string): Promise<TenantMemberRow[]>;
   listRoles(tenantId: string): Promise<TenantRoleRow[]>;
+  /** One page of tenants that are not deleted, in id order. */
+  list(query: PageQuery): Promise<Page<TenantRow>>;
+  /** How many members hold each role, per tenant. */
+  countRoles(tenantIds: readonly string[]): Promise<TenantRoleCount[]>;
   /**
    * Run `body` with the tenant held: changes of one tenant take turns, and a
    * throw keeps nothing.
@@ -134,6 +139,13 @@ export interface TenantStore {
     tenantId: string,
     body: (tx: TenantTx) => Promise<T>,
   ): Promise<{ readonly value: T } | undefined>;
+}
+
+/** Members of one tenant holding one role. */
+export interface TenantRoleCount {
+  readonly tenantId: string;
+  readonly role: string;
+  readonly members: number;
 }
 
 /** Public tenant row returned by `fx.auth.listTenants`. */
@@ -226,6 +238,19 @@ export function createTenantStore(hooks?: TenantStoreHooks): TenantStore {
       [...(roles.get(tenantId)?.values() ?? [])].sort((a, b) =>
         a.roleName.localeCompare(b.roleName),
       ),
+    async list(query) {
+      const all = [...tenants.keys()].flatMap((id) => live(id) ?? []);
+      return pageInMemory(all, query, (row) => [row.name, row.slug ?? ""]);
+    },
+    async countRoles(tenantIds) {
+      return tenantIds.flatMap((tenantId) => {
+        const counts = new Map<string, number>();
+        for (const member of members.get(tenantId)?.values() ?? []) {
+          counts.set(member.role, (counts.get(member.role) ?? 0) + 1);
+        }
+        return [...counts].map(([role, count]) => ({ tenantId, role, members: count }));
+      });
+    },
     change: (tenantId, body) =>
       turn(async () => {
         const tenant = live(tenantId);

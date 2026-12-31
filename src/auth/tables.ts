@@ -10,16 +10,11 @@ export const AUTH_TABLES = {
   operators: "oke_operators",
   operatorCredentials: "oke_operator_credentials",
   operatorSsoLinks: "oke_operator_sso_links",
-  operatorRoles: "oke_operator_roles",
-  operatorInvites: "oke_operator_invites",
   operatorSessions: "oke_operator_sessions",
   operatorRefreshTokens: "oke_operator_refresh_tokens",
   // User plane
   identities: "oke_identities",
   credentials: "oke_credentials",
-  // The Console's operator roles; an app's roles are declared with `roles()`
-  roles: "oke_roles",
-  roleGrants: "oke_role_grants",
   apiKeys: "oke_api_keys",
   // User-plane sessions (the operator plane has its own pair above)
   sessions: "oke_sessions",
@@ -60,20 +55,6 @@ export interface OperatorSsoLinkRow {
   subject: string;
 }
 
-/** Role (data, not code). */
-export interface RoleRow {
-  id: string;
-  name: string;
-  plane: TablePlane;
-  description: string;
-}
-
-/** Role → Module:Action grant. */
-export interface RoleGrantRow {
-  roleId: string;
-  action: string;
-}
-
 /** API key principal. */
 export interface ApiKeyRow {
   id: string;
@@ -93,16 +74,6 @@ export interface ApiKeyRow {
   revokedAt: number | null;
   /** Optional tenant claim (tier-1 API-key tenancy). */
   tenantId?: string | null;
-}
-
-/** Pending operator invitation (invite-only plane). */
-export interface OperatorInviteRow {
-  id: string;
-  email: string;
-  invitedBy: string;
-  createdAt: number;
-  expiresAt: number;
-  acceptedAt: number | null;
 }
 
 /** Hybrid session (short JWT + revocable refresh). */

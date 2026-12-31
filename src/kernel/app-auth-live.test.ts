@@ -9,7 +9,6 @@ import { emitAuthChange, SCOPE_CACHE_TTL_MS, type UserScopeSource } from "../aut
 import { createAsStores, cryptoId, type AsStoreBundle } from "../auth/oauth-as/http.ts";
 import { createKeyring } from "../auth/oauth-as/keys.ts";
 import { createDpopSigner, jwkThumbprint, signAccessToken } from "../auth/oauth-as/crypto.ts";
-import { createRoleStore, scopesForRoles, setRoleGrants, upsertRole } from "../auth/roles.ts";
 import {
   createSessionStore,
   issueSessionWithScopes,
@@ -301,7 +300,7 @@ describe("app auth — scopes follow the source", () => {
     });
     const app = await boot({ now: () => t, sessions: createSessionStore(), apiKeys });
     expect((await app.call("/notes", `Bearer ${key.secret}`)).status).toBe(200);
-    revokeApiKey(apiKeys, "key_2", () => t);
+    await revokeApiKey(apiKeys, "key_2", () => t);
     expect((await app.call("/notes", `Bearer ${key.secret}`)).status).toBe(401);
   });
 
@@ -336,9 +335,7 @@ describe("app auth — scopes follow the source", () => {
 
   test("remove a role grant → the next request is 403 (the signal drops the cache)", async () => {
     const t = 1_000_000;
-    const roles = createRoleStore();
-    upsertRole(roles, { id: "editor", name: "Editor", plane: "user", description: "" });
-    setRoleGrants(roles, "editor", ["notes:read"]);
+    let held = ["notes:read"];
     const sessions = createSessionStore();
     const issued = await issueSessionWithScopes(
       sessions,
@@ -348,11 +345,12 @@ describe("app auth — scopes follow the source", () => {
     const app = await boot({
       now: () => t,
       sessions,
-      scopes: () => [...scopesForRoles(roles, ["editor"], "user")],
+      scopes: () => held,
     });
     const bearer = `Bearer ${issued.accessToken}`;
     expect((await app.call("/notes", bearer)).status).toBe(200);
-    setRoleGrants(roles, "editor", []);
+    held = [];
+    emitAuthChange({ kind: "grant", userId: "u1" });
     expect((await app.call("/notes", bearer)).status).toBe(403);
   });
 

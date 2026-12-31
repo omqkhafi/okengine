@@ -256,6 +256,14 @@ export function AccessDetail({
             copy={row.creatorId}
             copyLabel={`Copy ${row.creatorId}`}
           />
+          {row.tenantId ? (
+            <FactRow
+              label="Tenant"
+              value={row.tenantId}
+              copy={row.tenantId}
+              copyLabel={`Copy ${row.tenantId}`}
+            />
+          ) : null}
           <FactRow
             label="Created"
             value={formatAccessWhen(row.createdAt, now)}

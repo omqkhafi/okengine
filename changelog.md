@@ -31,7 +31,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - **What a member may do is checked, not only that they are a member.** The creator of a tenant is its `owner`. Adding, changing and removing members needs `tenant:members`, roles need `tenant:roles`, deleting needs `tenant:delete`; `owner` has all three. Nobody gives or takes away scopes they do not hold, the last owner stays, and an unknown role or user is refused. A deleted tenant's id is never reused. `addMember` no longer changes an existing member's role (use `setMemberRole`). `upsertTenantRole` refuses a name declared in code (`owner` and `member` without `gate.auth.tenant.roles`). See [Tenancy](/docs/elements/gate/tenancy).
 - **Removing a member ends their API keys for the tenant** (`keepKeys: true` keeps them), with their sessions there, in one transaction.
 - **An API key works only in the tenant it was made in.** `fx.auth.createApiKey` inside a tenant now stores it (`key.tenantId`). Before: the key had no tenant and worked in any tenant its maker belonged to, and a key that had a tenant could name another. After: naming another is `Forbidden` (`auth:tenants`, `key_tenant`), and a scope the maker had only from the tenant role lasts while the role gives it. `keepKeys: true` keeps the key as it was at removal. A scope the caller cannot give is `Forbidden` with `exceeds_scopes`, not 500. See [Tenancy](/docs/elements/gate/tenancy#api-keys).
-  - **Revoke the keys already made inside a tenant.** They have no tenant stored, so nothing shows which one they came from, and they may carry that tenant's role scopes into another. This is needed by an app with `gate.auth.tenant` whose users create keys with `fx.auth.createApiKey`; their owners make new ones. A key made in the Console has no tenant either: leave those out. Run as the migration role:
+  - **Revoke the keys already made inside a tenant.** They have no tenant stored, so nothing shows which one they came from, and they may carry that tenant's role scopes into another. This is needed by an app with `gate.auth.tenant` whose users create keys with `fx.auth.createApiKey`; their owners make new ones. A key made in the Console before this release has no tenant either: leave those out here, and see **Security · Console** for the ones whose creator is not a user. Run as the migration role:
 
     ```sql
     select id, name, creator_id, scopes, created_at, last_used_at from oke.oke_api_keys
@@ -84,6 +84,16 @@ needed). Large groups add `####` area headings so the list stays scannable.
   - Removed exports: `putVerification`, `findActiveVerification`, `consumeVerification`, `invalidateVerifications`, `wipeSealedOtp`, `bindSessionScopes`, `bindSessionAudience`, `identitySqlExec`, `bindIdentitySqlPersist`, `bindHostIdentitySql`, `bindHostIdentitySqlFromStore`, `requireIdentityTables`, `hydrateIdentityStore`, `persistIdentityUserRow`, `persistIdentityAccountRow`, and the types `IdentitySqlExec` and `HostIdentitySqlRuntime`.
   - `twoFactorVerifications` on the auth method context is now `verifications`.
 - **A renamed auth table or column is refused at boot.** `gate.auth.user` / `account` / `session` / `refreshToken` / `verification` / `apiKeys` with a `modelName` or `fields` other than the default stops an app with a `store.sql`: the engine writes to the default names.
+
+#### Console — Access
+
+- **The Console shows only what the app has.** Before: ten made-up users (`demo@example.com` and others) filled the user pickers, `member`, `staff` and `ops` roles were seeded in memory, and an app named `keel` got that example's scopes, in production too. After: users come from the app's identity store, a page of 25 at a time, found by email, name or id; roles are the ones in `gate.auth.tenant.roles`, read-only, with member counts per tenant. An app with no sign-in has no users; calling through a Gate still works.
+- **A user key needs a real, active user.** In an app with tenants it also names a tenant the user is a member of, and holds at most what the user holds there.
+- **Removed.** `console.access.setRoleGrants` (`POST` role grants and the role editor), the role and invitation APIs of `okengine/auth` (`createRoleStore`, `upsertRole`, `setRoleGrants` and the rest of the role functions, the invite functions), and operator roles (`createOperatorStore`'s `roles` / `roleStore` options, `assignOperatorRoles`). Every operator holds `console:*`.
+- **`oke_operator_roles` is gone** from `okeConsoleTables` (five tables now). Run `oke db generate` and `oke migrate`; acknowledge `OKM1511` when asked: nothing read the table.
+- **`revokeApiKey` and `updateApiKey` return promises.** Add `await`.
+- **A custom `IdentityStore` needs `listUsers`**, and a custom `TenantStore` needs `list` and `countRoles`.
+- **The Console's identity list is now `QUERY /console/flows/identities`** with `search`, `after` and `limit`, and returns `{ signIn, tenancy, users, next }`.
 
 #### Store
 
@@ -801,6 +811,27 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - The run record's `principal` is now the Principal's id (`fx.identity.id`) on every surface: `service:<key id>` for an API key call, `system:<handler>` for a worker or Clock job, the user id for an operator acting as a user. Before, it was the signed-in user (or the operator on the operator plane), so a key call showed the key's creator. The record gains `actor` (and a Parquet column) when the Principal has one: the operator for view-as, the creator for an API key. `subjectId` for crypto-shredding is unchanged.
 
 ### 🔒 Security
+
+#### Console
+
+- **The Console made up users and made keys for them that worked on the app, in v0.24.1 too.** "New API key" for `user_demo` or another seeded id wrote a key into the app's own key store with scopes the Console had invented. A call as such a user ran with them.
+  - **Find the keys whose creator is not an active user,** as the migration role. A key your own server code made with `createApiKey` and a creator id that is not a user is listed too, so read the list before you revoke:
+
+    ```sql
+    select k.id, k.name, k.creator_id, k.tenant_id, k.scopes, k.created_at, k.last_used_at
+    from oke.oke_api_keys k
+    where k.plane = 'user' and k.revoked_at is null
+      and not exists (select 1 from oke.oke_identities i where i.id = k.creator_id and i.status = 'active')
+    order by k.creator_id, k.created_at;
+    ```
+
+  - **Revoke them,** naming the ids you picked. A running app stops them within 60 s:
+
+    ```sql
+    update oke.oke_api_keys set revoked_at = (extract(epoch from now()) * 1000)::bigint
+    where id in ('<key id>') and revoked_at is null;
+    ```
+- **A key change could undo another instance's rotation or scope change, in v0.24.1 too.** Editing, rotating or revoking a key, in the Console or through `fx.auth`, wrote the whole row from one process's copy. It now writes only what was changed, and never to a revoked key.
 
 #### API keys
 

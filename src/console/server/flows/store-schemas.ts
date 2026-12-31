@@ -90,6 +90,8 @@ export const StoreListOut = z.object({
 const StoreRlsAs = {
   asGate: z.string().min(1).optional(),
   asUserId: z.string().min(1).optional(),
+  /** The tenant that user acts in. */
+  asTenantId: z.string().min(1).optional(),
 };
 
 export const StoreRlsOut = z.object({

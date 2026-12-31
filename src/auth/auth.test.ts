@@ -14,7 +14,6 @@ import type { Manifest } from "../manifest/types.ts";
 import {
   assertAttenuated,
   assertCrossPlane,
-  assignOperatorRoles,
   AttenuationError,
   authenticateOperator,
   checkCrossPlane,
@@ -34,7 +33,6 @@ import {
   userPrincipal,
   assertPlaneAccess,
 } from "./index.ts";
-import { createRoleStore, setRoleGrants, scopesForRoles, upsertRole } from "./roles.ts";
 
 describe("API key allowlist", () => {
   test("hostname entry matches the resolved client IP", async () => {
@@ -133,7 +131,7 @@ describe("API key attenuation", () => {
     const rotated = await rotateApiKey(store, created.row.id);
     expect(rotated?.secret).toBeTruthy();
     expect(rotated?.secret).not.toBe(created.secret);
-    const revoked = revokeApiKey(store, created.row.id);
+    const revoked = await revokeApiKey(store, created.row.id);
     expect(revoked?.revokedAt).not.toBeNull();
     expect(await rotateApiKey(store, created.row.id)).toBeNull();
   });
@@ -301,29 +299,7 @@ describe("invoke-as attenuation", () => {
   });
 });
 
-describe("roles are data", () => {
-  test("grants assignable without redeploy", () => {
-    const store = createRoleStore();
-    upsertRole(store, {
-      id: "r1",
-      name: "agent",
-      plane: "user",
-      description: "support agent",
-    });
-    setRoleGrants(store, "r1", ["bookings:list", "bookings:create"]);
-    const scopes = scopesForRoles(store, ["r1"], "user");
-    expect(scopes.has("bookings:list")).toBe(true);
-    // Plane isolation: operator roles ignored for user resolution.
-    upsertRole(store, {
-      id: "r-ops",
-      name: "admin",
-      plane: "operator",
-      description: "ops",
-    });
-    setRoleGrants(store, "r-ops", ["console:store.sql:write"]);
-    expect(scopesForRoles(store, ["r-ops"], "user").size).toBe(0);
-  });
-
+describe("attenuation", () => {
   test("assertAttenuated helper", () => {
     expect(() => assertAttenuated(new Set(["a"]), ["a", "b"], "api key")).toThrow(
       /OKE1403.*: b\./s,
@@ -350,16 +326,10 @@ describe("delegation refusals are one typed error (OKE1403)", () => {
       creatorId: "u1",
       creatorScopes,
     }).catch((err: unknown) => err);
-    const update = (() => {
-      try {
-        updateApiKey(store, key.row.id, {
-          ceiling: creatorScopes,
-          scopes: ["bookings:list"],
-        });
-      } catch (err) {
-        return err;
-      }
-    })();
+    const update = await updateApiKey(store, key.row.id, {
+      ceiling: creatorScopes,
+      scopes: ["bookings:list"],
+    }).catch((err: unknown) => err);
     const invoke = (() => {
       try {
         invokeAs({
@@ -378,94 +348,5 @@ describe("delegation refusals are one typed error (OKE1403)", () => {
       expect((err as OkeError).code).toBe(1403);
       expect((err as AttenuationError).excess).toEqual(["bookings:list"]);
     }
-  });
-});
-
-describe("plane rule at assignment (OKE1402)", () => {
-  function roleStoreWithBoth() {
-    const roles = createRoleStore();
-    upsertRole(roles, {
-      id: "role_ops",
-      name: "ops",
-      plane: "operator",
-      description: "",
-    });
-    upsertRole(roles, {
-      id: "role_member",
-      name: "member",
-      plane: "user",
-      description: "",
-    });
-    return roles;
-  }
-  const PASSWORD = "Correct Horse Battery Staple 1!";
-
-  test("createOperator refuses a user role and creates nothing", async () => {
-    const store = createOperatorStore();
-    const refused = await createOperator(store, {
-      email: "a@example.com",
-      name: "A",
-      password: PASSWORD,
-      roles: ["role_member"],
-      roleStore: roleStoreWithBoth(),
-    }).catch((err: unknown) => err);
-    expect((refused as OkeError).code).toBe(1402);
-    expect(store.operators.size).toBe(0);
-  });
-
-  test("createOperator takes an operator role, and refuses roles with no role store", async () => {
-    const store = createOperatorStore();
-    const op = await createOperator(store, {
-      email: "a@example.com",
-      name: "A",
-      password: PASSWORD,
-      roles: ["role_ops"],
-      roleStore: roleStoreWithBoth(),
-    });
-    expect(store.roles.get(op.id)).toEqual(["role_ops"]);
-
-    await expect(
-      createOperator(store, {
-        email: "b@example.com",
-        name: "B",
-        password: PASSWORD,
-        roles: ["role_ops"],
-      }),
-    ).rejects.toThrow(/roleStore/);
-  });
-
-  test("assignOperatorRoles refuses a user role or an unknown one, and keeps the old roles", async () => {
-    const store = createOperatorStore();
-    const roles = roleStoreWithBoth();
-    const op = await createOperator(store, {
-      email: "a@example.com",
-      name: "A",
-      password: PASSWORD,
-      roles: ["role_ops"],
-      roleStore: roles,
-    });
-    let err: unknown;
-    try {
-      assignOperatorRoles(store, roles, op.id, ["role_ops", "role_member"]);
-    } catch (e) {
-      err = e;
-    }
-    expect((err as OkeError).code).toBe(1402);
-    expect(() => assignOperatorRoles(store, roles, op.id, ["role_missing"])).toThrow(
-      /unknown role/,
-    );
-    expect(store.roles.get(op.id)).toEqual(["role_ops"]);
-  });
-
-  test("an operator scope on a user role is refused when the grant is set", () => {
-    const roles = roleStoreWithBoth();
-    let err: unknown;
-    try {
-      setRoleGrants(roles, "role_member", ["console:store.sql:read"]);
-    } catch (e) {
-      err = e;
-    }
-    expect((err as OkeError).code).toBe(1402);
-    expect(roles.grants.get("role_member")?.size).toBe(0);
   });
 });

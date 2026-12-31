@@ -11,20 +11,19 @@ const manifest: Manifest = {
     "rate:http": { kind: "rate", max: 1, per: "1m" },
   },
 };
-const identities = [
-  { id: "u1", scopes: ["role_member"], tenantId: "acme" },
-  { id: "u2", scopes: ["other"] },
-  { id: "u3", scopes: ["role_member"], status: "disabled" },
-];
+const user = { id: "u1", all: ["role_member"], tenantId: "acme" };
 
 describe("resolveViewAs", () => {
   test("a user brings their own scopes and tenant", () => {
-    expect(resolveViewAs({ asUserId: "u1", identities, manifest })).toEqual({
+    expect(resolveViewAs({ user, manifest })).toEqual({
       gate: "member",
       userId: "u1",
       scopes: ["role_member"],
       tenantId: "acme",
     });
+    expect(resolveViewAs({ user: { ...user, tenantId: null }, manifest })).not.toHaveProperty(
+      "tenantId",
+    );
   });
 
   test("a gate brings its scopes and no user", () => {
@@ -37,16 +36,19 @@ describe("resolveViewAs", () => {
     expect(resolveViewAs({ asGate: "public" })).toEqual({ gate: "public", userId: "", scopes: [] });
   });
 
-  test("nobody for the operator, an unknown or disabled user, and a rate gate", () => {
-    for (const input of [
-      {},
-      { asUserId: "ghost" },
-      { asUserId: "u2" },
-      { asUserId: "u3" },
-      { asGate: "rate:http" },
-      { asGate: "missing" },
-    ]) {
-      expect(resolveViewAs({ ...input, identities, manifest })).toBeNull();
+  test("a user no gate fits is still that user, never the operator", () => {
+    expect(resolveViewAs({ user: { id: "u2", all: ["other"], tenantId: null }, manifest })).toEqual(
+      {
+        gate: "",
+        userId: "u2",
+        scopes: ["other"],
+      },
+    );
+  });
+
+  test("nobody for the operator, and a rate or unknown gate", () => {
+    for (const input of [{}, { asGate: "rate:http" }, { asGate: "missing" }]) {
+      expect(resolveViewAs({ ...input, manifest })).toBeNull();
     }
   });
 });

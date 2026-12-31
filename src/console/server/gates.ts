@@ -7,15 +7,8 @@
  * ephemeral memory KV so production counters are untouched.
  */
 
-import { createApiKeyStore, type ApiKeyStore } from "../../auth/index.ts";
-import {
-  createRoleStore,
-  listRoleGrants,
-  scopesForRoles,
-  setRoleGrants,
-  upsertRole,
-  type RoleStore,
-} from "../../auth/roles.ts";
+import type { ApiKeyStore } from "../../auth/index.ts";
+import { canGrant } from "../../auth/scopes.ts";
 import { memoryKvDriver } from "../../drivers/memory.ts";
 import {
   createGateRuntime,
@@ -33,16 +26,16 @@ import { statusForFailure } from "../../compiler/response.ts";
 import { gateDenialFailure } from "../../kernel/index.ts";
 import { diffManifest } from "../../manifest/diff.ts";
 import type { Gate as ManifestGate, Manifest, ManifestChange } from "../../manifest/types.ts";
-import { defaultMemberIdentityIds } from "./dev-identities.ts";
+import type { DirectoryRole } from "./directory.ts";
 
-/** Identity slice needed for Gates (avoids circular import with state). */
-export interface GatesIdentity {
-  readonly id: string;
-  readonly email: string;
-  readonly name: string;
+/** A user the simulator evaluates: what they hold signed in. */
+export interface GatesUser {
   readonly status: "active" | "disabled";
   readonly scopes: readonly string[];
 }
+
+/** Look a user up by id, in a tenant or outside any. */
+export type FindGatesUser = (id: string, tenantId: string | null) => Promise<GatesUser | undefined>;
 
 /** Principal kinds in the Gates inquiry (console §9.7). */
 export type GatePrincipalKind = "role" | "key" | "user";
@@ -87,9 +80,6 @@ export interface ConsolePrincipalRow {
   readonly name: string;
   readonly plane: "user" | "operator";
   readonly scopes: readonly string[];
-  /** Role membership count (roles only). */
-  readonly memberCount?: number;
-  readonly email?: string;
 }
 
 /** Operator holding an application scope — violation, never a normal row. */
@@ -104,8 +94,8 @@ export interface ConsolePlaneViolation {
 /** Continuous security audit findings (console §9.7). */
 export interface ConsoleGateAudit {
   readonly unguardedFlows: readonly string[];
+  /** Actions no role in code grants; empty for an app that declares no roles. */
   readonly orphanPermissions: readonly string[];
-  readonly emptyRoles: readonly string[];
   readonly unattachedGates: readonly string[];
 }
 
@@ -126,6 +116,8 @@ export interface SimulateGatesInput {
   readonly principal: {
     readonly kind: GatePrincipalKind;
     readonly id: string;
+    /** Users only: the tenant they act in. */
+    readonly tenantId?: string;
   };
   readonly meta?: {
     readonly ip?: string;
@@ -152,15 +144,9 @@ export interface SimulateGatesResult {
 /** Options for {@link projectGatesPanel}. */
 export interface ProjectGatesOptions {
   readonly manifest: Manifest | null;
-  readonly roles: RoleStore;
+  /** Roles written in code. */
+  readonly roles: readonly DirectoryRole[];
   readonly apiKeys: ApiKeyStore;
-  readonly identities: readonly GatesIdentity[];
-  /** operatorId → role ids. */
-  readonly operatorRoles: ReadonlyMap<string, readonly string[]>;
-  /** operatorId → { name, email }. */
-  readonly operators: ReadonlyMap<string, { readonly name: string; readonly email: string }>;
-  /** roleId → member principal ids (users + operators). */
-  readonly roleMembers: ReadonlyMap<string, readonly string[]>;
   /** Previous Manifest for deploy-diff widenings (optional). */
   readonly previousManifest?: Manifest | null;
 }
@@ -170,9 +156,9 @@ export interface SimulateGatesOptions extends SimulateGatesInput {
   readonly manifest: Manifest | null;
   /** Live GateRuntime from boot (A) — preferred. */
   readonly gateRuntime: GateRuntime | null;
-  readonly roles: RoleStore;
+  readonly roles: readonly DirectoryRole[];
   readonly apiKeys: ApiKeyStore;
-  readonly identities: readonly GatesIdentity[];
+  readonly findUser: FindGatesUser;
   readonly now?: () => number;
 }
 
@@ -194,7 +180,6 @@ export function projectGatesPanel(options: ProjectGatesOptions): GatesPanelProje
     flows,
     gates,
     roles: options.roles,
-    roleMembers: options.roleMembers,
   });
   const widenings = projectWidenings(options.previousManifest ?? null, manifest);
 
@@ -234,7 +219,7 @@ export async function simulateGates(options: SimulateGatesOptions): Promise<Simu
   }
 
   const names = [...(flow.gates ?? [])];
-  const resolved = resolvePrincipalContext(options);
+  const resolved = await resolvePrincipalContext(options);
   if (!resolved) {
     return {
       flowId: options.flowId,
@@ -311,9 +296,10 @@ export async function powersForPrincipal(options: {
   readonly id: string;
   readonly manifest: Manifest | null;
   readonly gateRuntime: GateRuntime | null;
-  readonly roles: RoleStore;
+  readonly tenantId?: string;
+  readonly roles: readonly DirectoryRole[];
   readonly apiKeys: ApiKeyStore;
-  readonly identities: readonly GatesIdentity[];
+  readonly findUser: FindGatesUser;
   readonly now?: () => number;
 }): Promise<{
   readonly scopes: readonly string[];
@@ -323,9 +309,10 @@ export async function powersForPrincipal(options: {
   const flows = projectFlows(options.manifest);
   let scopes: string[] = [];
   if (options.kind === "user") {
-    scopes = [...(options.identities.find((u) => u.id === options.id)?.scopes ?? [])];
+    const user = await options.findUser(options.id, options.tenantId ?? null);
+    scopes = [...(user?.scopes ?? [])];
   } else if (options.kind === "role") {
-    scopes = [...(options.roles.grants.get(options.id) ?? [])];
+    scopes = [...(options.roles.find((r) => r.name === options.id)?.scopes ?? [])];
   } else {
     scopes = [...(options.apiKeys.keys.get(options.id)?.scopes ?? [])];
   }
@@ -341,12 +328,16 @@ export async function powersForPrincipal(options: {
     }
     const result = await simulateGates({
       flowId: flow.flowId,
-      principal: { kind: options.kind, id: options.id },
+      principal: {
+        kind: options.kind,
+        id: options.id,
+        ...(options.tenantId !== undefined ? { tenantId: options.tenantId } : {}),
+      },
       manifest: options.manifest,
       gateRuntime: options.gateRuntime,
       roles: options.roles,
       apiKeys: options.apiKeys,
-      identities: options.identities,
+      findUser: options.findUser,
       now: options.now,
     });
     if (result.allowed) allowedFlowIds.push(flow.flowId);
@@ -377,52 +368,6 @@ export async function createManifestGateRuntime(
       await kv.close();
     },
   };
-}
-
-/**
- * Seed a RoleStore + ApiKeyStore for Console / tests (console §3.2–3.3).
- */
-export function createDefaultGateAuthStores(): {
-  readonly roles: RoleStore;
-  readonly apiKeys: ApiKeyStore;
-  readonly roleMembers: Map<string, string[]>;
-} {
-  const roles = createRoleStore();
-  upsertRole(roles, {
-    id: "role_member",
-    name: "member",
-    plane: "user",
-    description: "Verified members",
-  });
-  upsertRole(roles, {
-    id: "role_staff",
-    name: "staff",
-    plane: "user",
-    description: "Staff",
-  });
-  upsertRole(roles, {
-    id: "role_ops",
-    name: "ops",
-    plane: "operator",
-    description: "Console operators",
-  });
-  setRoleGrants(roles, "role_member", ["member"]);
-  setRoleGrants(roles, "role_staff", ["member"]);
-  setRoleGrants(roles, "role_ops", [
-    "console:store.sql:read",
-    "console:store.sql:write",
-    "console:flows:invoke-as",
-  ]);
-
-  const apiKeys = createApiKeyStore();
-
-  const roleMembers = new Map<string, string[]>([
-    ["role_member", defaultMemberIdentityIds()],
-    ["role_staff", []],
-    ["role_ops", []],
-  ]);
-
-  return { roles, apiKeys, roleMembers };
 }
 
 // ── internals ──────────────────────────────────────────────────────────────
@@ -502,29 +447,13 @@ function projectPrincipals(options: ProjectGatesOptions): {
   const principals: ConsolePrincipalRow[] = [];
   const violations: ConsolePlaneViolation[] = [];
 
-  for (const role of options.roles.roles.values()) {
-    const scopes = [...(options.roles.grants.get(role.id) ?? [])].sort();
-    if (role.plane === "operator") {
-      const appScopes = scopes.filter(isApplicationScope);
-      if (appScopes.length > 0) {
-        // Role itself is poisoned — surface as violation via synthetic id.
-        violations.push({
-          kind: "operator-application-scope",
-          operatorId: `role:${role.id}`,
-          name: `role ${role.name}`,
-          email: "",
-          applicationScopes: appScopes,
-        });
-        continue;
-      }
-    }
+  for (const role of options.roles) {
     principals.push({
       kind: "role",
-      id: role.id,
+      id: role.name,
       name: role.name,
-      plane: role.plane,
-      scopes,
-      memberCount: options.roleMembers.get(role.id)?.length ?? 0,
+      plane: "user",
+      scopes: [...role.scopes].sort(),
     });
   }
 
@@ -552,33 +481,6 @@ function projectPrincipals(options: ProjectGatesOptions): {
     });
   }
 
-  for (const user of options.identities) {
-    principals.push({
-      kind: "user",
-      id: user.id,
-      name: user.name,
-      plane: "user",
-      scopes: [...user.scopes].sort(),
-      email: user.email,
-    });
-  }
-
-  // Operators: only those with clean console scopes appear… but Access owns
-  // operator listing. Gates only surfaces the violation when they hold app scopes.
-  for (const [operatorId, roleIds] of options.operatorRoles) {
-    const scopes = [...scopesForRoles(options.roles, roleIds, "operator")].sort();
-    const appScopes = scopes.filter(isApplicationScope);
-    if (appScopes.length === 0) continue;
-    const op = options.operators.get(operatorId);
-    violations.push({
-      kind: "operator-application-scope",
-      operatorId,
-      name: op?.name ?? operatorId,
-      email: op?.email ?? "",
-      applicationScopes: appScopes,
-    });
-  }
-
   principals.sort((a, b) => {
     const kindOrder = { role: 0, key: 1, user: 2 } as const;
     const d = kindOrder[a.kind] - kindOrder[b.kind];
@@ -592,22 +494,15 @@ function buildAudit(options: {
   readonly moduleActions: readonly string[];
   readonly flows: readonly ConsoleFlowGatesRow[];
   readonly gates: readonly ConsoleGateDefRow[];
-  readonly roles: RoleStore;
-  readonly roleMembers: ReadonlyMap<string, readonly string[]>;
+  readonly roles: readonly DirectoryRole[];
 }): ConsoleGateAudit {
-  const granted = new Set<string>();
-  for (const row of listRoleGrants(options.roles)) {
-    granted.add(row.action);
-  }
-
-  const orphanPermissions = options.moduleActions
-    .filter((a) => !granted.has(a))
-    .sort((a, b) => a.localeCompare(b));
-
-  const emptyRoles = [...options.roles.roles.values()]
-    .filter((r) => (options.roleMembers.get(r.id)?.length ?? 0) === 0)
-    .map((r) => r.id)
-    .sort((a, b) => a.localeCompare(b));
+  const granted = options.roles.flatMap((role) => role.scopes);
+  const orphanPermissions =
+    options.roles.length === 0
+      ? []
+      : options.moduleActions
+          .filter((action) => !canGrant(granted, [action]))
+          .sort((a, b) => a.localeCompare(b));
 
   const unattachedGates = options.gates
     .filter((g) => g.attachedTo.length === 0)
@@ -619,7 +514,6 @@ function buildAudit(options: {
   return {
     unguardedFlows,
     orphanPermissions,
-    emptyRoles,
     unattachedGates,
   };
 }
@@ -630,48 +524,27 @@ function projectWidenings(before: Manifest | null, after: Manifest | null): Mani
   return diff.changes.filter((c) => c.category === "permission-widening");
 }
 
-function resolvePrincipalContext(options: SimulateGatesOptions): {
+async function resolvePrincipalContext(options: SimulateGatesOptions): Promise<{
   readonly ctx: GatePolicyContext;
-} | null {
-  const { kind, id } = options.principal;
+} | null> {
+  const { kind, id, tenantId } = options.principal;
   if (kind === "user") {
-    const user = options.identities.find((u) => u.id === id);
+    const user = await options.findUser(id, tenantId ?? null);
     if (!user || user.status === "disabled") return null;
     return {
       ctx: {
-        auth: {
-          userId: user.id,
-          scopes: new Set(user.scopes),
-          verified: true,
-        },
+        auth: { userId: id, scopes: new Set(user.scopes), verified: true },
         operator: { id: null },
-        meta: {
-          ip: options.meta?.ip,
-          userId: user.id,
-        },
+        meta: { ip: options.meta?.ip, userId: id },
       },
     };
   }
   if (kind === "role") {
-    const role = options.roles.roles.get(id);
+    const role = options.roles.find((r) => r.name === id);
     if (!role) return null;
-    const scopes = options.roles.grants.get(id) ?? new Set();
-    if (role.plane === "operator") {
-      return {
-        ctx: {
-          auth: { userId: null, scopes: new Set(), verified: false },
-          operator: { id: `role:${id}` },
-          meta: { ip: options.meta?.ip },
-        },
-      };
-    }
     return {
       ctx: {
-        auth: {
-          userId: `role:${id}`,
-          scopes: new Set(scopes),
-          verified: scopes.has("member") || scopes.size > 0,
-        },
+        auth: { userId: `role:${id}`, scopes: new Set(role.scopes), verified: true },
         operator: { id: null },
         meta: { ip: options.meta?.ip, userId: `role:${id}` },
       },

@@ -3,13 +3,8 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import {
-  createApiKeyStore,
-  createOperatorInviteStore,
-  createOperatorStore,
-  createSessionStore,
-} from "../../auth/index.ts";
-import { createRoleStore, upsertRole } from "../../auth/roles.ts";
+import { createApiKeyStore, createOperatorStore, createSessionStore } from "../../auth/index.ts";
+import { createIdentityStore } from "../../auth/identity.ts";
 import { AUTH_TABLES } from "../../auth/tables.ts";
 import { PII_MASK } from "../../elements/store/classify.ts";
 import {
@@ -22,7 +17,20 @@ import {
   requireConsoleAuthStore,
   type ConsoleAuthStoreSource,
 } from "./auth-store.ts";
+import { createDirectory } from "./directory.ts";
 import { projectStoresList } from "./store.ts";
+
+const IDENTITIES = createIdentityStore();
+await IDENTITIES.createUser({
+  id: "user_demo",
+  email: "demo@example.com",
+  name: "Demo",
+  emailVerified: true,
+  status: "active",
+  createdAt: 1,
+  updatedAt: 1,
+  extra: {},
+});
 
 function source(partial?: Partial<ConsoleAuthStoreSource>): ConsoleAuthStoreSource {
   const operators = createOperatorStore();
@@ -40,30 +48,11 @@ function source(partial?: Partial<ConsoleAuthStoreSource>): ConsoleAuthStoreSour
     passwordHash: "argon2id$secret",
     loginEnabled: true,
   });
-  operators.roles.set("op_1", ["role_ops"]);
-  const roles = createRoleStore();
-  upsertRole(roles, {
-    id: "role_ops",
-    name: "ops",
-    plane: "operator",
-    description: "Console operators",
-  });
-  roles.grants.set("role_ops", new Set(["console:store.sql:read"]));
   return {
     operators,
     sessions: createSessionStore(),
-    roles,
     apiKeys: createApiKeyStore(),
-    invites: createOperatorInviteStore(),
-    identities: [
-      {
-        id: "user_demo",
-        email: "demo@example.com",
-        name: "Demo User",
-        status: "active",
-        scopes: ["member"],
-      },
-    ],
+    directory: createDirectory({ identities: IDENTITIES }),
     ...partial,
   };
 }
@@ -154,7 +143,7 @@ describe("console auth store", () => {
     expect(clear.masked).toBe(false);
   });
 
-  test("query projects operators, identities, and roles", async () => {
+  test("query projects operators and the app's identities", async () => {
     const src = source();
     const ops = await queryConsoleAuthStore(src, {
       ref: CONSOLE_AUTH_STORE_REF,
@@ -169,12 +158,6 @@ describe("console auth store", () => {
       revealPii: true,
     });
     expect(identities.rows?.[0]?.id).toBe("user_demo");
-
-    const roles = await queryConsoleAuthStore(src, {
-      ref: CONSOLE_AUTH_STORE_REF,
-      child: AUTH_TABLES.roles,
-    });
-    expect(roles.rows?.some((r) => r.id === "role_ops")).toBe(true);
   });
 
   test("the indexes folder lists the declared keys", async () => {

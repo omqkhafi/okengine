@@ -3,6 +3,7 @@
  */
 
 import type { PasswordHashOptions } from "../runtime/types.ts";
+import { pageInMemory, type Page, type PageQuery } from "./page.ts";
 import { createBunCrypto } from "../runtime/primitives.ts";
 import { assertNotBreached, type BreachCheckFn } from "./breach-check.ts";
 import { assertPasswordPolicy, type PasswordPolicyOptions } from "./password-policy.ts";
@@ -43,6 +44,8 @@ export interface IdentityStore {
   /** By normalized email ({@link normalizeEmail}). */
   findUserByEmail(email: string): Promise<UserIdentityRow | undefined>;
   findAccount(provider: string, providerAccountId: string): Promise<UserAccountRow | undefined>;
+  /** One page of users, in id order. */
+  listUsers(query: PageQuery): Promise<Page<UserIdentityRow>>;
   /**
    * Add a user, with its first sign-in method in the same transaction.
    *
@@ -92,6 +95,10 @@ export function createIdentityStore(): IdentityStore {
     async findAccount(provider, providerAccountId) {
       const row = byProvider(provider, providerAccountId);
       return row === undefined ? undefined : { ...row };
+    },
+    async listUsers(query) {
+      const page = pageInMemory(users.values(), query, (row) => [row.email, row.name]);
+      return { rows: page.rows.map(copy), next: page.next };
     },
     async createUser(user, account) {
       if (byEmail(user.email) !== undefined) {

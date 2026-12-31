@@ -5,7 +5,6 @@
 import { useMemo, useState, type JSX } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import type { Manifest } from "../../../../../../manifest/types.ts";
-import type { FlowIdentity } from "@/client.ts";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -20,6 +19,8 @@ import {
   queryGatePolicyChoices,
   queryGateUserChoices,
   type QueryGateMode,
+  type QueryGateUserChoice,
+  type RlsPickerValue,
 } from "@/features/store/lib/query-gate.ts";
 import { mergeRlsGateCatalog, rlsGateCatalog } from "@/features/store/lib/rls-gate-catalog.ts";
 import {
@@ -30,17 +31,14 @@ import {
   GatePickerHeading,
   type GateAsTab,
 } from "@/features/store/query/query-gate-parts.tsx";
+import { useFlowsIdentities } from "../data/use-flows-invoke.ts";
 
 /** Current Call API invoke-as pick. */
-export type CallInvokeAs = {
-  readonly asGate: string | null;
-  readonly asUserId: string | null;
-};
+export type CallInvokeAs = RlsPickerValue;
 
 /** Props for {@link CallIdentityMenu}. */
 export interface CallIdentityMenuProps {
   readonly manifest: Manifest | null;
-  readonly identities: readonly FlowIdentity[];
   readonly value: CallInvokeAs;
   readonly onChange: (next: CallInvokeAs) => void;
 }
@@ -49,19 +47,12 @@ export interface CallIdentityMenuProps {
  * Toolbar label for the current invoke-as pick.
  *
  * @param value - Gate + optional user
- * @param identities - Seeded identities
  */
-export function callInvokeAsToolbarLabel(
-  value: CallInvokeAs,
-  identities: readonly FlowIdentity[],
-): string {
-  const mode = queryGateMode(value.asGate);
+export function callInvokeAsToolbarLabel(value: CallInvokeAs): string {
+  const mode = queryGateMode(value.asGate, value.asUserId);
   if (mode === "operator") return "Operator";
   if (mode === "public") return "Public";
-  if (value.asUserId) {
-    const user = identities.find((row) => row.id === value.asUserId);
-    return user?.name ?? value.asUserId;
-  }
+  if (value.asUserId) return value.asUserLabel ?? value.asUserId;
   return value.asGate ? `As · ${value.asGate}` : "As";
 }
 
@@ -71,7 +62,7 @@ export function callInvokeAsToolbarLabel(
  * @param value - Gate + optional user
  */
 export function callInvokeAsReady(value: CallInvokeAs): boolean {
-  const mode = queryGateMode(value.asGate);
+  const mode = queryGateMode(value.asGate, value.asUserId);
   if (mode === "operator" || mode === "public") return true;
   return Boolean(value.asUserId || value.asGate);
 }
@@ -83,27 +74,44 @@ export function callInvokeAsReady(value: CallInvokeAs): boolean {
  */
 export function CallIdentityMenu({
   manifest,
-  identities,
   value,
   onChange,
 }: CallIdentityMenuProps): JSX.Element {
   const gatesQuery = useGates(true);
+  const [userSearch, setUserSearch] = useState("");
+  const identitiesPage = useFlowsIdentities(userSearch).data;
   const catalog = useMemo(
     () => mergeRlsGateCatalog(rlsGateCatalog(manifest), gatesQuery.data ?? null),
     [manifest, gatesQuery.data],
   );
   const policies = useMemo(() => queryGatePolicyChoices(catalog), [catalog]);
-  const users = useMemo(() => queryGateUserChoices(identities, catalog), [identities, catalog]);
+  const users = useMemo(
+    () => queryGateUserChoices(identitiesPage?.users ?? [], catalog, identitiesPage?.tenancy),
+    [identitiesPage, catalog],
+  );
   const publicDetail =
     catalog.gates.find((gate) => gate.kind === "public")?.description ??
     "Intentionally unauthenticated.";
-  const mode = queryGateMode(value.asGate);
-  const active = value.asGate !== null;
+  const mode = queryGateMode(value.asGate, value.asUserId);
+  const active = value.asGate !== null || value.asUserId !== null;
   const [asTab, setAsTab] = useState<GateAsTab>(value.asUserId ? "user" : "policy");
   const selectedPolicy = policies.find((policy) => policy.id === value.asGate) ?? null;
   const selectedUser =
-    users.find((user) => user.id === value.asUserId && user.gate === value.asGate) ?? null;
-  const asEnabled = policies.length > 0 || users.length > 0;
+    users.find(
+      (user) =>
+        user.userId === value.asUserId && (user.tenantId ?? null) === (value.asTenantId ?? null),
+    ) ?? null;
+  const signIn = identitiesPage?.signIn ?? false;
+  const asEnabled = policies.length > 0 || signIn;
+
+  const pickUser = (user: QueryGateUserChoice): void => {
+    onChange({
+      asGate: user.gate || null,
+      asUserId: user.userId,
+      asTenantId: user.tenantId,
+      asUserLabel: user.label,
+    });
+  };
 
   const selectMode = (next: QueryGateMode): void => {
     if (next === "operator") {
@@ -115,11 +123,12 @@ export function CallIdentityMenu({
       return;
     }
     if (mode === "as") return;
-    const fallback = selectedPolicy?.id ?? policies[0]?.id ?? users[0]?.gate ?? null;
-    if (fallback === null) return;
-    if (users[0] && fallback === users[0].gate && policies.length === 0) {
-      setAsTab("user");
-      onChange({ asGate: users[0].gate, asUserId: users[0].id });
+    const fallback = selectedPolicy?.id ?? policies[0]?.id ?? null;
+    if (fallback === null) {
+      if (users[0]) {
+        setAsTab("user");
+        pickUser(users[0]);
+      }
       return;
     }
     setAsTab("policy");
@@ -140,7 +149,9 @@ export function CallIdentityMenu({
               active && "text-sky-800 dark:text-sky-300",
             )}
             aria-label={
-              active ? `Invoke as Gate ${value.asGate}` : "Invoke as Operator (bypass gates)"
+              active
+                ? `Invoke as ${callInvokeAsToolbarLabel(value)}`
+                : "Invoke as Operator (bypass gates)"
             }
             data-slot="call-api-identity"
           >
@@ -149,7 +160,7 @@ export function CallIdentityMenu({
               data-icon="inline-start"
               className="size-3.5"
             />
-            <span className="truncate">{callInvokeAsToolbarLabel(value, identities)}</span>
+            <span className="truncate">{callInvokeAsToolbarLabel(value)}</span>
           </Button>
         )}
       />
@@ -197,19 +208,23 @@ export function CallIdentityMenu({
             users={users}
             asGate={value.asGate}
             asUserId={selectedUser?.id ?? null}
+            signIn={signIn}
+            userSearch={userSearch}
+            onUserSearch={setUserSearch}
+            moreUsers={identitiesPage?.next != null}
             onSelectPolicy={(policy) => {
               setAsTab("policy");
               onChange({ asGate: policy.id, asUserId: null });
             }}
             onSelectUser={(user) => {
               setAsTab("user");
-              onChange({ asGate: user.gate, asUserId: user.id });
+              pickUser(user);
             }}
             hint={
               selectedUser ? (
                 <p className="border-t border-border/60 px-2 py-2 text-[10px] leading-relaxed text-muted-foreground">
-                  Calls as <span className="font-medium text-foreground">{selectedUser.label}</span>{" "}
-                  via <span className="font-mono">{value.asGate}</span>.
+                  Calls as <span className="font-medium text-foreground">{selectedUser.label}</span>
+                  .<span className="block">{selectedUser.detail}</span>
                 </p>
               ) : selectedPolicy ? (
                 <p className="border-t border-border/60 px-2 py-2 text-[10px] leading-relaxed text-muted-foreground">

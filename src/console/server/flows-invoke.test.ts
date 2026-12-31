@@ -19,6 +19,7 @@ import { createTestApp } from "../../test/create-test-app.ts";
 import type { Manifest } from "../../manifest/types.ts";
 import { FLOWS_TEST_MANIFEST } from "../ui-next/src/features/flows/fixture.ts";
 import { bindHostInvokeUserFlow } from "./invoke-user-flow.ts";
+import { directoryOf } from "./directory.fixture.ts";
 import { issueSession } from "../../auth/sessions.ts";
 import { startConsoleApp } from "./serve.ts";
 import { setManifest } from "./state.ts";
@@ -131,6 +132,12 @@ async function bootInvokeHost() {
   return app;
 }
 
+/** The app's users: the first may book, the second may not. */
+const PEOPLE = [
+  { id: "user_demo", scopes: ["booking:create", "member"] },
+  { id: "user_member", scopes: ["member"] },
+];
+
 describe("console flows invoke", () => {
   test("fails closed when host invoke is not configured", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "oke-console-flows-unbound-"));
@@ -144,6 +151,7 @@ describe("console flows invoke", () => {
     try {
       setManifest(handle.state, FLOWS_TEST_MANIFEST);
       const auth = await claimOperator(handle);
+      handle.state.directory = await directoryOf(PEOPLE);
 
       const invokeRes = await handle.app.fetch(
         new Request("http://console.test/console/flows/invoke", {
@@ -181,18 +189,22 @@ describe("console flows invoke", () => {
       setManifest(handle.state, BOOKING_INVOKE_MANIFEST);
       handle.state.invokeUserFlow = bindHostInvokeUserFlow(host);
       const auth = await claimOperator(handle);
+      handle.state.directory = await directoryOf(PEOPLE);
 
       const idsRes = await handle.app.fetch(
         new Request("http://console.test/console/flows/identities", {
-          headers: auth,
+          method: "QUERY",
+          headers: { ...auth, "content-type": "application/json" },
+          body: "{}",
         }),
       );
       expect(idsRes.status).toBe(200);
       const idsBody = (await idsRes.json()) as {
-        data: { identities: Array<{ id: string }> };
+        data: { signIn: boolean; users: Array<{ id: string }> };
       };
-      expect(idsBody.data.identities.length).toBeGreaterThan(0);
-      const asUserId = idsBody.data.identities[0]!.id;
+      expect(idsBody.data.signIn).toBe(true);
+      expect(idsBody.data.users.map((user) => user.id)).toEqual(["user_demo", "user_member"]);
+      const asUserId = idsBody.data.users[0]!.id;
 
       const invokeRes = await handle.app.fetch(
         new Request("http://console.test/console/flows/invoke", {
@@ -253,11 +265,10 @@ describe("console flows invoke", () => {
         return bound(input);
       };
       const auth = await claimOperator(handle);
+      handle.state.directory = await directoryOf(PEOPLE);
 
-      const demo = handle.state.identities.find((i) => i.id === "user_demo")!;
-      const memberId = handle.state.identities.find((i) => i.id === "user_member")!;
-      expect(demo.scopes).toContain("booking:create");
-      expect(memberId.scopes).not.toContain("booking:create");
+      const demo = PEOPLE[0]!;
+      const memberId = PEOPLE[1]!;
 
       const asDemo = await handle.app.fetch(
         new Request("http://console.test/console/flows/invoke", {
@@ -352,6 +363,7 @@ describe("console flows invoke", () => {
       setManifest(handle.state, manifest);
       handle.state.invokeUserFlow = bindHostInvokeUserFlow(host);
       const auth = await claimOperator(handle);
+      handle.state.directory = await directoryOf(PEOPLE);
 
       const invokeRes = await handle.app.fetch(
         new Request("http://console.test/console/flows/invoke", {
@@ -391,6 +403,7 @@ describe("console flows invoke", () => {
       setManifest(handle.state, FLOWS_TEST_MANIFEST);
       handle.state.invokeUserFlow = bindHostInvokeUserFlow(host);
       const auth = await claimOperator(handle);
+      handle.state.directory = await directoryOf(PEOPLE);
 
       const asOperator = await handle.app.fetch(
         new Request("http://console.test/console/flows/invoke", {
@@ -446,6 +459,7 @@ describe("console flows invoke", () => {
     try {
       handle.state.invokeUserFlow = bindHostInvokeUserFlow(host);
       const auth = await claimOperator(handle);
+      handle.state.directory = await directoryOf(PEOPLE);
 
       const denied = await handle.app.fetch(
         new Request("http://console.test/console/flows/invoke", {
@@ -518,6 +532,7 @@ describe("console flows invoke", () => {
         status: 200,
       });
       const auth = await claimOperator(handle);
+      handle.state.directory = await directoryOf(PEOPLE);
 
       const maskedRes = await handle.app.fetch(
         new Request("http://console.test/console/flows/invoke", {
@@ -660,6 +675,7 @@ describe("console flows invoke", () => {
       setManifest(handle.state, manifest);
       handle.state.invokeUserFlow = bindHostInvokeUserFlow(host);
       const auth = await claimOperator(handle);
+      handle.state.directory = await directoryOf(PEOPLE);
 
       const maskedRes = await handle.app.fetch(
         new Request("http://console.test/console/flows/invoke", {
@@ -742,6 +758,7 @@ describe("console flows invoke", () => {
       setManifest(handle.state, manifest);
       handle.state.invokeUserFlow = bindHostInvokeUserFlow(host);
       const auth = await claimOperator(handle);
+      handle.state.directory = await directoryOf(PEOPLE);
 
       const firstRes = await handle.app.fetch(
         new Request("http://console.test/console/flows/invoke", {
@@ -825,6 +842,7 @@ describe("console flows invoke — the view-as ceiling", () => {
     });
     const host = await bootInvokeHost();
     setManifest(handle.state, manifest);
+    handle.state.directory = await directoryOf(PEOPLE);
     const seen: InvokeUserFlowInput[] = [];
     const bound = bindHostInvokeUserFlow(host);
     handle.state.invokeUserFlow = async (input) => {
@@ -937,16 +955,15 @@ describe("console flows invoke — the view-as ceiling", () => {
   test("the identity runs with its own scopes and tenant, never the operator's", async () => {
     const { handle, host, seen } = await setup();
     try {
-      handle.state.identities.push({
-        id: "user_acme",
-        email: "acme@example.com",
-        name: "Acme user",
-        status: "active",
-        scopes: ["member", "booking:create"],
-        tenantId: "acme",
-      });
+      handle.state.directory = await directoryOf([
+        { id: "user_acme", scopes: ["member", "booking:create"], tenant: "acme" },
+      ]);
       const who = await credential(handle, ["console:*", "console:sql", "console:team"]);
-      const res = await invoke(handle, who.headers, { ...WRITE, asUserId: "user_acme" });
+      const res = await invoke(handle, who.headers, {
+        ...WRITE,
+        asUserId: "user_acme",
+        asTenantId: "acme",
+      });
       expect(res.status).toBe(200);
       const [call] = seen;
       expect([...call!.principal.scopes].sort()).toEqual(["booking:create", "member"]);

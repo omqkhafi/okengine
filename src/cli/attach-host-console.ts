@@ -9,6 +9,7 @@
  */
 
 import { pathToFileURL } from "node:url";
+import { createDirectory } from "../console/server/directory.ts";
 import { bindHostInvokeUserFlow } from "../console/server/invoke-user-flow.ts";
 import { bindAiRuntime, type ConsoleState } from "../console/server/state.ts";
 import type { OkeApp } from "../kernel/app.ts";
@@ -69,6 +70,16 @@ export async function attachHostToConsole(
   if (vault) options.state.vaultRuntime = vault;
   const ai = host.elements?.ai ?? host.bootResult?.ai;
   if (ai) bindAiRuntime(options.state, ai);
+  const auth = host.gateAuth;
+  if (auth) {
+    const liveScopes = host.authBinding?.liveScopes;
+    options.state.directory = createDirectory({
+      identities: auth.identities,
+      ...(liveScopes ? { liveScopes } : {}),
+      ...(auth.tenant ? { tenant: auth.tenant } : {}),
+      ...(auth.tenantStore ? { tenantStore: auth.tenantStore } : {}),
+    });
+  }
   const hostKeys = host.apiKeys;
   if (hostKeys) {
     // Host `gate.auth.apiKeyStore` is the durable store (`oke_api_keys` on
@@ -81,6 +92,7 @@ export async function attachHostToConsole(
       options.state.invokeUserFlow = null;
       options.state.storeRuntime = null;
       options.state.vaultRuntime = null;
+      options.state.directory = null;
       options.state.aiRuntime = null;
       await host.stop();
     },

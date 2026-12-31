@@ -119,7 +119,8 @@ you call `serve` for **6530**, Console **6533**, and app MCP **6535**.
 
 ## Console view-as
 
-The Console can run a flow as someone else: a seeded user, a policy Gate, or the public. That is
+The Console can run a flow as someone else: one of the app's users, a policy Gate, or the public. A
+user is picked from the app's identity store and runs with the scopes and tenant they really have. That is
 **view-as**, and it has a ceiling on the operator's own credential (a session or an operator key):
 
 | The flow declares…                                          | The operator needs      |

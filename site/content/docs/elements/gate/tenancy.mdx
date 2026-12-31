@@ -362,7 +362,8 @@ be read at boot, the boot fails.
 
 A key made with `fx.auth.createApiKey` while the request is in a tenant belongs to that tenant, and
 `key.tenantId` shows it. Server code passes `tenantId` to `createApiKey` from `okengine/auth`.
-Console keys have no tenant.
+A key made on the Console's Access page names one tenant its user is a member of, and holds at most
+what that user holds when signed in there.
 
 **It works in that tenant only,** whatever the `source`. A request that names no tenant gets the
 key's. One that names another is `Forbidden` with `reason: "key_tenant"`. With `subdomain`, any host

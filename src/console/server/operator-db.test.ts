@@ -30,7 +30,6 @@ import {
 const CONSOLE_TABLES = [
   consoleTable(AUTH_TABLES.operatorRefreshTokens),
   consoleTable(AUTH_TABLES.operatorSessions),
-  consoleTable(AUTH_TABLES.operatorRoles),
   consoleTable(AUTH_TABLES.operatorSsoLinks),
   consoleTable(AUTH_TABLES.operatorCredentials),
   consoleTable(AUTH_TABLES.operators),

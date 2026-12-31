@@ -51,6 +51,7 @@ export interface StoreRowDetailSheetProps {
   readonly masked?: boolean;
   readonly asGate?: string | null;
   readonly asUserId?: string | null;
+  readonly asTenantId?: string | null;
   readonly onDeleteRow?: (row: StoreGridRow) => void;
 }
 
@@ -72,6 +73,7 @@ export function StoreRowDetailSheet({
   masked = false,
   asGate = null,
   asUserId = null,
+  asTenantId = null,
   onDeleteRow,
 }: StoreRowDetailSheetProps): JSX.Element {
   const edit = useStoreEdit();
@@ -136,6 +138,7 @@ export function StoreRowDetailSheet({
         ...(tenant ? { tenant } : {}),
         ...(asGate ? { asGate } : {}),
         ...(asUserId ? { asUserId } : {}),
+        ...(asUserId && asTenantId ? { asTenantId } : {}),
         patch: sanitizeStorePatch(patch),
         commit: true,
       });

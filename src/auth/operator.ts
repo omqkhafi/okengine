@@ -13,14 +13,12 @@ import { assertNotBreached, type BreachCheckFn } from "./breach-check.ts";
 import { assertPasswordPolicy, type PasswordPolicyOptions } from "./password-policy.ts";
 import type { OperatorCredentialRow, OperatorRow, OperatorSsoLinkRow } from "./tables.ts";
 import { newId } from "../kernel/new-id.ts";
-import { assertRolesOnPlane, type RoleStore } from "./roles.ts";
 
 /** Operator-plane store. */
 export interface OperatorStore {
   operators: Map<string, OperatorRow>;
   credentials: Map<string, OperatorCredentialRow>;
   ssoLinks: Map<string, OperatorSsoLinkRow[]>;
-  roles: Map<string, string[]>;
 }
 
 /**
@@ -31,7 +29,6 @@ export function createOperatorStore(): OperatorStore {
     operators: new Map(),
     credentials: new Map(),
     ssoLinks: new Map(),
-    roles: new Map(),
   };
 }
 
@@ -42,12 +39,6 @@ export interface CreateOperatorOptions {
   readonly password: string;
   readonly invitedBy?: string | null;
   readonly id?: string;
-  readonly roles?: readonly string[];
-  /**
-   * The role store `roles` are checked against. Required with `roles`: an operator holds
-   * operator-plane roles only (OKE1402), and that cannot be checked without the roles.
-   */
-  readonly roleStore?: RoleStore;
   /**
    * Password length / character-class policy. Defaults applied when omitted
    * (minLength 8, letter, number, upper, lower, symbol). Pass custom knobs to tighten/loosen
@@ -76,13 +67,6 @@ export async function createOperator(
   store: OperatorStore,
   options: CreateOperatorOptions,
 ): Promise<OperatorRow> {
-  // Plane rule at assignment: refused before anything is written.
-  if (options.roles !== undefined && options.roles.length > 0) {
-    if (options.roleStore === undefined) {
-      throw new OperatorError("createOperator: roles need a roleStore, to check their plane");
-    }
-    assertOperatorRoles(options.roleStore, options.roles);
-  }
   if (!options.skipPasswordPolicy) {
     assertPasswordPolicy(options.password, options.passwordPolicy ?? {});
   }
@@ -108,43 +92,7 @@ export async function createOperator(
     loginEnabled: true,
   });
   store.ssoLinks.set(id, []);
-  store.roles.set(id, [...(options.roles ?? [])]);
   return row;
-}
-
-/**
- * Plane rule at assignment: every role must exist and have been made on the operator plane.
- *
- * @param roleStore - Role store
- * @param roleIds - Roles being assigned
- * @throws OkeError OKE1402 for a user-plane role; OperatorError for an unknown role
- */
-function assertOperatorRoles(roleStore: RoleStore, roleIds: readonly string[]): void {
-  for (const id of roleIds) {
-    if (!roleStore.roles.has(id)) throw new OperatorError(`unknown role: ${id}`);
-  }
-  assertRolesOnPlane(roleStore, roleIds, "operator");
-}
-
-/**
- * Assign roles to an operator, replacing the current ones. A user-plane role is refused
- * (OKE1402) before anything changes.
- *
- * @param store - Operator store
- * @param roleStore - Role store the roles are looked up in
- * @param operatorId - Operator id
- * @param roleIds - Roles to hold
- * @throws OkeError OKE1402; OperatorError for an unknown operator or role
- */
-export function assignOperatorRoles(
-  store: OperatorStore,
-  roleStore: RoleStore,
-  operatorId: string,
-  roleIds: readonly string[],
-): void {
-  if (!store.operators.has(operatorId)) throw new OperatorError(`unknown operator: ${operatorId}`);
-  assertOperatorRoles(roleStore, roleIds);
-  store.roles.set(operatorId, [...roleIds]);
 }
 
 /**

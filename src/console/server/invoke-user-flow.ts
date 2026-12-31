@@ -20,7 +20,7 @@ import { storeErrorToFailure } from "../../elements/store/store-errors.ts";
 import type { Trigger } from "../../kernel/triggers.ts";
 import { newId } from "../../kernel/new-id.ts";
 import type { Manifest } from "../../manifest/types.ts";
-import type { ConsoleIdentity } from "./state.ts";
+import { pickUser, type Directory } from "./directory.ts";
 import { resolveViewAs, type ConsoleViewAs } from "./view-as.ts";
 
 /** Input to {@link ConsoleInvokeUserFlow}. */
@@ -127,17 +127,17 @@ export interface InvokeAsOperator {
  * learns nothing about who exists. The assumed principal then carries that identity's own scopes
  * and tenant and nothing else: never the operator's scopes, never the operator's tenant.
  *
- * @param input - Optional identity + Gate name
- * @param identities - Seeded Console identities
+ * @param input - Optional user (with tenant) + Gate name
+ * @param directory - The app's sign-in; `null` leaves Gate names and the public
  * @param manifest - Current Manifest (policy scopes)
  * @param operator - Who is acting, what they hold, and what the flow does
  */
-export function resolveInvokeAs(
-  input: { readonly asUserId?: string; readonly asGate?: string },
-  identities: readonly ConsoleIdentity[],
+export async function resolveInvokeAs(
+  input: { readonly asUserId?: string; readonly asTenantId?: string; readonly asGate?: string },
+  directory: Directory | null,
   manifest: Manifest | null,
   operator: InvokeAsOperator,
-): ResolvedInvokeAs {
+): Promise<ResolvedInvokeAs> {
   const asUserId = input.asUserId?.trim() || undefined;
   const asGate = input.asGate?.trim() || undefined;
 
@@ -161,11 +161,10 @@ export function resolveInvokeAs(
   });
 
   if (asUserId) {
-    const identity = identities.find((row) => row.id === asUserId);
-    if (!identity || identity.status !== "active") {
-      return { ok: false, code: "InvokeDenied", reason: "identity not found or disabled" };
-    }
-    const operatorScope = identity.scopes.find((held) => {
+    const picked = await pickUser(directory, asUserId, input.asTenantId?.trim());
+    if ("error" in picked) return { ok: false, code: "InvokeDenied", reason: picked.error };
+    const { user } = picked;
+    const operatorScope = user.all.find((held) => {
       const parsed = tryParseScope(held);
       return parsed.ok && parsed.scope.plane === "operator";
     });
@@ -179,21 +178,13 @@ export function resolveInvokeAs(
     }
     return {
       ok: true,
-      principal: userPrincipal({
-        userId: identity.id,
-        scopes: identity.scopes,
-        verified: true,
-      }),
-      asUserId: identity.id,
+      // The session's own scopes: the app adds the tenant role, as for a signed-in request.
+      principal: userPrincipal({ userId: user.id, scopes: [...user.session], verified: true }),
+      asUserId: user.id,
       asGate: asGate ?? null,
       bypassGates: false,
-      rls: resolveViewAs({
-        asUserId: identity.id,
-        asGate: asGate ?? null,
-        identities,
-        manifest,
-      }),
-      tenantId: identity.tenantId ?? null,
+      rls: resolveViewAs({ user, asGate: asGate ?? null, manifest }),
+      tenantId: user.tenantId,
       viewAs: viewAs(),
     };
   }

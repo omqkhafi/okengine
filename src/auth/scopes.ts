@@ -441,23 +441,3 @@ export function assertScopePlane(
     }
   }
 }
-
-/**
- * Plane rule for a role: a role lives on one plane and is held only there.
- *
- * @param role - Role id and the plane it was made on
- * @param plane - Plane it is being assigned on
- * @throws OkeError OKE1402
- */
-export function assertRolePlane(
-  role: { readonly id: string; readonly plane: ScopePlane },
-  plane: ScopePlane,
-): void {
-  if (role.plane !== plane) {
-    throwOke("SCOPE_PLANE", {
-      scope: role.id,
-      where: `role "${role.id}"`,
-      detail: `${role.plane} role on the ${plane} plane`,
-    });
-  }
-}

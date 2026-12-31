@@ -13,35 +13,26 @@ import {
   assertCanGrant,
   assertScopePlane,
   createApiKey,
-  createOperatorInvite,
   expandHeldScopes,
   grantableScopes,
-  isInviteExpired,
   revokeApiKey,
   revokePrincipalSessions,
   rotateApiKey,
   updateApiKey,
   type ApiKeyStore,
-  type OperatorInviteStore,
   type OperatorStore,
   type SessionStore,
 } from "../../auth/index.ts";
-import { setRoleGrants, scopesForRoles, type RoleStore } from "../../auth/roles.ts";
 import { deriveModuleActions } from "../../elements/gate.ts";
 import type { Manifest } from "../../manifest/types.ts";
 import type { WideEvent } from "../../runs/types.ts";
+import type { Directory, DirectoryRole } from "./directory.ts";
 
 /** 90 days — hygiene threshold for unused keys. */
 export const KEY_UNUSED_MS = 90 * 24 * 60 * 60 * 1000;
 
-/** Identity slice for Access (user plane). */
-export interface AccessIdentity {
-  readonly id: string;
-  readonly email: string;
-  readonly name: string;
-  readonly status: "active" | "disabled";
-  readonly scopes: readonly string[];
-}
+/** What an operator holds: every Console session carries it. */
+export const OPERATOR_SCOPES: readonly string[] = ["console:*"];
 
 /** Operator row for Access. */
 export interface AccessOperatorRow {
@@ -49,30 +40,15 @@ export interface AccessOperatorRow {
   readonly email: string;
   readonly name: string;
   readonly status: "active" | "suspended" | "invited";
-  readonly roles: readonly string[];
-  readonly scopes: readonly string[];
   readonly lastSeenAt: number | null;
   readonly neverSignedIn: boolean;
 }
 
-/** User-plane identity row. */
-export interface AccessUserRow {
-  readonly id: string;
-  readonly email: string;
-  readonly name: string;
-  readonly status: "active" | "disabled";
-  readonly roles: readonly string[];
-  readonly scopes: readonly string[];
-}
-
-/** Role row with grants. */
+/** A role written in code — read-only. */
 export interface AccessRoleRow {
   readonly id: string;
   readonly name: string;
-  readonly plane: "user" | "operator";
-  readonly description: string;
   readonly scopes: readonly string[];
-  readonly memberCount: number;
 }
 
 /** API key row (never includes the secret). */
@@ -82,6 +58,8 @@ export interface AccessKeyRow {
   readonly plane: "user" | "operator";
   /** Stored issuer — user id or operator id. Frozen after mint. */
   readonly creatorId: string;
+  /** The tenant the key works in, or `null`. */
+  readonly tenantId: string | null;
   /** Issuer ceiling stored on the key — edit scopes stay at or under this. */
   readonly creatorScopes: readonly string[];
   readonly scopes: readonly string[];
@@ -94,20 +72,10 @@ export interface AccessKeyRow {
   readonly unused90d: boolean;
 }
 
-/** Invitation row. */
-export interface AccessInviteRow {
-  readonly id: string;
-  readonly email: string;
-  readonly invitedBy: string;
-  readonly createdAt: number;
-  readonly expiresAt: number;
-  readonly expired: boolean;
-}
-
 /** Provenance for one effective scope. */
 export interface AccessScopeProvenance {
   readonly scope: string;
-  /** Roles that grant this scope (`direct` for key-owned scopes). */
+  /** Roles that grant this scope (`direct` for a key's or a session's own). */
   readonly sources: readonly {
     readonly kind: "role" | "direct";
     readonly id: string;
@@ -138,23 +106,24 @@ export interface AccessKeyBlastRadius {
 export interface AccessHygiene {
   readonly unusedKeys: readonly AccessKeyRow[];
   readonly neverSignedInOperators: readonly AccessOperatorRow[];
-  readonly expiredInvitations: readonly AccessInviteRow[];
 }
 
 /** One plane's Access surface — never merged with the other. */
 export interface AccessPlaneSection {
   readonly plane: "user" | "operator";
   readonly operators?: readonly AccessOperatorRow[];
-  readonly users?: readonly AccessUserRow[];
-  readonly roles: readonly AccessRoleRow[];
+  /** Tenant roles from code; the app's users are read a page at a time. */
+  readonly roles?: readonly AccessRoleRow[];
   readonly keys: readonly AccessKeyRow[];
-  readonly invites?: readonly AccessInviteRow[];
   /** Scopes the actor may grant on this plane (absence = impossible). */
   readonly grantableScopes: readonly string[];
 }
 
 /** Full Access panel projection. */
 export interface AccessPanelProjection {
+  /** Whether the Console is attached to an app with a sign-in. */
+  readonly signIn: boolean;
+  readonly tenancy: "off" | "optional" | "required";
   readonly operatorPlane: AccessPlaneSection;
   readonly userPlane: AccessPlaneSection;
   readonly hygiene: AccessHygiene;
@@ -165,15 +134,9 @@ export interface AccessPanelProjection {
 /** Options for {@link projectAccessPanel}. */
 export interface ProjectAccessOptions {
   readonly manifest: Manifest | null;
-  readonly roles: RoleStore;
   readonly apiKeys: ApiKeyStore;
   readonly operators: OperatorStore;
-  readonly invites: OperatorInviteStore;
-  readonly identities: readonly AccessIdentity[];
-  /** roleId → member principal ids. */
-  readonly roleMembers: ReadonlyMap<string, readonly string[]>;
-  /** Acting operator's held scopes (session / roles). */
-  readonly actorScopes: Iterable<string>;
+  readonly directory: Directory | null;
   readonly accessTtlMs?: number;
   readonly now?: () => number;
 }
@@ -181,63 +144,55 @@ export interface ProjectAccessOptions {
 /**
  * Project Access panel — planes kept separate; grantable via attenuation.
  *
- * @param options - Auth stores + actor ceiling
+ * @param options - Stores and the app's sign-in
  */
 export function projectAccessPanel(options: ProjectAccessOptions): AccessPanelProjection {
   const now = options.now ?? (() => Date.now());
   const accessTtlMs = options.accessTtlMs ?? ACCESS_TTL_MS;
-  const catalog = options.manifest
-    ? deriveModuleActions(options.manifest)
-    : collectCatalogFromStores(options.roles, options.apiKeys);
+  const catalog = accessCatalog(options.manifest, options.apiKeys);
+  const held = expandAccessCeiling(OPERATOR_SCOPES, catalog);
 
-  const held = expandAccessCeiling(options.actorScopes, catalog);
-  const grantableOperator = grantableScopes({
-    held,
-    catalog,
-    plane: "operator",
-  });
-  const grantableUser = grantableScopes({
-    held,
-    catalog,
-    plane: "user",
-  });
-
-  const operators = projectOperators(options);
-  const users = projectUsers(options, catalog);
-  const roles = projectRoles(options);
-  const keys = projectKeys(options, now);
-  const invites = projectInvites(options, now);
-
-  const operatorPlane: AccessPlaneSection = {
-    plane: "operator",
-    operators,
-    roles: roles.filter((r) => r.plane === "operator"),
-    keys: keys.filter((k) => k.plane === "operator"),
-    invites,
-    grantableScopes: grantableOperator,
-  };
-
-  const userPlane: AccessPlaneSection = {
-    plane: "user",
-    users,
-    roles: roles.filter((r) => r.plane === "user"),
-    keys: keys.filter((k) => k.plane === "user"),
-    grantableScopes: grantableUser,
-  };
-
-  const hygiene: AccessHygiene = {
-    unusedKeys: keys.filter((k) => k.unused90d && k.revokedAt === null),
-    neverSignedInOperators: operators.filter((o) => o.neverSignedIn),
-    expiredInvitations: invites.filter((i) => i.expired),
-  };
+  const operators = projectOperators(options.operators);
+  const keys = [...options.apiKeys.keys.values()]
+    .map((key) => toKeyRow(key, now))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const roles = [...(options.directory?.roles() ?? [])]
+    .map((role) => ({ id: role.name, name: role.name, scopes: sorted(role.scopes) }))
+    .sort((a, b) => a.name.localeCompare(b.name));
 
   return {
-    operatorPlane,
-    userPlane,
-    hygiene,
+    signIn: options.directory !== null,
+    tenancy: options.directory?.tenancy ?? "off",
+    operatorPlane: {
+      plane: "operator",
+      operators,
+      keys: keys.filter((k) => k.plane === "operator"),
+      grantableScopes: grantableScopes({ held, catalog, plane: "operator" }),
+    },
+    userPlane: {
+      plane: "user",
+      roles,
+      keys: keys.filter((k) => k.plane === "user"),
+      grantableScopes: grantableScopes({ held, catalog, plane: "user" }),
+    },
+    hygiene: {
+      unusedKeys: keys.filter((k) => k.unused90d && k.revokedAt === null),
+      neverSignedInOperators: operators.filter((o) => o.neverSignedIn),
+    },
     accessTtlMs,
     catalog,
   };
+}
+
+/**
+ * The actions the Manifest names; without one, what the keys carry.
+ *
+ * @param manifest - Manifest
+ * @param apiKeys - Key store
+ */
+export function accessCatalog(manifest: Manifest | null, apiKeys: ApiKeyStore): string[] {
+  if (manifest) return deriveModuleActions(manifest);
+  return sorted(new Set([...apiKeys.keys.values()].flatMap((key) => key.scopes)));
 }
 
 /**
@@ -245,81 +200,103 @@ export function projectAccessPanel(options: ProjectAccessOptions): AccessPanelPr
  *
  * @param options - Principal + stores
  */
-export function effectivePermissions(options: {
+export async function effectivePermissions(options: {
   readonly kind: "operator" | "user" | "role" | "key";
   readonly id: string;
-  readonly roles: RoleStore;
+  /** Users only: the tenant they act in. */
+  readonly tenantId?: string;
   readonly apiKeys: ApiKeyStore;
   readonly operators: OperatorStore;
-  readonly identities: readonly AccessIdentity[];
-  readonly roleMembers: ReadonlyMap<string, readonly string[]>;
-}): AccessEffectivePermissions | null {
+  readonly directory: Directory | null;
+}): Promise<AccessEffectivePermissions | null> {
+  const direct = (scopes: readonly string[], id: string, name: string) =>
+    sorted(scopes).map((scope) => ({ scope, sources: [{ kind: "direct" as const, id, name }] }));
+
   if (options.kind === "key") {
     const key = options.apiKeys.keys.get(options.id);
     if (!key) return null;
-    return {
-      kind: "key",
-      id: key.id,
-      plane: key.plane,
-      scopes: [...key.scopes]
-        .sort((a, b) => a.localeCompare(b))
-        .map((scope) => ({
-          scope,
-          sources: [{ kind: "direct" as const, id: key.id, name: key.name }],
-        })),
-    };
+    const scopes = direct(key.scopes, key.id, key.name);
+    return { kind: "key", id: key.id, plane: key.plane, scopes };
   }
 
   if (options.kind === "role") {
-    const role = options.roles.roles.get(options.id);
+    const role = options.directory?.roles().find((r) => r.name === options.id);
     if (!role) return null;
-    const scopes = [...(options.roles.grants.get(role.id) ?? [])].sort((a, b) =>
-      a.localeCompare(b),
-    );
     return {
       kind: "role",
-      id: role.id,
-      plane: role.plane,
-      scopes: scopes.map((scope) => ({
-        scope,
-        sources: [{ kind: "role" as const, id: role.id, name: role.name }],
-      })),
+      id: role.name,
+      plane: "user",
+      scopes: fromRole(role, role.scopes),
     };
   }
 
   if (options.kind === "operator") {
     const op = options.operators.operators.get(options.id);
     if (!op) return null;
-    const roleIds = options.operators.roles.get(options.id) ?? [];
-    return {
-      kind: "operator",
-      id: op.id,
-      plane: "operator",
-      scopes: provenanceForRoles(options.roles, roleIds, "operator"),
-    };
+    const scopes = direct(OPERATOR_SCOPES, op.id, op.name);
+    return { kind: "operator", id: op.id, plane: "operator", scopes };
   }
 
-  const identity = options.identities.find((i) => i.id === options.id);
-  if (!identity) return null;
-  const roleIds = roleIdsForMember(options.roleMembers, options.id);
-  const fromRoles = provenanceForRoles(options.roles, roleIds, "user");
-  // Identity may also carry direct scopes (dev seed) — mark as direct.
-  const covered = new Set(fromRoles.map((s) => s.scope));
-  const scopes = [...fromRoles];
-  for (const scope of identity.scopes) {
-    if (covered.has(scope)) continue;
-    scopes.push({
-      scope,
-      sources: [{ kind: "direct" as const, id: identity.id, name: identity.name }],
-    });
+  const user = await options.directory?.findUser(options.id);
+  if (!user) return null;
+  const held = await options.directory!.signedIn(user.id, options.tenantId ?? null);
+  if (!held) return null;
+  const roleScopes = new Set(held.role?.scopes ?? []);
+  const scopes = [
+    ...(held.role ? fromRole(held.role, held.role.scopes) : []),
+    ...direct(
+      held.session.filter((scope) => !roleScopes.has(scope)),
+      user.id,
+      user.name,
+    ),
+  ].sort((a, b) => a.scope.localeCompare(b.scope));
+  return { kind: "user", id: user.id, plane: "user", scopes };
+}
+
+function fromRole(role: DirectoryRole, scopes: readonly string[]): AccessScopeProvenance[] {
+  return sorted(scopes).map((scope) => ({
+    scope,
+    sources: [{ kind: "role" as const, id: role.name, name: role.name }],
+  }));
+}
+
+/** Who a user-plane key would be for, and what it may hold. */
+export interface KeyHolder {
+  readonly userId: string;
+  readonly tenantId: string | null;
+  /** What the user holds outside any tenant role — stored with the key. */
+  readonly session: readonly string[];
+  /** Everything the user holds there — the ceiling. */
+  readonly all: readonly string[];
+}
+
+/**
+ * The real, active user a key is for. In an app with tenants it names one the
+ * user is a member of.
+ *
+ * @param directory - The app's sign-in
+ * @param userId - Creator of the key
+ * @param tenantId - Tenant of the key
+ * @throws AccessGrantError saying what is missing
+ */
+export async function keyHolder(
+  directory: Directory | null,
+  userId: string | undefined,
+  tenantId: string | null | undefined,
+): Promise<KeyHolder> {
+  if (!directory) throw new AccessGrantError("this app has no sign-in, so it has no users");
+  if (!userId) throw new AccessGrantError("creatorUserId is required for user-plane keys");
+  const user = await directory.findUser(userId);
+  if (!user) throw new AccessGrantError(`unknown user: ${userId}`);
+  if (user.status !== "active") throw new AccessGrantError(`user is disabled: ${userId}`);
+  if (directory.tenancy === "off") {
+    if (tenantId) throw new AccessGrantError("this app has no tenants");
+  } else if (!tenantId) {
+    throw new AccessGrantError("tenantId is required: the app has tenants");
   }
-  scopes.sort((a, b) => a.scope.localeCompare(b.scope));
-  return {
-    kind: "user",
-    id: identity.id,
-    plane: "user",
-    scopes,
-  };
+  const held = await directory.signedIn(userId, tenantId || null);
+  if (!held) throw new AccessGrantError(`user ${userId} is not a member of tenant ${tenantId}`);
+  return { userId, tenantId: tenantId || null, session: held.session, all: held.all };
 }
 
 /**
@@ -364,13 +341,37 @@ export function residualAccessNote(accessTtlMs: number): string {
   return `Existing access may continue up to ${minutes} minute${minutes === 1 ? "" : "s"}`;
 }
 
+/**
+ * What a user key's maker holds now where the key works, for a change to the
+ * key. The maker must still be a real, active user.
+ *
+ * @param directory - The app's sign-in
+ * @param key - A user-plane key
+ * @throws AccessGrantError when the maker is unknown or disabled
+ */
+export async function keyMakerScopes(
+  directory: Directory | null,
+  key: { readonly creatorId: string; readonly tenantId?: string | null },
+): Promise<readonly string[]> {
+  if (!directory) throw new AccessGrantError("this app has no sign-in, so it has no users");
+  const user = await directory.findUser(key.creatorId);
+  if (!user) throw new AccessGrantError(`unknown user: ${key.creatorId}`);
+  if (user.status !== "active") throw new AccessGrantError(`user is disabled: ${user.id}`);
+  // No longer a member (the key was kept): it can gain nothing.
+  return (await directory.signedIn(user.id, key.tenantId ?? null))?.all ?? [];
+}
+
 /** Input for creating a key through Access. */
 export interface AccessCreateKeyInput {
   readonly plane: "user" | "operator";
   readonly name: string;
   readonly scopes: readonly string[];
   readonly creatorId: string;
+  /** Operator plane: what the operator holds. User plane: the user's session scopes. */
   readonly creatorScopes: Iterable<string>;
+  /** User plane: everything the user holds where the key works. */
+  readonly ceiling?: Iterable<string>;
+  readonly tenantId?: string | null;
   readonly catalog: readonly string[];
   readonly expiresAt?: number | null;
   readonly rateLimit?: { max: number; per: string } | null;
@@ -388,20 +389,20 @@ export async function accessCreateKey(
   store: ApiKeyStore,
   input: AccessCreateKeyInput,
 ): Promise<{ readonly row: AccessKeyRow; readonly secret: string }> {
-  const held = expandAccessCeiling(input.creatorScopes, input.catalog);
-  const allowed = new Set(
-    grantableScopes({
-      held,
-      catalog: input.catalog,
-      plane: input.plane,
-    }),
-  );
-  // Plane (OKE1402), then delegation (OKE1403), both typed; what is left is the catalog.
+  const user = input.plane === "user";
+  const held = user
+    ? new Set(input.ceiling ?? input.creatorScopes)
+    : expandAccessCeiling(input.creatorScopes, input.catalog);
+  // Plane (OKE1402), then delegation (OKE1403), both typed.
   assertScopePlane(input.plane, input.scopes, "api key");
   assertCanGrant(held, input.scopes, "api key");
-  for (const scope of input.scopes) {
-    if (!allowed.has(scope)) {
-      throw new AccessGrantError(`scope ${scope} is not grantable on the ${input.plane} plane`);
+  if (!user) {
+    // A `console:` scope is also one the Console names.
+    const allowed = new Set(grantableScopes({ held, catalog: input.catalog, plane: input.plane }));
+    for (const scope of input.scopes) {
+      if (!allowed.has(scope)) {
+        throw new AccessGrantError(`scope ${scope} is not grantable on the ${input.plane} plane`);
+      }
     }
   }
   const created = await createApiKey(store, {
@@ -409,7 +410,9 @@ export async function accessCreateKey(
     name: input.name,
     scopes: input.scopes,
     creatorId: input.creatorId,
-    creatorScopes: held,
+    creatorScopes: user ? input.creatorScopes : held,
+    ceiling: held,
+    ...(input.tenantId ? { tenantId: input.tenantId } : {}),
     expiresAt: input.expiresAt,
     rateLimit: input.rateLimit,
     ipAllowlist: input.ipAllowlist,
@@ -419,42 +422,6 @@ export async function accessCreateKey(
     row: toKeyRow(created.row, input.now ?? (() => Date.now())),
     secret: created.secret,
   };
-}
-
-/**
- * Set role grants — only grantable scopes on the role's plane.
- *
- * @param options - Role + requested scopes + actor ceiling
- */
-export function accessSetRoleGrants(options: {
-  readonly roles: RoleStore;
-  readonly roleId: string;
-  readonly scopes: readonly string[];
-  readonly actorScopes: Iterable<string>;
-  readonly catalog: readonly string[];
-}): void {
-  const role = options.roles.roles.get(options.roleId);
-  if (!role) throw new AccessGrantError(`unknown role: ${options.roleId}`);
-  const held = expandAccessCeiling(options.actorScopes, options.catalog);
-  const allowed = new Set(
-    grantableScopes({
-      held,
-      catalog: options.catalog,
-      plane: role.plane,
-    }),
-  );
-  // Plane rule (OKE1402) first, then the delegation rule (OKE1403): granting is adding. Keeping a scope the role already has is
-  // not a grant, so an actor with fewer scopes can still edit the rest of a role.
-  const current = options.roles.grants.get(role.id) ?? new Set<string>();
-  const added = options.scopes.filter((scope) => !current.has(scope));
-  assertScopePlane(role.plane, added, `role "${role.id}"`);
-  assertCanGrant(held, added, `role "${role.id}"`);
-  for (const scope of options.scopes) {
-    if (!allowed.has(scope) && !current.has(scope)) {
-      throw new AccessGrantError(`scope ${scope} is not grantable on the ${role.plane} plane`);
-    }
-  }
-  setRoleGrants(options.roles, options.roleId, options.scopes);
 }
 
 /**
@@ -469,7 +436,7 @@ export async function accessRevokeKey(options: {
   readonly now?: () => number;
 }): Promise<AccessKeyRow | null> {
   const now = options.now ?? (() => Date.now());
-  const row = revokeApiKey(options.apiKeys, options.keyId, now);
+  const row = await revokeApiKey(options.apiKeys, options.keyId, now);
   if (!row) return null;
   for (const plane of ["user", "operator"] as const) {
     await revokePrincipalSessions(options.sessions, plane, options.keyId, now());
@@ -501,7 +468,7 @@ export async function accessRotateKey(
  * @param store - API key store
  * @param input - Patch
  */
-export function accessUpdateKey(
+export async function accessUpdateKey(
   store: ApiKeyStore,
   input: {
     readonly keyId: string;
@@ -517,8 +484,12 @@ export function accessUpdateKey(
      */
     readonly actorScopes?: Iterable<string>;
     readonly catalog?: readonly string[];
+    /** A user-plane key: what its maker holds now where the key works. */
+    readonly signedIn?: readonly string[];
   },
-): AccessKeyRow | null {
+): Promise<AccessKeyRow | null> {
+  // Another process may have changed it: judge the scopes it has now.
+  await store.reload?.();
   const existing = store.keys.get(input.keyId);
   if (!existing) return null;
   if (
@@ -533,10 +504,9 @@ export function accessUpdateKey(
       `api key "${existing.id}"`,
     );
   }
-  const row = updateApiKey(store, input.keyId, {
-    // Keeping a scope the key has is not a grant: a tenant key holds role scopes
-    // beyond its maker's own, and each use still checks the role.
-    ceiling: [...existing.creatorScopes, ...existing.scopes],
+  const row = await updateApiKey(store, input.keyId, {
+    // Keeping a scope the key has is not a grant: each use still checks the role.
+    ceiling: [...(input.signedIn ?? existing.creatorScopes), ...existing.scopes],
     name: input.name,
     scopes: input.scopes,
     expiresAt: input.expiresAt,
@@ -544,23 +514,6 @@ export function accessUpdateKey(
     ipAllowlist: input.ipAllowlist,
   });
   return row ? toKeyRow(row, () => Date.now()) : null;
-}
-
-/**
- * Create an operator invitation.
- *
- * @param store - Invite store
- * @param input - Invite fields
- */
-export function accessCreateInvite(
-  store: OperatorInviteStore,
-  input: {
-    readonly email: string;
-    readonly invitedBy: string;
-    readonly now?: () => number;
-  },
-) {
-  return createOperatorInvite(store, input);
 }
 
 /** Access grant / plane error. */
@@ -591,104 +544,21 @@ export function expandAccessCeiling(
   return expandHeldScopes(held, catalog);
 }
 
-function projectOperators(options: ProjectAccessOptions): AccessOperatorRow[] {
-  const rows: AccessOperatorRow[] = [];
-  for (const op of options.operators.operators.values()) {
-    const roleIds = options.operators.roles.get(op.id) ?? [];
-    const scopes = [...scopesForRoles(options.roles, roleIds, "operator")].sort((a, b) =>
-      a.localeCompare(b),
-    );
-    rows.push({
+function sorted(values: Iterable<string>): string[] {
+  return [...values].sort((a, b) => a.localeCompare(b));
+}
+
+function projectOperators(operators: OperatorStore): AccessOperatorRow[] {
+  return [...operators.operators.values()]
+    .map((op) => ({
       id: op.id,
       email: op.email,
       name: op.name,
       status: op.status,
-      roles: [...roleIds],
-      scopes,
       lastSeenAt: op.lastSeenAt,
       neverSignedIn: op.lastSeenAt === null,
-    });
-  }
-  return rows.sort((a, b) => a.email.localeCompare(b.email));
-}
-
-/**
- * User-plane issuer ceiling — identity scopes plus role grants.
- * Create must use this union; the list already did.
- *
- * @param options - User + roles
- */
-export function accessUserCeiling(options: {
-  readonly userId: string;
-  readonly identityScopes?: Iterable<string>;
-  readonly roles: RoleStore;
-  readonly roleMembers: ReadonlyMap<string, readonly string[]>;
-}): string[] {
-  const roleIds = roleIdsForMember(options.roleMembers, options.userId);
-  const fromRoles = [...scopesForRoles(options.roles, roleIds, "user")];
-  const fromIdentity = [...(options.identityScopes ?? [])];
-  return [...new Set([...fromRoles, ...fromIdentity])].sort((a, b) => a.localeCompare(b));
-}
-
-function projectUsers(options: ProjectAccessOptions, catalog: readonly string[]): AccessUserRow[] {
-  const allowed = new Set(catalog);
-  return options.identities
-    .map((identity) => {
-      const roleIds = roleIdsForMember(options.roleMembers, identity.id);
-      const scopes = accessUserCeiling({
-        userId: identity.id,
-        identityScopes: identity.scopes,
-        roles: options.roles,
-        roleMembers: options.roleMembers,
-      }).filter((scope) => allowed.has(scope));
-      return {
-        id: identity.id,
-        email: identity.email,
-        name: identity.name,
-        status: identity.status,
-        roles: roleIds,
-        scopes,
-      };
-    })
+    }))
     .sort((a, b) => a.email.localeCompare(b.email));
-}
-
-function projectRoles(options: ProjectAccessOptions): AccessRoleRow[] {
-  const rows: AccessRoleRow[] = [];
-  for (const role of options.roles.roles.values()) {
-    rows.push({
-      id: role.id,
-      name: role.name,
-      plane: role.plane,
-      description: role.description,
-      scopes: [...(options.roles.grants.get(role.id) ?? [])].sort((a, b) => a.localeCompare(b)),
-      memberCount: options.roleMembers.get(role.id)?.length ?? 0,
-    });
-  }
-  return rows.sort((a, b) => a.name.localeCompare(b.name));
-}
-
-function projectKeys(options: ProjectAccessOptions, now: () => number): AccessKeyRow[] {
-  const rows: AccessKeyRow[] = [];
-  for (const key of options.apiKeys.keys.values()) {
-    rows.push(toKeyRow(key, now));
-  }
-  return rows.sort((a, b) => a.name.localeCompare(b.name));
-}
-
-function projectInvites(options: ProjectAccessOptions, now: () => number): AccessInviteRow[] {
-  const rows: AccessInviteRow[] = [];
-  for (const invite of options.invites.invites.values()) {
-    rows.push({
-      id: invite.id,
-      email: invite.email,
-      invitedBy: invite.invitedBy,
-      createdAt: invite.createdAt,
-      expiresAt: invite.expiresAt,
-      expired: isInviteExpired(invite, now),
-    });
-  }
-  return rows.sort((a, b) => b.createdAt - a.createdAt);
 }
 
 function toKeyRow(
@@ -698,6 +568,7 @@ function toKeyRow(
     readonly plane: "user" | "operator";
     readonly creatorId: string;
     readonly creatorScopes: readonly string[];
+    readonly tenantId?: string | null;
     readonly scopes: readonly string[];
     readonly createdAt: number;
     readonly lastUsedAt: number | null;
@@ -714,6 +585,7 @@ function toKeyRow(
     name: key.name,
     plane: key.plane,
     creatorId: key.creatorId,
+    tenantId: key.tenantId ?? null,
     creatorScopes: [...key.creatorScopes].sort((a, b) => a.localeCompare(b)),
     scopes: [...key.scopes].sort((a, b) => a.localeCompare(b)),
     createdAt: key.createdAt,
@@ -748,37 +620,6 @@ export function isKeyUnused90d(
   return t - key.lastUsedAt >= KEY_UNUSED_MS;
 }
 
-function provenanceForRoles(
-  roles: RoleStore,
-  roleIds: readonly string[],
-  plane: "user" | "operator",
-): AccessScopeProvenance[] {
-  const byScope = new Map<string, { kind: "role"; id: string; name: string }[]>();
-  for (const roleId of roleIds) {
-    const role = roles.roles.get(roleId);
-    if (!role || role.plane !== plane) continue;
-    for (const scope of roles.grants.get(roleId) ?? []) {
-      const list = byScope.get(scope) ?? [];
-      list.push({ kind: "role", id: role.id, name: role.name });
-      byScope.set(scope, list);
-    }
-  }
-  return [...byScope.entries()]
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([scope, sources]) => ({ scope, sources }));
-}
-
-function roleIdsForMember(
-  roleMembers: ReadonlyMap<string, readonly string[]>,
-  memberId: string,
-): string[] {
-  const ids: string[] = [];
-  for (const [roleId, members] of roleMembers) {
-    if (members.includes(memberId)) ids.push(roleId);
-  }
-  return ids.sort((a, b) => a.localeCompare(b));
-}
-
 function runTouchesKey(run: WideEvent, keyId: string): boolean {
   const dims = run.dimensions;
   if (dims.api_key === keyId || dims.apiKey === keyId || dims.key === keyId) {
@@ -794,15 +635,4 @@ function sourceAddressOf(run: WideEvent): string | null {
     if (typeof v === "string" && v.length > 0) return v;
   }
   return null;
-}
-
-function collectCatalogFromStores(roles: RoleStore, apiKeys: ApiKeyStore): string[] {
-  const set = new Set<string>();
-  for (const grants of roles.grants.values()) {
-    for (const g of grants) set.add(g);
-  }
-  for (const key of apiKeys.keys.values()) {
-    for (const s of key.scopes) set.add(s);
-  }
-  return [...set].sort((a, b) => a.localeCompare(b));
 }
