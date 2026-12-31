@@ -66,13 +66,13 @@ const { data } = await api.auth.verifyMagicLink({ token });
 
 <Callout type="warn" title="An account whose email was never verified is reset">
   A user who never verified their email **loses the password, two-factor, passkeys and linked
-  accounts** (OAuth, username, phone) at their first magic link. Their sessions are revoked, as are
-  their API keys and the access they granted to [MCP OAuth](/docs/plugins/mcp-oauth) clients. Only
-  the magic link stays, and `emailVerified` is set.
+  accounts** (OAuth, username, phone) at their first magic link.
 
-Why: anyone can sign up with an address they do not own, add their own ways to sign in, and wait for
-the owner to arrive. Whoever opens the inbox is the first to prove who the account belongs to, so
-nothing added before that is kept. To keep them, verify the email before the user adds them.
+Their sessions, API keys and [MCP OAuth](/docs/plugins/mcp-oauth) grants are revoked. Only the magic
+link stays, and `emailVerified` is set.
+
+Why: anyone can sign up with an address they do not own and wait for the owner to arrive. Nothing
+added before the inbox is proven is kept, so verify the email before a user adds sign-in methods.
 
 Verified users only sign in; nothing is removed.
 

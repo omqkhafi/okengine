@@ -105,8 +105,10 @@ const { data } = await api.auth.verifyOtp({
 <Callout type="warn" title="An account whose email was never verified is reset">
   App-mode email verify proves inbox ownership. An account whose email was **never verified** loses
   every other way into it (password, two-factor, passkeys, linked accounts, API keys, OAuth grants)
-  before the OTP session. See [Magic link](/docs/plugins/magic-link) for why. Verified users only
-  sign in.
+  before the OTP session.
+
+See [Magic link](/docs/plugins/magic-link) for why. Verified users only sign in.
+
 </Callout>
 
 ## Modes
