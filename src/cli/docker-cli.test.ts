@@ -147,7 +147,7 @@ describe("oke schema generate", () => {
     expect(code).toBe(0);
     const src = await Bun.file(join(dir, ".oke/schema/oke.ts")).text();
     expect(src).toContain("bookings");
-    expect(src).toContain("oke_roles");
+    expect(src).toContain("oke_api_keys");
 
     const checkOk = await runSchemaGenerate({
       cwd: dir,

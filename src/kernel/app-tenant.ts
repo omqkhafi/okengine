@@ -6,10 +6,9 @@
  */
 
 import type { ResolvedTenantAuth } from "../auth/tenant-config.ts";
+import { bindTenantSql, tenantHooks, type TenantHookDeps } from "./app-tenant-bind.ts";
 import type { TenantStore } from "../auth/tenants.ts";
-import type { ClockDecl } from "../elements/clock/declare.ts";
 import { parsePerTenantCronName } from "./clock-per-tenant-name.ts";
-import { orphanPerTenantCronRows, putPerTenantCronRows } from "./clock-reconcile.ts";
 import type { AnyFlowDef } from "./flow.ts";
 import type { PipelineTenantDeps } from "./pipeline.ts";
 
@@ -18,18 +17,14 @@ function cron(name: string): { readonly tenant: { readonly id: string } } | unde
   return parsed ? { tenant: { id: parsed.tenantId } } : undefined;
 }
 
-function boot(store: TenantStore): { readonly tenantIds: () => string[] } {
-  return { tenantIds: () => [...store.tenants.keys()] };
-}
-
-function clock(
-  tenantStore: TenantStore,
-  clockStore: Parameters<typeof putPerTenantCronRows>[0],
-  templates: readonly ClockDecl[],
-): void {
-  tenantStore.hooks = {
-    onCreate: (row) => putPerTenantCronRows(clockStore, templates, row.id),
-    onDelete: (row) => orphanPerTenantCronRows(clockStore, templates, row.id),
+function boot(store: TenantStore): {
+  readonly tenantIds: () => Promise<string[]>;
+  readonly bindTenants: (runtime: Parameters<typeof bindTenantSql>[0]) => Promise<void>;
+} {
+  return {
+    // A read that fails fails the boot: an empty answer would orphan schedules.
+    tenantIds: () => store.ids(),
+    bindTenants: (runtime) => bindTenantSql(runtime, store),
   };
 }
 
@@ -48,11 +43,13 @@ function pipe(
   store: TenantStore,
   flowTenantScoped: boolean,
   flowPlane: AnyFlowDef["plane"],
+  now: () => number,
 ): { readonly tenant: PipelineTenantDeps } {
   return {
     tenant: {
       config: tenant,
       store,
+      now,
       flowTenantScoped,
       flowPlane,
     },
@@ -87,7 +84,7 @@ function fx(args: {
 /**
  * Dispatch tenancy wiring.
  *
- * 0 cron · 1 boot · 2 clock · 3 pipe · 4 fx · 5 resume
+ * 0 cron · 1 boot · 2 hooks · 3 pipe · 4 fx · 5 resume
  *
  * @param kind - Operation
  * @param args - Kind-specific arguments
@@ -99,11 +96,7 @@ export function w(kind: number, ...args: unknown[]): unknown {
     case 1:
       return boot(args[0] as TenantStore);
     case 2:
-      clock(
-        args[0] as TenantStore,
-        args[1] as Parameters<typeof putPerTenantCronRows>[0],
-        args[2] as readonly ClockDecl[],
-      );
+      (args[0] as TenantStore).hooks = tenantHooks(args[1] as TenantHookDeps);
       return undefined;
     case 3:
       return pipe(
@@ -111,6 +104,7 @@ export function w(kind: number, ...args: unknown[]): unknown {
         args[1] as TenantStore,
         args[2] as boolean,
         args[3] as AnyFlowDef["plane"],
+        args[4] as () => number,
       );
     case 4:
       return fx(args[0] as Parameters<typeof fx>[0]);

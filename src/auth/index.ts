@@ -290,16 +290,6 @@ export {
   type OperatorStore,
 } from "./operator.ts";
 
-export {
-  createRoleStore,
-  upsertRole,
-  assertRolesOnPlane,
-  setRoleGrants,
-  scopesForRoles,
-  listRoleGrants,
-  type RoleStore,
-} from "./roles.ts";
-
 export { invokeAs, type InvokeAsOptions } from "./invoke-as.ts";
 
 export {
@@ -310,8 +300,6 @@ export {
   type OperatorRow,
   type OperatorSsoLinkRow,
   type RefreshTokenRow,
-  type RoleGrantRow,
-  type RoleRow,
   type SessionRow,
   type TablePlane,
   type TenantMemberRow,
@@ -320,6 +308,10 @@ export {
 } from "./tables.ts";
 
 export { AUTH_TENANT_TABLES } from "./tenant-tables.ts";
+
+export { OWNER_ROLE, roles, TENANT_SCOPES, type TeamRoles } from "./team-roles.ts";
+
+export { createSqlTenantStore } from "./tenant-sql.ts";
 
 export {
   AUTH_TENANTS_RESOURCE,
@@ -333,15 +325,28 @@ export {
   isMember,
   listMembers,
   listTenantIds,
+  listTenantRoles,
   listTenantsForUser,
   removeMember,
+  removeTenantRole,
+  setMemberRole,
   tenantRoleScopeFailure,
-  tenantScopesForMember,
+  tenantRoleScopes,
   upsertTenantRole,
+  type AddMemberOptions,
   type CreateTenantOptions,
+  type RemoveMemberOptions,
+  type RemoveTenantRoleOptions,
+  type SetMemberRoleOptions,
+  type TenantAccess,
+  type TenantActor,
+  type TenantChangeOptions,
+  type TenantEnd,
   type TenantPublicRow,
+  type TenantRoleView,
   type TenantStore,
   type TenantStoreHooks,
+  type TenantTx,
   type UpsertTenantRoleOptions,
 } from "./tenants.ts";
 

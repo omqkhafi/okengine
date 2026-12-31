@@ -115,10 +115,14 @@ refused when no `invoces` table or unit exists.
 | --------------------------------------------------------- | ------- |
 | Put `console:…` in a Signal, Clock, or CDC grant          | OKE1402 |
 | Gate a user-plane flow with `console:…`                   | OKE1402 |
-| `setRoleGrants` a user role with `console:…`              | OKE1402 |
-| `setRoleGrants` an operator role with a user scope        | OKE1402 |
-| `assertRolesOnPlane` with a role of the other plane       | OKE1402 |
+| Name `console:…` in `gate.auth.tenant.roles`              | OKE1402 |
 | `createOperator` / `assignOperatorRoles` with a user role | OKE1402 |
+
+## Tenant scopes
+
+`tenant:members`, `tenant:roles`, and `tenant:delete` are engine scopes that apply only inside a
+tenant. The `owner` role always holds them. See
+[Who may do what](/docs/elements/gate/tenancy#who-may-do-what).
 
 ## Delegation
 
@@ -133,6 +137,7 @@ naming what was being granted and the scopes the grantor lacks.
 | Console key creation (`accessCreateKey`)              | the issuer's ceiling          |
 | Console key edit (`accessUpdateKey`, operator-plane)  | the editing operator's scopes |
 | Console role editor (`accessSetRoleGrants`)           | the editing operator's scopes |
+| Tenant roles and members (`fx.auth`)                  | the caller's tenant role      |
 
 The role editor checks what a save _adds_: scopes the role already has stay, so an operator with
 fewer scopes can still edit the rest of a role.

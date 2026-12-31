@@ -282,6 +282,7 @@ async function bootSteps(
       : {}),
     bindings: adopted,
     flows: [...flowsByName.values()],
+    ...(gateConfig.auth?.tenant ? { tenantRoles: gateConfig.auth.tenant.roles } : {}),
     onCronFire: overrides?.onCronFire ?? ((name) => handleCronFire(state, name)),
     onSignal:
       overrides?.onSignal ??
@@ -345,8 +346,14 @@ async function finishBoot(
   cdcDecls: NonNullable<BootOptions["signals"]>,
 ): Promise<void> {
   const { options, adopted, pluginRegistry, gateConfig, effectiveStores } = state;
-  if (gateConfig.auth?.tenantStore && result.clock) {
-    loadAppTenant().w(2, gateConfig.auth.tenantStore, result.clock.store, merged.clocks ?? []);
+  if (gateConfig.auth?.tenantStore) {
+    loadAppTenant().w(2, gateConfig.auth.tenantStore, {
+      ...(state.authBinding ? { sessions: state.authBinding.sessions } : {}),
+      apiKeys: gateConfig.auth.apiKeyStore,
+      identities: gateConfig.auth.identities,
+      ...(result.clock ? { clockStore: result.clock.store } : {}),
+      clocks: merged.clocks ?? [],
+    });
   }
   if (gateConfig.auth?.apiKeyStore && result.store) {
     const { bindHostApiKeySqlFromStore } = await import("../../auth/api-key-sql.ts");

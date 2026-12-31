@@ -30,7 +30,8 @@ import {
   type ResolvedAuthSchema,
 } from "./schema.ts";
 import { sessionCryptoFromAuthOptions, type AuthSessionOptions } from "./plugin.ts";
-import { createTenantStore, type TenantStore } from "./tenants.ts";
+import { requirePackageModule } from "../shared/lazy-src.ts";
+import type { TenantStore } from "./tenants.ts";
 import {
   resolveTenantAuth,
   type ResolvedTenantAuth,
@@ -275,13 +276,23 @@ export function resolveGateAuth(options: ResolveGateAuthOptions): ResolvedGateAu
     session: auth.session,
     refreshToken: auth.refreshToken,
     verification: auth.verification,
-    roles: auth.roles,
     apiKeys: auth.apiKeys,
   });
 
   const basePath = normalizeBasePath(auth.basePath ?? "/auth");
   const cookies = auth.cookies ?? {};
   const linking = auth.accountLinking ?? {};
+
+  const tenant = auth.tenant ? resolveTenantAuth(auth.tenant) : undefined;
+  // Loaded only with tenancy on: an app without it loads no tenant code.
+  const tenantStore = tenant
+    ? (auth.tenantStore ??
+      requirePackageModule<typeof import("./tenant-host.ts")>(
+        "auth/tenant-host",
+        "auth-tenant-host",
+      ).hostTenantStore())
+    : auth.tenantStore;
+  if (tenant && tenantStore) tenantStore.roles = tenant.roles;
 
   return {
     enabled: true,
@@ -327,8 +338,8 @@ export function resolveGateAuth(options: ResolveGateAuthOptions): ResolvedGateAu
     passkeys: hostPasskeyStore(),
     apiKeyStore: auth.apiKeyStore ?? createApiKeyStore({ pepper: secret }),
     identities: auth.identities ?? hostIdentityStore(),
-    tenant: auth.tenant ? resolveTenantAuth(auth.tenant) : undefined,
-    tenantStore: auth.tenant ? (auth.tenantStore ?? createTenantStore()) : auth.tenantStore,
+    tenant,
+    tenantStore,
     scopes: auth.scopes,
     oauthResource: auth.oauthResource,
     now: auth.now,

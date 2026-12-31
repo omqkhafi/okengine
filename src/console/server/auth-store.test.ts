@@ -7,10 +7,9 @@ import {
   createApiKeyStore,
   createOperatorInviteStore,
   createOperatorStore,
-  createRoleStore,
   createSessionStore,
-  upsertRole,
 } from "../../auth/index.ts";
+import { createRoleStore, upsertRole } from "../../auth/roles.ts";
 import { AUTH_TABLES } from "../../auth/tables.ts";
 import { PII_MASK } from "../../elements/store/classify.ts";
 import {
@@ -65,7 +64,6 @@ function source(partial?: Partial<ConsoleAuthStoreSource>): ConsoleAuthStoreSour
         scopes: ["member"],
       },
     ],
-    roleMembers: new Map([["role_member", ["user_demo"]]]),
     ...partial,
   };
 }

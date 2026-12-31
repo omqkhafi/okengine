@@ -8,7 +8,7 @@
  * declared Gate. No leftover app catalog is invented for other apps.
  */
 
-import { setRoleGrants, upsertRole, type RoleStore } from "../../auth/index.ts";
+import { setRoleGrants, upsertRole, type RoleStore } from "../../auth/roles.ts";
 import type { Manifest } from "../../manifest/types.ts";
 
 /**

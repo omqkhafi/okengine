@@ -9,18 +9,24 @@ import {
   deleteTenant,
   isMember,
   listMembers,
+  listTenantRoles,
   listTenantsForUser,
   removeMember,
+  removeTenantRole,
+  setMemberRole,
   TenantError,
   upsertTenantRole,
+  type TenantActor,
   type TenantMemberRow,
   type TenantPublicRow,
   type TenantRoleRow,
+  type TenantRoleView,
   type TenantRow,
   type TenantStore,
 } from "../auth/tenants.ts";
 import {
   issueSession,
+  revokeFamily,
   type IssuedSession,
   type SessionCrypto,
   type SessionStore,
@@ -45,6 +51,13 @@ export interface FxAddMemberInput {
   readonly role?: string;
 }
 
+/** Options for {@link FxAuth.setMemberRole}. */
+export interface FxSetMemberRoleInput {
+  readonly tenantId: string;
+  readonly userId: string;
+  readonly role: string;
+}
+
 /** Options for {@link FxAuth.upsertTenantRole}. */
 export interface FxUpsertTenantRoleInput {
   readonly tenantId: string;
@@ -54,6 +67,7 @@ export interface FxUpsertTenantRoleInput {
 
 /**
  * Session-only tenant primitives attached onto {@link FxAuthIdentity}.
+ * What each needs is the caller's role in the tenant being changed.
  */
 export interface FxAuthTenantMethods {
   listTenants(): Promise<readonly TenantPublicRow[]>;
@@ -61,14 +75,21 @@ export interface FxAuthTenantMethods {
   createTenant(input: FxCreateTenantInput): Promise<TenantRow>;
   deleteTenant(id: string): Promise<TenantRow>;
   addMember(input: FxAddMemberInput): Promise<TenantMemberRow>;
-  removeMember(tenantId: string, userId: string): Promise<TenantMemberRow>;
+  setMemberRole(input: FxSetMemberRoleInput): Promise<TenantMemberRow>;
+  removeMember(
+    tenantId: string,
+    userId: string,
+    options?: { readonly keepKeys?: boolean },
+  ): Promise<TenantMemberRow>;
   listMembers(tenantId: string): Promise<readonly TenantMemberRow[]>;
   upsertTenantRole(input: FxUpsertTenantRoleInput): Promise<TenantRoleRow>;
+  removeTenantRole(tenantId: string, roleName: string): Promise<TenantRoleRow>;
+  listTenantRoles(tenantId: string): Promise<readonly TenantRoleView[]>;
 }
 
 /** Dependencies for {@link attachTenantMethods}. */
 export interface AttachAuthTenantMethodsOptions {
-  readonly auth: FxAuthIdentity;
+  readonly auth: FxAuthIdentity & { readonly ceiling?: ReadonlySet<string> };
   readonly store: TenantStore | undefined;
   readonly sessions: SessionStore | undefined;
   readonly crypto: SessionCrypto | undefined;
@@ -87,23 +108,12 @@ function sessionOnly(auth: FxAuthIdentity): FlowFailure | null {
   return null;
 }
 
-function requireStore(store: TenantStore | undefined): TenantStore {
-  if (!store) {
-    throw fail("Forbidden", { gate: AUTH_TENANTS_RESOURCE, reason: "no_store" });
-  }
-  return store;
-}
-
-function mapTenantError(err: unknown): never {
-  if (err instanceof TenantError) {
-    throw fail("Forbidden", {
-      gate: AUTH_TENANTS_RESOURCE,
-      reason: err.reason,
-      ...(err.scope !== undefined ? { scope: err.scope } : {}),
-    });
-  }
-  throw err;
-}
+const forbidden = (reason: string, scope?: string): FlowFailure =>
+  fail("Forbidden", {
+    gate: AUTH_TENANTS_RESOURCE,
+    reason,
+    ...(scope !== undefined ? { scope } : {}),
+  });
 
 /**
  * Attach tenant primitives onto a live identity bag.
@@ -115,140 +125,101 @@ export function attach(
 ): FxAuthIdentity & FxAuthTenantMethods {
   const { auth, now, gated } = options;
 
+  /** Run a session-only tenant call; a refusal becomes `Forbidden`. */
+  const call = <T>(
+    kind: EffectKind,
+    body: (store: TenantStore, actor: TenantActor) => Promise<T>,
+  ): Promise<T> =>
+    gated(kind, AUTH_TENANTS_RESOURCE, async () => {
+      const denied = sessionOnly(auth);
+      if (denied) throw denied;
+      if (!options.store) throw forbidden("no_store");
+      try {
+        return await body(options.store, {
+          userId: auth.userId!,
+          ...(auth.ceiling ? { ceiling: auth.ceiling } : {}),
+        });
+      } catch (err) {
+        if (err instanceof TenantError) throw forbidden(err.reason, err.scope);
+        throw err;
+      }
+    });
+
+  const requireMember = async (store: TenantStore, tenantId: string): Promise<void> => {
+    if (!(await isMember(store, tenantId, auth.userId!))) throw forbidden("not_member");
+  };
+
   const methods: FxAuthTenantMethods = {
-    listTenants() {
-      return gated("read", AUTH_TENANTS_RESOURCE, async () => {
-        const denied = sessionOnly(auth);
-        if (denied) throw denied;
-        const store = requireStore(options.store);
-        return listTenantsForUser(store, auth.userId!);
-      });
-    },
-    switchTenant(id) {
-      return gated("write", AUTH_TENANTS_RESOURCE, async () => {
-        const denied = sessionOnly(auth);
-        if (denied) throw denied;
-        const store = requireStore(options.store);
-        if (!isMember(store, id, auth.userId!)) {
-          throw fail("Forbidden", { gate: AUTH_TENANTS_RESOURCE, reason: "not_member" });
-        }
-        const sessions = options.sessions;
-        const crypto = options.crypto;
-        if (!sessions || !crypto) {
-          throw fail("Forbidden", { gate: AUTH_TENANTS_RESOURCE, reason: "no_sessions" });
-        }
+    listTenants: () => call("read", (store) => listTenantsForUser(store, auth.userId!)),
+    switchTenant: (id) =>
+      call("write", async (store) => {
+        const member = async (): Promise<boolean> =>
+          (await store.change(id, async (tx) => !!(await tx.member(auth.userId!))))?.value === true;
+        if (!(await member())) throw forbidden("not_member");
+        const { sessions, crypto } = options;
+        if (!sessions || !crypto) throw forbidden("no_sessions");
         // New family — tab A rotation cannot reuse-detect tab B.
         // Mint from session scopes, never the live tenant-unioned set.
-        const minted = auth.sessionScopes ?? auth.scopes;
-        return issueSession(sessions, crypto, {
+        const issued = await issueSession(sessions, crypto, {
           id: auth.userId!,
           plane: "user",
-          scopes: [...minted],
+          scopes: [...(auth.sessionScopes ?? auth.scopes)],
           tenantId: id,
         });
-      });
-    },
-    createTenant(input) {
-      return gated("write", AUTH_TENANTS_RESOURCE, async () => {
-        const denied = sessionOnly(auth);
-        if (denied) throw denied;
-        const store = requireStore(options.store);
-        try {
-          return await createTenant(store, {
-            name: input.name,
-            createdBy: auth.userId!,
-            ...(input.slug !== undefined ? { slug: input.slug } : {}),
-            ...(input.id !== undefined ? { id: input.id } : {}),
-            now,
-          });
-        } catch (err) {
-          mapTenantError(err);
+        // A removal that committed meanwhile did not see this session.
+        if (!(await member())) {
+          await revokeFamily(sessions, issued.session.familyId, now());
+          throw forbidden("not_member");
         }
-      });
-    },
-    deleteTenant(id) {
-      return gated("write", AUTH_TENANTS_RESOURCE, async () => {
-        const denied = sessionOnly(auth);
-        if (denied) throw denied;
-        const store = requireStore(options.store);
-        if (!isMember(store, id, auth.userId!)) {
-          throw fail("Forbidden", { gate: AUTH_TENANTS_RESOURCE, reason: "not_member" });
-        }
-        const row = await deleteTenant(store, id);
-        if (!row) {
-          throw fail("Forbidden", { gate: AUTH_TENANTS_RESOURCE, reason: "unknown_tenant" });
-        }
-        return row;
-      });
-    },
-    addMember(input) {
-      return gated("write", AUTH_TENANTS_RESOURCE, async () => {
-        const denied = sessionOnly(auth);
-        if (denied) throw denied;
-        const store = requireStore(options.store);
-        if (!isMember(store, input.tenantId, auth.userId!)) {
-          throw fail("Forbidden", { gate: AUTH_TENANTS_RESOURCE, reason: "not_member" });
-        }
-        try {
-          return addMember(store, {
-            tenantId: input.tenantId,
-            userId: input.userId,
-            ...(input.role !== undefined ? { role: input.role } : {}),
-            now,
-          });
-        } catch (err) {
-          mapTenantError(err);
-        }
-      });
-    },
-    removeMember(tenantId, userId) {
-      return gated("write", AUTH_TENANTS_RESOURCE, async () => {
-        const denied = sessionOnly(auth);
-        if (denied) throw denied;
-        const store = requireStore(options.store);
-        if (!isMember(store, tenantId, auth.userId!)) {
-          throw fail("Forbidden", { gate: AUTH_TENANTS_RESOURCE, reason: "not_member" });
-        }
-        const row = removeMember(store, tenantId, userId);
-        if (!row) {
-          throw fail("Forbidden", { gate: AUTH_TENANTS_RESOURCE, reason: "not_member" });
-        }
-        return row;
-      });
-    },
-    listMembers(tenantId) {
-      return gated("read", AUTH_TENANTS_RESOURCE, async () => {
-        const denied = sessionOnly(auth);
-        if (denied) throw denied;
-        const store = requireStore(options.store);
-        if (!isMember(store, tenantId, auth.userId!)) {
-          throw fail("Forbidden", { gate: AUTH_TENANTS_RESOURCE, reason: "not_member" });
-        }
+        return issued;
+      }),
+    createTenant: (input) =>
+      call("write", (store) =>
+        createTenant(store, {
+          name: input.name,
+          createdBy: auth.userId!,
+          ...(input.slug !== undefined ? { slug: input.slug } : {}),
+          ...(input.id !== undefined ? { id: input.id } : {}),
+          now,
+        }),
+      ),
+    deleteTenant: (id) =>
+      call("write", async (store, actor) => (await deleteTenant(store, id, { actor, now }))!),
+    addMember: (input) =>
+      call("write", (store, actor) => addMember(store, { ...input, actor, now })),
+    setMemberRole: (input) =>
+      call("write", (store, actor) => setMemberRole(store, { ...input, actor, now })),
+    removeMember: (tenantId, userId, opts) =>
+      call("write", (store, actor) =>
+        removeMember(store, tenantId, userId, {
+          actor,
+          now,
+          ...(opts?.keepKeys ? { keepKeys: true } : {}),
+        }),
+      ),
+    listMembers: (tenantId) =>
+      call("read", async (store) => {
+        await requireMember(store, tenantId);
         return listMembers(store, tenantId);
-      });
-    },
-    upsertTenantRole(input) {
-      return gated("write", AUTH_TENANTS_RESOURCE, async () => {
-        const denied = sessionOnly(auth);
-        if (denied) throw denied;
-        const store = requireStore(options.store);
-        if (!isMember(store, input.tenantId, auth.userId!)) {
-          throw fail("Forbidden", { gate: AUTH_TENANTS_RESOURCE, reason: "not_member" });
-        }
-        const catalog = options.manifest ? deriveModuleActions(options.manifest) : [];
-        try {
-          return upsertTenantRole(store, {
-            tenantId: input.tenantId,
-            roleName: input.roleName,
-            scopes: input.scopes,
-            catalog,
-            now,
-          });
-        } catch (err) {
-          mapTenantError(err);
-        }
-      });
-    },
+      }),
+    upsertTenantRole: (input) =>
+      call("write", (store, actor) =>
+        upsertTenantRole(store, {
+          tenantId: input.tenantId,
+          roleName: input.roleName,
+          scopes: input.scopes,
+          catalog: options.manifest ? deriveModuleActions(options.manifest) : [],
+          actor,
+          now,
+        }),
+      ),
+    removeTenantRole: (tenantId, roleName) =>
+      call("write", (store, actor) => removeTenantRole(store, { tenantId, roleName, actor, now })),
+    listTenantRoles: (tenantId) =>
+      call("read", async (store) => {
+        await requireMember(store, tenantId);
+        return listTenantRoles(store, tenantId);
+      }),
   };
 
   return Object.assign(auth, methods);

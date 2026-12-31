@@ -3,7 +3,8 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { createApiKeyStore, createRoleStore, setRoleGrants, upsertRole } from "../../auth/index.ts";
+import { createApiKeyStore } from "../../auth/index.ts";
+import { createRoleStore, setRoleGrants, upsertRole } from "../../auth/roles.ts";
 import { memoryKvDriver } from "../../drivers/memory.ts";
 import { createGateRuntime, gate, type GateRuntime } from "../../elements/gate.ts";
 import type { Manifest } from "../../manifest/types.ts";

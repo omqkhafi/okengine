@@ -119,8 +119,9 @@ From claim-based B2C+B2B to pure B2B, custom resolve, and Flow opt-out:
 Default when `tenant: true`: `source: "claim"`, `required: false`, header name `x-oke-tenant`
 (unused until you switch source).
 
-The signed session / key claim supplies `tid`. Membership is still checked unless
-`authoritative: true` on a custom `resolve`.
+The signed session / key claim supplies `tid`, and it is **trusted without a membership query**.
+The engine signed it, and removing a member ends their sessions and keys in that tenant. The other
+sources check membership on every request.
 
 </Tab>
 
@@ -257,6 +258,109 @@ trust boundary.
 
 </Tabs>
 
+## Roles in code
+
+Declare the roles of a tenant with `roles()` and pass them as `gate.auth.tenant.roles`:
+
+```typescript title="src/core/roles.ts"
+import { roles } from "okengine/auth";
+
+export const teamRoles = roles({
+  owner: ["notes:read", "notes:write", "billing:refund"],
+  editor: ["notes:read", "notes:write"],
+  viewer: ["notes:read"],
+});
+```
+
+```typescript title="src/app.ts"
+gate: { auth: { tenant: { roles: teamRoles } } },
+```
+
+- The code is the source. These roles are never copied to the database, so a deploy that changes a
+  role applies at once. A role of the same name stored by a tenant is ignored.
+- `owner` must be there. Without `roles`, `owner` and `member` exist and carry no app scopes.
+- Boot checks the scopes: the grammar and the [plane](/docs/elements/gate/scopes#plane-rule)
+  always, and unknown names when there is a Manifest.
+- An app without tenants can use the same object inside its own `gate.auth.scopes`:
+  `teamRoles.scopesOf(name)`.
+
+A tenant admin may also make roles of the tenant's own with `upsertTenantRole`. They are kept in the
+database, and cannot take a name from the code.
+
+## Who may do what
+
+Three engine scopes apply only inside a tenant. `owner` always has them. Any other role gets one by
+naming it.
+
+| Scope            | Lets a member                                                     |
+| ---------------- | ----------------------------------------------------------------- |
+| `tenant:members` | add, change, and remove members (`addMember`, `setMemberRole`, …) |
+| `tenant:roles`   | make, change, and remove the tenant's own roles                   |
+| `tenant:delete`  | delete the tenant                                                 |
+
+- The creator of a tenant is its `owner`.
+- Each check reads the caller's role **in the tenant being changed**, not the tenant of the request.
+- Nobody gives, or takes away, a role holding scopes they do not hold. Only an owner touches an
+  owner. An OAuth token narrows the caller to the token's scopes.
+- A tenant always has an owner: the last one cannot leave, be removed, or be demoted, also when two
+  requests on two instances try at once.
+- A member may always remove themselves.
+- `addMember` on an existing member changes nothing. Use `setMemberRole`.
+- An unknown role or user is refused.
+
+A table or flow unit of your app called `tenant` does not break the catalog, but a scope named
+`tenant:delete` then means both.
+
+A refusal is `Forbidden` with `data.gate: "auth:tenants"`, and one of these `reason` values:
+`not_member`, `missing_scope`, `exceeds_scopes`, `owner_only`, `last_owner`, `unknown_role`,
+`unknown_user`, `reserved_role`, `role_in_use`, `tenant_exists`, `slug_taken`, `unknown_scope`,
+`session_only`. `missing_scope` and `exceeds_scopes` also carry `data.scope`.
+
+## Tables
+
+With a SQL `store.sql`, tenants live in your database. Spread `okeTenantTables` into the schema, then
+run `oke db generate` and `oke migrate`. A start without them stops with
+[OKE1115](/docs/reference/errors). Without a SQL store they are held in memory and lost on restart.
+
+```typescript title="src/db/schema.ts"
+import { okeAuthTables, okeTables, okeTenantTables } from "okengine/tables";
+
+export const appSchema = schema({
+  tables: [...okeTables, ...okeAuthTables, ...okeTenantTables, invoices],
+  tenancy: columnTenancy({ key: "tenantId", type: "text" }),
+});
+```
+
+| Table                | Holds                                        |
+| -------------------- | -------------------------------------------- |
+| `oke_tenants`        | id, name, slug, creator, and `deleted_at`    |
+| `oke_tenant_members` | one row per member and tenant, with the role |
+| `oke_tenant_roles`   | the tenant's own roles and their scopes      |
+
+An id is never reused: a deleted tenant keeps its row, since your rows with that id may still exist.
+Its slug is free again. Of two creations of one id or slug at once, one wins.
+
+A request reads the member's role in one statement, cached at most **60 s** per tenant and user and
+dropped by a change in the same process. A database that does not answer is **503**, never "not a
+member".
+
+Per-tenant schedules (`clock.perTenant`) are expanded from the tenants in the database. If they cannot
+be read at boot, the boot fails.
+
+## A member's life
+
+1. **Added.** `addMember({ tenantId, userId, role })`. The user must exist. The role defaults to
+   `member`.
+2. **Uses the tenant.** `switchTenant` gives a session with `tid`, or the request names the tenant by
+   header or subdomain. The role's scopes apply to tenant-scoped flows.
+3. **Changed.** `setMemberRole` applies from the next request (within 60 s on another instance).
+4. **Removed.** `removeMember` ends the member's sessions in the tenant and revokes the API keys they
+   made for it, in the same transaction. `{ keepKeys: true }` keeps the keys and needs
+   `tenant:members`. Deleting a tenant ends every session and key of it.
+
+`fx.auth.createApiKey` does not bind a key to a tenant. Keys bound to one are made with
+`createApiKey` from `okengine/auth` (`tenantId`) or in the Console.
+
 ## Options
 
 | Option          | Type                                                    | Default        | Meaning                                     |
@@ -266,6 +370,7 @@ trust boundary.
 | `header`        | `string`                                                | `x-oke-tenant` | Header name when `source: "header"`         |
 | `resolve`       | `(ctx) => string \| null \| undefined`                  | —              | Custom resolver; membership still checked   |
 | `authoritative` | `boolean`                                               | `false`        | Trust `resolve` without a membership query  |
+| `roles`         | `TeamRoles` from `roles()`                              | owner, member  | Roles declared in code                      |
 
 `tenant: true` expands to `{ required: false, source: "claim", header: "x-oke-tenant", authoritative: false }`.
 
@@ -273,15 +378,17 @@ trust boundary.
 
 Session-only. API keys get `Forbidden` with `reason: "session_only"`:
 
-| Method                                             | Meaning                              |
-| -------------------------------------------------- | ------------------------------------ |
-| `listTenants()`                                    | Tenants the user belongs to          |
-| `switchTenant(id)`                                 | Mint a new session family with `tid` |
-| `createTenant({ name, slug?, id? })`               | Create + add caller as member        |
-| `deleteTenant(id)`                                 | Remove tenant                        |
-| `addMember` / `removeMember`                       | Membership                           |
-| `listMembers(tenantId)`                            | Members of a tenant                  |
-| `upsertTenantRole({ tenantId, roleName, scopes })` | Role → scopes (unioned when scoped)  |
+| Method                                             | Needs                               |
+| -------------------------------------------------- | ----------------------------------- |
+| `listTenants()`                                    | a session                           |
+| `switchTenant(id)`                                 | membership                          |
+| `createTenant({ name, slug?, id? })`               | a session; the caller becomes owner |
+| `deleteTenant(id)`                                 | `tenant:delete`                     |
+| `addMember` / `setMemberRole`                      | `tenant:members`                    |
+| `removeMember(tenantId, userId, { keepKeys? })`    | `tenant:members`; none to leave     |
+| `listMembers(tenantId)` / `listTenantRoles(id)`    | membership                          |
+| `upsertTenantRole({ tenantId, roleName, scopes })` | `tenant:roles`                      |
+| `removeTenantRole(tenantId, roleName)`             | `tenant:roles`; no member has it    |
 
 ```typescript title="src/flows/tenants/switch.ts"
 import { on, flow, http } from "okengine";
@@ -417,8 +524,8 @@ await raw(trusted(fx.store(db), "backfill search column"), "update tasks set …
 </Accordion>
 
 <Accordion title="Tenant-granted scope does not authorize a route">
-  The Flow set `tenantScoped: false`, or the role was never upserted. Tenant-role union only applies
-  when the Flow is tenant-scoped (default when tenancy is on).
+  The Flow set `tenantScoped: false`, or the member's role does not name the scope. Tenant-role
+  union only applies when the Flow is tenant-scoped (default when tenancy is on).
 </Accordion>
 
 <Accordion title="required: true rejects browser calls">

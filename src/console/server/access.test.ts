@@ -8,11 +8,9 @@ import {
   createApiKeyStore,
   createOperatorInviteStore,
   createOperatorStore,
-  createRoleStore,
   createSessionStore,
-  setRoleGrants,
-  upsertRole,
 } from "../../auth/index.ts";
+import { createRoleStore, setRoleGrants, upsertRole } from "../../auth/roles.ts";
 import type { Manifest } from "../../manifest/types.ts";
 import type { WideEvent } from "../../runs/types.ts";
 import {

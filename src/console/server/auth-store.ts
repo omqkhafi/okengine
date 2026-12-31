@@ -14,9 +14,9 @@ import type {
   ApiKeyStore,
   OperatorInviteStore,
   OperatorStore,
-  RoleStore,
   SessionStore,
 } from "../../auth/index.ts";
+import type { RoleStore } from "../../auth/roles.ts";
 import type {
   ConsoleStoreChild,
   ConsoleStoreRow,
@@ -76,7 +76,6 @@ export interface ConsoleAuthStoreSource {
   readonly apiKeys: ApiKeyStore;
   readonly invites: OperatorInviteStore;
   readonly identities: readonly ConsoleAuthIdentity[];
-  readonly roleMembers: ReadonlyMap<string, readonly string[]>;
 }
 
 /** One auth table: physical name, PII columns, column help. */
@@ -166,15 +165,6 @@ const AUTH_TABLE_SPECS: readonly AuthTableSpec[] = [
       provider: "Provider id",
       provider_account_id: "Provider subject",
       password_hash: "Password hash (sensitive)",
-    },
-  },
-  {
-    name: AUTH_TABLES.identityRoles,
-    description: "User-plane identity ↔ role",
-    piiColumns: [],
-    columns: {
-      identity_id: "Identity id",
-      role_id: "Role id",
     },
   },
   {
@@ -423,15 +413,6 @@ async function rowsForTable(
       }));
     case AUTH_TABLES.credentials:
       return [];
-    case AUTH_TABLES.identityRoles: {
-      const rows: Record<string, unknown>[] = [];
-      for (const [roleId, members] of source.roleMembers) {
-        for (const identityId of members) {
-          rows.push({ identity_id: identityId, role_id: roleId });
-        }
-      }
-      return rows;
-    }
     case AUTH_TABLES.roles:
       return [...source.roles.roles.values()].map((r) => ({
         id: r.id,

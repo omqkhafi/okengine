@@ -86,8 +86,6 @@ export async function runSchemaGenerate(options: SchemaGenerateOptions = {}): Pr
     for (const name of authSchema.tableNames) tables.add(name);
   } else {
     for (const name of [
-      "oke_roles",
-      "oke_role_grants",
       "oke_api_keys",
       "oke_identities",
       "oke_credentials",

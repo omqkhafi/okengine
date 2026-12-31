@@ -2,6 +2,8 @@
  * `gate.auth.tenant` config — identity dimension opt-in.
  */
 
+import { DEFAULT_TENANT_ROLES, OWNER_ROLE, type TeamRoles } from "./team-roles.ts";
+
 /** How the request names a tenant. */
 export type TenantSource = "claim" | "header" | "subdomain" | "resolve";
 
@@ -26,6 +28,11 @@ export interface TenantAuthOptions {
    * membership query. Default false (fail-safe).
    */
   readonly authoritative?: boolean;
+  /**
+   * Tenant roles declared with `roles()`. `owner` must be one of them.
+   * Without it `owner` and `member` exist and carry no application scopes.
+   */
+  readonly roles?: TeamRoles;
 }
 
 /** Context passed to {@link TenantAuthOptions.resolve}. */
@@ -46,6 +53,7 @@ export interface ResolvedTenantAuth {
   readonly header: string;
   readonly resolve?: TenantAuthOptions["resolve"];
   readonly authoritative: boolean;
+  readonly roles: TeamRoles;
 }
 
 /**
@@ -61,9 +69,14 @@ export function resolveTenantAuth(input: true | TenantAuthOptions): ResolvedTena
       source: "claim",
       header: "x-oke-tenant",
       authoritative: false,
+      roles: DEFAULT_TENANT_ROLES,
     };
   }
+  if (input.roles !== undefined && !input.roles.has(OWNER_ROLE)) {
+    throw new Error(`gate.auth.tenant.roles: the "${OWNER_ROLE}" role is required`);
+  }
   return {
+    roles: input.roles ?? DEFAULT_TENANT_ROLES,
     enabled: true,
     required: input.required === true,
     source: input.source ?? "claim",

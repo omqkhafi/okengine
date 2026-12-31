@@ -4,7 +4,7 @@
  * Tenant is an identity dimension like `fx.auth` — not a second authz system.
  */
 
-import { isMember, type TenantStore } from "../auth/tenants.ts";
+import type { TenantStore } from "../auth/tenants.ts";
 import {
   type ResolvedTenantAuth,
   type TenantAuthOptions,
@@ -28,6 +28,7 @@ export interface ResolveRequestTenantOptions {
   readonly claimTenantId: string | null;
   readonly request?: Request;
   readonly store: TenantStore;
+  readonly now?: () => number;
 }
 
 /**
@@ -39,7 +40,9 @@ export interface ResolveRequestTenantOptions {
  *
  * @param options - Config + live identity + request
  */
-export function resolveRequestTenant(options: ResolveRequestTenantOptions): RequestTenantResult {
+export async function resolveRequestTenant(
+  options: ResolveRequestTenantOptions,
+): Promise<RequestTenantResult> {
   const { config, auth, claimTenantId, request, store } = options;
   const userId = auth.userId;
   const supplied = sourceValue(config, claimTenantId, request, auth);
@@ -68,7 +71,7 @@ export function resolveRequestTenant(options: ResolveRequestTenantOptions): Requ
       failure: fail("Unauthorized", {}),
     };
   }
-  if (!isMember(store, supplied, userId)) {
+  if (!(await store.access(supplied, userId, options.now?.()))) {
     return {
       id: null,
       failure: fail("Forbidden", { gate: "auth:tenants", reason: "not_member" }),

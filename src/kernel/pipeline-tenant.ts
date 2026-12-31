@@ -7,8 +7,8 @@
  */
 
 import { narrowTo } from "../auth/live-scopes.ts";
-import { tenantRoleForMember, tenantScopesForMember } from "../auth/tenants.ts";
-import type { FlowFailure } from "./errors.ts";
+import { tenantRoleScopes } from "../auth/tenants.ts";
+import { fail, type FlowFailure } from "./errors.ts";
 import type { PipelineDeps } from "./pipeline.ts";
 import type { InvocationContext } from "./hooks.ts";
 import { resolveRequestTenant } from "./tenant-resolve.ts";
@@ -19,44 +19,53 @@ import { resolveRequestTenant } from "./tenant-resolve.ts";
  * @param deps - Pipeline deps (`tenant` must be set)
  * @param ctx - Invocation
  */
-export function applyPipelineTenant(
+export async function applyPipelineTenant(
   deps: PipelineDeps,
   ctx: InvocationContext,
-): FlowFailure | undefined {
+): Promise<FlowFailure | undefined> {
   const tenant = deps.tenant;
   if (!tenant) return undefined;
   const auth = deps.principals.auth;
   auth.sessionScopes ??= new Set(auth.scopes);
-  const claimTenantId = deps.principals.tenant.id;
-  const result = resolveRequestTenant({
-    config: tenant.config,
-    auth: deps.principals.auth,
-    claimTenantId,
-    request: ctx.request,
-    store: tenant.store,
-  });
-  if (result.failure) return result.failure;
-  deps.principals.tenant.id = result.id;
-  const userId = deps.principals.auth.userId;
-  // A key is its own principal: its creator's membership lends it nothing.
-  if (
-    result.id &&
-    userId &&
-    !auth.apiKeyId &&
-    tenant.flowTenantScoped &&
-    tenant.flowPlane !== "operator"
-  ) {
-    const fromRole = tenantScopesForMember(tenant.store, result.id, userId);
+  try {
+    const result = await resolveRequestTenant({
+      config: tenant.config,
+      auth,
+      claimTenantId: deps.principals.tenant.id,
+      request: ctx.request,
+      store: tenant.store,
+      now: tenant.now,
+    });
+    if (result.failure) return result.failure;
+    deps.principals.tenant.id = result.id;
+    deps.principals.cacheRoles = [];
+    const userId = auth.userId;
+    // A key is its own principal: its creator's membership lends it nothing.
+    if (
+      !result.id ||
+      !userId ||
+      auth.apiKeyId ||
+      !tenant.flowTenantScoped ||
+      tenant.flowPlane === "operator"
+    ) {
+      return undefined;
+    }
+    const access = await tenant.store.access(result.id, userId, tenant.now());
+    if (!access) return undefined;
+    const fromRole = tenantRoleScopes(tenant.store.roles, access.role, access.scopes);
     const ceiling = auth.ceiling;
     for (const scope of ceiling ? narrowTo(fromRole, [...ceiling]) : fromRole) {
-      deps.principals.auth.scopes.add(scope);
+      auth.scopes.add(scope);
     }
-    const role = tenantRoleForMember(tenant.store, result.id, userId);
-    deps.principals.cacheRoles = role ? [role] : [];
-  } else {
-    deps.principals.cacheRoles = [];
+    deps.principals.cacheRoles = [access.role];
+    return undefined;
+  } catch (error) {
+    // The database did not answer: an outage, never "not a member" or "no role".
+    if ((error as Error).name === "AuthStoreUnavailableError") {
+      return fail("ServiceUnavailable", {});
+    }
+    throw error;
   }
-  return undefined;
 }
 
 /** Short name so the Store-only `oke()` graph does not spell {@link applyPipelineTenant}. */

@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { createTenant, createTenantStore, upsertTenantRole } from "../auth/tenants.ts";
+import { addMember, createTenant, createTenantStore, upsertTenantRole } from "../auth/tenants.ts";
 import { gate } from "../elements/gate.ts";
 import { oke } from "./app.ts";
 import { flow, resetFlowSeq } from "./flow.ts";
@@ -21,13 +21,14 @@ describe("tenant-role scope union", () => {
     const member = gate.policy("member", ({ auth }) => !!auth.verified);
     const booking = gate.scope("booking:create");
     const tenantStore = createTenantStore();
-    await createTenant(tenantStore, { name: "Acme", createdBy: "u1", id: "t1" });
-    upsertTenantRole(tenantStore, {
+    await createTenant(tenantStore, { name: "Acme", createdBy: "boss", id: "t1" });
+    await upsertTenantRole(tenantStore, {
       tenantId: "t1",
-      roleName: "member",
+      roleName: "booker",
       scopes: ["booking:create"],
       catalog: ["booking:create", "member"],
     });
+    await addMember(tenantStore, { tenantId: "t1", userId: "u1", role: "booker" });
 
     on(
       http.get("/global").gate(booking),

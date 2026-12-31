@@ -15,7 +15,7 @@ import { postgresDriver } from "../drivers/postgres.ts";
 import { sql } from "../elements/store/declare.ts";
 import { createStoreRuntime } from "../elements/store/runtime.ts";
 import { okeSession } from "../elements/store/session.ts";
-import { okeAuthTables, okeTables } from "../tables/index.ts";
+import { okeAuthTables, okeTables, okeTenantTables } from "../tables/index.ts";
 import { OKE_TEST_POSTGRES_URL } from "../tables/test-helpers.ts";
 import { oke } from "./app.ts";
 import type { CdcPayload } from "./cdc-payload.ts";
@@ -33,7 +33,7 @@ const docs = table(
 
 const appSchema = (key: string) =>
   schema({
-    tables: [...okeTables, ...okeAuthTables, docs],
+    tables: [...okeTables, ...okeAuthTables, ...okeTenantTables, docs],
     tenancy: rlsTenancy({ key: "tenantId", type: "text" }),
     session: okeSession({ keys: [key] }),
   });
@@ -43,14 +43,14 @@ const SCHEMA_SOURCE = `import { schema, table, t } from "okmodel/pg";
 import { watch } from "okmodel/pg/watch";
 import { rlsTenancy } from "okmodel/tenancy";
 import { okeSession } from ${JSON.stringify(new URL("../elements/store/session.ts", import.meta.url).pathname)};
-import { okeAuthTables, okeTables } from ${JSON.stringify(new URL("../tables/index.ts", import.meta.url).pathname)};
+import { okeAuthTables, okeTables, okeTenantTables } from ${JSON.stringify(new URL("../tables/index.ts", import.meta.url).pathname)};
 const docs = table(
   "docs",
   { id: t.text().primaryKey(), body: t.text() },
   { watch: watch({ feed: { keep: "1d" } }) },
 );
 export const appSchema = schema({
-  tables: [...okeTables, ...okeAuthTables, docs],
+  tables: [...okeTables, ...okeAuthTables, ...okeTenantTables, docs],
   tenancy: rlsTenancy({ key: "tenantId", type: "text" }),
   session: okeSession({ keys: [process.env.OKE_CONTEXT_KEY!] }),
 });

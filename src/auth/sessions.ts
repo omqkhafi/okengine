@@ -7,6 +7,7 @@
  * @see docs/spec/unified-theory.md §13 · console.md §9.14
  */
 
+import type { SqlConnection } from "../drivers/types.ts";
 import { emitAuthChange, narrowTo } from "./live-scopes.ts";
 import type { AuthPlane } from "./planes.ts";
 import type { RefreshTokenRow, SessionRow } from "./tables.ts";
@@ -79,11 +80,15 @@ export interface SessionStore {
   revokeFamily(familyId: string, at: number): Promise<void>;
   /** Revoke every session of a principal; returns the families revoked. */
   revokePrincipal(plane: AuthPlane, principalId: string, at: number): Promise<readonly string[]>;
-  /** Revoke a tenant's sessions, of one user or of all; returns the families revoked. */
+  /**
+   * Revoke a tenant's sessions, of one user or of all; returns the families
+   * revoked. With `within`, a SQL store writes on that transaction.
+   */
   revokeTenant(
     tenantId: string,
     userId: string | undefined,
     at: number,
+    within?: SqlConnection,
   ): Promise<readonly string[]>;
   /** Every row, for the Console's table browser and tests. Never on a request path. */
   list(): Promise<{

@@ -23,7 +23,7 @@
  * unused binders stay out of the `oke()` bundle (semantic tree-shaking).
  * Vault still loads whenever secrets are declared and lists every gap in one
  * failure; capability minting uses flow effect refs only — no element modules,
- * except a lazy `extractManifest` import when a flow has no hand-declared
+ * except a lazy `extractManifest` import import when a flow has no hand-declared
  * `effects` and neither {@link BootOptions.manifest} nor
  * {@link BootOptions.rootDir} / `OKE_ROOT_DIR` are set to derive one.
  *
@@ -31,6 +31,7 @@
  * never the code directly (console §5).
  */
 
+import type { TeamRoles } from "../auth/team-roles.ts";
 import { resolveDriverId, type ConfigEnv, type OkeConfig } from "../config/index.ts";
 import { CLOCK_DEFAULTS, JOURNAL_DEFAULTS } from "../config/driver-defaults.ts";
 import type { AiRuntime, CreateAiRuntimeOptions } from "../elements/ai.ts";
@@ -186,6 +187,10 @@ export interface BootOptions {
   readonly onCronFire?: (name: string) => void | Promise<void>;
   /** Tenant ids for per-tenant clock expansion at reconcile. */
   readonly tenantIds?: () => readonly string[] | Promise<readonly string[]>;
+  /** Bind `gate.auth.tenant`'s store once the `store` element is up. */
+  readonly bindTenants?: (store: StoreRuntime | undefined) => Promise<void>;
+  /** Roles of `gate.auth.tenant.roles`, checked with the declared scopes. */
+  readonly tenantRoles?: TeamRoles;
   /**
    * Dispatch a signal message to bound flows.
    *
@@ -520,7 +525,8 @@ async function openApplication(
     options.gates?.length ||
     options.signals?.length ||
     options.clocks?.length ||
-    options.stores?.some((s) => s.facet === "sql" && isOkModelSchema(s.schema));
+    options.stores?.some((s) => s.facet === "sql" && isOkModelSchema(s.schema)) ||
+    options.tenantRoles?.names.length;
   if (scopeSite || options.manifest) {
     const href = new URL("../auth/scopes-boot.ts", import.meta.url).href;
     ((await import(href)) as typeof import("../auth/scopes-boot.ts")).assertBootScopes(options);
@@ -708,6 +714,9 @@ async function openApplication(
       }
     }
   }
+
+  // Tenant ids come from the database: the SQL store binds before the Clock reads them.
+  await options.bindTenants?.(store);
 
   // 4. Clocks
   if (needs.clock) {

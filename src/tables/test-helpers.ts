@@ -21,6 +21,7 @@ import {
   okeConsoleTables,
   okeOauthTables,
   okeTables,
+  okeTenantTables,
   okeVaultTables,
 } from "./index.ts";
 
@@ -30,6 +31,8 @@ export interface OkeTestModelOptions {
   readonly auth?: boolean;
   /** Add `okeVaultTables`. */
   readonly vault?: boolean;
+  /** Add `okeTenantTables`. */
+  readonly tenants?: boolean;
   /** Add `okeOauthTables`. */
   readonly oauth?: boolean;
   /** Add `okeConsoleTables` (schema `oke_console`). */
@@ -47,6 +50,7 @@ export function okeTestSchema(options: OkeTestModelOptions = {}) {
       ...okeTables,
       ...(options.auth === true ? okeAuthTables : []),
       ...(options.oauth === true ? okeOauthTables : []),
+      ...(options.tenants === true ? okeTenantTables : []),
       ...(options.vault === true ? okeVaultTables : []),
       ...(options.console === true ? okeConsoleTables : []),
     ],
@@ -227,6 +231,7 @@ function pgliteTemplate(options: OkeTestModelOptions): Promise<string> {
     options.oauth === true,
     options.vault === true,
     options.console === true,
+    options.tenants === true,
   ]);
   let made = pgliteTemplates.get(key);
   if (made === undefined) {

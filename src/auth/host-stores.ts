@@ -13,7 +13,7 @@ import { createSessionStore, type SessionStore } from "./sessions.ts";
 import { createTwoFactorStore, type TwoFactorStore } from "./two-factor-store.ts";
 import { createVerificationStore, type VerificationStore } from "./verification.ts";
 
-const bind = Symbol("oke.auth.bind");
+const bind: unique symbol = Symbol.for("oke.auth.bind") as never;
 
 /** A store boot can point at another implementation. */
 type Bindable<T> = T & { [bind]?: (next: T) => void };

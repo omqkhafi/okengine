@@ -110,6 +110,7 @@ export interface PipelineDeps {
 export interface PipelineTenantDeps {
   readonly config: ResolvedTenantAuth;
   readonly store: TenantStore;
+  readonly now: () => number;
   /** Default true when tenancy is on; `flow({ tenantScoped: false })` opts out. */
   readonly flowTenantScoped: boolean;
   readonly flowPlane?: "user" | "operator";
@@ -284,10 +285,13 @@ export function createElementPipelineHooks(deps: PipelineDeps): {
   return { onAuth, beforeHandle };
 }
 
-function applyTenant(deps: PipelineDeps, ctx: InvocationContext): FlowFailure | undefined {
+function applyTenant(
+  deps: PipelineDeps,
+  ctx: InvocationContext,
+): Promise<FlowFailure | undefined> | undefined {
   if (!deps.tenant) return undefined;
   return lazyRequire<{
-    run: (d: PipelineDeps, c: InvocationContext) => FlowFailure | undefined;
+    run: (d: PipelineDeps, c: InvocationContext) => Promise<FlowFailure | undefined>;
   }>(import.meta.dir, ["pipeline", "tenant"].join("-")).run(deps, ctx);
 }
 

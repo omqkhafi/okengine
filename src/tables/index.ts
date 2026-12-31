@@ -15,4 +15,5 @@ export { okeAuthTables } from "./auth.ts";
 export { okeConsoleTables } from "./console.ts";
 export { okeOauthTables } from "./oauth.ts";
 export { okeTables } from "./core.ts";
+export { okeTenantTables } from "./tenants.ts";
 export { okeVaultTables } from "./vault.ts";

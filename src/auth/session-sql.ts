@@ -289,7 +289,7 @@ export function createSqlSessionStore(
       );
     },
 
-    revokeTenant(tenantId, userId, at) {
+    revokeTenant(tenantId, userId, at, within) {
       return revoke(
         `SELECT DISTINCT t.family_id FROM ${refresh} t JOIN ${sessions} s ON s.id = t.session_id
          WHERE t.tid = ?${userId === undefined ? "" : " AND s.principal_id = ?"}`,
@@ -297,6 +297,7 @@ export function createSqlSessionStore(
         at,
         // Which cached sessions are the tenant's is on the token rows: drop all.
         () => true,
+        within,
       );
     },
 

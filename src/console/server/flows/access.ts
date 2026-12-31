@@ -5,7 +5,7 @@
  */
 
 import { z } from "zod";
-import { scopesForRoles } from "../../../auth/index.ts";
+import { scopesForRoles } from "../../../auth/roles.ts";
 import { fail, flow } from "../../../kernel/index.ts";
 import type { ConsoleState } from "../state.ts";
 import { accessUserCeiling } from "../access.ts";

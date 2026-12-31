@@ -177,7 +177,8 @@ describe("app auth — the Principal each path builds", () => {
       id: "u1",
       kind: "user",
       tenant: "t1",
-      scopes: ["notes:read"],
+      // The creator is the tenant's owner, so the tenant scopes come with it.
+      scopes: ["notes:read", "tenant:delete", "tenant:members", "tenant:roles"],
       actor: null,
     });
   });
@@ -185,13 +186,14 @@ describe("app auth — the Principal each path builds", () => {
   test("API key: service:<key id> with the key's own scopes, never its creator's", async () => {
     const now = () => 1_000_000;
     const tenants = createTenantStore();
-    await createTenant(tenants, { name: "Acme", createdBy: "u1", id: "t1" });
-    upsertTenantRole(tenants, {
+    await createTenant(tenants, { name: "Acme", createdBy: "boss", id: "t1" });
+    await upsertTenantRole(tenants, {
       tenantId: "t1",
-      roleName: "member",
+      roleName: "writer",
       scopes: ["notes:write"],
       catalog,
     });
+    await addMember(tenants, { tenantId: "t1", userId: "u1", role: "writer" });
     const apiKeys = createApiKeyStore();
     const key = await createApiKey(apiKeys, {
       plane: "user",
@@ -254,13 +256,14 @@ describe("app auth — the Principal each path builds", () => {
   test("OAuth token never takes tenant-role scopes outside what it was granted", async () => {
     const now = () => 1_000_000;
     const tenants = createTenantStore();
-    await createTenant(tenants, { name: "Acme", createdBy: "u1", id: "t1" });
-    upsertTenantRole(tenants, {
+    await createTenant(tenants, { name: "Acme", createdBy: "boss", id: "t1" });
+    await upsertTenantRole(tenants, {
       tenantId: "t1",
-      roleName: "member",
+      roleName: "writer",
       scopes: ["notes:write"],
       catalog,
     });
+    await addMember(tenants, { tenantId: "t1", userId: "u1", role: "writer" });
     const oauth = createAsStores();
     const { token } = await issueToken(oauth.grants, ["notes:read"], null);
     const app = await boot({
@@ -407,8 +410,8 @@ describe("app auth — scopes follow the source", () => {
     const tenants = createTenantStore();
     await createTenant(tenants, { name: "Acme", createdBy: "u1", id: "t1" });
     await createTenant(tenants, { name: "Globex", createdBy: "u1", id: "t2" });
-    addMember(tenants, { tenantId: "t1", userId: "u2" });
-    addMember(tenants, { tenantId: "t2", userId: "u2" });
+    await addMember(tenants, { tenantId: "t1", userId: "u2" });
+    await addMember(tenants, { tenantId: "t2", userId: "u2" });
     const sessions = createSessionStore();
     const crypto = { secret: SECRET, now: () => t };
     const inT1 = await issueSessionWithScopes(sessions, crypto, {
@@ -425,7 +428,7 @@ describe("app auth — scopes follow the source", () => {
     });
     const app = await boot({ now: () => t, sessions, tenants });
     expect((await app.call("/who", `Bearer ${inT1.accessToken}`)).status).toBe(200);
-    removeMember(tenants, "t1", "u2");
+    await removeMember(tenants, "t1", "u2");
     expect((await app.call("/who", `Bearer ${inT1.accessToken}`)).status).toBe(401);
     expect((await app.call("/who", `Bearer ${inT2.accessToken}`)).status).toBe(200);
   });
