@@ -10,6 +10,7 @@
     "otp",
     "two-factor",
     "passkey",
+    "mcp-oauth",
     "---OAuth---",
     "oauth",
     "apple",

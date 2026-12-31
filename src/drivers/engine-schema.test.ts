@@ -3,7 +3,13 @@ import { describe, expect, test } from "bun:test";
 import { join, resolve } from "node:path";
 
 import { ENGINE_OPTIONAL_TABLES, ENGINE_STATE_TABLES } from "../elements/store/engine-model.ts";
-import { okeAuthTables, okeConsoleTables, okeTables, okeVaultTables } from "../tables/index.ts";
+import {
+  okeAuthTables,
+  okeConsoleTables,
+  okeOauthTables,
+  okeTables,
+  okeVaultTables,
+} from "../tables/index.ts";
 import { CONSOLE_SCHEMA, ENGINE_SCHEMA, engineRef } from "./engine-schema.ts";
 
 const SRC = resolve(import.meta.dir, "..");
@@ -60,7 +66,7 @@ describe("engine schema", () => {
         (table) =>
           `${(table.options as { namespace?: string }).namespace ?? "public"}.${table.name}`,
       );
-    const engine = [...okeTables, ...okeAuthTables, ...okeVaultTables];
+    const engine = [...okeTables, ...okeAuthTables, ...okeOauthTables, ...okeVaultTables];
     expect(declared(engine)).toEqual(engine.map((table) => engineRef(table.name)));
     expect(declared(okeConsoleTables)).toEqual(
       okeConsoleTables.map((table) => `${CONSOLE_SCHEMA}.${table.name}`),

@@ -12,7 +12,6 @@ import {
   buildAuthorizationServerMetadata,
   buildProtectedResourceMetadata,
   createOauthAs,
-  upsertConsent,
   type OauthAsOptions,
 } from "./http.ts";
 import { createAsStores } from "./stores.ts";
@@ -45,8 +44,8 @@ function makeOptions(): OauthAsOptions & { stores: ReturnType<typeof createAsSto
 }
 
 /** Pre-seed a covering consent row so authorize issues a code directly. */
-function seedConsent(options: ReturnType<typeof makeOptions>, scope: string): void {
-  upsertConsent(options.stores, {
+async function seedConsent(options: ReturnType<typeof makeOptions>, scope: string): Promise<void> {
+  await options.stores.grants.grantConsent({
     userId: "user-1",
     clientId: CLIENT_ID,
     clientName: "Test Agent",
@@ -121,7 +120,7 @@ describe("oauth-as endpoints", () => {
 
   test("full happy path: CIMD authorize → code → DPoP token", async () => {
     const options = makeOptions();
-    seedConsent(options, "mcp:tools");
+    await seedConsent(options, "mcp:tools");
     const { verifier, challenge } = await pkcePair();
     const authRes = await authorize(options, {
       response_type: "code",
@@ -144,8 +143,7 @@ describe("oauth-as endpoints", () => {
 
     // Code must be single-use and stored hashed.
     const codeHash = await hashSecret(code ?? "");
-    const rows = [...options.stores.authCodes.values()];
-    expect(rows.some((r) => r.codeHash === codeHash)).toBe(true);
+    expect(await options.stores.grants.findCode(codeHash)).toBeDefined();
 
     const signer = await createDpopSigner();
     const proof = await signer.prove({
@@ -208,7 +206,7 @@ describe("oauth-as endpoints", () => {
 
     // Now a valid authorize but bad verifier at token time.
     const { verifier, challenge } = await pkcePair();
-    seedConsent(options, "mcp:tools");
+    await seedConsent(options, "mcp:tools");
     const ok = await authorize(options, {
       response_type: "code",
       client_id: CLIENT_ID,
@@ -266,7 +264,7 @@ describe("oauth-as endpoints", () => {
 
   test("authorization code is single-use (replay → invalid_grant)", async () => {
     const options = makeOptions();
-    seedConsent(options, "mcp:tools");
+    await seedConsent(options, "mcp:tools");
     const { verifier, challenge } = await pkcePair();
     const ok = await authorize(options, {
       response_type: "code",
@@ -318,7 +316,7 @@ describe("oauth-as endpoints", () => {
     const pendingId = new URL(authRes.location ?? "").searchParams.get("consent");
     expect(pendingId).toBeTruthy();
 
-    const description = facade.describeConsent(pendingId ?? "");
+    const description = await facade.describeConsent(pendingId ?? "", "user-1");
     expect(description.clientName).toBe("Test Agent");
     expect([...description.scope]).toEqual(["mcp:tools", "profile"]);
 
@@ -337,14 +335,14 @@ describe("oauth-as endpoints", () => {
       code_challenge_method: "S256",
     });
     const pending2 = new URL(auth2.location ?? "").searchParams.get("consent") ?? "";
-    expect(() => facade.approveConsent(pending2, "attacker-1")).toThrow(OAuthError);
+    await expect(facade.approveConsent(pending2, "attacker-1")).rejects.toThrow(OAuthError);
 
     void verifier;
   });
 
   test("refresh rotation: reuse burns the whole family", async () => {
     const options = makeOptions();
-    seedConsent(options, "mcp:tools");
+    await seedConsent(options, "mcp:tools");
     const { verifier, challenge } = await pkcePair();
     const ok = await authorize(options, {
       response_type: "code",

@@ -356,6 +356,16 @@ async function finishBoot(
     const { bindHostAuthSqlFromStore } = await import("../../auth/host-sql.ts");
     await bindHostAuthSqlFromStore(result.store, gateConfig.auth);
   }
+  // A plugged Authorization Server keeps its grants where the app's data is.
+  for (const { plugin } of pluginRegistry.installed) {
+    if (plugin.oauthResource === undefined) continue;
+    const conn = await result.store?.primarySql();
+    const secret = gateConfig.auth?.secret;
+    await plugin.oauthResource.bind({
+      ...(conn !== undefined ? { conn } : {}),
+      ...(secret !== undefined ? { secret } : {}),
+    });
+  }
   const decisionManifest = overrides?.manifest ?? options.manifest;
   const declaredDecisions = decisionManifest?.ai?.decisions;
   if (declaredDecisions && Object.keys(declaredDecisions).length > 0) {

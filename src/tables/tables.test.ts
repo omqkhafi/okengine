@@ -1,6 +1,12 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
-import { okeAuthTables, okeConsoleTables, okeTables, okeVaultTables } from "./index.ts";
+import {
+  okeAuthTables,
+  okeConsoleTables,
+  okeOauthTables,
+  okeTables,
+  okeVaultTables,
+} from "./index.ts";
 import { openOkeTestModel } from "./test-helpers.ts";
 
 const names = (tables: readonly { readonly name: string }[]) => tables.map((t) => t.name);
@@ -18,6 +24,13 @@ describe("okengine/tables", () => {
       "oke_two_factor",
       "oke_passkeys",
     ]);
+    expect(names(okeOauthTables)).toEqual([
+      "oke_oauth_signing_keys",
+      "oke_oauth_auth_codes",
+      "oke_oauth_access_tokens",
+      "oke_oauth_refresh_tokens",
+      "oke_oauth_consents",
+    ]);
     expect(names(okeVaultTables)).toEqual([
       "oke_vault_secrets",
       "oke_vault_keys",
@@ -29,21 +42,27 @@ describe("okengine/tables", () => {
   });
 
   test("table names are unique across every group", () => {
-    const all = names([...okeTables, ...okeAuthTables, ...okeVaultTables, ...okeConsoleTables]);
+    const all = names([
+      ...okeTables,
+      ...okeAuthTables,
+      ...okeOauthTables,
+      ...okeVaultTables,
+      ...okeConsoleTables,
+    ]);
     expect(new Set(all).size).toBe(all.length);
   });
 
   describe("on PGlite", () => {
     let harness: Awaited<ReturnType<typeof openOkeTestModel>>;
     beforeAll(async () => {
-      harness = await openOkeTestModel({ auth: true, vault: true });
+      harness = await openOkeTestModel({ auth: true, oauth: true, vault: true });
     }, 30_000);
     afterAll(async () => {
       await harness.close();
     });
 
     test("every engine table is global: reads need no tenant scope", async () => {
-      for (const table of [...okeTables, ...okeAuthTables, ...okeVaultTables]) {
+      for (const table of [...okeTables, ...okeAuthTables, ...okeOauthTables, ...okeVaultTables]) {
         const handle = (
           harness.db as unknown as Record<string, { find(o: object): Promise<unknown[]> }>
         )[table.name];

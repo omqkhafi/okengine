@@ -489,8 +489,7 @@ describe.skipIf(!db)("sign-ins in PostgreSQL", () => {
     const a = await boot("plugins-guess-user");
     const b = await boot("plugins-guess-user");
     const user = await careful(a, "guess-user");
-    const challenge = async () =>
-      (await signInName(a, "guess-user")).data["challengeId"] as string;
+    const challenge = async () => (await signInName(a, "guess-user")).data["challengeId"] as string;
     const send = (app: App, challengeId: string, code: string) =>
       post(app, "/auth/two-factor/verify", { challengeId, code });
     let id = "";

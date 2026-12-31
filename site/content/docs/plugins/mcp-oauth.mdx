@@ -1,0 +1,174 @@
+---
+title: "MCP OAuth"
+description: "Official plugin: your app as the OAuth 2.1 server that MCP clients sign in to, with consent, DPoP-bound tokens and revocation."
+icon: "KeyRound"
+source: "docs/spec/unified-theory.md"
+---
+
+`mcpOauth()` lets an AI agent or MCP client act for one of your users. The user signs in, approves
+the client on a screen you build, and the client gets a short-lived token your app accepts.
+
+<Callout title="The one rule">
+  Spread `okeOauthTables` and `okeAuthTables` into the schema, then migrate. With a `store.sql` that
+  lacks them, the app stops at boot with `OKE1115`.
+</Callout>
+
+## Quick start
+
+<Steps>
+
+<Step>
+### Add the tables
+
+```typescript title="src/db/schema.ts"
+import { schema } from "okmodel/pg";
+import { columnTenancy } from "okmodel/tenancy";
+import { okeAuthTables, okeOauthTables, okeTables } from "okengine/tables";
+
+export default schema({
+  tables: [...okeTables, ...okeAuthTables, ...okeOauthTables],
+  tenancy: columnTenancy({ key: "tenantId", type: "text" }),
+});
+```
+
+```bash
+oke db generate oauth
+oke migrate
+```
+
+</Step>
+
+<Step>
+### Plug it
+
+```typescript title="src/app.ts"
+import { oke } from "okengine";
+import { mcpOauth, mcpOauthConsentFlows } from "okengine/plugins";
+
+export const oauthServer = mcpOauth({
+  issuer: "https://api.example.com",
+  resource: "https://api.example.com/mcp",
+  userFromRequest: (request) => signedInUser(request),
+});
+export const consent = mcpOauthConsentFlows(oauthServer);
+
+export const app = oke({ name: "notes", gate: { auth: { scopes } } }).plug(oauthServer);
+```
+
+`signedInUser` is your lookup of the browser's session: return the user id, or `undefined`.
+Without it every request is sent to `/auth/sign-in`.
+
+</Step>
+
+<Step>
+### Build the consent screen
+
+`/oauth/authorize` redirects to `/oauth/consent?consent=<id>` on your app. Your screen calls Flows
+like these, gated on a signed-in user:
+
+```typescript title="src/flows/consent.ts"
+on(
+  http.post("/consent/approve", { in: z.object({ pendingId: z.string() }) }).gate(member),
+  flow("consent.approve", {
+    do: (input, fx) => consent.approve({ pendingId: input.pendingId, userId: fx.auth.userId! }),
+  }),
+);
+```
+
+`approve` and `deny` answer `{ redirectTo }`: send the browser there.
+
+</Step>
+
+</Steps>
+
+## Consent Flows
+
+Pass `userId` from `fx.auth.userId`, never from the request body.
+
+| Flow      | Input                   | Answers                                                              |
+| --------- | ----------------------- | -------------------------------------------------------------------- |
+| `view`    | `{ pendingId, userId }` | `clientId`, `clientName`, `scope`, `resource`                        |
+| `approve` | `{ pendingId, userId }` | `redirectTo`, with the authorization code                            |
+| `deny`    | `{ pendingId, userId }` | `redirectTo`, with `error=access_denied`                             |
+| `list`    | `{ userId }`            | Each client the user allowed, with `scope`, `grantedAt`, `updatedAt` |
+| `revoke`  | `{ userId, clientId }`  | `{ revoked: true }`                                                  |
+
+A consent screen has 10 minutes to answer, and one answer counts. Another user's request is refused.
+Consent is per user, client and resource, and asked again only for a new scope.
+
+## Options
+
+| Option            | Default          | Meaning                                             |
+| ----------------- | ---------------- | --------------------------------------------------- |
+| `issuer`          | required         | Public origin of the server                         |
+| `resource`        | required         | Public URL of what the tokens are for               |
+| `userFromRequest` | nobody signed in | The user of a browser request to `/oauth/authorize` |
+| `consentPath`     | `/oauth/consent` | Your consent screen                                 |
+| `refreshTtlMs`    | 14 days          | Refresh token lifetime                              |
+| `fetchDoc`        | guarded fetch    | How a client's metadata document is loaded          |
+
+## Tokens
+
+| Credential         | Lifetime | Rule                                              |
+| ------------------ | -------- | ------------------------------------------------- |
+| Authorization code | 60 s     | Works once. A replay revokes the tokens it issued |
+| Access token       | 10 min   | Bound to the client's DPoP key                    |
+| Refresh token      | 14 days  | Rotates on each use. A reuse revokes that grant   |
+| Signing key        | kept     | One per issuer, shared by every instance          |
+
+A wrong verifier, client or DPoP key does not use a code up. A revocation reaches the instance that
+made it at once, and another instance within 60 s.
+
+A DPoP proof is not remembered: the same proof works again for 30 seconds, for the same token,
+method and URL. RFC 9449 leaves this to the server.
+
+The signing key is stored sealed with your auth secret. Change the secret and a new key is made;
+tokens the old one signed keep working until they expire.
+
+## Behind a proxy
+
+Set `issuer` and `resource` to the public URLs. Redirects are built from `issuer`, and a DPoP proof is
+checked against the origin of `resource` plus the request path, so TLS can end at the proxy.
+
+## Client metadata
+
+There is no client registration. A `client_id` is an `https` URL of a metadata document, which the
+server fetches once a user has signed in, and keeps for 5 minutes.
+
+| The fetch refuses             | Limit        |
+| ----------------------------- | ------------ |
+| The issuer's own host         | No redirects |
+| Loopback, private, link-local | 5 s, 64 KB   |
+
+Behind a forward proxy, or for a client on a private network, pass `fetchDoc`. It replaces the guarded
+fetch, so it must be as careful with a URL a browser chose.
+
+## Revoking
+
+- `revoke({ userId, clientId })` takes back one client's consent and ends its tokens.
+- A [magic link or code](/docs/plugins/magic-link) that reclaims an unverified account ends every
+  grant made on it.
+
+## Troubleshooting
+
+<Accordions>
+  <Accordion title="The app stops with OKE1115">
+    The database has no OAuth tables. Spread `okeOauthTables`, then run `oke db generate` and `oke
+    migrate`.
+  </Accordion>
+  <Accordion title="401 with a token that was just issued">
+    The proof's URL must be the origin of `resource` plus the path. Check that `resource` is the URL
+    the client calls, and that the request carries a `DPoP` header.
+  </Accordion>
+  <Accordion title="authorize answers that the metadata could not be fetched">
+    The `client_id` resolves to a private address, redirects, is slow or is over 64 KB.
+  </Accordion>
+  <Accordion title="503 temporarily_unavailable">
+    The database did not answer. The tokens are still good: retry.
+  </Accordion>
+</Accordions>
+
+## Learn more
+
+- [OAuth access tokens in `gate.auth`](/docs/elements/gate/auth#oauth-access-tokens)
+- [Engine tables](/docs/reference/engine-tables)

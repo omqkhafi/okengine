@@ -8,7 +8,6 @@
  */
 
 import { OAuthError } from "./errors.ts";
-import type { SigningKeyRow } from "./tables.ts";
 import { newId } from "../../kernel/new-id.ts";
 
 /** Default access-token TTL (10 minutes — short-lived per OAuth 2.1 posture). */
@@ -27,7 +26,7 @@ export const DPOP_ALG = "ES256";
 export interface JwtHeader {
   readonly alg: "ES256";
   readonly typ: "JWT";
-  /** Key id — matches the active {@link SigningKeyRow.kid}. */
+  /** Key id — the thumbprint of the signing key. */
   readonly kid?: string;
 }
 
@@ -60,89 +59,45 @@ export interface DpopClaims {
   readonly ath?: string;
 }
 
-/** In-memory signing-key store (persisted shape mirrors {@link SigningKeyRow}). */
-export class AsKeyStore {
-  private readonly keys = new Map<string, SigningKeyRow>();
-
-  /**
-   * Add a key row (tests / hydration).
-   *
-   * @param row - Key row
-   */
-  put(row: SigningKeyRow): void {
-    this.keys.set(row.kid, row);
-    if (row.active) {
-      for (const [kid, other] of this.keys) {
-        if (kid !== row.kid && other.active) {
-          this.keys.set(kid, { ...other, active: false, rotatedAt: Date.now() });
-        }
-      }
-    }
-  }
-
-  /** The currently active signing key (generates + registers one when absent). */
-  async active(): Promise<SigningKeyRow> {
-    for (const key of this.keys.values()) {
-      if (key.active) return key;
-    }
-    return this.generate();
-  }
-
-  /**
-   * Generate an ES256 keypair and register it as active (rotation: prior
-   * keys stay published so outstanding tokens verify during overlap).
-   */
-  async generate(): Promise<SigningKeyRow> {
-    const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
-      "sign",
-      "verify",
-    ]);
-    const pub = await exportPublicJwk(pair.publicKey);
-    const kid = await jwkThumbprint(pub);
-    const row: SigningKeyRow = {
-      kid,
-      alg: "ES256",
-      publicJwk: pub,
-      privateKey: pair.privateKey,
-      active: true,
-      createdAt: Date.now(),
-      rotatedAt: null,
-    };
-    this.put(row);
-    return row;
-  }
-
-  /** Public JWK set for `GET /oauth/jwks` — every non-rotated-out key. */
-  jwks(): { readonly keys: readonly Record<string, string>[] } {
-    return {
-      keys: [...this.keys.values()].map((k) => ({ ...k.publicJwk, kid: k.kid, alg: k.alg })),
-    };
-  }
-
-  /** Look up a published key by `kid`. */
-  byKid(kid: string): SigningKeyRow | undefined {
-    return this.keys.get(kid);
-  }
+/** A new ES256 key pair, as JWKs; the `kid` is the public key's thumbprint. */
+export async function generateSigningKey(): Promise<{
+  readonly kid: string;
+  readonly publicJwk: Record<string, string>;
+  readonly privateJwk: Record<string, string>;
+}> {
+  const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, [
+    "sign",
+    "verify",
+  ]);
+  const publicJwk = await exportPublicJwk(pair.publicKey);
+  const privateJwk = (await crypto.subtle.exportKey("jwk", pair.privateKey)) as Record<
+    string,
+    string
+  >;
+  return { kid: await jwkThumbprint(publicJwk), publicJwk, privateJwk };
 }
 
 /**
- * Create an empty key store.
- */
-export function createAsKeyStore(): AsKeyStore {
-  return new AsKeyStore();
-}
-
-/**
- * Sign claims as an ES256 JWT under the active key.
+ * The signing key of a private JWK.
  *
- * @param keys - Key store
+ * @param jwk - From {@link generateSigningKey}
+ */
+export function importSigningKey(jwk: Readonly<Record<string, string>>): Promise<CryptoKey> {
+  return crypto.subtle.importKey("jwk", { ...jwk }, { name: "ECDSA", namedCurve: "P-256" }, false, [
+    "sign",
+  ]);
+}
+
+/**
+ * Sign claims as an ES256 JWT.
+ *
+ * @param key - The active key
  * @param claims - Payload
  */
 export async function signAccessToken(
-  keys: AsKeyStore,
+  key: { readonly kid: string; readonly privateKey: CryptoKey },
   claims: OAuthAccessClaims,
 ): Promise<string> {
-  const key = await keys.active();
   const header: JwtHeader = { alg: "ES256", typ: "JWT", kid: key.kid };
   const data = `${b64urlJson(header)}.${b64urlJson(claims)}`;
   const signature = await crypto.subtle.sign(
@@ -157,26 +112,32 @@ export async function signAccessToken(
  * Verify a signed JWT's ES256 signature and decode its payload.
  * Expiry / audience checks belong to callers.
  *
- * @param keys - Key store
+ * @param publicKey - The published public JWK of a `kid`
  * @param token - Compact JWS
+ * @throws OAuthError `invalid_token`; whatever `publicKey` throws is passed on
  */
-export async function verifySignedJwt<T>(keys: AsKeyStore, token: string): Promise<T> {
+export async function verifySignedJwt<T>(
+  publicKey: (kid: string) => Promise<Readonly<Record<string, string>> | undefined>,
+  token: string,
+): Promise<T> {
   const parts = token.split(".");
   if (parts.length !== 3) throw new OAuthError("invalid_token", "malformed token");
   const [headerPart, payloadPart, sigPart] = parts as [string, string, string];
-  let header: JwtHeader;
+  let header: JwtHeader | null;
+  let signature: Uint8Array<ArrayBuffer>;
   try {
-    header = JSON.parse(b64urlDecodeText(headerPart)) as JwtHeader;
+    header = JSON.parse(b64urlDecodeText(headerPart)) as JwtHeader | null;
+    signature = b64urlDecodeBytes(sigPart);
   } catch {
     throw new OAuthError("invalid_token", "malformed token header");
   }
-  if (header.alg !== "ES256") throw new OAuthError("invalid_token", "unsupported alg");
-  const key = header.kid !== undefined ? keys.byKid(header.kid) : await keys.active();
-  if (!key) throw new OAuthError("invalid_token", "unknown signing key");
+  if (header?.alg !== "ES256") throw new OAuthError("invalid_token", "unsupported alg");
+  const jwk = typeof header.kid === "string" ? await publicKey(header.kid) : undefined;
+  if (!jwk) throw new OAuthError("invalid_token", "unknown signing key");
   const ok = await crypto.subtle.verify(
     { name: "ECDSA", hash: { name: "SHA-256" } },
-    await importPublicJwk(key.publicJwk),
-    b64urlDecodeBytes(sigPart),
+    await importPublicJwk(jwk),
+    signature,
     new TextEncoder().encode(`${headerPart}.${payloadPart}`) as Uint8Array<ArrayBuffer>,
   );
   if (!ok) throw new OAuthError("invalid_token", "invalid token signature");
@@ -279,6 +240,12 @@ export async function verifyDpopProof(
   },
 ): Promise<Record<string, string>> {
   const { header, claims } = decodeDpopProof(proof);
+  if (header?.typ !== "dpop+jwt") {
+    throw new OAuthError("invalid_request", "DPoP proof typ must be dpop+jwt");
+  }
+  if (header.alg !== DPOP_ALG) {
+    throw new OAuthError("invalid_request", `DPoP proof alg must be ${DPOP_ALG}`);
+  }
   const jwk = header.jwk;
   if (!jwk || !jwk.crv || !jwk.x || !jwk.y || jwk.d !== undefined) {
     throw new OAuthError("invalid_request", "DPoP proof jwk must be a public EC key");
@@ -288,7 +255,7 @@ export async function verifyDpopProof(
   }
   const nowSeconds = Math.floor((input.now ?? Date.now()) / 1000);
   if (
-    typeof claims.iat !== "number" ||
+    typeof claims?.iat !== "number" ||
     Math.abs(nowSeconds - claims.iat) > DPOP_MAX_CLOCK_SKEW_SECONDS
   ) {
     throw new OAuthError("invalid_request", "DPoP proof iat outside acceptance window");
@@ -299,14 +266,18 @@ export async function verifyDpopProof(
   if (normalizeHtu(claims.htu) !== normalizeHtu(input.htu)) {
     throw new OAuthError("invalid_request", "DPoP proof htu mismatch");
   }
-  const verified = await crypto.subtle.verify(
-    { name: "ECDSA", hash: { name: "SHA-256" } },
-    await importPublicJwk(jwk),
-    b64urlDecodeBytes(proof.split(".")[2] ?? ""),
-    new TextEncoder().encode(
-      `${proof.split(".")[0]}.${proof.split(".")[1]}`,
-    ) as Uint8Array<ArrayBuffer>,
-  );
+  const [head, body, signature = ""] = proof.split(".");
+  let verified: boolean;
+  try {
+    verified = await crypto.subtle.verify(
+      { name: "ECDSA", hash: { name: "SHA-256" } },
+      await importPublicJwk(jwk),
+      b64urlDecodeBytes(signature),
+      new TextEncoder().encode(`${head}.${body}`) as Uint8Array<ArrayBuffer>,
+    );
+  } catch {
+    throw new OAuthError("invalid_request", "invalid DPoP proof");
+  }
   if (!verified) throw new OAuthError("invalid_request", "invalid DPoP proof signature");
   if (input.accessToken !== undefined) {
     const expected = await sha256B64url(input.accessToken);

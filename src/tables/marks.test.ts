@@ -7,7 +7,13 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { describe as describeSchema } from "okmodel/migrate";
 
 import { describeSchemaFacts } from "../schema-facts/describe.ts";
-import { okeAuthTables, okeConsoleTables, okeTables, okeVaultTables } from "./index.ts";
+import {
+  okeAuthTables,
+  okeConsoleTables,
+  okeOauthTables,
+  okeTables,
+  okeVaultTables,
+} from "./index.ts";
 import { openOkeTestModel, okeTestSchema } from "./test-helpers.ts";
 
 /** table → field → mark. Anything not listed carries no mark. */
@@ -49,14 +55,18 @@ const MARKS: Record<string, Record<string, "hidden" | "sensitive">> = {
   oke_channel_consent: { subject: "sensitive" },
   oke_channel_bounce: { subject: "sensitive" },
   oke_channel_receipt: { body: "sensitive" },
+  oke_oauth_signing_keys: { privateKey: "hidden" },
+  oke_oauth_auth_codes: { codeHash: "hidden", codeChallenge: "hidden" },
+  oke_oauth_access_tokens: { jkt: "hidden" },
+  oke_oauth_refresh_tokens: { jkt: "hidden", hash: "hidden" },
 };
 
-const built = () => okeTestSchema({ auth: true, vault: true });
+const built = () => okeTestSchema({ auth: true, oauth: true, vault: true });
 
 /** `catalogHash` of {@link built}: unchanged by marks; moves with an engine DDL change or a change in what `describe()` records (last: the
- * two-factor and passkey tables in `okeAuthTables`). */
+ * `okeOauthTables` group). */
 const CATALOG_HASH_BEFORE_MARKS =
-  "bdd61995dfbbbc5752a4e1d66f30710bee9ce8918e5195d91c0c8653237af751";
+  "a4a60a9e360b6027a9a17fadf2a90f53e16c5a8112acd66db57187f734c6b98f";
 
 describe("engine table marks", () => {
   test("describe() reports exactly the marks above, and no other column is marked", () => {
@@ -77,7 +87,13 @@ describe("engine table marks", () => {
 
   test("every marked table is an engine table, and the console group is covered", () => {
     const names = new Set<string>(
-      [...okeTables, ...okeAuthTables, ...okeVaultTables, ...okeConsoleTables].map((t) => t.name),
+      [
+        ...okeTables,
+        ...okeAuthTables,
+        ...okeOauthTables,
+        ...okeVaultTables,
+        ...okeConsoleTables,
+      ].map((t) => t.name),
     );
     for (const table of Object.keys(MARKS)) expect(names.has(table)).toBe(true);
   });
@@ -102,7 +118,7 @@ describe("engine table marks", () => {
 describe("engine table marks, on PGlite", () => {
   let harness: Awaited<ReturnType<typeof openOkeTestModel>>;
   beforeAll(async () => {
-    harness = await openOkeTestModel({ auth: true, vault: true });
+    harness = await openOkeTestModel({ auth: true, oauth: true, vault: true });
   }, 30_000);
   afterAll(async () => {
     await harness.close();

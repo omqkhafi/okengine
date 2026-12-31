@@ -62,6 +62,13 @@ export const ENGINE_OPTIONAL_TABLES = {
     "oke_two_factor",
     "oke_passkeys",
   ],
+  oauth: [
+    "oke_oauth_signing_keys",
+    "oke_oauth_auth_codes",
+    "oke_oauth_access_tokens",
+    "oke_oauth_refresh_tokens",
+    "oke_oauth_consents",
+  ],
   audit: ["oke_audit"],
   console: [
     "oke_operators",

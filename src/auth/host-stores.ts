@@ -18,7 +18,12 @@ const bind = Symbol("oke.auth.bind");
 /** A store boot can point at another implementation. */
 type Bindable<T> = T & { [bind]?: (next: T) => void };
 
-function hostStore<T extends object>(memory: T): T {
+/**
+ * A store of `memory`'s methods that {@link hostBinding} can point elsewhere.
+ *
+ * @param memory - What it answers with until then
+ */
+export function hostStore<T extends object>(memory: T): T {
   let current = memory;
   const store = { [bind]: (next: T) => void (current = next) } as Record<string | symbol, unknown>;
   for (const name of Object.keys(memory)) {
