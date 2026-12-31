@@ -10,6 +10,7 @@ import { fail, flow, isFlowFailure } from "../../../kernel/index.ts";
 import type { ResourceRef } from "../../../manifest/types.ts";
 import { isoAt } from "../iso-at.ts";
 import { refusalData } from "../statement-error.ts";
+import { holdsStoreWrite, StoreRefusal } from "../store-refusal.ts";
 import type { ConsoleState } from "../state.ts";
 import { resolveViewAs, type ConsoleViewAs } from "../view-as.ts";
 import { isKnownConsoleSqlGate, StoreFileNotFoundError, tenancyDeclared } from "../store.ts";
@@ -46,7 +47,7 @@ export function createStoreList(state: ConsoleState) {
     plane: "operator",
     do: async (_input, fx) => {
       if (!fx.operator.id) return fail("AuthFailed", {});
-      return state.listStores();
+      return { ...(await state.listStores()), canWrite: holdsStoreWrite([...fx.auth.scopes]) };
     },
   });
 }
@@ -395,6 +396,7 @@ export function createStorePreview(state: ConsoleState) {
           at: isoAt(state.now()),
         };
       } catch (err) {
+        if (err instanceof StoreRefusal) return fail("StoreRefused", refusalData(err));
         if (err instanceof DryRunWriteIsolationError) {
           return fail("DryRunUnsafe", {
             ref: input.ref,

@@ -4,7 +4,8 @@
  *
  * - **viewer** (`VIEWER_DATABASE_URL`): `readOnly`, as the role it logs in as.
  * - **editor** (`CONSOLE_DATABASE_URL`): sets the store login's role (`oke_app`) in
- *   every transaction, so an edit holds exactly the app's rights and policies.
+ *   every transaction, so an edit holds exactly the app's rights and policies. It is
+ *   opened with `writeSql: true` for the one write an operator types; the viewer never is.
  */
 import { sessionSettings } from "okmodel/session";
 
@@ -25,6 +26,6 @@ export async function consoleLogin(
   mode: ConsoleClientMode,
 ): Promise<ConsoleLoginOptions> {
   const role = (await probeLoginRole(roleUrl)).name;
-  if (mode === "editor") return { session: sessionAsRole(schema.session, role) };
+  if (mode === "editor") return { session: sessionAsRole(schema.session, role), writeSql: true };
   return { session: schema.session ?? sessionSettings({}), readOnly: { role } };
 }

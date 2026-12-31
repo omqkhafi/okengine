@@ -2,6 +2,7 @@
  * Statement bounds for the SQL query console (run current / selection).
  */
 
+import { classifySql, sqlTokens } from "../../../../../sql-statement.ts";
 import { splitSqlPreservingStrings } from "./sql-format.ts";
 
 /** One executable statement in a buffer. */
@@ -14,28 +15,43 @@ export type SqlStatement = {
 };
 
 /**
- * Split SQL on `;` outside quotes. Trailing text without a semicolon is kept.
+ * Split SQL on the `;` tokens: not one in a comment, a quote or a dollar quote. Trailing text
+ * without a semicolon is kept, and a piece that is only comments is left out.
  *
  * @param sql - Editor buffer
  */
 export function splitSqlStatements(sql: string): readonly SqlStatement[] {
-  const parts = splitSqlPreservingStrings(sql);
   const out: SqlStatement[] = [];
-  let stmtStart = 0;
-  let offset = 0;
-  for (const part of parts) {
-    if (!part.quoted) {
-      for (let i = 0; i < part.text.length; i += 1) {
-        if (part.text[i] !== ";") continue;
-        const end = offset + i + 1;
-        pushStatement(out, sql, stmtStart, end);
-        stmtStart = end;
-      }
+  let start = 0;
+  let first: number | undefined;
+  const push = (end: number): void => {
+    if (first !== undefined) {
+      const text = sql.slice(start, end).trim();
+      out.push({ text, start, end, startLine: lineAtOffset(sql, first) });
     }
-    offset += part.text.length;
+    start = end;
+    first = undefined;
+  };
+  for (const token of sqlTokens(sql)) {
+    if (token.kind === "symbol" && token.text === ";") push(token.end);
+    else first ??= token.start;
   }
-  pushStatement(out, sql, stmtStart, sql.length);
+  push(sql.length);
   return out;
+}
+
+/**
+ * How the box runs a batch. A write runs alone: each statement commits on its own, so a write
+ * beside anything else is refused before anything is sent.
+ *
+ * @param batch - Statements about to run
+ */
+export function planSqlRun(batch: readonly string[]): "read" | "write" | "mixed" {
+  const found = batch.map((text) => classifySql(text));
+  if (!found.some((one) => one.kind === "write")) return "read";
+  return batch.length === 1 && found[0]!.statements === 1 && found[0]!.kind === "write"
+    ? "write"
+    : "mixed";
 }
 
 /**
@@ -113,39 +129,6 @@ export function wrapExplain(sql: string, analyze: boolean): string {
 }
 
 /**
- * True when the statement mutates the store (DML / DDL).
- * Keep heads in sync with `runStoreSql` in `src/console/server/store.ts`.
- *
- * @param sql - One statement
- */
-const WRITE_HEADS = new Set([
-  "INSERT",
-  "UPDATE",
-  "DELETE",
-  "DROP",
-  "ALTER",
-  "CREATE",
-  "TRUNCATE",
-  "REPLACE",
-  "GRANT",
-  "REVOKE",
-  "VACUUM",
-  "COMMENT",
-  "COPY",
-  "CALL",
-  "REFRESH",
-  "MERGE",
-]);
-
-export function isSqlWrite(sql: string): boolean {
-  const trimmed = sql.trim().replace(/;+\s*$/, "");
-  const head = leadingKeyword(trimmed);
-  if (head === "EXPLAIN") return /\bANALYZE\b/i.test(trimmed);
-  if (head === "ANALYZE") return true;
-  return WRITE_HEADS.has(head);
-}
-
-/**
  * True when the statement is a SELECT (or WITH) that has no LIMIT.
  *
  * @param sql - One statement
@@ -153,8 +136,7 @@ export function isSqlWrite(sql: string): boolean {
 export function isUnboundedSelect(sql: string): boolean {
   const trimmed = sql.trim().replace(/;+\s*$/, "");
   if (trimmed.length === 0) return false;
-  const head = leadingKeyword(trimmed);
-  if (head !== "SELECT" && head !== "WITH") return false;
+  if (classifySql(trimmed).command !== "SELECT") return false;
   for (const part of splitSqlPreservingStrings(trimmed)) {
     if (part.quoted) continue;
     if (/\bLIMIT\b/i.test(part.text)) return false;
@@ -177,29 +159,11 @@ export function lineAtOffset(text: string, offset: number): number {
   return line;
 }
 
-function pushStatement(out: SqlStatement[], sql: string, start: number, end: number): void {
-  const raw = sql.slice(start, end);
-  if (raw.replace(/[;\s]/g, "").length === 0) return;
-  const first = start + (raw.match(/^\s*/)?.[0]?.length ?? 0);
-  out.push({
-    text: raw.trim(),
-    start,
-    end,
-    startLine: lineAtOffset(sql, first),
-  });
-}
-
 /**
- * First keyword of a statement (`SELECT`, `CREATE`, …).
+ * The main command of a statement (`SELECT`, `UPDATE`, …).
  *
  * @param sql - One statement
  */
 export function sqlStatementLabel(sql: string): string {
-  const head = leadingKeyword(sql.trim().replace(/;+\s*$/, ""));
-  return head.length > 0 ? head : "SQL";
-}
-
-function leadingKeyword(sql: string): string {
-  const match = /^([A-Za-z]+)/.exec(sql);
-  return match?.[1]?.toUpperCase() ?? "";
+  return classifySql(sql).command || "SQL";
 }

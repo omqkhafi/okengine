@@ -11,7 +11,22 @@ export const StoreNotFound = z.object({ ref: z.string() });
 export const StoreRefused = z.object({
   reason: z.string(),
   /** Set when the UI has its own words for the refusal. */
-  kind: z.enum(["sqlWrite", "sqlPglite", "noDatabase"]).optional(),
+  kind: z
+    .enum([
+      "writeScope",
+      "sqlPglite",
+      "sqlOther",
+      "sqlBatch",
+      "sqlTenant",
+      "sqlTenancy",
+      "sqlViewAs",
+      "sqlEngine",
+      "sqlHidden",
+      "noDatabase",
+    ])
+    .optional(),
+  /** The names the refusal is about. */
+  detail: z.string().optional(),
 });
 
 const WillNotFireOut = z.object({
@@ -21,6 +36,8 @@ const WillNotFireOut = z.object({
 });
 
 export const StoreListOut = z.object({
+  /** The operator holds the write scope. */
+  canWrite: z.boolean(),
   tenancyDeclared: z.boolean(),
   tenants: z.array(z.string()),
   stores: z.array(

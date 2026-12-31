@@ -3,7 +3,6 @@
  */
 
 import { useEffect, useMemo, useState, type JSX, type KeyboardEvent } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { ZapIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Input } from "@/components/ui/input";
@@ -35,8 +34,7 @@ import {
 } from "@/components/ui/sheet";
 import { Switch } from "@/components/motion/switch.tsx";
 import { cn } from "@/lib/utils.ts";
-import { useStoreSql } from "../data/use-store-sql.ts";
-import { STORE_QUERY_KEY } from "../data/use-store-query.ts";
+import { storeLocale } from "../lib/store-text.ts";
 import { SqlStyleEditor } from "../query/sql-style-editor.tsx";
 import { CatalogAdvancedToggle, CatalogTemplateStrip } from "./catalog-advanced.tsx";
 import {
@@ -63,23 +61,17 @@ const DEFERS: readonly { readonly id: SqlTriggerDefer; readonly label: string }[
 export interface SqlTriggerSheetProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  readonly storeRef: string;
   readonly tables: readonly string[];
 }
 
 /**
  * Sheet to review and run `CREATE TRIGGER`.
  *
- * @param props - Store + table names
+ * @param props - Table names
  */
-export function SqlTriggerSheet({
-  open,
-  onOpenChange,
-  storeRef,
-  tables,
-}: SqlTriggerSheetProps): JSX.Element {
-  const qc = useQueryClient();
-  const { mutate, isPending, reset } = useStoreSql();
+export function SqlTriggerSheet({ open, onOpenChange, tables }: SqlTriggerSheetProps): JSX.Element {
+  const locale = storeLocale();
+  const [copied, setCopied] = useState(false);
   const [name, setName] = useState("");
   const [table, setTable] = useState(tables[0] ?? "");
   const [timing, setTiming] = useState<SqlTriggerTiming>("AFTER");
@@ -165,8 +157,8 @@ export function SqlTriggerSheet({
         functionName: "function_name",
       }),
     );
-    reset();
-  }, [open, tables, reset]);
+    setCopied(false);
+  }, [open, tables]);
 
   useEffect(() => {
     setSql(built);
@@ -192,27 +184,19 @@ export function SqlTriggerSheet({
   };
 
   const submit = (): void => {
-    if (!isCreateTriggerSql(sql)) {
-      setError("This sheet runs CREATE TRIGGER only");
-      return;
-    }
-    setError(null);
-    mutate(
-      { ref: storeRef, sql, allowWrite: true },
-      {
-        onSuccess: () => {
-          void qc.invalidateQueries({ queryKey: STORE_QUERY_KEY });
-          onOpenChange(false);
-        },
-        onError: (err) => setError(err instanceof Error ? err.message : String(err)),
-      },
-    );
+    if (!isCreateTriggerSql(sql)) return;
+    void navigator.clipboard?.writeText(sql).then(() => {
+      setError(null);
+      setCopied(true);
+    });
   };
+
+  useEffect(() => setCopied(false), [sql]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (!(event.metaKey || event.ctrlKey) || event.key !== "Enter") return;
     event.preventDefault();
-    if (!isPending) submit();
+    submit();
   };
 
   return (
@@ -230,8 +214,8 @@ export function SqlTriggerSheet({
             </div>
             <div className="min-w-0">
               <SheetTitle className="text-sm">New trigger</SheetTitle>
-              <SheetDescription className="text-[11px]">
-                Review the `CREATE TRIGGER` SQL before it runs
+              <SheetDescription className="text-[11px]" dir={locale.dir} lang={locale.lang}>
+                {locale.text.sqlNotRun}
               </SheetDescription>
             </div>
           </div>
@@ -415,11 +399,11 @@ export function SqlTriggerSheet({
           ) : null}
         </div>
         <div className="shrink-0 border-t border-border/50" data-slot="sql-trigger-sql-dock">
-          <SheetChapter label="SQL" hint="Editable before it runs" />
+          <SheetChapter label="SQL" hint={locale.text.editableBeforeCopy} />
           <SqlStyleEditor
             value={sql}
             onChange={setSql}
-            onSubmit={isPending ? undefined : submit}
+            onSubmit={submit}
             label="CREATE TRIGGER SQL"
             className="min-h-36 max-h-48"
           />
@@ -432,11 +416,11 @@ export function SqlTriggerSheet({
           </SheetFooterButton>
           <SheetFooterButton
             variant="default"
-            disabled={isPending || !isCreateTriggerSql(sql)}
+            disabled={!isCreateTriggerSql(sql)}
             onClick={submit}
             data-slot="sql-trigger-submit"
           >
-            {isPending ? "Creating…" : "Create trigger"}
+            {copied ? locale.text.copied : locale.text.copySql}
           </SheetFooterButton>
         </SheetFooter>
       </SheetContent>

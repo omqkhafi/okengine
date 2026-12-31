@@ -132,6 +132,7 @@ export function StorePage(): JSX.Element {
                   facet={queryFacet}
                   stores={stores}
                   selectedEffectRef={effectRef}
+                  canWrite={list.data?.canWrite !== false}
                   tenancyDeclared={list.data?.tenancyDeclared ?? false}
                   tenants={list.data?.tenants ?? []}
                   tenant={selectedTenant}

@@ -22,7 +22,14 @@ import {
 } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import type { Manifest } from "../../../../../../manifest/types.ts";
-import { storeDelete, storeEdit, storeQuery, type StoreListStore } from "@/client.ts";
+import {
+  storeDelete,
+  storeEdit,
+  storeQuery,
+  type StoreListStore,
+  type StoreSqlInput,
+  type StoreSqlResult,
+} from "@/client.ts";
 import {
   Select,
   SelectContent,
@@ -87,9 +94,12 @@ import {
 import { prettifyKv } from "../lib/kv-format.ts";
 import { prettifySql } from "../lib/sql-format.ts";
 import { querySchemaTables } from "../lib/query-schema.ts";
+import { classifySql } from "../../../../../sql-statement.ts";
+import { StoreConfirmSheet } from "../grid/store-confirm-sheet.tsx";
+import { storeLocale } from "../lib/store-text.ts";
 import {
-  isSqlWrite,
   isUnboundedSelect,
+  planSqlRun,
   splitSqlStatements,
   sqlBatchToRun,
   sqlStatementLabel,
@@ -101,12 +111,15 @@ import { QueryEditor, type QueryEditorHandle } from "./query-editor.tsx";
 import { QueryGateMenu } from "./query-gate-menu.tsx";
 import { QueryResults, type QueryResultRow, type QueryResultSet } from "./query-results.tsx";
 import { QuerySchemaCollapsed, QuerySchemaPanel } from "./query-schema-panel.tsx";
+import { SqlWriteNotice, type SqlWriteState } from "./sql-write-notice.tsx";
 
 /** Props for {@link QueryConsole}. */
 export interface QueryConsoleProps {
   readonly facet: StoreQueryFacet;
   readonly stores: readonly StoreListStore[];
   readonly selectedEffectRef: string | null;
+  /** The operator holds the write scope. Without it the SQL box says it only reads. */
+  readonly canWrite: boolean;
   readonly tenancyDeclared: boolean;
   readonly tenants: readonly string[];
   readonly tenant: string | null;
@@ -125,6 +138,7 @@ export function QueryConsole({
   facet,
   stores,
   selectedEffectRef,
+  canWrite,
   tenancyDeclared,
   tenants,
   tenant,
@@ -172,11 +186,22 @@ export function QueryConsole({
   const [sets, setSets] = useState<readonly QueryResultSet[]>([]);
   const [activeSet, setActiveSet] = useState(0);
   const [scriptPending, setScriptPending] = useState(false);
+  /** The write on screen, with what was sent and the editor it came from. */
+  const [write, setWrite] = useState<
+    | (SqlWriteState & {
+        readonly key: string;
+        readonly request: StoreSqlInput;
+      })
+    | null
+  >(null);
+  const [confirming, setConfirming] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
   const editorRef = useRef<QueryEditorHandle | null>(null);
   const pendingSaveRef = useRef(false);
   const savedFlashTimer = useRef<number | null>(null);
 
   const sql = useStoreSql();
+  const locale = storeLocale();
   const queryClient = useQueryClient();
   const tenantReady = !tenancyDeclared || (tenant !== null && tenant.length > 0);
   const authLocked = store ? isConsoleAuthStore(store.ref) : false;
@@ -193,6 +218,26 @@ export function QueryConsole({
     [cursor.end, cursor.start, isSql, text],
   );
   const unbounded = isSql && pendingBatch.some((stmt) => isUnboundedSelect(stmt));
+  // A preview stands for this text in this tenant: anything else drops it.
+  const writeKey = JSON.stringify([activeId, text, tenant, store?.ref, rlsAs]);
+  const writeKeyRef = useRef(writeKey);
+  writeKeyRef.current = writeKey;
+
+  const clearResults = (): void => {
+    setRows(null);
+    setMeta(null);
+    setExecuted(null);
+    setError(null);
+    setSets([]);
+    setActiveSet(0);
+  };
+
+  useEffect(() => {
+    if (write === null || write.key === writeKey) return;
+    setWrite(null);
+    setConfirming(false);
+    if (write.phase === "preview") clearResults();
+  }, [write, writeKey]);
 
   useEffect(() => {
     const next = pickQueryStore(stores, facet, selectedEffectRef);
@@ -286,6 +331,25 @@ export function QueryConsole({
       setError("Nothing to run.");
       return;
     }
+    setWrite(null);
+    const plan = planSqlRun(batch);
+    if (plan !== "read") {
+      clearResults();
+      if (plan === "mixed") setError(locale.text.refusal["sqlBatch"]!);
+      else if (!canWrite) setError(locale.text.readOnlyBox);
+      else {
+        void previewWrite({
+          ref: store.ref,
+          sql: batch[0]!,
+          preview: true,
+          ...(includePii ? { revealPii: true } : {}),
+          ...(gate.asGate ? { asGate: gate.asGate } : {}),
+          ...(gate.asUserId ? { asUserId: gate.asUserId } : {}),
+          ...(tenant ? { tenant } : {}),
+        });
+      }
+      return;
+    }
     const started = Date.now();
     setScriptPending(true);
     setSets([]);
@@ -293,25 +357,18 @@ export function QueryConsole({
     void (async () => {
       try {
         const nextSets: QueryResultSet[] = [];
-        let anyWrite = false;
         for (const sqlText of batch) {
-          const writing = isSqlWrite(sqlText);
-          if (writing) anyWrite = true;
           try {
             const data = await sql.mutateAsync({
               ref: store.ref,
               sql: sqlText,
-              ...(writing ? { allowWrite: true } : {}),
               ...(includePii ? { revealPii: true } : {}),
               ...(gate.asGate ? { asGate: gate.asGate } : {}),
               ...(gate.asUserId ? { asUserId: gate.asUserId } : {}),
               ...(tenant ? { tenant } : {}),
             });
-            const changed = writeChanges(data.rows);
             const bits = [
-              changed !== null
-                ? `${changed} change${changed === 1 ? "" : "s"}`
-                : `${data.rows.length} row${data.rows.length === 1 ? "" : "s"}`,
+              `${data.rows.length} row${data.rows.length === 1 ? "" : "s"}`,
               `routed ${data.routedRole}`,
             ];
             if (data.truncatedAt !== undefined) bits.push(`first ${data.truncatedAt} rows`);
@@ -343,9 +400,6 @@ export function QueryConsole({
             break;
           }
         }
-        if (anyWrite) {
-          void queryClient.invalidateQueries({ queryKey: STORE_QUERY_KEY });
-        }
         const durationMs = Math.max(0, Date.now() - started);
         const last = nextSets[nextSets.length - 1];
         const joined = batch.join("\n");
@@ -369,6 +423,72 @@ export function QueryConsole({
         setScriptPending(false);
       }
     })();
+  };
+
+  /** Show what a write returned, and keep it in the history. */
+  const showWrite = (request: StoreSqlInput, data: StoreSqlResult, started: number): void => {
+    const affected = data.affected ?? 0;
+    finish({
+      sqlText: request.sql,
+      nextRows: data.rows,
+      // Isolated, so right-to-left words do not reorder the duration after them.
+      nextMeta: `\u2068${data.preview ? locale.text.wouldChange(affected) : locale.text.changed(affected)}\u2069`,
+      nextError: null,
+      started,
+    });
+  };
+
+  const previewWrite = async (request: StoreSqlInput): Promise<void> => {
+    const key = writeKeyRef.current;
+    const started = Date.now();
+    try {
+      const data = await sql.mutateAsync(request);
+      // The editor or the tenant moved on while it ran.
+      if (writeKeyRef.current !== key) return;
+      showWrite(request, data, started);
+      setWrite({ phase: "preview", affected: data.affected ?? 0, key, request });
+    } catch (err) {
+      finish({
+        sqlText: request.sql,
+        nextRows: null,
+        nextMeta: null,
+        nextError: err instanceof Error ? err.message : String(err),
+        started,
+      });
+    }
+  };
+
+  /** Send what the preview sent, without `preview`. Production asks for a phrase and a reason. */
+  const applyWrite = async (typed?: { confirmation: string; reason: string }): Promise<void> => {
+    if (write?.phase !== "preview" || write.key !== writeKeyRef.current) return;
+    const { preview: _, ...request } = write.request;
+    const previewed = write.affected;
+    const started = Date.now();
+    setConfirmError(null);
+    try {
+      const data = await sql.mutateAsync({ ...request, ...typed });
+      setConfirming(false);
+      // Saved either way: report it, over whatever the editor holds now.
+      showWrite(request, data, started);
+      const affected = data.affected ?? 0;
+      setWrite({ phase: "done", affected, previewed, key: writeKeyRef.current, request });
+      void queryClient.invalidateQueries({ queryKey: STORE_QUERY_KEY });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if ((err as { code?: string }).code === "ConfirmRequired") {
+        if (typed) setConfirmError(message);
+        setConfirming(true);
+        return;
+      }
+      setConfirming(false);
+      setWrite(null);
+      finish({ sqlText: request.sql, nextRows: null, nextMeta: null, nextError: message, started });
+    }
+  };
+
+  const discardWrite = (): void => {
+    setWrite(null);
+    clearResults();
   };
 
   const runText = (sqlText: string, includePii = !piiMasked, gate = rlsAs): void => {
@@ -645,7 +765,11 @@ export function QueryConsole({
         }
         subtitle={
           <span className="truncate font-mono text-[11px] leading-none text-muted-foreground">
-            {isSql ? "SELECT / EXPLAIN" : "list / get / set / delete / ttl"}
+            {isSql
+              ? canWrite
+                ? "SELECT / EXPLAIN / INSERT / UPDATE / DELETE"
+                : "SELECT / EXPLAIN"
+              : "list / get / set / delete / ttl"}
             {selected
               ? ` · selection${pendingBatch.length > 1 ? ` (${pendingBatch.length})` : ""}`
               : isSql
@@ -878,7 +1002,7 @@ export function QueryConsole({
               onClick={() => {
                 const nextMasked = !piiMasked;
                 setPiiMasked(nextMasked);
-                if (executed && !isSqlWrite(executed)) {
+                if (executed && classifySql(executed).kind === "read") {
                   runText(executed, !nextMasked);
                 }
               }}
@@ -899,7 +1023,7 @@ export function QueryConsole({
             value={rlsAs}
             onChange={(next) => {
               setRlsAs(next);
-              if (executed && !isSqlWrite(executed)) {
+              if (executed && classifySql(executed).kind === "read") {
                 runText(executed, !piiMasked, next);
               }
             }}
@@ -982,6 +1106,36 @@ export function QueryConsole({
           ) : null}
         </div>
       </div>
+
+      {isSql && !canWrite ? (
+        <p
+          dir={locale.dir}
+          lang={locale.lang}
+          className="shrink-0 border-b border-border/50 px-3 py-1.5 text-[11px] text-muted-foreground"
+          data-slot="store-query-read-only"
+        >
+          {locale.text.readOnlyBox}
+        </p>
+      ) : null}
+      {write !== null && write.key === writeKey ? (
+        <SqlWriteNotice
+          state={write}
+          locale={locale}
+          pending={sql.isPending}
+          onApply={() => void applyWrite()}
+          onDiscard={discardWrite}
+        />
+      ) : null}
+      <StoreConfirmSheet
+        open={confirming}
+        onOpenChange={setConfirming}
+        phrase="EDIT"
+        title={locale.text.applyTitle}
+        description={locale.text.applyDescription}
+        pending={sql.isPending}
+        error={confirmError}
+        onConfirm={(typed) => void applyWrite(typed)}
+      />
 
       <ResizablePanelGroup orientation="vertical" className="min-h-0 flex-1">
         <ResizablePanel defaultSize="72%" minSize="18%" className="min-h-0 overflow-hidden">
@@ -1071,12 +1225,6 @@ function consoleError(error: {
       ? data.ref
       : null;
   return fromData ?? error.message ?? error.code;
-}
-
-function writeChanges(rows: readonly QueryResultRow[]): number | null {
-  if (rows.length !== 1) return null;
-  const changes = rows[0]?.changes;
-  return typeof changes === "number" && Number.isFinite(changes) ? changes : null;
 }
 
 /** Rewrite leftover default seeds that name a table the live store dropped. */

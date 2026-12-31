@@ -3,7 +3,6 @@
  */
 
 import { useEffect, useState, type JSX, type KeyboardEvent } from "react";
-import { useQueryClient } from "@tanstack/react-query";
 import { FunctionIcon } from "@hugeicons/core-free-icons";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { Input } from "@/components/ui/input";
@@ -28,8 +27,7 @@ import {
 } from "@/components/ui/sheet";
 import { Switch } from "@/components/motion/switch.tsx";
 import { cn } from "@/lib/utils.ts";
-import { useStoreSql } from "../data/use-store-sql.ts";
-import { STORE_QUERY_KEY } from "../data/use-store-query.ts";
+import { storeLocale } from "../lib/store-text.ts";
 import { SqlStyleEditor } from "../query/sql-style-editor.tsx";
 import { CatalogAdvancedToggle, CatalogTemplateStrip } from "./catalog-advanced.tsx";
 import {
@@ -58,7 +56,6 @@ function defaultPlpgsqlBody(): string {
 export interface SqlFunctionSheetProps {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
-  readonly storeRef: string;
 }
 
 /**
@@ -66,13 +63,9 @@ export interface SqlFunctionSheetProps {
  *
  * @param props - Store identity
  */
-export function SqlFunctionSheet({
-  open,
-  onOpenChange,
-  storeRef,
-}: SqlFunctionSheetProps): JSX.Element {
-  const qc = useQueryClient();
-  const { mutate, isPending, reset } = useStoreSql();
+export function SqlFunctionSheet({ open, onOpenChange }: SqlFunctionSheetProps): JSX.Element {
+  const locale = storeLocale();
+  const [copied, setCopied] = useState(false);
   const [name, setName] = useState("");
   const [args, setArgs] = useState("");
   const [returns, setReturns] = useState("void");
@@ -170,8 +163,8 @@ export function SqlFunctionSheet({
         body: defaultPlpgsqlBody(),
       }),
     );
-    reset();
-  }, [open, reset]);
+    setCopied(false);
+  }, [open]);
 
   const applyTemplate = (tpl: SqlFunctionTemplate): void => {
     setTemplateId(tpl.id);
@@ -195,27 +188,19 @@ export function SqlFunctionSheet({
   };
 
   const submit = (): void => {
-    if (!isCreateFunctionSql(sql)) {
-      setError("This sheet runs CREATE FUNCTION only");
-      return;
-    }
-    setError(null);
-    mutate(
-      { ref: storeRef, sql, allowWrite: true },
-      {
-        onSuccess: () => {
-          void qc.invalidateQueries({ queryKey: STORE_QUERY_KEY });
-          onOpenChange(false);
-        },
-        onError: (err) => setError(err instanceof Error ? err.message : String(err)),
-      },
-    );
+    if (!isCreateFunctionSql(sql)) return;
+    void navigator.clipboard?.writeText(sql).then(() => {
+      setError(null);
+      setCopied(true);
+    });
   };
+
+  useEffect(() => setCopied(false), [sql]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     if (!(event.metaKey || event.ctrlKey) || event.key !== "Enter") return;
     event.preventDefault();
-    if (!isPending) submit();
+    submit();
   };
 
   return (
@@ -233,8 +218,8 @@ export function SqlFunctionSheet({
             </div>
             <div className="min-w-0">
               <SheetTitle className="text-sm">New function</SheetTitle>
-              <SheetDescription className="text-[11px]">
-                Review the `CREATE FUNCTION` SQL before it runs
+              <SheetDescription className="text-[11px]" dir={locale.dir} lang={locale.lang}>
+                {locale.text.sqlNotRun}
               </SheetDescription>
             </div>
           </div>
@@ -443,11 +428,11 @@ export function SqlFunctionSheet({
           ) : null}
         </div>
         <div className="shrink-0 border-t border-border/50" data-slot="sql-function-sql-dock">
-          <SheetChapter label="SQL" hint="Editable before it runs" />
+          <SheetChapter label="SQL" hint={locale.text.editableBeforeCopy} />
           <SqlStyleEditor
             value={sql}
             onChange={setSql}
-            onSubmit={isPending ? undefined : submit}
+            onSubmit={submit}
             label="CREATE FUNCTION SQL"
             className="min-h-36 max-h-48"
           />
@@ -460,11 +445,11 @@ export function SqlFunctionSheet({
           </SheetFooterButton>
           <SheetFooterButton
             variant="default"
-            disabled={isPending || !isCreateFunctionSql(sql)}
+            disabled={!isCreateFunctionSql(sql)}
             onClick={submit}
             data-slot="sql-function-submit"
           >
-            {isPending ? "Creating…" : "Create function"}
+            {copied ? locale.text.copied : locale.text.copySql}
           </SheetFooterButton>
         </SheetFooter>
       </SheetContent>

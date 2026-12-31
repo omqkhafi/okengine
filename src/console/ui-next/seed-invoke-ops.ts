@@ -12,6 +12,9 @@ import { fail } from "../../kernel/errors.ts";
 import type { KvStoreFxHandle, StoreRuntime } from "../../elements/store.ts";
 import { deleteStore, editStore } from "../server/store.ts";
 
+/** The seeded app's own rows: the Console's store writes ask for the operator's write scope. */
+const SEEDER = { operatorScopes: ["console:*"] } as const;
+
 /** Page size for list / search invoke. */
 export const SEED_INVOKE_LIST_LIMIT = 25;
 
@@ -207,7 +210,7 @@ async function createRow(
   await editStore(
     runtime,
     manifest,
-    { ref: "sql:db", child: table, patch: columns },
+    { ref: "sql:db", child: table, patch: columns, ...SEEDER },
     { production: false },
   );
   const id = String(columns.id);
@@ -226,7 +229,7 @@ async function updateRow(
     await editStore(
       runtime,
       manifest,
-      { ref: "sql:db", child: table, id, patch },
+      { ref: "sql:db", child: table, id, patch, ...SEEDER },
       { production: false },
     );
   }
@@ -255,11 +258,11 @@ async function deleteRow(
     (typeof row?.object_key === "string" && row.object_key) || (filesRef ? id : undefined);
 
   if (filesRef && objectKey) {
-    await deleteStore(runtime, { ref: filesRef, keys: [objectKey] });
+    await deleteStore(runtime, { ref: filesRef, keys: [objectKey], ...SEEDER });
   }
   if (table && row) {
     const rowId = typeof row.id === "string" ? row.id : id;
-    await deleteStore(runtime, { ref: "sql:db", child: table, ids: [rowId] });
+    await deleteStore(runtime, { ref: "sql:db", child: table, ids: [rowId], ...SEEDER });
   }
 
   return {
@@ -289,7 +292,7 @@ async function applyAction(
     await editStore(
       runtime,
       manifest,
-      { ref: "sql:db", child: table, patch: copy },
+      { ref: "sql:db", child: table, patch: copy, ...SEEDER },
       { production: false },
     );
     const created = (await getRow(runtime, table, String(copy.id))) ?? copy;
@@ -309,7 +312,7 @@ async function applyAction(
     await editStore(
       runtime,
       manifest,
-      { ref: "sql:db", child: table, id, patch },
+      { ref: "sql:db", child: table, id, patch, ...SEEDER },
       { production: false },
     );
   }

@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
-  isSqlWrite,
   isUnboundedSelect,
   lineAtOffset,
+  planSqlRun,
   splitSqlStatements,
   sqlBatchToRun,
   sqlToRun,
@@ -22,6 +22,13 @@ describe("splitSqlStatements", () => {
     const stmts = splitSqlStatements("SELECT 1;\nSELECT 2");
     expect(stmts.map((s) => s.text)).toEqual(["SELECT 1;", "SELECT 2"]);
     expect(stmts[1]?.startLine).toBe(2);
+  });
+
+  test("a `;` in a comment or a dollar quote does not split", () => {
+    const sql = "-- a; b\nUPDATE t SET a = $$;$$ /* ; */;\n-- only a comment;";
+    expect(splitSqlStatements(sql).map((s) => [s.text, s.startLine])).toEqual([
+      ["-- a; b\nUPDATE t SET a = $$;$$ /* ; */;", 2],
+    ]);
   });
 
   test("ignores empty chunks", () => {
@@ -80,18 +87,14 @@ describe("wrapExplain", () => {
   });
 });
 
-describe("isSqlWrite", () => {
-  test("flags DML and DDL heads", () => {
-    expect(isSqlWrite("INSERT INTO t VALUES (1)")).toBe(true);
-    expect(isSqlWrite("UPDATE t SET n = 1")).toBe(true);
-    expect(isSqlWrite("DELETE FROM t WHERE id = 'a'")).toBe(true);
-    expect(isSqlWrite("CREATE TABLE t (id text)")).toBe(true);
-    expect(isSqlWrite("DROP TABLE t")).toBe(true);
-    expect(isSqlWrite("SELECT * FROM t")).toBe(false);
-    expect(isSqlWrite("EXPLAIN SELECT 1")).toBe(false);
-    expect(isSqlWrite("EXPLAIN ANALYZE SELECT 1")).toBe(true);
-    expect(isSqlWrite("GRANT SELECT ON t TO public")).toBe(true);
-    expect(isSqlWrite("ANALYZE t")).toBe(true);
+describe("planSqlRun", () => {
+  test("a write runs alone", () => {
+    expect(planSqlRun(["SELECT 1", "SELECT 2"])).toBe("read");
+    expect(planSqlRun(["-- why\nDELETE FROM t;"])).toBe("write");
+    expect(planSqlRun(["DELETE FROM t", "SELECT 1"])).toBe("mixed");
+    expect(planSqlRun(["DELETE FROM t", "DELETE FROM u"])).toBe("mixed");
+    expect(planSqlRun(["SELECT 1; DELETE FROM t"])).toBe("mixed");
+    expect(planSqlRun(["DROP TABLE t"])).toBe("read");
   });
 });
 

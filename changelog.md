@@ -46,16 +46,14 @@ needed). Large groups add `####` area headings so the list stays scannable.
   ```
 - Upgrade an existing database in this order:
   1. Stop every instance of the app. The migration takes `ACCESS EXCLUSIVE` locks, and the old version looks for the tables in `public`.
-  2. As an admin, give the migration role the schema, if one named `oke` already exists, and the right to create schemas. `oke dev` does both on its local database, and `oke doctor` reports a schema `oke` that another login owns.
+  2. If a schema named `oke` already exists, give it to the migration role as an admin. `oke dev` does that on its local database, and `oke doctor` reports a schema `oke` that another login owns.
      ```sql
      alter schema oke owner to oke_migrate;
-     grant create on database your_database to oke_migrate;
      ```
   3. `okm roles apply --admin-env <NAME> --transfer-schema-ownership`.
   4. Spread `okeConsoleTables` into your schema if you run the Console. If you applied them from a second `schema()` before, take the `oke_console` `create table` statements out of the next migration.
   5. `oke db generate`, review the migration, then `oke migrate`. It moves the tables with `alter table ... set schema`, so the rows stay. On 0.24 cells, run `oke db generate --jsonb-cells` after this `generate`.
   6. Start the new version.
-- A new database also needs `grant create on database` for `oke_migrate`: the migration runs `create schema if not exists`.
 - The Console lists the engine tables apart, under **Engine**, shows each table's schema, and does not edit engine rows or their row-level security. The schema visualizer draws your tables only.
 
 #### Console database logins
@@ -72,14 +70,18 @@ needed). Large groups add `####` area headings so the list stays scannable.
   }
   ```
 - Upgrading an existing database: run `alter role oke_console nobypassrls;` as an admin (`oke dev` does it locally), then `okm roles apply --admin-env <NAME> --transfer-schema-ownership` (the flag makes `oke_migrate` the owner of schema `public`), `oke db generate`, and apply the migration.
-- **The operator now sees what the app's row policies allow.** A hand-written policy that checks only the owner hides its rows until it also allows `includes(session.handles.scopes, "console:store.sql:read")`. Browsing and the SQL box sign `console:store.sql:read`, edits `console:store.sql:write` when the operator holds it.
+- **The operator now sees what the app's row policies allow.** A hand-written policy that checks only the owner hides its rows until it also allows `includes(session.handles.scopes, "console:store.sql:read")`. Browsing and SQL box reads sign `console:store.sql:read`, and writes also `console:store.sql:write`.
 - **SQL box reads are read-only.** They return at most 500 rows, `select *` on a table with a hidden column is refused, and a failed statement returns `StoreRefused` with PostgreSQL's message.
 - A Console edit or delete that changes no row fails with "no row was changed", and a failed browse shows the error instead of an empty table.
 - `oke doctor` reports an error for a console login with `BYPASSRLS` or that inherits `oke_app`, and for a viewer that can write or is a member of another role.
 
 #### Console — Store
 
-- **The Console no longer writes from the SQL box.** `UPDATE`, DDL and `EXPLAIN ANALYZE` are refused before they reach the database, with the write scope too. Before, the text ran on the app login with no signed identity: with `rlsTenancy` an `UPDATE` changed no row and reported success, and with `columnTenancy` it wrote any tenant and the audit log had no operator. Edit the row in its table. Writing returns with OKModel 0.12.5.
+- **The SQL box writes one tenant at a time, with a preview.** One `INSERT`, `UPDATE`, `DELETE` or `MERGE` runs through OKModel's `writeSql()` as the app role, signed for the operator, in the selected tenant, and the audit log names the operator. Run shows how many rows would change; Apply saves it, and in production asks for a typed confirmation and a reason. Before, the text ran on the app login with no signed identity: with `rlsTenancy` an `UPDATE` changed no row and reported success, and with `columnTenancy` it wrote any tenant and the audit log had no operator.
+- **The SQL box refuses** DDL, `GRANT`, `CALL`, `EXPLAIN ANALYZE` and every other statement that is not a read or one of those four; a write beside another statement; a write with view as on, with no tenant selected, on column or composite tenancy, on PGlite or on an engine table; and `RETURNING` in a text that names a table with `.hidden()` columns. Change the database in the schema and a migration.
+- **Every Console store write needs `console:store.sql:write`** (or `console:*`): the SQL box, row, key and file edits and deletes, and their previews. Before, a schema without `access()` let an operator with the read scope alone edit and delete.
+- **`POST /console/store/sql` no longer takes `allowWrite`.** A write is applied unless the request sends `preview: true`, and its result carries `affected` and `preview`.
+- The Create index, New function and New trigger sheets copy their SQL. The Console never logs in as the owner, so they always failed.
 - **Policies, row-level security and extensions are view only.** The buttons to create, change, drop, upgrade or switch them are gone, with the flow inputs behind them: PostgreSQL always refused the app login. Declare the change in the OKModel schema and run `okm generate`.
 - **The SQL box needs PostgreSQL.** On PGlite it says so.
 - **A Manifest with no live app has no SQL rows.** Its SQL store lists the declared tables, and opening one says that no database is connected.

@@ -8,10 +8,14 @@ import { StoreRefusal, type StoreRefusalKind } from "./store-refusal.ts";
 export function refusalData(error: unknown): {
   readonly reason: string;
   readonly kind?: StoreRefusalKind;
+  readonly detail?: string;
 } {
   return {
     reason: statementError(error),
     ...(error instanceof StoreRefusal ? { kind: error.kind } : {}),
+    ...(error instanceof StoreRefusal && error.detail !== undefined
+      ? { detail: error.detail }
+      : {}),
   };
 }
 

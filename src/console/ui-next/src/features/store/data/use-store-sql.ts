@@ -20,7 +20,7 @@ function toError(res: {
 }
 
 /**
- * Run a raw SQL console statement (read-only unless `allowWrite`).
+ * Run a raw SQL console statement: a read, or one write and its preview.
  */
 export function useStoreSql() {
   return useMutation({

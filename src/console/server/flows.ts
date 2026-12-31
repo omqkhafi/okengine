@@ -572,7 +572,7 @@ export function createConsoleBindings(state: ConsoleState): ConsoleBindings {
       http.post("/console/store/sql", {
         in: StoreSqlIn,
         out: StoreSqlOut,
-        errors: { AuthFailed, TenantRequired, StoreNotFound, StoreRefused },
+        errors: { AuthFailed, TenantRequired, ConfirmRequired, StoreNotFound, StoreRefused },
       }),
       storeSql,
     ),
@@ -580,7 +580,7 @@ export function createConsoleBindings(state: ConsoleState): ConsoleBindings {
       http.post("/console/store/preview", {
         in: StorePreviewIn,
         out: StorePreviewOut,
-        errors: { AuthFailed, TenantRequired, DryRunUnsafe },
+        errors: { AuthFailed, TenantRequired, DryRunUnsafe, StoreRefused },
       }),
       storePreview,
     ),
