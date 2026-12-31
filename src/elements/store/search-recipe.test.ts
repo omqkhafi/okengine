@@ -278,8 +278,6 @@ describe("search by meaning, columnTenancy", () => {
   recipeCases("column");
 });
 
-// OKModel 0.12.4: `unscoped().watch()` cannot write its cursor under rlsTenancy
-// (OKM1701), so the change feed of a tenant table never runs. Fixed in 0.12.5.
-describe.skip("search by meaning, rlsTenancy (needs OKModel 0.12.5)", () => {
+describe("search by meaning, rlsTenancy", () => {
   recipeCases("rls");
 });

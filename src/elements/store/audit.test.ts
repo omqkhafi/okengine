@@ -125,12 +125,11 @@ export const appSchema = auditSchema([process.env.OKE_CONTEXT_KEY], {
 }).schema;
 `;
 
-const open = (url: string, options: AuditFixtureOptions, catalogDir: string, role?: string) => {
+const open = (url: string, options: AuditFixtureOptions, role?: string) => {
   const { schema, session: signed } = auditSchema([KEY], options);
   return connect(url, {
     schema,
     session: role === undefined ? signed : sessionAsRole(signed, role),
-    catalogDir,
   } as never) as unknown as Client;
 };
 
@@ -161,7 +160,7 @@ for (const tenancy of ["rls", "column"] as const) {
       database = await signedPostgres(OKE_TEST_POSTGRES_URL!, schemaSource(fixture), {
         OKE_CONTEXT_KEY: KEY,
       });
-      client = open(database.urls.app, fixture, database.catalogDir);
+      client = open(database.urls.app, fixture);
       await client.connected;
       admin = new Bun.SQL(database.adminUrl, { max: 1 });
       app = new Bun.SQL(database.urls.app, { max: 1 });
@@ -278,12 +277,7 @@ for (const tenancy of ["rls", "column"] as const) {
       await clear();
       const job = { principal: "system:nightly", kind: "system", scopes: [], surface: "worker" };
       await as(job).invoices.insert({ title: "job" }, { returning: false });
-      const console_ = open(
-        database.urls.console,
-        fixture,
-        database.catalogDir,
-        database.names.app,
-      );
+      const console_ = open(database.urls.console, fixture, database.names.app);
       await console_.connected;
       try {
         const operator = {
@@ -421,26 +415,23 @@ for (const tenancy of ["rls", "column"] as const) {
 
     test("new columns, and a renamed table: the function follows", async () => {
       await clear();
-      // `bills` under column tenancy; see `renamed` in the fixture.
-      const renamed = tenancy === "column";
       const env = {
         OKE_CONTEXT_KEY: KEY,
         AUDIT_EVOLVED: "1",
-        AUDIT_RENAMED: renamed ? "1" : "0",
+        AUDIT_RENAMED: "1",
       };
-      await database.generate(
-        "evolve",
-        env,
-        renamed ? ["--ack", "OKM1523=the test renames a table"] : [],
-      );
-      // OKModel 0.12.4 refuses its own `revoke … from public` without the flag.
-      await database.apply(env, ["--allow-protected"]);
-      const name = renamed ? "bills" : "invoices";
+      await database.generate("evolve", env, [
+        "--ack",
+        "OKM1523=the test renames a table",
+        // Under `rlsTenancy` the rename drops the table's policies and creates them again.
+        ...(tenancy === "rls" ? ["--ack", "OKM1550=the rename recreates the policies"] : []),
+      ]);
+      await database.apply(env);
       await admin.unsafe(
-        `INSERT INTO ${name} (tenant_id, title, memo, tax_number) VALUES ('a', 'next', 'hi', '300')`,
+        `INSERT INTO bills (tenant_id, title, memo, tax_number) VALUES ('a', 'next', 'hi', '300')`,
       );
       expect((await log())[0]).toMatchObject({
-        table_name: name,
+        table_name: "bills",
         changes: { title: "next", memo: "hi", tax_number: "[redacted]" },
       });
     }, 60_000);

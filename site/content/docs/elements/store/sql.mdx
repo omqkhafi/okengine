@@ -582,7 +582,7 @@ export default defineConfig({
 });
 ```
 
-`oke dev` creates the five roles on its local database (fixed dev passwords, safe to run again) and writes the five URLs to `.env.local`; the admin login stays in `OKE_STORE_SQL_URL` and is used for nothing else. For any other database, run `okm roles apply --admin-env <NAME> --transfer-schema-ownership` once, as an admin login, and put real passwords in the five URLs. The flag makes `oke_migrate` the owner of schema `public`. Then grant it `CREATE` on the database, which the migration needs for the [engine's schemas](/docs/reference/engine-tables#schemas):
+`oke dev` creates the five roles on its local database (fixed dev passwords, safe to run again) and writes the five URLs to `.env.local`; the admin login stays in `OKE_STORE_SQL_URL` and is used for nothing else. For any other database, run `okm roles apply --admin-env <NAME> --transfer-schema-ownership` once, as an admin login, and put real passwords in the five URLs. The flag makes `oke_migrate` the owner of schema `public`, and `okm roles apply` creates the [engine's schemas](/docs/reference/engine-tables#schemas), so `oke migrate` needs no more rights. `okm migrate verify` replays the migrations into a scratch schema: before you run it, grant `CREATE` on the database:
 
 ```sql
 grant create on database your_database to oke_migrate;

@@ -15,11 +15,7 @@ export interface AuditFixtureOptions {
   readonly tenancy?: "rls" | "column";
   /** The next release: `invoices` gains two columns, one of them sensitive. */
   readonly evolved?: boolean;
-  /**
-   * `invoices` becomes `bills`. Column tenancy only: OKModel 0.12.4 refuses the
-   * policy it recreates for a renamed table under `rlsTenancy`, with or without
-   * `audit()`.
-   */
+  /** `invoices` becomes `bills`. */
   readonly renamed?: boolean;
   readonly audit?: AuditOptions;
 }

@@ -307,8 +307,6 @@ return fx.json.ok(ids.flatMap((id) => rows.filter((row) => row.id === id)));
 - **Whole words.** `refun` does not find `refund`. For type-ahead use `ilike`, or Meilisearch. Arabic plurals do not always stem to their singular.
 - **No `page()`.** `page()` refuses `search`; use `limit` and `offset`.
 - **A new column or weight rebuilds the stored column** and locks the table while it does. On a large table, plan the migration.
-- **An audited table** needs `oke db migrate -- --allow-protected` for this change, as for any change to it, until OKModel 0.12.5.
-- **`rlsTenancy` and `changed()`.** With OKModel 0.12.4, a `changed()` Flow on a tenant table under `rlsTenancy` never runs (OKM1701), so the recipe above needs `columnTenancy` until OKModel 0.12.5.
 
 ## Related
 

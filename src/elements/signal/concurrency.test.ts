@@ -145,7 +145,9 @@ for (const implementation of implementations) {
             if (active.has(job.key)) overlap = true;
             active.add(job.key);
             max = Math.max(max, active.size);
-            await Bun.sleep(20);
+            // A key's first job is long enough that all six are queued while it still runs,
+            // also when the bus is woken for each emit.
+            await Bun.sleep(job.n === 0 ? 100 : 20);
             seen.push(job);
             active.delete(job.key);
           });

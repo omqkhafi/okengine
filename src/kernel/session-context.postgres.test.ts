@@ -52,7 +52,7 @@ describe("maxAge in the verifier's text", () => {
   const check = (comparison: string) =>
     `if pg_catalog.abs(pg_catalog.date_part('epoch', age)) ${comparison} then return null; end if;`;
 
-  test("okmodel 0.12.4", () => {
+  test("okmodel 0.12.5", () => {
     expect(maxAgeOfVerifier(check("OPERATOR(pg_catalog.<=) 30000) is not true"))).toBe(30_000);
   });
 

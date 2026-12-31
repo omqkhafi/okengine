@@ -42,8 +42,9 @@ Dev vault fallbacks in `src/core.ts` let Docker boot without real keys. Copy
 
 `oke dev` creates them on the local database. For any other database run
 `okm roles apply --admin-env <NAME> --transfer-schema-ownership` once, as an admin login, then
-`oke migrate`. The flag makes `oke_migrate` the owner of schema `public`. Before `oke migrate`,
-grant it `CREATE` on the database (`grant create on database <db> to oke_migrate;`).
+`oke migrate`. The flag makes `oke_migrate` the owner of schema `public`, and the command creates
+the engine's schemas, so `oke migrate` needs no more rights. `okm migrate verify` replays into a
+scratch schema: grant `CREATE` on the database for it (`grant create on database <db> to oke_migrate;`).
 
 Keel's tables are in `public`. The engine's are in schema `oke`, and the Console's in
 `oke_console`.
@@ -54,9 +55,6 @@ Keel's tables are in `public`. The engine's are in schema `oke`, and the Console
 recorded in `oke.oke_audit` with who made it. Read it on the Console's **Audit** page, or in a
 row's **History** tab. The app signs who it runs as with `OKE_CONTEXT_KEY` (32 bytes or more);
 `oke dev` and `oke test` set it for you.
-
-A database that already ran the earlier migrations needs `oke migrate --allow-protected` once:
-migration `0009_audit-log` revokes `PUBLIC` from the audit functions.
 
 ## Tests
 

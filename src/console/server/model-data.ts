@@ -118,7 +118,7 @@ interface TableClient {
 
 type Client = Record<string, unknown> & {
   tx<R>(fn: (tx: Record<string, unknown>) => Promise<R>): Promise<R>;
-  adhoc(
+  readSql(
     text: string,
     options: { readonly limit: number },
   ): Promise<{
@@ -580,7 +580,7 @@ async function hiddenColumnHint(decl: ModelTable["decl"], text: string): Promise
 const EXPLAIN = /^explain\b/i;
 
 /**
- * `adhoc()` refuses `EXPLAIN`: it runs in a `READ ONLY` transaction on the viewer login.
+ * `readSql()` refuses `EXPLAIN`: it runs in a `READ ONLY` transaction on the viewer login.
  * One statement only, so nothing can follow a `COMMIT`.
  */
 async function explain(text: string): Promise<Record<string, unknown>[]> {
@@ -603,9 +603,9 @@ export interface ModelSqlRead {
 }
 
 /**
- * One read statement of the SQL console on a postgres OKModel store: `adhoc()` on the viewer
+ * One read statement of the SQL console on a postgres OKModel store: `readSql()` on the viewer
  * login, read-only, across every tenant, or as the assumed principal. Cells are text, and
- * PII is masked by column name (`adhoc()` does not mask).
+ * PII is masked by column name (`readSql()` does not mask).
  *
  * @param runtime - Store runtime
  * @param decl - OKModel store
@@ -633,7 +633,7 @@ export async function readModelSql(
     let truncated = false;
     if (EXPLAIN.test(text)) rows = await explain(text);
     else {
-      const result = await client.adhoc(text, { limit: SQL_CONSOLE_ROWS });
+      const result = await client.readSql(text, { limit: SQL_CONSOLE_ROWS });
       // A join can repeat a column name; a later one is numbered so none is lost.
       const seen = new Map<string, number>();
       const names = result.columns.map((name) => {
