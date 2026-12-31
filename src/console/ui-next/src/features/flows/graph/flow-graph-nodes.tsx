@@ -230,7 +230,7 @@ export function TypeChipNode({ data }: NodeProps<GraphNode>) {
     <NodeShell
       data={data}
       kind={element}
-      className={cn(shellClass(data, element), "justify-center gap-0 rounded-full px-2")}
+      className={cn(shellClass(data, element), "justify-center gap-0 rounded-full px-0.5")}
       style={shellStyle(element, data)}
       data-slot="type-chip"
       data-type={data.refId}

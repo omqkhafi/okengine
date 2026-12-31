@@ -630,6 +630,16 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 🐛 Fixed
 
+#### Console checks in a browser
+
+- **A call "as a user" keeps their tenant when the app reads it from a header or a subdomain.** The Console's call has no such header, so every one failed with 403 or 500. It now matches the same call over HTTP.
+- **A double click on a write button writes once.** Under `NODE_ENV=production`, a double click on **Confirm edit** in the SQL box applied the write twice. The SQL box's **Apply**, **Call API** and every sheet footer button now drop the second click.
+- **A SQL box write without `RETURNING` no longer says "Query returned 0 rows."** under "3 rows would change".
+- **Audit:** long words in the before and after columns are no longer cut in the middle, and `[redacted]` is translated in Arabic.
+- **Empty lists say why:** agent runs, approvals, decisions, the review queue and a trace with no response body. A refused approval or review shows a sentence, not `Conflict` or `JournalLeaseBusy`.
+- **A key's page** no longer shows a `GET /secure` request and an `{ "ok": true }` response that no app has. It shows the header to send.
+- **Cut and overlapping text:** unit names on the overview graph, the view-as button and card in the Call panel, the "Activity" strip, and detail headers in a narrow pane.
+
 #### App auth
 
 - A restart no longer loses the MCP OAuth server's signing key, refresh tokens and consents, and two instances sign with one key.

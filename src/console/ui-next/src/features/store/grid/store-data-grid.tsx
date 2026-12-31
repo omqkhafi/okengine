@@ -1491,7 +1491,7 @@ export function StoreDataGrid({
             {selectedRows.length} row{selectedRows.length === 1 ? "" : "s"} checked
           </span>
         ) : (
-          <span className="ml-auto opacity-60">
+          <span className="ml-auto min-w-0 truncate opacity-60">
             {catalogKind === null
               ? "Click to select · two-finger click opens sheet · drag a range · type to edit"
               : storeLocale().text.readOnlyHint}

@@ -19,6 +19,7 @@ import {
   EXPLORER_STRIP_CLASS,
   SECTION_HEAD_CLASS,
 } from "@/components/explorer/explorer-chrome.ts";
+import { reviewErrorText } from "@/lib/review-error.ts";
 import { decisionStateLabel, decisionValuesValid, resolveDecisionWithRetry } from "./resolve.ts";
 
 /**
@@ -40,6 +41,8 @@ export function DecisionsPage(): JSX.Element {
   const [failures, setFailures] = useState<readonly DecisionLabelFailure[]>([]);
   const [rows, setRows] = useState<readonly DecisionQueueRow[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
+  /** An empty list says so only once it has been read. */
+  const [loaded, setLoaded] = useState(false);
   const selected = (useSearch({ strict: false }) as { decision?: string }).decision;
   const [values, setValues] = useState<Record<string, Record<string, string>>>({});
 
@@ -51,6 +54,9 @@ export function DecisionsPage(): JSX.Element {
     }
     const queue = await decisionQueue();
     if (queue.data) setRows(queue.data.rows);
+    const failed = list.error ?? queue.error;
+    if (failed) setNotice(reviewErrorText(failed));
+    else setLoaded(true);
   }, []);
 
   useEffect(() => {
@@ -68,7 +74,7 @@ export function DecisionsPage(): JSX.Element {
       } else if (raw !== undefined) submitted[question.id] = raw;
     }
     if (!decisionValuesValid(row.questions, submitted)) {
-      setNotice("ValidationError");
+      setNotice("Answer every question before you approve.");
       return;
     }
     const result = await resolveDecisionWithRetry(decisionResolve, {
@@ -76,10 +82,7 @@ export function DecisionsPage(): JSX.Element {
       values: submitted,
       ...(row.labelOnly ? { labelOnly: true } : {}),
     });
-    if (result.error?.code === "Conflict") setNotice("Conflict");
-    else if (result.error?.code === "JournalLeaseBusy") setNotice("JournalLeaseBusy");
-    else if (result.error) setNotice(result.error.code);
-    else setNotice(null);
+    setNotice(result.error ? reviewErrorText(result.error) : null);
     await reload();
   }
 
@@ -106,6 +109,9 @@ export function DecisionsPage(): JSX.Element {
             </li>
           ))}
         </ul>
+      ) : null}
+      {loaded && decisions.length === 0 ? (
+        <p className="px-2.5 py-2 text-xs text-muted-foreground">This app declares no decision.</p>
       ) : null}
       <ul>
         {decisions.map((decision) => (
@@ -151,6 +157,9 @@ export function DecisionsPage(): JSX.Element {
         <p className="px-2.5 py-1 text-xs" data-slot="decision-notice">
           {notice}
         </p>
+      ) : null}
+      {loaded && rows.length === 0 ? (
+        <p className="px-2.5 py-2 text-xs text-muted-foreground">Nothing is waiting for review.</p>
       ) : null}
       <ul>
         {rows.map((row) => (

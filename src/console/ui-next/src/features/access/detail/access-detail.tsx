@@ -15,11 +15,9 @@ import {
   EXPLORER_STRIP_TOKEN_CLASS,
   EXPLORER_STRIP_TOKEN_IDLE_CLASS,
   SECTION_HEAD_CLASS,
-  explorerIconInk,
 } from "@/components/explorer/explorer-chrome.ts";
 import { Button } from "@/components/ui/button";
 import { ToolbarTip } from "@/components/ui/toolbar-tip.tsx";
-import { httpMethodBadgeClass, httpMethodRailClass } from "@/features/flows/traces/http-method.ts";
 import { cn } from "@/lib/utils.ts";
 import {
   classifyAccessAllowEntry,
@@ -28,9 +26,8 @@ import {
 } from "../lib/format-when.ts";
 import { groupAccessScopes } from "../lib/scope-groups.ts";
 
-const CALL_REQUEST = `GET /secure
-Authorization: Bearer <secret>`;
-const CALL_RESPONSE = `{ "ok": true }`;
+/** The header a key goes in. The route and the answer are the app's own, so none is shown. */
+const CALL_HEADER = "Authorization: Bearer <secret>";
 
 /** Props for {@link AccessDetail}. */
 export interface AccessDetailProps {
@@ -418,43 +415,15 @@ function CallExample({ scopes }: { readonly scopes: readonly string[] }): JSX.El
   return (
     <section data-slot="access-call-example">
       <SectionStrip title="Request">
-        <CopyInlineButton value={CALL_REQUEST} label="Copy request" />
+        <CopyInlineButton value={CALL_HEADER} label="Copy header" />
       </SectionStrip>
-      <div className="flex min-w-0 border-b border-border/60">
-        <div className={cn("w-1 shrink-0 self-stretch", httpMethodRailClass("GET"))} aria-hidden />
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-center gap-2 px-2.5 py-2">
-            <span
-              className={cn(
-                "shrink-0 font-mono text-[10px] font-semibold tracking-[0.08em] uppercase",
-                explorerIconInk(httpMethodBadgeClass("GET")),
-              )}
-            >
-              GET
-            </span>
-            <span className="min-w-0 flex-1 truncate font-mono text-xs text-foreground select-all">
-              /secure
-            </span>
-          </div>
-          <div className="flex min-w-0 items-center gap-2 border-t border-border/60 px-2.5 py-2">
-            <span className="w-[7.5rem] shrink-0 truncate font-mono text-[11px] font-medium text-sky-600 dark:text-sky-400">
-              Authorization
-            </span>
-            <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground">
-              Bearer &lt;secret&gt;
-            </span>
-          </div>
-        </div>
-      </div>
-
-      <SectionStrip title="Response">
-        <CopyInlineButton value={CALL_RESPONSE} label="Copy response" />
-      </SectionStrip>
-      <div className="flex min-w-0 border-b border-border/60">
-        <div className="w-1 shrink-0 self-stretch bg-emerald-500" aria-hidden />
-        <p className="min-w-0 flex-1 px-2.5 py-2 font-mono text-[11px] text-foreground/80 select-all">
-          {CALL_RESPONSE}
-        </p>
+      <div className="flex min-w-0 items-center gap-2 border-b border-border/60 px-2.5 py-2">
+        <span className="w-[7.5rem] shrink-0 truncate font-mono text-[11px] font-medium text-sky-600 dark:text-sky-400">
+          Authorization
+        </span>
+        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground select-all">
+          Bearer &lt;secret&gt;
+        </span>
       </div>
       <p className="px-2 py-1.5 text-[11px] text-muted-foreground">
         Seed the Bearer secret from create / rotate. The key is the issuer; gates see{" "}

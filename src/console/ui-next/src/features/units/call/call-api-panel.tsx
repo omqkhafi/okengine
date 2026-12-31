@@ -46,6 +46,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { SHEET_CONTROL, SheetField, SheetGrid } from "@/components/ui/sheet-form.tsx";
+import { firstClick } from "@/lib/first-click.ts";
 import { CallIdentityMenu, callInvokeAsReady, type CallInvokeAs } from "./call-identity-menu.tsx";
 import { CallPiiButton } from "./call-pii-button.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -200,7 +201,7 @@ function ClockRunPanel({
             type="button"
             data-slot="call-api-submit"
             disabled={pending || (!matched && !callInvokeAsReady(invokeAs))}
-            onClick={() => void onRun()}
+            onClick={firstClick(() => void onRun())}
             className={DOCK_SUBMIT}
           >
             {pending ? (
@@ -506,7 +507,7 @@ function InvokeBodyPanel({
             type="button"
             data-slot="call-api-submit"
             disabled={invoke.isPending || !callInvokeAsReady(invokeAs)}
-            onClick={() => void onCall()}
+            onClick={firstClick(() => void onCall())}
             className={DOCK_SUBMIT}
           >
             {invoke.isPending ? (

@@ -134,7 +134,7 @@ function AuditChangeView({
           value ? (
             <div key={label} className="flex min-w-0 gap-1.5">
               <dt className="text-muted-foreground">{label}</dt>
-              <dd className="min-w-0 font-mono break-all">
+              <dd className="min-w-0 font-mono break-words">
                 <bdi>{value}</bdi>
               </dd>
             </div>
@@ -158,14 +158,14 @@ function AuditChangeView({
         <tbody>
           {auditColumns(entry).map(({ column, before, after }) => (
             <tr key={column} className="border-t border-border/40 align-top">
-              <th scope="row" className="py-1 pe-2 text-start font-mono font-normal break-all">
+              <th scope="row" className="py-1 pe-2 text-start font-mono font-normal break-words">
                 <bdi>{column}</bdi>
               </th>
-              <td className="py-1 pe-2 font-mono break-all text-muted-foreground">
-                <bdi>{auditValueText(before)}</bdi>
+              <td className="py-1 pe-2 font-mono break-words text-muted-foreground">
+                <bdi>{auditValueText(before, text.redacted)}</bdi>
               </td>
-              <td className="py-1 font-mono break-all">
-                <bdi>{auditValueText(after)}</bdi>
+              <td className="py-1 font-mono break-words">
+                <bdi>{auditValueText(after, text.redacted)}</bdi>
               </td>
             </tr>
           ))}

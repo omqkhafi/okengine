@@ -107,7 +107,7 @@ export const MAP_BOX = {
   law: { width: 140, height: 140 },
   hub: { width: 56, height: 56 },
   type: { width: 64, height: 26 },
-  unit: { width: 128, height: 40 },
+  unit: { width: 164, height: 40 },
 } as const;
 
 /** Radial hub geometry (React Flow px). Center is the law. */

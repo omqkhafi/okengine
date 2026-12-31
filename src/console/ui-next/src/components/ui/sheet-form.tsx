@@ -6,6 +6,7 @@ import { HugeiconsIcon } from "@hugeicons/react";
 import { Children, type ComponentProps, type JSX, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import type { ElementHugeIcon } from "@/lib/element-icons.ts";
+import { firstClick } from "@/lib/first-click.ts";
 import { cn } from "@/lib/utils.ts";
 
 /** Borderless control inside a {@link SheetField}. */
@@ -228,12 +229,15 @@ export function SheetFooterButton({
   split = false,
   className,
   variant = "ghost",
+  onClick,
   ...props
 }: SheetFooterButtonProps): JSX.Element {
   return (
     <Button
       variant={variant}
       className={cn(SHEET_FOOTER_BTN, split && "border-r border-border/50", className)}
+      // Most of these write: a double click must write once.
+      onClick={firstClick<Parameters<NonNullable<typeof onClick>>[0]>((event) => onClick?.(event))}
       {...props}
     />
   );

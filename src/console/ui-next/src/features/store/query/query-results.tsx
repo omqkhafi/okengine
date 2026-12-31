@@ -59,6 +59,8 @@ export interface QueryResultsProps {
   readonly error: string | null;
   readonly pending: boolean;
   readonly meta?: string | null;
+  /** What an empty result says. Default: the query returned no rows. */
+  readonly emptyText?: string | null;
   /** Statement that produced the current result (raw view). */
   readonly executed?: string | null;
   readonly executedLanguage?: QueryHighlightLanguage;
@@ -80,6 +82,7 @@ export function QueryResults({
   error,
   pending,
   meta,
+  emptyText,
   executed,
   executedLanguage = "sql",
   storeRef = "sql:query",
@@ -277,8 +280,8 @@ export function QueryResults({
                   className="min-h-full p-3"
                 />
               ) : rows && rows.length === 0 ? (
-                <p className="px-3 py-8 text-center text-sm text-muted-foreground">
-                  Query returned 0 rows.
+                <p className="px-3 py-8 text-center text-sm text-muted-foreground" dir="auto">
+                  {emptyText ?? "Query returned 0 rows."}
                 </p>
               ) : (
                 <table className="w-full min-w-max border-collapse text-left text-[12px]">
