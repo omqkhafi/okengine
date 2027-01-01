@@ -179,9 +179,7 @@ export function SqlIndexSheet({ open, onOpenChange, tables }: SqlIndexSheetProps
             </div>
             <div className="min-w-0">
               <SheetTitle className="text-sm">Create index</SheetTitle>
-              <SheetDescription className="text-[11px]">
-                {STORE_TEXT.sqlNotRun}
-              </SheetDescription>
+              <SheetDescription className="text-[11px]">{STORE_TEXT.sqlNotRun}</SheetDescription>
             </div>
           </div>
         </SheetHeader>

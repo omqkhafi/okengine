@@ -66,7 +66,9 @@ async function postgresCase(tenancy: "rls" | "column"): Promise<Case> {
     sql: { db: { name: "db", primary: { url: database.urls.app } } },
     modelAdapter: "bun",
   });
-  runtime.register(store.sql("db", { schema: auditSchema([KEY], { tenancy }).schema, classify: CLASSIFY }));
+  runtime.register(
+    store.sql("db", { schema: auditSchema([KEY], { tenancy }).schema, classify: CLASSIFY }),
+  );
   return {
     runtime,
     async close() {

@@ -26,7 +26,11 @@ import { pickQueryStore } from "../lib/query-defaults.ts";
 import { useStoreSqlAdvise } from "../data/use-store-sql-advise.ts";
 import { useStoreSqlLocks } from "../data/use-store-sql-locks.ts";
 import { useStoreSqlStats } from "../data/use-store-sql-stats.ts";
-import { CREATE_INDEX_ADVISOR, CREATE_STATEMENT_STATS, STORE_TEXT as text } from "../lib/store-text.ts";
+import {
+  CREATE_INDEX_ADVISOR,
+  CREATE_STATEMENT_STATS,
+  STORE_TEXT as text,
+} from "../lib/store-text.ts";
 import { AdminStatement } from "./admin-statement.tsx";
 import { KvPerformancePanel } from "./kv-performance-panel.tsx";
 

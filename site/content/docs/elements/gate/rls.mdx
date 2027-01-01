@@ -295,7 +295,7 @@ No Console login skips row-level security. Reads go to the read-only viewer logi
 | Operator, editing        | `oke_console`, `role: oke_app` | The row, inside its tenant.                   |
 | Editing as a user / Gate | `oke_app`                      | What that principal may change.               |
 | SQL box read             | `oke_viewer`                   | What the statement returns, up to 500 rows.   |
-| SQL box write            | `oke_console`, `role: oke_app` | One write, inside the selected tenant.        |
+| SQL box write            | `oke_console`, `role: oke_app` | One write: in the selected tenant, or global. |
 | Catalogs and statistics  | `oke_app`, read-only           | Fixed queries. Never text you typed.          |
 
 Every write needs `console:store.sql:write` or `console:*`: a SQL box write, a row, key or file edit or delete, and their previews. Without it the Console refuses before it reaches a database, whether or not the schema has `access()`. A write the policies refuse changes no row, and the Console says so.
@@ -311,13 +311,15 @@ using: or([
 
 `console:*` does not match a row policy: name the scope.
 
-Columns marked `.hidden()` are never shown, and the viewer has no grant on them, so `select *` on such a table is refused in the SQL box: name the columns. Columns classified `pii` are masked until you reveal them, by column name in the SQL box.
+Columns marked `.hidden()` are never shown, and the viewer has no grant on them, so `select *` on such a table is refused in the SQL box: name the columns. Personal columns, those marked `.sensitive()` or classified `pii` or `sensitive`, are masked until you reveal them.
+
+In the SQL box a masked column stays masked under another name (`select email as e`), inside an expression (`lower(email)`) and through a CTE or subquery. Where a text cannot be traced to its columns, every value is masked and the box says so. An error message from the database is shown as it is and can quote a value.
 
 ### SQL box
 
 The SQL box needs PostgreSQL. It runs reads, and one `INSERT`, `UPDATE`, `DELETE` or `MERGE` at a time. A read runs read-only on the viewer login. A plain `EXPLAIN` runs in a read-only transaction. With `rlsTenancy` the box can also view as a principal: the principal is signed into the read. With `columnTenancy` browse the table instead.
 
-A write goes through OKModel's [`writeSql()`](https://github.com/omqkhafi/okmodel/blob/v0.12.5/site/content/docs/operate/typed-in-writes.mdx): as the app role, signed for you with the write scope, in the selected tenant. Your policies, triggers, constraints and the audit log apply. OKModel's validation, hooks and trait behavior do not: `delete from` removes the rows of a soft-delete table.
+A write goes through OKModel's [`writeSql()`](https://github.com/omqkhafi/okmodel/blob/v0.12.5/site/content/docs/operate/typed-in-writes.mdx): as the app role, signed for you with the write scope, in the selected tenant. Under column or composite tenancy only a table no tenant owns is written, through `unscoped(reason)`. Your policies, triggers, constraints and the audit log apply. OKModel's validation, hooks and trait behavior do not: `delete from` removes the rows of a soft-delete table.
 
 1. **Run** previews the write. It runs and is rolled back: you see how many rows would change and what `RETURNING` gives, and nothing is saved. A sequence may move, and the rows are locked while it runs.
 2. **Apply** sends the same text to the same tenant. **Discard**, an edit of the text or another tenant drops the preview.
@@ -332,7 +334,7 @@ A write goes through OKModel's [`writeSql()`](https://github.com/omqkhafi/okmode
 | A write without `console:store.sql:write`              | The box says it only reads.                                                                                           |
 | No tenant selected, on a schema with tenancy           | A write changes one tenant.                                                                                           |
 | View as is on                                          | The box writes as you, the operator.                                                                                  |
-| Column or composite tenancy                            | `writeSql()` would write every tenant there. Edit the row in its table.                                               |
+| A tenant table under column or composite tenancy       | `writeSql()` would write every tenant there. Edit the row in its table. A `global(...)` table is written.             |
 | PGlite                                                 | It has no login of its own to write on. Edit the row in its table.                                                    |
 | A table in schema `oke` or `oke_console`               | The engine writes its own tables.                                                                                     |
 | `RETURNING` in a text that names a hidden-column table | `RETURNING` runs as the app role, which can read those columns. Run the write without it.                             |

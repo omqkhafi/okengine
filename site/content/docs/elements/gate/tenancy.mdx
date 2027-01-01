@@ -528,14 +528,14 @@ await raw(trusted(fx.store(db), "backfill search column"), "update tasks set …
 
 ## Denial Mapping
 
-| Situation                                  | Code           | `error.data.reason` |
-| ------------------------------------------ | -------------- | ------------------- |
-| `required: true`, authenticated, no tenant | `Forbidden`    | `tenant_required`   |
+| Situation                                       | Code           | `error.data.reason` |
+| ----------------------------------------------- | -------------- | ------------------- |
+| `required: true`, authenticated, no tenant      | `Forbidden`    | `tenant_required`   |
 | A request with no tenant touches a tenant table | `Forbidden`    | `tenant_required`   |
-| Header / subdomain / resolve, not a member | `Forbidden`    | `not_member`        |
-| Header / subdomain without session         | `Unauthorized` | —                   |
-| Tenant admin from API key                  | `Forbidden`    | `session_only`      |
-| API key of another tenant                  | `Forbidden`    | `key_tenant`        |
+| Header / subdomain / resolve, not a member      | `Forbidden`    | `not_member`        |
+| Header / subdomain without session              | `Unauthorized` | —                   |
+| Tenant admin from API key                       | `Forbidden`    | `session_only`      |
+| API key of another tenant                       | `Forbidden`    | `key_tenant`        |
 
 ## Troubleshooting
 

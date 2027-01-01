@@ -25,5 +25,4 @@ describe("audit change", () => {
     expect(auditValueText(undefined)).toBe("—");
     expect(auditValueText("x")).toBe("x");
   });
-
 });

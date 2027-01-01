@@ -61,8 +61,7 @@ async function database(
   };
 }
 
-const DRIVERS =
-  server === undefined ? (["pglite"] as const) : (["pglite", "postgres"] as const);
+const DRIVERS = server === undefined ? (["pglite"] as const) : (["pglite", "postgres"] as const);
 
 describe.each(DRIVERS)("a tenant app called with no tenant (%s)", (driver) => {
   let app: OkeApp;

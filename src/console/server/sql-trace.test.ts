@@ -54,11 +54,7 @@ describe("traceSql", () => {
     ["explain select email from people", ["QUERY PLAN"], []],
     ["update people set name = 'x' where id = '1' returning id, email", ["id", "email"], ["email"]],
     ["delete from people returning *", ["id", "email"], ["email"]],
-    [
-      "insert into people (id, email) values ('1', 'a@b.c') returning email as e",
-      ["e"],
-      ["e"],
-    ],
+    ["insert into people (id, email) values ('1', 'a@b.c') returning email as e", ["e"], ["e"]],
     ["update plans set id = id returning id", ["id"], []],
     ["with s as (select id from plans) select id from s", ["id"], []],
   ] as const)("%s", (text, columns, expected) => {
@@ -75,7 +71,7 @@ describe("traceSql", () => {
     "select array(select email from people)",
     "select e from plans, lateral (select email as e from people) s",
     "select my_function(id) from plans",
-    'select "query_to_xml"(\'select email from people\', true, true, \'\')',
+    "select \"query_to_xml\"('select email from people', true, true, '')",
     "select * from people_view",
     "select z from people as p(x, y, z)",
     "select p.z from people p (x, y, z)",
@@ -96,7 +92,10 @@ describe("traceSql", () => {
   });
 
   test("traces everything when no table holds anything personal", () => {
-    const trace = traceSql("select query_to_xml('x') from nowhere", new Map([["plans", table(["id"], [])]]));
+    const trace = traceSql(
+      "select query_to_xml('x') from nowhere",
+      new Map([["plans", table(["id"], [])]]),
+    );
     expect(trace.traced).toBe(true);
   });
 });

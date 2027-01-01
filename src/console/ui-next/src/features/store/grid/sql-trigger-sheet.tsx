@@ -213,9 +213,7 @@ export function SqlTriggerSheet({ open, onOpenChange, tables }: SqlTriggerSheetP
             </div>
             <div className="min-w-0">
               <SheetTitle className="text-sm">New trigger</SheetTitle>
-              <SheetDescription className="text-[11px]">
-                {STORE_TEXT.sqlNotRun}
-              </SheetDescription>
+              <SheetDescription className="text-[11px]">{STORE_TEXT.sqlNotRun}</SheetDescription>
             </div>
           </div>
         </SheetHeader>

@@ -165,17 +165,12 @@ export function QueryGateMenu({ manifest, value, onChange }: QueryGateMenuProps)
         </GateModeStrip>
         {mode === "operator" ? (
           <GateModeDetail title="Operator" badge="Default">
-            <span>
-              {text.asOperator}
-            </span>
+            <span>{text.asOperator}</span>
           </GateModeDetail>
         ) : null}
         {mode === "public" ? (
           <GateModeDetail title="Public">
-            {publicDetail}{" "}
-            <span>
-              {text.asPublic}
-            </span>
+            {publicDetail} <span>{text.asPublic}</span>
           </GateModeDetail>
         ) : null}
         {mode === "as" ? (

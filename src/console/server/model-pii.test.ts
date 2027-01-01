@@ -197,10 +197,7 @@ for (const variant of variants) {
         ["SELECT lower(email) FROM people", { lower: MASK }],
         ["SELECT email || '!' AS x, id FROM people", { x: MASK, id: "p1" }],
         ["SELECT to_json(p) AS j FROM people p", { j: MASK }],
-        [
-          "SELECT * FROM people",
-          { id: "p1", full_name: "Ada", email: MASK },
-        ],
+        ["SELECT * FROM people", { id: "p1", full_name: "Ada", email: MASK }],
         ["SELECT count(email) AS n FROM people", { n: "1" }],
         ["SELECT email FROM plans", { email: "sales" }],
         [
@@ -259,7 +256,7 @@ for (const variant of variants) {
         ["UPDATE tasks SET title = 'x'", /Refused: "tasks"/],
         ["DELETE FROM public.tasks", /Refused: "public\.tasks"/],
         ["UPDATE nope SET title = 'x'", /Refused: "nope"/],
-        ['UPDATE "People" SET full_name = \'x\'', /Refused: "People"/],
+        ["UPDATE \"People\" SET full_name = 'x'", /Refused: "People"/],
         ["UPDATE other.people SET full_name = 'x'", /Refused: "other\.people"/],
       ] as const) {
         await expect(sql(text, { tenant: "acme" })).rejects.toThrow(message);

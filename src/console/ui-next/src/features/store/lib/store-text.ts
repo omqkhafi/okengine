@@ -94,9 +94,11 @@ export const STORE_TEXT = {
  *
  * @param error - Failure of a Console call
  */
-export function storeErrorText(
-  error: { readonly code: string; readonly message?: string; readonly data?: unknown },
-): string {
+export function storeErrorText(error: {
+  readonly code: string;
+  readonly message?: string;
+  readonly data?: unknown;
+}): string {
   const { kind, reason, ref, detail } = (error.data ?? {}) as Readonly<Record<string, unknown>>;
   const known = typeof kind === "string" ? STORE_TEXT.refusal[kind] : undefined;
   if (known !== undefined) return typeof detail === "string" ? `${known} ${detail}` : known;

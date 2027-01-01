@@ -41,7 +41,7 @@ export function RowHistory(props: {
         <AuditEntries
           compact
           entries={list.data!.pages.flatMap((page) => page.entries)}
-          
+
           hasMore={list.hasNextPage}
           loadingMore={list.isFetchingNextPage}
           onMore={() => void list.fetchNextPage()}

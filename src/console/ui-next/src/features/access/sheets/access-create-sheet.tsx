@@ -216,9 +216,7 @@ export function AccessCreateSheet({
               {page?.appError !== undefined ? (
                 <AppNotRunning reason={page.appError} className="border-t border-border/50 px-4" />
               ) : choices.length === 0 ? (
-                <p
-                  className="border-t border-border/50 px-4 py-3 text-[11px] text-muted-foreground"
-                >
+                <p className="border-t border-border/50 px-4 py-3 text-[11px] text-muted-foreground">
                   {page && !page.signIn
                     ? text.noSignIn
                     : issuerQuery.trim().length > 0
@@ -255,9 +253,7 @@ export function AccessCreateSheet({
                 </div>
               )}
               {page?.next ? (
-                <p className="px-4 py-1 text-[10px] text-muted-foreground">
-                  {text.moreUsers}
-                </p>
+                <p className="px-4 py-1 text-[10px] text-muted-foreground">{text.moreUsers}</p>
               ) : null}
             </div>
           ) : null}

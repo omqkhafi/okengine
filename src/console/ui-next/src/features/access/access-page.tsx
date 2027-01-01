@@ -71,9 +71,7 @@ export function AccessPage(): JSX.Element {
   const selected =
     filtered.find((row) => row.id === selectedKey) ?? keys.find((row) => row.id === selectedKey);
 
-  const ownerPage = useFlowsIdentities(
-    selected?.plane === "user" ? selected.creatorId : "",
-  ).data;
+  const ownerPage = useFlowsIdentities(selected?.plane === "user" ? selected.creatorId : "").data;
   const owner = (
     selected?.plane === "user" ? ownerPage?.users : list.data?.operatorPlane.operators
   )?.find((person) => person.id === selected?.creatorId);

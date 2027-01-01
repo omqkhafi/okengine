@@ -217,9 +217,7 @@ export function SqlFunctionSheet({ open, onOpenChange }: SqlFunctionSheetProps):
             </div>
             <div className="min-w-0">
               <SheetTitle className="text-sm">New function</SheetTitle>
-              <SheetDescription className="text-[11px]">
-                {STORE_TEXT.sqlNotRun}
-              </SheetDescription>
+              <SheetDescription className="text-[11px]">{STORE_TEXT.sqlNotRun}</SheetDescription>
             </div>
           </div>
         </SheetHeader>

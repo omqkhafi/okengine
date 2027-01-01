@@ -276,9 +276,7 @@ export function GateAsPicker({
         )}
       </ul>
       {tab === "user" && moreUsers ? (
-        <p className="px-2 py-1 text-[10px] text-muted-foreground">
-          {text.moreUsers}
-        </p>
+        <p className="px-2 py-1 text-[10px] text-muted-foreground">{text.moreUsers}</p>
       ) : null}
       {hint !== undefined ? (
         hint
@@ -291,9 +289,7 @@ export function GateAsPicker({
               <span className="font-mono">{asGate}</span>
             </>
           ) : null}
-          <span className="block">
-            {tab === "user" && asUserId ? text.asUser : text.asGate}
-          </span>
+          <span className="block">{tab === "user" && asUserId ? text.asUser : text.asGate}</span>
         </p>
       ) : null}
     </div>

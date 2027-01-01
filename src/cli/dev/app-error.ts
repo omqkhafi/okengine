@@ -26,7 +26,10 @@ export async function describeBootError(cwd: string, error: unknown): Promise<st
     scrub(message, secretsOf(values))
       // `scheme://user:password@host`, whatever the scheme.
       .replace(/\b([a-z][a-z0-9+.-]*:\/\/)[^\s"'`<>/]*@/gi, "$1<redacted>@")
-      .replace(/\b(password|passwd|pwd|secret|token)(["']?\s*[=:]\s*["']?)[^\s"'&,;}]+/gi, "$1$2<redacted>")
+      .replace(
+        /\b(password|passwd|pwd|secret|token)(["']?\s*[=:]\s*["']?)[^\s"'&,;}]+/gi,
+        "$1$2<redacted>",
+      )
       .slice(0, LIMIT)
   );
 }

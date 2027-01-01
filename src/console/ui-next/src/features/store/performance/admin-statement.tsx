@@ -20,10 +20,7 @@ export interface AdminStatementProps {
  */
 export function AdminStatement({ label, sql }: AdminStatementProps): JSX.Element {
   return (
-    <span
-      className="flex flex-wrap items-center gap-x-2 gap-y-1"
-      data-slot="admin-statement"
-    >
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-slot="admin-statement">
       <span>{label}</span>
       <span className="inline-flex items-center gap-1">
         <code className="font-mono text-foreground">{sql}</code>

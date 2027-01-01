@@ -128,8 +128,7 @@ async function twoInstances(driver: "pglite" | "postgres") {
 }
 
 const server = await isolatedPostgres();
-const DRIVERS =
-  server === undefined ? (["pglite"] as const) : (["pglite", "postgres"] as const);
+const DRIVERS = server === undefined ? (["pglite"] as const) : (["pglite", "postgres"] as const);
 
 describe.each(DRIVERS)("what a revoke and a rotate do to a key (%s)", (driver) => {
   test("another instance refuses the old secret on its next call, with no cache delay", async () => {
