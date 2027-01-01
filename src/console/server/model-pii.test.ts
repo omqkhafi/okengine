@@ -65,6 +65,61 @@ const manifest = {
   stores: { db: { facet: "sql", tables: { people: {}, tasks: {}, plans: {} } } },
 } as unknown as Manifest;
 
+/** One of `items`, by a fixed sequence, so a failure repeats. */
+function picker(seed: number) {
+  return <T>(items: readonly T[]): T => {
+    seed = (seed * 48271) % 2147483647;
+    return items[seed % items.length]!;
+  };
+}
+
+/** Lists over a personal and a plain table, many of them errors to PostgreSQL. */
+function generatedTexts(): string[] {
+  const sources = [
+    "people p",
+    "people",
+    "tasks p",
+    "people p JOIN plans q ON true",
+    "plans q, people p",
+    "people p JOIN tasks t ON true",
+    "(people p CROSS JOIN plans q)",
+    "(people p CROSS JOIN plans q) AS j",
+    "people p JOIN plans q USING (id)",
+    "people p, unnest(array[p.email]) u",
+    "people p, jsonb_array_elements(to_jsonb(array[p.email])) u",
+    "people p, generate_series(1, 1) u",
+    "people p, LATERAL (VALUES (p.email)) u(v)",
+    "public.people p",
+  ];
+  const values = (
+    "email|p.email|p.id|p.full_name|nickname|owner_email|id|'lit'|1|p|people|q|u|u.u|v|u.v|j|j.email|" +
+    "(p).email|(j).email|p.to_json|lower(p.email)|p.email::text|cast(email AS text)|p::text|to_json(p)|" +
+    "row_to_json(p.*)|array[p.email]|array[p.id, p.full_name]|p.email || ''|coalesce(p.email, '')|" +
+    'count(*)|count(email)|max(p.email)|(array[p.email])[1]|p.email COLLATE "C"|public.people.email|' +
+    "concat_ws(',', p)|(p.id, p.email)|p.id = p.email|q.email|t.owner_email"
+  ).split("|");
+  const stars = ["*", "p.*", "q.*", "t.*", "u.*", "(p).*", "public.people.*", "public.tasks.*"];
+  const labels = ["", "", " AS e", " AS order", " AS from", " AS limit", " e"];
+  const pick = picker(7);
+  const item = () => (pick([1, 2, 3, 4]) === 1 ? pick(stars) : `${pick(values)}${pick(labels)}`);
+  const list = () => Array.from({ length: pick([1, 2, 2, 3]) }, item).join(", ");
+  const texts = sources.flatMap((from) =>
+    [...values, ...stars].map((value) => `SELECT ${value} FROM ${from}`),
+  );
+  for (let i = 0; i < 400; i += 1) texts.push(`SELECT ${list()} FROM ${pick(sources)}`);
+  const writes = [
+    "UPDATE people SET full_name = 'Q'",
+    "UPDATE people p SET full_name = 'Q' FROM plans q",
+    "UPDATE people SET full_name = email",
+    "DELETE FROM people",
+    "INSERT INTO people (id, full_name, email) VALUES ('g', 'Q', 'z')",
+  ];
+  for (let i = 0; i < 100; i += 1) {
+    texts.push(`${pick(writes)} RETURNING ${list().replaceAll("p.", "people.")}`);
+  }
+  return texts;
+}
+
 const OPERATOR = { operator: "operator:test", operatorScopes: ["console:*"] };
 const MASK = "[redacted]";
 
@@ -206,6 +261,11 @@ for (const variant of variants) {
         ],
         ["SELECT owner_email, owner_email FROM tasks", { owner_email: MASK, owner_email_2: MASK }],
         ["TABLE people", { id: "p1", full_name: "Ada", email: MASK }],
+        ["SELECT * FROM tasks", { title: "t", owner_email: MASK }],
+        ["SELECT t.*, 1 AS one FROM tasks t", { title: "t", owner_email: MASK, one: "1" }],
+        ["SELECT id AS order, email FROM people", { order: "p1", email: MASK }],
+        ["SELECT id AS limit, email FROM people", { limit: "p1", email: MASK }],
+        ["SELECT id AS from, email FROM people;", { from: "p1", email: MASK }],
       ] as const) {
         const result = await sql(text);
         expect([text, result.rows[0]]).toMatchObject([text, expected]);
@@ -221,6 +281,12 @@ for (const variant of variants) {
         "SELECT title AS e FROM tasks UNION SELECT email FROM people",
         "SELECT (SELECT email FROM people LIMIT 1) AS e",
         "SELECT query_to_xml('select email from people', true, true, '') AS e",
+        "SELECT u FROM people p, unnest(array[p.email]) u",
+        "SELECT u.u FROM people p, unnest(array[p.email]) u",
+        "SELECT x FROM people p, jsonb_array_elements(to_jsonb(array[p.email])) x",
+        "SELECT j FROM (people p CROSS JOIN plans) AS j",
+        "SELECT (t).* FROM tasks t",
+        "SELECT public.tasks.* FROM tasks",
       ]) {
         const result = await sql(text);
         expect([text, result.untraced]).toEqual([text, true]);
@@ -249,6 +315,10 @@ for (const variant of variants) {
         preview: true,
       });
       expect(moved).toMatchObject({ untraced: true, rows: [{ full_name: MASK }] });
+      const reserved = await sql("UPDATE people SET full_name = 'Q' RETURNING id AS order, email", {
+        preview: true,
+      });
+      expect(reserved).toMatchObject({ rows: [{ order: "p1", email: MASK }] });
     });
 
     test("a write on a tenant table, or on a target that cannot be resolved, is refused", async () => {
@@ -263,5 +333,25 @@ for (const variant of variants) {
       }
       expect((await browse("tasks")).rows![0]!.title).toBe("t");
     });
+
+    test("no generated list shows a personal value under the mask", async () => {
+      const marker = "marker@leak.test";
+      await edit("people", { email: marker, nickname: marker }, "p1");
+      await edit("tasks", { owner_email: marker }, "1");
+      let answered = 0;
+      const leaked: string[] = [];
+      for (const text of generatedTexts()) {
+        const result = await sql(text, { preview: true }).catch(() => undefined);
+        if (result === undefined) continue;
+        answered += 1;
+        if (JSON.stringify(result.rows).toLowerCase().includes("marker")) leaked.push(text);
+      }
+      expect(leaked).toEqual([]);
+      // Most of the run must be texts PostgreSQL answers, or it checks nothing.
+      expect(answered).toBeGreaterThan(300);
+      expect(
+        JSON.stringify((await sql("SELECT email FROM people", { revealPii: true })).rows),
+      ).toContain(marker);
+    }, 30_000);
   });
 }

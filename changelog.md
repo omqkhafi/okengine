@@ -636,6 +636,11 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### 🐛 Fixed
 
+#### SQL box masking and tenant tables
+
+- **The SQL box showed some personal values under "PII masked".** A reserved word as a label (`id as order, email`), a function in `FROM` (`unnest(array[p.email]) u`), the alias of a join in parentheses, `(t).*` and `s.t.*` each let a value through. An item is now clear only when every name in it is known, and the items must match the result's columns in number. Otherwise every value is masked and the box says so, so some texts that showed values before are now masked.
+- **Naming a tenant table is not using it.** `const { tasks, plans } = fx.store(db)` answered a request with no tenant with `403 tenant_required` (a job with OKE1840) even when only `plans`, a global table, was used. The refusal now comes from a call on the table, inside `tx` too.
+
 #### Console checks in a browser
 
 - **Access, the Call panel and the key sheet say when the app failed to start, and why,** without secrets or URL passwords. Access said "This app has no sign-in".

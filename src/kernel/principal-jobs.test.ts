@@ -319,7 +319,10 @@ describe("a job with no tenant, in one store", () => {
       const client = job(surface, null).store(db);
       await client.projects.insert({ name: "shared" });
       expect((await client.projects.find({ limit: 5 })).length).toBeGreaterThan(0);
-      const refused = refusal(() => client.tasks);
+      // Naming the table is not using it.
+      const { tasks, projects } = client;
+      expect((await projects.find({ limit: 5 })).length).toBeGreaterThan(0);
+      const refused = refusal(() => tasks.find({ limit: 5 }));
       expect(refused).toBeInstanceOf(OkeError);
       expect(refused?.code).toBe(1840);
       expect(refused?.causeText).toContain(surface);
@@ -332,9 +335,26 @@ describe("a job with no tenant, in one store", () => {
     let inside: OkeError | undefined;
     await client.tx(async (tx) => {
       await tx.projects.insert({ name: "in tx" });
-      inside = refusal(() => (tx as unknown as { tasks: unknown }).tasks);
+      const { tasks } = tx as unknown as typeof client;
+      inside = refusal(() => tasks.find({ limit: 5 }));
     });
     expect(inside?.code).toBe(1840);
+  });
+
+  test("a handle named with no tenant is refused once the run has one", () => {
+    const tenant = { id: null as string | null };
+    const client = createFx({
+      flow: "job",
+      surface: "worker",
+      tenantEnabled: true,
+      flowTenantScoped: true,
+      tenant,
+      storeRuntime: runtime,
+      job: { handler: "job", grants: [] },
+    }).store(db);
+    const { tasks } = client;
+    tenant.id = "acme";
+    expect(refusal(() => tasks.find({ limit: 5 }))?.message).toContain("had no tenant");
   });
 
   test("with a tenant, or when the flow opts out, the tenant table is not refused", async () => {
@@ -362,7 +382,8 @@ describe("a job with no tenant, in one store", () => {
       tenant: { id: null },
       storeRuntime: runtime,
     }).store(db);
-    expect(refusal(() => (http as unknown as { tasks: unknown }).tasks)).toMatchObject({
+    const { tasks } = http as unknown as { tasks: { find(query: { limit: number }): unknown } };
+    expect(refusal(() => tasks.find({ limit: 5 }))).toMatchObject({
       error: { code: "Forbidden", data: { reason: "tenant_required" } },
     });
     expect(refusal(() => http.projects)).toBeUndefined();

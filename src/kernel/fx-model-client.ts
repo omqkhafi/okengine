@@ -334,24 +334,44 @@ export function wrapModelTx(client: StoreModelClient, options: ModelTxOptions): 
 }
 
 /**
- * A tenant-less job's client carries only the global tables: OKModel leaves the
- * tenant tables off a client that is in no tenant. Reading one of them off the
- * client (or off a `tx` client) is the job touching a tenant table, so it is
- * refused with OKE1840 instead of OKModel's missing property.
+ * A tenant-less run's client carries only the global tables: OKModel leaves the
+ * tenant tables off a client that is in no tenant. Each one is stood in for, on
+ * the client and on a `tx` client, so naming it does nothing (a destructure that
+ * uses a global table works) and a call on it is refused: with OKE1840 in a job,
+ * with the typed `403` in a request.
  *
  * @param client - The derived client
  * @param tenantTables - Names (and camel-case names) of the schema's tenant tables
- * @param refuse - Throws OKE1840 for a table while the job has no tenant
+ * @param refuse - Throws for a table while the run has no tenant
+ * @param where - Flow and store, for the refusal of a handle taken before a tenant was set
  */
 export function refuseTenantTablesOf<C extends object>(
   client: C,
   tenantTables: ReadonlySet<string>,
   refuse: (table: string) => void,
+  where: Pick<ModelGuardOptions, "flow" | "storeRef">,
 ): C {
+  const standIn = (table: string): unknown =>
+    new Proxy(() => {}, {
+      // Not a thenable and not serialized as one: `await` and JSON leave it alone.
+      get: (_target, key) =>
+        typeof key === "symbol" || key === "then" || key === "toJSON" ? undefined : standIn(table),
+      apply: () => {
+        refuse(table);
+        // The run has a tenant now, and this handle was taken without one.
+        return throwOke("STORE_CLIENT_REFUSED", {
+          flow: where.flow,
+          action: "use",
+          resource: sqlTableRef(table),
+          reason: "the handle was taken while the run had no tenant",
+          fix: "Take the handles again from fx.store(db) after switching tenant",
+        });
+      },
+    });
   const wrap = <T extends object>(target: T): T =>
     new Proxy(target, {
       get(obj, key, receiver) {
-        if (typeof key === "string" && tenantTables.has(key) && !(key in obj)) refuse(key);
+        if (typeof key === "string" && tenantTables.has(key) && !(key in obj)) return standIn(key);
         const value = Reflect.get(obj, key, receiver) as unknown;
         if (key !== "tx" || typeof value !== "function") return value;
         return (...args: unknown[]): unknown => {

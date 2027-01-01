@@ -849,7 +849,8 @@ for (const variant of variants) {
         test(`${surface}: no tenant means no tenant table (OKE1840); the global table works`, async () => {
           const client = fxFor(null, { surface }).store(iso);
           await client.plans.insert({ name: "shared" });
-          const refused = await refusal(async () => client.notes);
+          const { notes } = client;
+          const refused = await refusal(async () => notes.find({ limit: 1 }));
           expect((refused as OkeError | undefined)?.code).toBe(1840);
           expect(await count(db, "admin", "plans")).toBe(1);
         });
