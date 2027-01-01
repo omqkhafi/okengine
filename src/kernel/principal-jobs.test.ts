@@ -353,7 +353,7 @@ describe("a job with no tenant, in one store", () => {
     expect(refusal(() => optOut.projects)).toBeUndefined();
   });
 
-  test("a request is not a job: its handle is untouched by this check", () => {
+  test("a request with no tenant gets the typed 403 on a tenant table, never OKE1840", () => {
     const http = createFx({
       flow: "route",
       surface: "http",
@@ -362,6 +362,9 @@ describe("a job with no tenant, in one store", () => {
       tenant: { id: null },
       storeRuntime: runtime,
     }).store(db);
-    expect(refusal(() => (http as unknown as { tasks: unknown }).tasks)).toBeUndefined();
+    expect(refusal(() => (http as unknown as { tasks: unknown }).tasks)).toMatchObject({
+      error: { code: "Forbidden", data: { reason: "tenant_required" } },
+    });
+    expect(refusal(() => http.projects)).toBeUndefined();
   });
 });

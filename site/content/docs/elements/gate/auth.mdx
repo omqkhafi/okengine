@@ -241,8 +241,9 @@ gate: {
   change drops the cache at once (`emitAuthChange`; `revokeApiKey`, `removeMember`, `setMemberRole`
   and the other writers in `okengine/auth` call it). The signal is in-process: another instance sees
   the change when its entry expires.
-- A key revoked in another process (a durable key store with `reload`) stops within 60 s. In the
-  same process it stops on the next request.
+- A revoked or rotated key is refused on its next call, on every instance of the app's key table.
+  A call already running finishes. An open stream ends at once where the key was revoked and within
+  60 s elsewhere. The access-token TTL applies to sign-ins, never to keys.
 - Removing a member from a tenant ends that user's sessions in that tenant and revokes the API keys
   they made for it, together with the removal. Their sessions in other tenants keep working.
 - A tenant role lowered below what a key was given takes those scopes from the key, on the next

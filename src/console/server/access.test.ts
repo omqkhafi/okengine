@@ -318,8 +318,9 @@ describe("keyBlastRadius", () => {
     expect(blast.lastUsedAt).toBe(200);
     expect(blast.sourceAddresses).toEqual(["198.51.100.7", "203.0.113.10"]);
     expect(blast.accessTtlMs).toBe(ttl);
-    expect(blast.residualAccessNote).toBe(residualAccessNote(ttl));
-    expect(blast.residualAccessNote).toContain("7 minute");
+    // The TTL is a user's sign-in: it says nothing about when a key stops working.
+    expect(blast.residualAccessNote).toBe(residualAccessNote());
+    expect(blast.residualAccessNote).not.toContain("minute");
   });
 });
 
@@ -395,9 +396,10 @@ describe("helpers", () => {
     ).toBe(false);
   });
 
-  test("residualAccessNote uses config TTL, not a hardcoded 14", () => {
-    expect(residualAccessNote(60_000)).toBe("Existing access may continue up to 1 minute");
-    expect(residualAccessNote(90_000)).toBe("Existing access may continue up to 2 minutes");
+  test("the note on a key says what a revoke does, not the life of a user's token", () => {
+    expect(residualAccessNote()).toBe(
+      "A revoke refuses new calls at once. A call already running finishes, and an open stream ends within 60 seconds.",
+    );
   });
 });
 
