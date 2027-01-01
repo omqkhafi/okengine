@@ -242,6 +242,7 @@ export function AccessPage(): JSX.Element {
           ) : list.data && query.trim().length === 0 ? (
             <AccessDirectory
               signIn={list.data.signIn}
+              appError={list.data.appError}
               tenancy={list.data.tenancy}
               roles={list.data.userPlane.roles ?? []}
               leading={startToggle}

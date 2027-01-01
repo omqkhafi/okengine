@@ -17,7 +17,7 @@
  * PGlite has no roles: the store's own client serves both.
  */
 import type { SqlStoreDecl } from "../../elements/store/declare.ts";
-import { buildClassificationMap, maskRows, tableFromSql } from "../../elements/store/classify.ts";
+import { PII_MASK } from "../../elements/store/classify.ts";
 import { scopeModelClient, type StoreModelClient } from "../../elements/store/okmodel.ts";
 import { isOkModelSchema, type OkModelSchemaLike } from "../../elements/store/okmodel-schema.ts";
 import type { StoreRuntime } from "../../elements/store/runtime.ts";
@@ -28,6 +28,8 @@ import { identityOf, type Principal } from "../../kernel/principal.ts";
 import type { ResourceRef } from "../../manifest/types.ts";
 import { classifySql, sqlTokens, type SqlClass } from "../sql-statement.ts";
 import { consoleDatabaseUrl, viewerDatabaseUrl } from "./console-db.ts";
+import { personalColumns } from "./personal.ts";
+import { traceSql, type SqlTrace, type TracedTable } from "./sql-trace.ts";
 import { statementError } from "./statement-error.ts";
 import { holdsStoreWrite, STORE_WRITE_SCOPE, StoreRefusal } from "./store-refusal.ts";
 
@@ -49,6 +51,8 @@ interface ModelColumn {
   readonly field: string;
   readonly type: string;
   readonly hidden: boolean;
+  /** `.sensitive()`: personal data. */
+  readonly sensitive: boolean;
   readonly primaryKey: boolean;
   readonly hasDefault: boolean;
   readonly nullable: boolean;
@@ -175,6 +179,7 @@ async function buildShapes(schema: OkModelSchemaLike): Promise<ReadonlyMap<strin
         field: c.field ?? c.name,
         type: c.type,
         hidden: c.hidden === true,
+        sensitive: c.sensitive === true,
         primaryKey: c.primaryKey,
         hasDefault: c.hasDefault,
         nullable: c.nullable,
@@ -223,6 +228,70 @@ export async function modelTable(
   const shape = (await shapesOf(decl.schema)).get(table);
   if (shape === undefined) return undefined;
   return { runtime, decl: decl as ModelTable["decl"], shape };
+}
+
+/**
+ * The personal columns of one table: what the grid masks, the badge lists and the
+ * masked-patch guard protects.
+ *
+ * @param target - Table
+ */
+export function personalOf(target: ModelTable): ReadonlySet<string> {
+  return tablePersonal(target.decl, target.shape);
+}
+
+function tablePersonal(decl: SqlStoreDecl, shape: ModelShape): ReadonlySet<string> {
+  return personalColumns({
+    table: shape.name,
+    declared: shape.client,
+    columns: shape.columns,
+    classify: decl.classify,
+  });
+}
+
+/**
+ * Every table of an OKModel store with the personal columns a read can return, by SQL
+ * name. A `.hidden()` column is never returned, so it is not in them.
+ *
+ * @param decl - OKModel store
+ */
+export async function personalTables(
+  decl: ModelTable["decl"],
+): Promise<ReadonlyMap<string, TracedTable>> {
+  const namespaces = new Map(
+    (decl.schema.tables as readonly TableEntry[]).map((t) => [
+      t.name,
+      (t.options as { readonly namespace?: string } | undefined)?.namespace,
+    ]),
+  );
+  return new Map(
+    [...(await shapesOf(decl.schema)).values()].map((shape) => {
+      const personal = new Set(tablePersonal(decl, shape));
+      for (const column of shape.columns) {
+        if (column.hidden) personal.delete(column.name);
+      }
+      const space = namespaces.get(shape.client) ?? namespaces.get(shape.name);
+      const columns = new Set(shape.columns.map((column) => column.name));
+      return [shape.name, { schema: space, columns, personal }];
+    }),
+  );
+}
+
+/**
+ * Rows with the values of `personal` columns replaced by the mask.
+ *
+ * @param rows - Rows keyed by column name
+ * @param personal - Personal column names
+ */
+export function maskPersonal(
+  rows: readonly Record<string, unknown>[],
+  personal: ReadonlySet<string>,
+): Record<string, unknown>[] {
+  return rows.map((row) =>
+    Object.fromEntries(
+      Object.entries(row).map(([name, value]) => [name, personal.has(name) ? PII_MASK : value]),
+    ),
+  );
 }
 
 /** True when the store is on postgres, so the Console's own logins serve it. */
@@ -396,11 +465,7 @@ export async function browseModelTable(
   const rows = found.map((row) =>
     Object.fromEntries(visible.map((c) => [c.name, cell(row[c.field])])),
   );
-  return maskRows(rows, {
-    classifications: buildClassificationMap(decl.classify ?? {}),
-    table: shape.name,
-    ...(options.revealPii === true ? { revealPii: true } : {}),
-  });
+  return options.revealPii === true ? rows : maskPersonal(rows, personalOf(target));
 }
 
 /** True when the app's own row policies decide which rows a browse shows. */
@@ -614,17 +679,34 @@ function namedRows(result: {
   return result.rows.map((cells) => Object.fromEntries(names.map((n, i) => [n, cells[i]])));
 }
 
+/** The cells of a SQL box result, masked where the text puts personal data. */
+function maskedResult(
+  result: Parameters<typeof namedRows>[0],
+  trace: SqlTrace | undefined,
+): { readonly rows: Record<string, unknown>[]; readonly untraced?: true } {
+  // Revealed: nothing to mask.
+  if (trace === undefined) return { rows: namedRows(result) };
+  const mask = trace.traced ? trace.mask(result.columns) : result.columns.map(() => true);
+  const rows = result.rows.map((cells) => cells.map((cell, i) => (mask[i] ? PII_MASK : cell)));
+  return {
+    rows: namedRows({ columns: result.columns, rows }),
+    ...(trace.traced || rows.length === 0 ? {} : { untraced: true as const }),
+  };
+}
+
 /** What a read in the SQL console returns. */
 export interface ModelSqlRead {
   readonly rows: Record<string, unknown>[];
   /** The statement had more rows than {@link SQL_CONSOLE_ROWS}. */
   readonly truncated: boolean;
+  /** The text could not be traced to its columns, so every value is masked. */
+  readonly untraced?: true;
 }
 
 /**
  * One read statement of the SQL console on a postgres OKModel store: `readSql()` on the viewer
  * login, read-only, across every tenant, or as the assumed principal. Cells are text, and
- * PII is masked by column name (`readSql()` does not mask).
+ * personal data is masked by what the text reads (`readSql()` does not mask).
  *
  * @param runtime - Store runtime
  * @param decl - OKModel store
@@ -648,23 +730,14 @@ export async function readModelSql(
           operatorPrincipal(access, null, false),
           SQL_REASON,
         )) as unknown as Client;
-    let rows: Record<string, unknown>[];
-    let truncated = false;
-    // `readSql()` refuses `EXPLAIN`.
-    if (classifySql(text).command === "EXPLAIN") rows = await explain(text);
-    else {
-      const result = await client.readSql(text, { limit: SQL_CONSOLE_ROWS });
-      rows = namedRows(result);
-      truncated = result.truncated;
+    // `readSql()` refuses `EXPLAIN`. A plan holds no row.
+    if (classifySql(text).command === "EXPLAIN") {
+      return { rows: await explain(text), truncated: false };
     }
-    return {
-      rows: maskRows(rows, {
-        classifications: buildClassificationMap(decl.classify ?? {}),
-        table: tableFromSql(text),
-        revealPii: access.revealPii === true,
-      }),
-      truncated,
-    };
+    const result = await client.readSql(text, { limit: SQL_CONSOLE_ROWS });
+    const trace =
+      access.revealPii === true ? undefined : traceSql(text, await personalTables(decl));
+    return { ...maskedResult(result, trace), truncated: result.truncated };
   } catch (error) {
     const message = statementError(error);
     const hint = /permission denied/i.test(message) ? await hiddenColumnHint(decl, text) : "";
@@ -701,6 +774,24 @@ async function refuseHiddenReturning(decl: ModelTable["decl"], text: string): Pr
   );
 }
 
+/**
+ * True when a typed write names a table of the schema that no tenant owns. The text
+ * cannot be filtered by tenant, so under column or composite tenancy only such a
+ * write runs.
+ *
+ * @param decl - OKModel store
+ * @param target - The table the text writes
+ */
+export async function isSharedTarget(
+  decl: ModelTable["decl"],
+  target: NonNullable<SqlClass["target"]>,
+): Promise<boolean> {
+  const shape = (await shapesOf(decl.schema)).get(target.name);
+  if (shape === undefined || shape.tenantColumn !== undefined) return false;
+  const table = (await personalTables(decl)).get(target.name)!;
+  return target.schema === undefined || target.schema === (table.schema ?? "public");
+}
+
 /** What a write in the SQL console returns. */
 export interface ModelSqlWrite extends ModelSqlRead {
   /** Rows the statement changed, or would change. */
@@ -709,10 +800,13 @@ export interface ModelSqlWrite extends ModelSqlRead {
 
 /**
  * One write of the SQL console: `writeSql()` on the editor login, as the app role, signed for
- * the operator with the write scope, inside the selected tenant. A preview is rolled back.
+ * the operator with the write scope. It runs inside the selected tenant, or, for a table no
+ * tenant owns under column or composite tenancy, through `unscoped(reason)`. A preview is
+ * rolled back.
  *
  * @param runtime - Store runtime
- * @param decl - OKModel store on postgres, with `rlsTenancy` or no tenancy
+ * @param decl - OKModel store on postgres. Under column or composite tenancy the caller
+ *   has checked {@link isSharedTarget}
  * @param text - One `INSERT`, `UPDATE`, `DELETE` or `MERGE`
  * @param options - Operator, tenant, the text's target, reason, preview and reveal
  */
@@ -730,24 +824,25 @@ export async function writeModelSql(
   await refuseHiddenReturning(decl, text);
   try {
     const root = await editorRoot(runtime, decl);
-    const tenant = decl.schema.tenancy === undefined ? null : (options.tenant ?? null);
+    const strategy = decl.schema.tenancy?.strategy;
+    const shared = strategy !== undefined && strategy !== "rls";
+    const tenant = strategy === "rls" ? (options.tenant ?? null) : null;
     const client = scopeModelClient(
       root,
       decl.schema,
       operatorPrincipal(options, tenant, true),
+      shared ? options.reason : undefined,
     ) as unknown as Client;
     const result = await client.writeSql(text, {
       reason: options.reason,
       preview: options.preview,
       limit: SQL_CONSOLE_ROWS,
     });
+    const trace =
+      options.revealPii === true ? undefined : traceSql(text, await personalTables(decl));
     return {
       affected: result.affected,
-      rows: maskRows(namedRows(result), {
-        classifications: buildClassificationMap(decl.classify ?? {}),
-        table: options.target?.name,
-        revealPii: options.revealPii === true,
-      }),
+      ...maskedResult(result, trace),
       truncated: result.truncated,
     };
   } catch (error) {

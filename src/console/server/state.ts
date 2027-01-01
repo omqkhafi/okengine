@@ -119,6 +119,11 @@ export interface ConsoleState {
    * sign-in is attached.
    */
   directory: Directory | null;
+  /**
+   * Why the app failed to start, with no secret in it; `null` when it did not fail.
+   * While it is set, no app is attached, so there is no sign-in to speak of.
+   */
+  appError: string | null;
   /** API key store — first-class principals. Shared with the host when attached. */
   apiKeys: ApiKeyStore;
   /** Access-token TTL (ms) from auth config — residual revoke delay. */
@@ -654,6 +659,7 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
       return constructed;
     },
     directory: null,
+    appError: null,
     apiKeys: options.apiKeys ?? createApiKeyStore(),
     accessTtlMs: options.accessTtlMs ?? ACCESS_TTL_MS,
     listAccess: async () => {
@@ -668,6 +674,7 @@ export function createConsoleState(options: CreateConsoleStateOptions = {}): Con
         apiKeys: state.apiKeys,
         operators: state.operators,
         directory: state.directory,
+        appError: state.appError,
         accessTtlMs: state.accessTtlMs,
         now: state.now,
       });

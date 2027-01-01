@@ -24,6 +24,8 @@ const source = (
 ) => `import { auditSchema } from ${JSON.stringify(FIXTURE)};
 export const appSchema = auditSchema([process.env.OKE_CONTEXT_KEY], { tenancy: "${tenancy}" }).schema;
 `;
+/** `sensitive` in `classify` tags a column as personal, as `pii` does. */
+const CLASSIFY = { plans: { name: { sensitive: true } } };
 const OPERATOR = { operator: "operator:test", operatorScopes: ["console:*"] };
 
 interface Case {
@@ -39,7 +41,7 @@ async function pgliteCase(): Promise<Case> {
     sql: { db: { name: "db", primary: { url: "memory://console-audit" } } },
     modelConnect: async () => lease.connect,
   });
-  runtime.register(store.sql("db", { schema }));
+  runtime.register(store.sql("db", { schema, classify: CLASSIFY }));
   return {
     runtime,
     async close() {
@@ -64,7 +66,7 @@ async function postgresCase(tenancy: "rls" | "column"): Promise<Case> {
     sql: { db: { name: "db", primary: { url: database.urls.app } } },
     modelAdapter: "bun",
   });
-  runtime.register(store.sql("db", { schema: auditSchema([KEY], { tenancy }).schema }));
+  runtime.register(store.sql("db", { schema: auditSchema([KEY], { tenancy }).schema, classify: CLASSIFY }));
   return {
     runtime,
     async close() {
@@ -189,6 +191,21 @@ for (const variant of variants) {
         principal: "operator:test",
         changes: { title: ["two", "dos"] },
       });
+    });
+
+    test("a column the log holds in the clear is masked when it is tagged personal", async () => {
+      const root = box.runtime.model("db") as unknown as {
+        with(values: object): { for(input: object): { plans: Table } };
+      };
+      await root
+        .with({ principal: "u3", kind: "user", scopes: [], surface: "http" })
+        .for({ tenantId: "a" })
+        .plans.insert({ name: "u3@acme.test" }, { returning: false });
+      const newest = async (revealPii: boolean) =>
+        (await readAuditLog(box.runtime, { person: "u3" }, { ...OPERATOR, revealPii })).entries[0]!
+          .changes;
+      expect(await newest(false)).toMatchObject({ name: "[redacted]" });
+      expect(await newest(true)).toMatchObject({ name: "u3@acme.test" });
     });
 
     test("a typed write is recorded under the operator, and a preview is not", async () => {

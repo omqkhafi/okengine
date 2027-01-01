@@ -27,7 +27,7 @@ import {
 } from "@/components/ui/sheet";
 import { Switch } from "@/components/motion/switch.tsx";
 import { cn } from "@/lib/utils.ts";
-import { storeLocale } from "../lib/store-text.ts";
+import { STORE_TEXT } from "../lib/store-text.ts";
 import { SqlStyleEditor } from "../query/sql-style-editor.tsx";
 import { CatalogAdvancedToggle, CatalogTemplateStrip } from "./catalog-advanced.tsx";
 import {
@@ -64,7 +64,6 @@ export interface SqlFunctionSheetProps {
  * @param props - Store identity
  */
 export function SqlFunctionSheet({ open, onOpenChange }: SqlFunctionSheetProps): JSX.Element {
-  const locale = storeLocale();
   const [copied, setCopied] = useState(false);
   const [name, setName] = useState("");
   const [args, setArgs] = useState("");
@@ -218,8 +217,8 @@ export function SqlFunctionSheet({ open, onOpenChange }: SqlFunctionSheetProps):
             </div>
             <div className="min-w-0">
               <SheetTitle className="text-sm">New function</SheetTitle>
-              <SheetDescription className="text-[11px]" dir={locale.dir} lang={locale.lang}>
-                {locale.text.sqlNotRun}
+              <SheetDescription className="text-[11px]">
+                {STORE_TEXT.sqlNotRun}
               </SheetDescription>
             </div>
           </div>
@@ -428,7 +427,7 @@ export function SqlFunctionSheet({ open, onOpenChange }: SqlFunctionSheetProps):
           ) : null}
         </div>
         <div className="shrink-0 border-t border-border/50" data-slot="sql-function-sql-dock">
-          <SheetChapter label="SQL" hint={locale.text.editableBeforeCopy} />
+          <SheetChapter label="SQL" hint={STORE_TEXT.editableBeforeCopy} />
           <SqlStyleEditor
             value={sql}
             onChange={setSql}
@@ -449,7 +448,7 @@ export function SqlFunctionSheet({ open, onOpenChange }: SqlFunctionSheetProps):
             onClick={submit}
             data-slot="sql-function-submit"
           >
-            {copied ? locale.text.copied : locale.text.copySql}
+            {copied ? STORE_TEXT.copied : STORE_TEXT.copySql}
           </SheetFooterButton>
         </SheetFooter>
       </SheetContent>

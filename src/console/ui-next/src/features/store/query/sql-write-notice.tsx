@@ -6,7 +6,7 @@
 import type { JSX } from "react";
 import { Button } from "@/components/ui/button";
 import { firstClick } from "@/lib/first-click.ts";
-import type { StoreLocale } from "../lib/store-text.ts";
+import { STORE_TEXT as text } from "../lib/store-text.ts";
 
 /** A preview waiting for Apply, or the outcome of an applied write. */
 export type SqlWriteState =
@@ -16,7 +16,6 @@ export type SqlWriteState =
 /** Props for {@link SqlWriteNotice}. */
 export interface SqlWriteNoticeProps {
   readonly state: SqlWriteState;
-  readonly locale: StoreLocale;
   readonly pending: boolean;
   readonly onApply: () => void;
   readonly onDiscard: () => void;
@@ -29,17 +28,13 @@ export interface SqlWriteNoticeProps {
  */
 export function SqlWriteNotice({
   state,
-  locale,
   pending,
   onApply,
   onDiscard,
 }: SqlWriteNoticeProps): JSX.Element {
-  const { text } = locale;
   const preview = state.phase === "preview";
   return (
     <div
-      dir={locale.dir}
-      lang={locale.lang}
       role="status"
       data-slot="store-query-write"
       data-phase={state.phase}

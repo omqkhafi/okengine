@@ -24,7 +24,7 @@ import {
   type QueryGateUserChoice,
   type RlsPickerValue,
 } from "../lib/query-gate.ts";
-import { storeLocale } from "../lib/store-text.ts";
+import { STORE_TEXT as text } from "../lib/store-text.ts";
 import { mergeRlsGateCatalog, rlsGateCatalog } from "../lib/rls-gate-catalog.ts";
 import {
   GateAsPicker,
@@ -49,7 +49,6 @@ export interface QueryGateMenuProps {
  */
 export function QueryGateMenu({ manifest, value, onChange }: QueryGateMenuProps): JSX.Element {
   const { asGate, asUserId } = value;
-  const { dir, lang, text } = storeLocale();
   const gatesQuery = useGates(true);
   const [userSearch, setUserSearch] = useState("");
   const identitiesPage = useFlowsIdentities(userSearch).data;
@@ -166,7 +165,7 @@ export function QueryGateMenu({ manifest, value, onChange }: QueryGateMenuProps)
         </GateModeStrip>
         {mode === "operator" ? (
           <GateModeDetail title="Operator" badge="Default">
-            <span dir={dir} lang={lang}>
+            <span>
               {text.asOperator}
             </span>
           </GateModeDetail>
@@ -174,7 +173,7 @@ export function QueryGateMenu({ manifest, value, onChange }: QueryGateMenuProps)
         {mode === "public" ? (
           <GateModeDetail title="Public">
             {publicDetail}{" "}
-            <span dir={dir} lang={lang}>
+            <span>
               {text.asPublic}
             </span>
           </GateModeDetail>
@@ -188,6 +187,7 @@ export function QueryGateMenu({ manifest, value, onChange }: QueryGateMenuProps)
             asGate={asGate}
             asUserId={selectedUser?.id ?? null}
             signIn={signIn}
+            appError={identitiesPage?.appError}
             userSearch={userSearch}
             onUserSearch={setUserSearch}
             moreUsers={identitiesPage?.next != null}

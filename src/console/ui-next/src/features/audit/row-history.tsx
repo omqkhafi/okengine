@@ -4,7 +4,7 @@
 
 import type { JSX } from "react";
 import { AuditEntries } from "./audit-entries.tsx";
-import { auditLocale } from "./audit-text.ts";
+import { AUDIT_TEXT as text } from "./audit-text.ts";
 import { useAuditRow } from "./use-audit.ts";
 
 /**
@@ -16,8 +16,6 @@ export function RowHistory(props: {
   readonly row: Readonly<Record<string, unknown>>;
   readonly tenant?: string | null | undefined;
 }): JSX.Element {
-  const locale = auditLocale();
-  const { text } = locale;
   const list = useAuditRow({
     ref: props.storeRef,
     table: props.table,
@@ -27,7 +25,7 @@ export function RowHistory(props: {
   const first = list.data?.pages[0];
 
   return (
-    <div className="-mx-4" dir={locale.dir} lang={locale.lang} data-slot="row-history">
+    <div className="-mx-4" data-slot="row-history">
       {list.isError ? (
         <p role="alert" className="px-4 py-6 text-sm text-destructive">
           {list.error.message}
@@ -43,7 +41,7 @@ export function RowHistory(props: {
         <AuditEntries
           compact
           entries={list.data!.pages.flatMap((page) => page.entries)}
-          locale={locale}
+          
           hasMore={list.hasNextPage}
           loadingMore={list.isFetchingNextPage}
           onMore={() => void list.fetchNextPage()}

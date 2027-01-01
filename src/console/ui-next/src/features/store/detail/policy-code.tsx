@@ -4,7 +4,7 @@
 
 import type { JSX } from "react";
 import { CopyInlineButton } from "@/components/explorer/copy-inline-button.tsx";
-import { storeLocale } from "../lib/store-text.ts";
+import { STORE_TEXT as text } from "../lib/store-text.ts";
 
 /** Props for {@link PolicyCode}. */
 export interface PolicyCodeProps {
@@ -20,13 +20,10 @@ export interface PolicyCodeProps {
  * @param props - The row's `code` and `no_code`
  */
 export function PolicyCode({ code, noCode }: PolicyCodeProps): JSX.Element {
-  const { dir, lang, text } = storeLocale();
   if (code === "") {
     return (
       <div
         className="border-t border-border/50 py-3"
-        dir={dir}
-        lang={lang}
         data-slot="policy-no-code"
       >
         <p className="text-xs font-medium">{text.noCode}</p>
@@ -37,13 +34,12 @@ export function PolicyCode({ code, noCode }: PolicyCodeProps): JSX.Element {
     );
   }
   return (
-    <div className="border-t border-border/50 py-3" dir={dir} lang={lang} data-slot="policy-code">
+    <div className="border-t border-border/50 py-3" data-slot="policy-code">
       <div className="flex items-center justify-between gap-2">
         <p className="text-xs font-medium">{text.code}</p>
         <CopyInlineButton value={code} label={text.copyCode} />
       </div>
       <pre
-        dir="ltr"
         className="mt-2 overflow-x-auto rounded-md border border-border/60 bg-muted/30 p-2 font-mono text-[11px] leading-relaxed"
       >
         {code}

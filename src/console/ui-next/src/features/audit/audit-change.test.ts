@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { auditColumns, auditValueText } from "./audit-change.ts";
-import { auditLocale } from "./audit-text.ts";
 
 describe("audit change", () => {
   test("an insert has after, a delete before, an update both", () => {
@@ -27,10 +26,4 @@ describe("audit change", () => {
     expect(auditValueText("x")).toBe("x");
   });
 
-  test("words a masked value in the page's language", () => {
-    const { redacted } = auditLocale("ar").text;
-    expect(redacted).not.toBe("[redacted]");
-    expect(auditValueText("[redacted]", redacted)).toBe(redacted);
-    expect(auditValueText("kept", redacted)).toBe("kept");
-  });
 });

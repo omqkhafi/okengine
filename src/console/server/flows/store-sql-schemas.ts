@@ -31,6 +31,7 @@ export const StoreSqlIn = z.object({
 export const StoreSqlOut = z.object({
   rows: z.array(z.record(z.string(), z.unknown())),
   masked: z.boolean(),
+  untraced: z.boolean().optional(),
   routedRole: z.enum(["primary", "replica"]),
   asGate: z.string().nullable(),
   asUserId: z.string().nullable(),

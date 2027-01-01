@@ -18,6 +18,7 @@ import {
   type ConsoleViteHandle,
 } from "../dev-console-vite.ts";
 import { mcpContextFromConsole } from "../mcp-from-console.ts";
+import { describeBootError } from "./app-error.ts";
 import { startAppHot } from "./app-process.ts";
 import type { DevBoardState } from "./board.ts";
 import type { LoadedDevConfig } from "./stack.ts";
@@ -240,6 +241,7 @@ export async function startDevSurfaces(args: {
       const { attachHostToConsole } = await import("../attach-host-console.ts");
       attachedHost = await attachHostToConsole(attachHostOpts);
     } catch (err) {
+      hostState.appError = await describeBootError(cwd, err);
       write(
         formatStatusLine(
           `host attach skipped — ${err instanceof Error ? err.message : String(err)}`,

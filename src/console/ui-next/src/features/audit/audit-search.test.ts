@@ -10,9 +10,10 @@ describe("audit search", () => {
         op: "drop",
         person: "",
         x: "y",
+        // The Console is English only: a language in the URL is dropped.
         lang: "ar",
       }),
-    ).toEqual({ table: "invoices", row: "12", lang: "ar" });
+    ).toEqual({ table: "invoices", row: "12" });
   });
 
   test("turns a local time into ISO and drops an unreadable one", () => {

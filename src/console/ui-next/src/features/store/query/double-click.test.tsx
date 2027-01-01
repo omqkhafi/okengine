@@ -8,7 +8,6 @@ import { Window } from "happy-dom";
 import { act, type JSX } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { SqlWriteNotice } from "./sql-write-notice.tsx";
-import { storeLocale } from "../lib/store-text.ts";
 import { firstClick } from "@/lib/first-click.ts";
 
 const GLOBALS = [
@@ -89,7 +88,6 @@ describe("a double click writes once", () => {
     await render(
       <SqlWriteNotice
         state={{ phase: "preview", affected: 3 }}
-        locale={storeLocale("en")}
         pending={false}
         onApply={() => calls++}
         onDiscard={() => undefined}

@@ -123,6 +123,8 @@ export interface AccessPlaneSection {
 export interface AccessPanelProjection {
   /** Whether the Console is attached to an app with a sign-in. */
   readonly signIn: boolean;
+  /** Why the app is not running, when it failed to start. */
+  readonly appError?: string;
   readonly tenancy: "off" | "optional" | "required";
   readonly operatorPlane: AccessPlaneSection;
   readonly userPlane: AccessPlaneSection;
@@ -137,6 +139,7 @@ export interface ProjectAccessOptions {
   readonly apiKeys: ApiKeyStore;
   readonly operators: OperatorStore;
   readonly directory: Directory | null;
+  readonly appError?: string | null;
   readonly accessTtlMs?: number;
   readonly now?: () => number;
 }
@@ -162,6 +165,7 @@ export function projectAccessPanel(options: ProjectAccessOptions): AccessPanelPr
 
   return {
     signIn: options.directory !== null,
+    ...(options.appError ? { appError: options.appError } : {}),
     tenancy: options.directory?.tenancy ?? "off",
     operatorPlane: {
       plane: "operator",

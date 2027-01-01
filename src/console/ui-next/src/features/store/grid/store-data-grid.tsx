@@ -105,7 +105,7 @@ import {
   type CellRange,
 } from "../lib/cell-selection.ts";
 import type { SqlCatalogKind } from "../lib/sql-catalog.ts";
-import { storeLocale } from "../lib/store-text.ts";
+import { STORE_TEXT } from "../lib/store-text.ts";
 import { cellExportText, importHits, parseImportRecords, rowsToCsv } from "../lib/grid-transfer.ts";
 
 /** Props for {@link StoreDataGrid}. */
@@ -1494,7 +1494,7 @@ export function StoreDataGrid({
           <span className="ml-auto min-w-0 truncate opacity-60">
             {catalogKind === null
               ? "Click to select · two-finger click opens sheet · drag a range · type to edit"
-              : storeLocale().text.readOnlyHint}
+              : STORE_TEXT.readOnlyHint}
           </span>
         )}
       </div>
@@ -1681,7 +1681,7 @@ function StoreGridBodyCell({
         <button
           type="button"
           className="min-w-0 flex-1 truncate text-start underline-offset-2 hover:underline focus-visible:underline focus-visible:outline-none"
-          title={storeLocale().text.openPolicy}
+          title={STORE_TEXT.openPolicy}
           data-slot="open-row-detail"
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => {

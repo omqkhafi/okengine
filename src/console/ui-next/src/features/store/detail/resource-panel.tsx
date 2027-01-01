@@ -33,7 +33,7 @@ import {
   storeChildShowsRls,
 } from "../lib/sql-catalog.ts";
 import { resourceHeaderChildRef, STORE_FACET_SPECS } from "../lib/store-tree.ts";
-import { storeLocale } from "../lib/store-text.ts";
+import { STORE_TEXT } from "../lib/store-text.ts";
 import { BrowseSection } from "./browse-section.tsx";
 
 /** Props for {@link ResourcePanel}. */
@@ -231,7 +231,7 @@ export function ResourcePanel({
           role="alert"
           data-slot="catalog-error"
         >
-          {storeLocale().text.catalogError}: <bdi>{store.catalogError}</bdi>
+          {STORE_TEXT.catalogError}: <bdi>{store.catalogError}</bdi>
         </p>
       ) : null}
 

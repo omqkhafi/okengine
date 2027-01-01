@@ -2,6 +2,7 @@
  * Call API invoke-as picker — same Operator / Public / As cards as Store Gate.
  */
 
+import { AppNotRunning } from "@/components/app-not-running.tsx";
 import { useMemo, useState, type JSX } from "react";
 import { HugeiconsIcon } from "@hugeicons/react";
 import type { Manifest } from "../../../../../../manifest/types.ts";
@@ -211,6 +212,7 @@ export function CallIdentityMenu({
             asGate={value.asGate}
             asUserId={selectedUser?.id ?? null}
             signIn={signIn}
+            appError={identitiesPage?.appError}
             userSearch={userSearch}
             onUserSearch={setUserSearch}
             moreUsers={identitiesPage?.next != null}
@@ -240,4 +242,10 @@ export function CallIdentityMenu({
       </DropdownMenuContent>
     </DropdownMenu>
   );
+}
+
+/** Says why a call cannot reach the app, when it failed to start. */
+export function CallAppNote(): JSX.Element | null {
+  const reason = useFlowsIdentities("").data?.appError;
+  return reason === undefined ? null : <AppNotRunning reason={reason} />;
 }

@@ -7,7 +7,7 @@ import type { AuditEntry } from "@/client.ts";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { auditColumns, auditValueText } from "./audit-change.ts";
-import type { AuditLocale } from "./audit-text.ts";
+import { AUDIT_TEXT as text } from "./audit-text.ts";
 
 const OP_INK: Record<AuditEntry["op"], string> = {
   insert: "text-emerald-700 dark:text-emerald-400",
@@ -18,18 +18,16 @@ const OP_INK: Record<AuditEntry["op"], string> = {
 /**
  * Newest first, one button per change, plus the next keyset page.
  *
- * @param props - Entries, words, and paging
+ * @param props - Entries and paging
  */
 export function AuditEntries({
   entries,
-  locale,
   compact = false,
   hasMore,
   loadingMore,
   onMore,
 }: {
   readonly entries: readonly AuditEntry[];
-  readonly locale: AuditLocale;
   /** One row's history: the table and key are already known. */
   readonly compact?: boolean;
   readonly hasMore: boolean;
@@ -37,7 +35,6 @@ export function AuditEntries({
   readonly onMore: () => void;
 }): JSX.Element {
   const [open, setOpen] = useState<string | null>(null);
-  const { text } = locale;
 
   if (entries.length === 0) {
     return <p className="px-4 py-6 text-sm text-muted-foreground">{text.empty}</p>;
@@ -64,11 +61,11 @@ export function AuditEntries({
                 data-slot="audit-entry"
               >
                 <time dateTime={entry.at} className="text-muted-foreground">
-                  {new Date(entry.at).toLocaleString(locale.lang)}
+                  {new Date(entry.at).toLocaleString("en")}
                 </time>
                 <span className={cn("font-semibold", OP_INK[entry.op])}>{text[entry.op]}</span>
                 {compact ? null : (
-                  <span className="min-w-0 truncate font-mono" dir="ltr">
+                  <span className="min-w-0 truncate font-mono">
                     <bdi>{entry.table}</bdi> <span className="text-muted-foreground">#</span>
                     <bdi>{entry.rowKey}</bdi>
                   </span>
@@ -91,7 +88,7 @@ export function AuditEntries({
                   </span>
                 )}
               </button>
-              {expanded ? <AuditChangeView entry={entry} locale={locale} /> : null}
+              {expanded ? <AuditChangeView entry={entry} /> : null}
             </li>
           );
         })}
@@ -114,14 +111,7 @@ export function AuditEntries({
   );
 }
 
-function AuditChangeView({
-  entry,
-  locale,
-}: {
-  readonly entry: AuditEntry;
-  readonly locale: AuditLocale;
-}): JSX.Element {
-  const { text } = locale;
+function AuditChangeView({ entry }: { readonly entry: AuditEntry }): JSX.Element {
   const facts = [
     [text.surface, entry.surface],
     [text.request, entry.request],
@@ -162,10 +152,10 @@ function AuditChangeView({
                 <bdi>{column}</bdi>
               </th>
               <td className="py-1 pe-2 font-mono break-words text-muted-foreground">
-                <bdi>{auditValueText(before, text.redacted)}</bdi>
+                <bdi>{auditValueText(before)}</bdi>
               </td>
               <td className="py-1 font-mono break-words">
-                <bdi>{auditValueText(after, text.redacted)}</bdi>
+                <bdi>{auditValueText(after)}</bdi>
               </td>
             </tr>
           ))}

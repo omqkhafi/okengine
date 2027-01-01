@@ -596,6 +596,8 @@ export type ConsoleTenancy = "off" | "optional" | "required";
 /** One page of the app's users. */
 export type FlowsIdentitiesPayload = {
   readonly signIn: boolean;
+  /** Why the app is not running, when it failed to start. */
+  readonly appError?: string;
   readonly tenancy: ConsoleTenancy;
   readonly users: readonly FlowIdentity[];
   /** Pass as `after` for the next page; `null` on the last. */
@@ -1306,6 +1308,8 @@ export type StoreSqlResult = {
   /** Set on a write: `true` when it was rolled back. */
   readonly preview?: boolean;
   readonly masked: boolean;
+  /** Set when the text could not be traced to its columns: every value is masked. */
+  readonly untraced?: boolean;
   readonly routedRole: "primary" | "replica";
   readonly asGate: string | null;
   readonly asUserId: string | null;
@@ -1798,6 +1802,8 @@ export type AccessPlaneSection = {
 export type AccessListPayload = {
   /** Whether the Console is attached to an app with a sign-in. */
   readonly signIn: boolean;
+  /** Why the app is not running, when it failed to start. */
+  readonly appError?: string;
   readonly tenancy: ConsoleTenancy;
   readonly operatorPlane: AccessPlaneSection;
   readonly userPlane: AccessPlaneSection;

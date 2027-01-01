@@ -23,7 +23,7 @@ import {
   type QueryGatePolicyChoice,
   type QueryGateUserChoice,
 } from "../lib/query-gate.ts";
-import { storeLocale } from "../lib/store-text.ts";
+import { STORE_TEXT as text } from "../lib/store-text.ts";
 import { QueryGateViz } from "./query-gate-viz.tsx";
 
 /** User vs policy list under the As card. */
@@ -152,6 +152,8 @@ export interface GateAsPickerProps {
   readonly onSelectUser: (user: QueryGateUserChoice) => void;
   /** Whether the app has a sign-in at all. */
   readonly signIn: boolean;
+  /** Why the app is not running, when it failed to start. */
+  readonly appError?: string | undefined;
   /** Users are searched on the server: the text and its setter. */
   readonly userSearch: string;
   readonly onUserSearch: (search: string) => void;
@@ -175,12 +177,12 @@ export function GateAsPicker({
   onSelectPolicy,
   onSelectUser,
   signIn,
+  appError,
   userSearch,
   onUserSearch,
   moreUsers,
   hint,
 }: GateAsPickerProps): JSX.Element {
-  const { dir, lang, text } = storeLocale();
   const [policyQuery, setPolicyQuery] = useState("");
   const query = tab === "user" ? userSearch : policyQuery;
   const setQuery = tab === "user" ? onUserSearch : setPolicyQuery;
@@ -236,8 +238,12 @@ export function GateAsPicker({
         {rows.length === 0 ? (
           <li className="px-1 py-2 text-[10px] text-muted-foreground">
             {tab === "user" ? (
-              <span dir={dir} lang={lang}>
-                {signIn ? text.noUsers : text.noSignIn}
+              <span>
+                {appError !== undefined
+                  ? `The app is not running: ${appError}`
+                  : signIn
+                    ? text.noUsers
+                    : text.noSignIn}
               </span>
             ) : searching ? (
               "No matches."
@@ -270,7 +276,7 @@ export function GateAsPicker({
         )}
       </ul>
       {tab === "user" && moreUsers ? (
-        <p className="px-2 py-1 text-[10px] text-muted-foreground" dir={dir} lang={lang}>
+        <p className="px-2 py-1 text-[10px] text-muted-foreground">
           {text.moreUsers}
         </p>
       ) : null}
@@ -285,7 +291,7 @@ export function GateAsPicker({
               <span className="font-mono">{asGate}</span>
             </>
           ) : null}
-          <span className="block" dir={dir} lang={lang}>
+          <span className="block">
             {tab === "user" && asUserId ? text.asUser : text.asGate}
           </span>
         </p>

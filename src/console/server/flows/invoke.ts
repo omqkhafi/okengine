@@ -47,6 +47,7 @@ export const IdentitiesIn = z.object({
 
 export const IdentitiesOut = z.object({
   signIn: z.boolean(),
+  appError: z.string().optional(),
   tenancy: z.enum(["off", "optional", "required"]),
   users: z.array(
     z.object({
@@ -176,6 +177,7 @@ export function createFlowsIdentities(state: ConsoleState) {
       const page = await directoryUsers(state.directory, input);
       return {
         ...page,
+        ...(state.appError ? { appError: state.appError } : {}),
         users: page.users.map((user) => ({
           ...user,
           scopes: [...user.scopes],

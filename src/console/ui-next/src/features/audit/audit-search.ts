@@ -1,5 +1,5 @@
 /**
- * URL search of the Audit page: its filters, and the language.
+ * URL search of the Audit page: its filters.
  */
 
 /** Filters as the URL holds them. */
@@ -13,8 +13,6 @@ export interface AuditSearch {
   readonly from?: string;
   /** Local `datetime-local` value. */
   readonly to?: string;
-  /** `en` or `ar`. Without it the browser's language decides. */
-  readonly lang?: "en" | "ar";
 }
 
 const TEXT = ["table", "row", "person", "tenant", "from", "to"] as const;
@@ -33,9 +31,8 @@ export function validateAuditSearch(search: Record<string, unknown>): AuditSearc
       if (String(value) !== "") out[key] = String(value);
     }
   }
-  const { op, lang } = search;
+  const { op } = search;
   if (op === "insert" || op === "update" || op === "delete") out["op"] = op;
-  if (lang === "en" || lang === "ar") out["lang"] = lang;
   return out;
 }
 

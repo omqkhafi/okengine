@@ -243,7 +243,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 #### Audit log
 
 - **`audit()` from `okengine/audit` records who changed which row, and when.** `audit(session, tables, { keep, reveal })` returns plain OKModel objects for `schema()`: the table `oke.oke_audit`, three statement triggers per table with transition tables, one `security definer` function, and `oke.oke_audit_prune()`. `.hidden()` and `.sensitive()` values are stored as `[redacted]`. The app prunes rows older than `keep` (default 13 months) at boot and hourly. See [Audit log](site/content/docs/elements/store/audit.mdx).
-- **The Console has an Audit page and a History tab on a data browser row,** in English and Arabic.
+- **The Console has an Audit page and a History tab on a data browser row.**
 - **`oke.oke_audit` is a new optional engine table,** and `OKE1126` is the error for a bad `audit()` call.
 
 #### Row access rules
@@ -635,7 +635,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - **A call "as a user" keeps their tenant when the app reads it from a header or a subdomain.** The Console's call has no such header, so every one failed with 403 or 500. It now matches the same call over HTTP.
 - **A double click on a write button writes once.** Under `NODE_ENV=production`, a double click on **Confirm edit** in the SQL box applied the write twice. The SQL box's **Apply**, **Call API** and every sheet footer button now drop the second click.
 - **A SQL box write without `RETURNING` no longer says "Query returned 0 rows."** under "3 rows would change".
-- **Audit:** long words in the before and after columns are no longer cut in the middle, and `[redacted]` is translated in Arabic.
+- **Audit:** long words in the before and after columns are no longer cut in the middle.
 - **Empty lists say why:** agent runs, approvals, decisions, the review queue and a trace with no response body. A refused approval or review shows a sentence, not `Conflict` or `JournalLeaseBusy`.
 - **A key's page** no longer shows a `GET /secure` request and an `{ "ok": true }` response that no app has. It shows the header to send.
 - **Cut and overlapping text:** unit names on the overview graph, the view-as button and card in the Call panel, the "Activity" strip, and detail headers in a narrow pane.

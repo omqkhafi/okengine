@@ -29,7 +29,8 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils.ts";
-import { accessLocale } from "../lib/access-text.ts";
+import { AppNotRunning } from "@/components/app-not-running.tsx";
+import { ACCESS_TEXT as text } from "../lib/access-text.ts";
 import { issuerChoices, type IssuerChoice } from "../lib/issuer-choices.ts";
 import {
   accessExpiresAt,
@@ -85,7 +86,6 @@ export function AccessCreateSheet({
     () => (plane === "operator" ? operatorScopes : (issuer?.scopes ?? [])),
     [plane, operatorScopes, issuer],
   );
-  const { dir, lang, text } = accessLocale();
 
   useEffect(() => {
     if (!open) {
@@ -213,11 +213,11 @@ export function AccessCreateSheet({
                   />
                 ) : null}
               </div>
-              {choices.length === 0 ? (
+              {page?.appError !== undefined ? (
+                <AppNotRunning reason={page.appError} className="border-t border-border/50 px-4" />
+              ) : choices.length === 0 ? (
                 <p
                   className="border-t border-border/50 px-4 py-3 text-[11px] text-muted-foreground"
-                  dir={dir}
-                  lang={lang}
                 >
                   {page && !page.signIn
                     ? text.noSignIn
@@ -255,7 +255,7 @@ export function AccessCreateSheet({
                 </div>
               )}
               {page?.next ? (
-                <p className="px-4 py-1 text-[10px] text-muted-foreground" dir={dir} lang={lang}>
+                <p className="px-4 py-1 text-[10px] text-muted-foreground">
                   {text.moreUsers}
                 </p>
               ) : null}
