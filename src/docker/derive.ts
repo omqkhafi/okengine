@@ -4,7 +4,8 @@
 
 import { mkdirSync, readdirSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { mergeDotenvAssignments } from "../drivers/vault-dotenv-parse.ts";
+import { OKE_DB_URL_ENV } from "../drivers/pg-roles.ts";
+import { mergeDotenvAssignments, parseDotenv } from "../drivers/vault-dotenv-parse.ts";
 import {
   assertNoCredentialsInYaml,
   buildSpecs,
@@ -203,11 +204,30 @@ export async function writeDerivedFiles(
     const next =
       existing.trim().length === 0
         ? formatStackEnv(result.stackEnv)
-        : mergeDotenvAssignments(existing, result.stackEnv);
+        : mergeDotenvAssignments(existing, withoutRoleOwnedUrl(existing, result.stackEnv));
     await Bun.write(envPath, next);
     written.push(envPath);
   }
   return written;
+}
+
+/**
+ * `DATABASE_URL` belongs to the app role once `oke dev` has made the roles (their
+ * URLs are in the file): the stack's admin URL must not replace it, or the next
+ * command that reads the file is refused (OKE1114). The admin URL stays in
+ * `OKE_STORE_SQL_URL`.
+ *
+ * @param existing - Current `.env.local`
+ * @param stackEnv - Keys about to be merged
+ */
+function withoutRoleOwnedUrl(
+  existing: string,
+  stackEnv: Readonly<Record<string, string>>,
+): Readonly<Record<string, string>> {
+  const file = parseDotenv(existing);
+  if (!file.has("DATABASE_URL") || !file.has(OKE_DB_URL_ENV.migrate)) return stackEnv;
+  const { DATABASE_URL: _admin, ...rest } = stackEnv;
+  return rest;
 }
 
 /**
