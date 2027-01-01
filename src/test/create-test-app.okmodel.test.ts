@@ -317,14 +317,20 @@ describe("createTestApp — two apps, one shared PGlite", () => {
     const next = await second;
     expect(Date.now() - started).toBeGreaterThanOrEqual(150);
     harness = next;
-    expect(await next.api.tasks!.list!()).toMatchObject({ error: null });
+    expect(await next.api.tasks!.list!(undefined, { tenant: "t1" })).toEqual({
+      data: [],
+      error: null,
+    });
   });
 
   test("app.stop() releases the database as t.close() does", async () => {
     const first = await createTestApp(build(), { capability: "open" });
     await first.app.stop();
     harness = await createTestApp(build(), { capability: "open" });
-    expect((await harness.api.tasks!.list!()).error).toBeNull();
+    expect(await harness.api.tasks!.list!(undefined, { tenant: "t1" })).toEqual({
+      data: [],
+      error: null,
+    });
   });
 });
 
