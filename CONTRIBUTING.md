@@ -111,7 +111,7 @@ Before opening a pull request, run the quick check. It takes minutes and needs t
 bun run ci:quick
 ```
 
-It plans from what you changed since `origin/main`, committed or not, with the same planner as CI (`scripts/ci/plan.ts`): lint, format, `bun run deps:check` (every imported package, adapter drivers included, is in `package.json`), `bun run drizzle:check`, the text scans, typecheck when TypeScript, `tsconfig` or dependencies changed, and the selected test files. Postgres and Redis suites run when `OKE_TEST_POSTGRES_URL` or `OKE_TEST_REDIS_URL` is set and are listed as skipped otherwise. The site build and the `pack` job are listed and left to CI. Timing measurements do not belong in test files CI gates on; put them in a `*.bench.ts` file (mitata, see the `perf-bench` skill) and list it in [`PERF.md`](PERF.md) if it covers a hot path. `bun run bench` runs the benches by hand; the report-only `perf-report` job runs the one a pull request's hot path needs.
+It plans from what you changed since `origin/main`, committed or not, with the same planner as CI (`scripts/ci/plan.ts`): lint, format, `bun run deps:check` (every imported package, adapter drivers included, is in `package.json`), `bun run drizzle:check`, the text scans, typecheck when TypeScript, `tsconfig` or dependencies changed, and the selected test files. Postgres and Redis suites run when `OKE_TEST_POSTGRES_URL` or `OKE_TEST_REDIS_URL` is set and are listed as skipped otherwise. The site build and the `pack` and `starters` jobs are listed and left to CI. Timing measurements do not belong in test files CI gates on; put them in a `*.bench.ts` file (mitata, see the `perf-bench` skill) and list it in [`PERF.md`](PERF.md) if it covers a hot path. `bun run bench` runs the benches by hand; the report-only `perf-report` job runs the one a pull request's hot path needs.
 
 One local pre-push gate from the repo root (Bun `>=1.5.0`):
 
@@ -119,31 +119,32 @@ One local pre-push gate from the repo root (Bun `>=1.5.0`):
 bun run ci
 ```
 
-| Check     | What it runs                   | Enforces                                                                                             |
-| --------- | ------------------------------ | ---------------------------------------------------------------------------------------------------- |
-| Format    | `bun run fmt:check`            | `bun fmt --check` (Bun built-in, reads `.oxfmtrc.json`)                                              |
-| Lint      | `bun run lint`                 | `bun lint --type-aware` (Bun built-in, reads `.oxlintrc.json`; the gate is errors only)              |
-| Typecheck | `bun run typecheck`            | root + create-oke `tsc --noEmit`                                                                     |
-| Tests     | `bun test`                     | Behaviour + create-oke unit tests                                                                    |
-| Postgres  | `bun run test:postgres`        | Suites that need a server, on `OKE_TEST_POSTGRES_URL` (CI only; not part of `bun run ci`)            |
-| Budgets   | `bun run budgets -- --dry-run` | AGENTS caps fail; moves against `budgets.json` print as `[flag]` and never fail                      |
-| Gate      | `bun run gate`                 | Doc staleness, removed-driver, error registry, codemods, publish pack/JSR dry-run (`PUBLISH_GATE=1`) |
-| Site      | `bun run site:build`           | Docs site Next build                                                                                 |
+| Check     | What it runs                   | Enforces                                                                                                                              |
+| --------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Format    | `bun run fmt:check`            | `bun fmt --check` (Bun built-in, reads `.oxfmtrc.json`)                                                                               |
+| Lint      | `bun run lint`                 | `bun lint --type-aware` (Bun built-in, reads `.oxlintrc.json`; the gate is errors only)                                               |
+| Typecheck | `bun run typecheck`            | root + create-oke `tsc --noEmit`                                                                                                      |
+| Tests     | `bun test`                     | Behaviour + create-oke unit tests                                                                                                     |
+| Postgres  | `bun run test:postgres`        | Suites that need a server, on `OKE_TEST_POSTGRES_URL` (CI only; not part of `bun run ci`)                                             |
+| Budgets   | `bun run budgets -- --dry-run` | AGENTS caps fail; moves against `budgets.json` print as `[flag]` and never fail                                                       |
+| Gate      | `bun run gate`                 | Doc staleness, removed-driver, error registry, codemods, publish pack/JSR dry-run (`PUBLISH_GATE=1`), `check:starters` (needs Docker) |
+| Site      | `bun run site:build`           | Docs site Next build                                                                                                                  |
 
 ### What a pull request runs
 
 A pull request runs targeted checks, not the whole table. The `changes` job runs `scripts/ci/plan.ts` and its job summary says what runs, what is skipped, and why.
 
-| Job          | Runs when                                                                                        |
-| ------------ | ------------------------------------------------------------------------------------------------ |
-| `lint · fmt` | Always: lint, format, dependency and Drizzle checks, and the text scans                          |
-| `typecheck`  | TypeScript, `tsconfig` or dependencies changed                                                   |
-| `test`       | Selected test files, in as few jobs as keep each short                                           |
-| `postgres`   | A selected test needs a server: only those suites, on PostgreSQL 18                              |
-| `redis`      | A selected test needs Redis: only those suites                                                   |
-| `pack`       | Shipped source, `package.json` or a starter changed: tarball contents, publish dry-run, starters |
-| `site`       | `site/`, `docs/`, or something the site imports or reads changed                                 |
-| `ci`         | Always, last. It is the required check: every job above passed or was left out by the plan       |
+| Job          | Runs when                                                                                                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `lint · fmt` | Always: lint, format, dependency and Drizzle checks, and the text scans                                                              |
+| `typecheck`  | TypeScript, `tsconfig` or dependencies changed                                                                                       |
+| `test`       | Selected test files, in as few jobs as keep each short                                                                               |
+| `postgres`   | A selected test needs a server: only those suites, on PostgreSQL 18                                                                  |
+| `redis`      | A selected test needs Redis: only those suites                                                                                       |
+| `pack`       | Shipped source, `package.json` or a starter changed: tarball contents and publish dry-run                                            |
+| `starters`   | `packages/create-oke`, `src/cli`, `src/tables` or `package.json` changed: each starter from the tarballs, up to a reloaded `oke dev` |
+| `site`       | `site/`, `docs/`, or something the site imports or reads changed                                                                     |
+| `ci`         | Always, last. It is the required check: every job above passed or was left out by the plan                                           |
 
 The selected test files are the changed ones, those beside a changed source file, those that import a changed file within two steps (not passing through a barrel or a shared test helper), and those that read a changed repo file as data. A test that reads repo files declares it in `scripts/ci/inputs.ts`; `scripts/ci/plan.test.ts` fails when it does not. Every test runs, still on one Postgres major, when `.bun-version`, `bunfig.toml`, the test preload or a runtime dependency changed, when the diff cannot be computed, or when a source file is outside the known folders or is shipped code no test reaches.
 

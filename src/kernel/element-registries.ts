@@ -55,3 +55,37 @@ export const aiMcpServerRegistry: AiMcpServerDecl[] = [];
 export const aiDeciderRegistry: AiDeciderDecl[] = [];
 /** `ai.decision` declarations since the last reset. */
 export const aiDecisionRegistry: AiDecisionDecl[] = [];
+
+/**
+ * Build contract objects without declaring them. A `store.*`, `vault.secret`,
+ * `signal()`, `gate.*` or `ai.*` call registers what it returns for the next
+ * `oke()` in the process to adopt; code that only wants the object (the Console
+ * projecting a Manifest beside the host app) runs it through here.
+ *
+ * @param build - Synchronous declarations
+ */
+export function undeclared<T>(build: () => T): T {
+  const registries: unknown[][] = [
+    storeRegistry,
+    secretRegistry,
+    requiredEnvRegistry,
+    signalRegistry,
+    clockRegistry,
+    gateRegistry,
+    channelTemplateRegistry,
+    aiModelRegistry,
+    aiPromptRegistry,
+    aiAgentRegistry,
+    aiMcpServerRegistry,
+    aiDeciderRegistry,
+    aiDecisionRegistry,
+  ];
+  const lengths = registries.map((registry) => registry.length);
+  try {
+    return build();
+  } finally {
+    registries.forEach((registry, i) => {
+      registry.length = lengths[i]!;
+    });
+  }
+}

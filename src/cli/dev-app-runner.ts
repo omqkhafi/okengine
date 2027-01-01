@@ -6,6 +6,9 @@
  * Bun soft-reloads this file and the watched app graph while preserving
  * the listen socket (`Bun.serve` id {@link DEV_APP_SERVE_ID}).
  *
+ * A reload asks the parent to push a changed schema before it boots. A boot
+ * that fails ends this process; the parent starts a new one on the next save.
+ *
  * Env:
  * - `OKE_ENTRY` — absolute (or cwd-relative) path to the app module
  * - `PORT` — listen port (`0` = ephemeral)
@@ -22,7 +25,8 @@
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { closeSharedPostgresClients } from "../drivers/postgres.ts";
-import { installDevHotGeneration, takeDevHotGeneration } from "./dev-hot.ts";
+import { installDevHotGeneration, nextDevEvaluation, takeDevHotGeneration } from "./dev-hot.ts";
+import { DEV_BEFORE_BOOT, DEV_BOOT } from "./dev/reload-protocol.ts";
 import { installGracefulShutdown, type GracefulShutdownApp } from "../kernel/graceful-shutdown.ts";
 import type { Manifest } from "../manifest/types.ts";
 import { createBunRuntime } from "../runtime/bun.ts";
@@ -55,7 +59,11 @@ const readyPath = Bun.env["OKE_READY_PATH"];
 // already the project root here (Bun.spawn's `cwd` option in dev.ts).
 process.env["OKE_ROOT_DIR"] ??= process.cwd();
 
-const manifestPath = Bun.env["OKE_MANIFEST_PATH"];
+const reload = nextDevEvaluation() > 1;
+
+// The parent's Manifest describes the code of the first load only: a reload
+// extracts its own, or a new Flow would boot with no capabilities.
+const manifestPath = reload ? undefined : Bun.env["OKE_MANIFEST_PATH"];
 let manifest: Manifest | undefined;
 if (manifestPath !== undefined && manifestPath.length > 0) {
   try {
@@ -69,11 +77,32 @@ if (manifestPath !== undefined && manifestPath.length > 0) {
   }
 }
 
+// The old app keeps serving while the parent pushes a changed schema.
+if (reload && process.send !== undefined) {
+  await new Promise<void>((resume) => {
+    process.once("message", (message) => {
+      if (message === DEV_BOOT) resume();
+    });
+    process.send?.(DEV_BEFORE_BOOT);
+  });
+}
+
 // Soft reload re-enters this file in the same process. Stop the previous
 // boot's 1s scheduler and close its Bun.SQL pools before opening new ones.
 // Holder `close()` is a no-op on the shared pool, so this has to be explicit.
 const previous = takeDevHotGeneration();
+/** Hands the requests held during this reload to the app that boots now. */
+let release: ((next: BootableApp) => void) | undefined;
 if (previous) {
+  // The stopped app must not answer: a request would boot it again, against
+  // files it was not built from.
+  const next = new Promise<BootableApp>((done) => {
+    release = done;
+  });
+  createBunRuntime().serve(
+    { name: "oke-dev-reload", fetch: async (request) => (await next).fetch(request) },
+    { port, hostname, id: DEV_APP_SERVE_ID, development: true },
+  );
   try {
     await previous.dispose();
   } catch (err) {
@@ -86,8 +115,15 @@ if (previous) {
 }
 await closeSharedPostgresClients();
 
+/** `bun --hot` survives an uncaught throw: say why and exit, so the parent sees it. */
+async function fail(err: unknown): Promise<never> {
+  const { formatFatalError } = await import("../term.ts");
+  console.error(formatFatalError(err));
+  process.exit(1);
+}
+
 const absoluteEntry = resolve(entry);
-const mod = (await import(pathToFileURL(absoluteEntry).href)) as {
+const mod = (await import(pathToFileURL(absoluteEntry).href).catch(fail)) as {
   app?: BootableApp;
 };
 const app = mod.app;
@@ -103,12 +139,7 @@ try {
     ...(manifest !== undefined ? { manifest } : {}),
   });
 } catch (err) {
-  // `bun --hot` keeps the watcher alive on an uncaught throw, so `oke dev`
-  // would wait the full ready timeout after VaultBootError. Exit so the
-  // parent sees a dead child immediately.
-  const { formatFatalError } = await import("../term.ts");
-  console.error(formatFatalError(err));
-  process.exit(1);
+  await fail(err);
 }
 const handle = createBunRuntime().serve(app, {
   port,
@@ -117,6 +148,7 @@ const handle = createBunRuntime().serve(app, {
   // Bun 1.5 no longer reads NODE_ENV=development for Bun.serve; say it outright.
   development: true,
 });
+release?.(app);
 const { watchDecisionLockfile } = await import("./decision-lock-watch.ts");
 const decisionLockWatch = watchDecisionLockfile(process.env.OKE_ROOT_DIR ?? process.cwd());
 const removeSignals = installGracefulShutdown({ app, handle });

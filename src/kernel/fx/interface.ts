@@ -26,6 +26,7 @@ import type {
   LiveTable,
   LiveQuery,
   FxSendOptions,
+  FxSendResult,
   FxSendOtpOptions,
   FxVerifyOtpOptions,
   FxDeliverOtpOptions,
@@ -163,7 +164,7 @@ export interface Fx {
    * @param template - Template name or handle
    * @param opts - Recipient / data
    */
-  send(template: NamedRef, opts?: FxSendOptions): Promise<{ ok: true }>;
+  send(template: NamedRef, opts?: FxSendOptions): Promise<FxSendResult>;
   /**
    * Send a provider-managed SMS OTP (records `send` on `sms-otp`).
    *

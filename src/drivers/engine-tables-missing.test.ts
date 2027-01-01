@@ -21,7 +21,7 @@ import { createSessionStore } from "../auth/sessions.ts";
 import { openConsolePersistence } from "../console/server/operator-db.ts";
 import { openPostgresChannelLedger } from "../elements/channel/sql-ledger.ts";
 import { createBuiltinVaultAdapter } from "../elements/vault/builtin-adapter.ts";
-import { requireVaultTables } from "../elements/vault/storage.ts";
+import { requireVaultTables, withVaultErrors } from "../elements/vault/storage.ts";
 import { createPostgresAgentEventStore } from "../kernel/agent-event-store.ts";
 import { createPostgresDecisionLabelStore } from "../kernel/decision-label-store.ts";
 import { OkeError } from "../kernel/errors.ts";
@@ -29,6 +29,7 @@ import { createPostgresCronStore } from "./clock-postgres.ts";
 import { createPostgresInstanceStore } from "./instances-postgres.ts";
 import { createPostgresJournalStore } from "./journal-postgres.ts";
 import type { SqlConnection } from "./types.ts";
+import { isolatedPostgres } from "../tables/test-helpers.ts";
 
 /** Bind what `gate.auth` makes itself, as boot does. */
 const bindAuth = (sql: unknown, sessions = hostSessionStore()) =>
@@ -143,5 +144,54 @@ describe("an engine store on a database with no engine tables", () => {
       (err: unknown) => err,
     );
     expect((error as OkeError | undefined)?.code).toBe(1115);
+  });
+});
+
+// A fresh app with the built-in vault on and no `okeVaultTables`: schema `oke` is there,
+// and `oke_vault` was granted nothing in it, so PostgreSQL refuses `to_regclass`.
+const server = await isolatedPostgres();
+
+describe.skipIf(server === undefined)("a vault role with no USAGE on schema oke", () => {
+  /** Run `body` as a login-less role that owns nothing, on a database with schema `oke`. */
+  async function asBareRole(
+    setup: readonly string[],
+    body: (db: Parameters<typeof requireVaultTables>[0]) => Promise<void>,
+  ): Promise<void> {
+    const role = `oke_test_bare_${crypto.randomUUID().replaceAll("-", "").slice(0, 12)}`;
+    const sql = new Bun.SQL(server!.url, { max: 1 });
+    try {
+      for (const statement of ["CREATE SCHEMA IF NOT EXISTS oke", ...setup]) {
+        await sql.unsafe(statement);
+      }
+      await sql.unsafe(`CREATE ROLE "${role}"`);
+      await sql.unsafe(`SET ROLE "${role}"`);
+      await body(
+        withVaultErrors({
+          query: async <T>(s: string) => (await sql.unsafe(s)) as T[],
+          execute: async (s) => {
+            await sql.unsafe(s);
+          },
+        }),
+      );
+    } finally {
+      await sql.unsafe("RESET ROLE");
+      await sql.unsafe(`DROP ROLE IF EXISTS "${role}"`);
+      await sql.close();
+    }
+  }
+
+  test("missing tables are OKE1115, not a wrong login", async () => {
+    await asBareRole([], async (db) => {
+      const error = await requireVaultTables(db).catch((err: unknown) => err);
+      expect((error as OkeError).code).toBe(1115);
+      expect((error as OkeError).message).toContain("oke_vault_secrets");
+    });
+  });
+
+  test("tables that are there and refused are still a permission error", async () => {
+    await asBareRole(["CREATE TABLE oke.oke_vault_secrets (id text)"], async (db) => {
+      const error = await requireVaultTables(db).catch((err: unknown) => err);
+      expect((error as Error).message).toContain("permission denied");
+    });
   });
 });

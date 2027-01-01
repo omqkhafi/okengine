@@ -5,6 +5,7 @@
  * The UI must not recompute cost or re-derive denials.
  */
 
+import { undeclared } from "../../kernel/element-registries.ts";
 import { mockAiDriver } from "../../drivers/ai-mock.ts";
 import {
   ai,
@@ -160,6 +161,13 @@ export interface ProjectAiOptions {
  * @param options - Clock
  */
 export function createManifestAiRuntime(
+  ...args: Parameters<typeof buildManifestAiRuntime>
+): AiRuntime {
+  return undeclared(() => buildManifestAiRuntime(...args));
+}
+
+/** {@link createManifestAiRuntime}, whose `ai.*` calls would otherwise register. */
+function buildManifestAiRuntime(
   manifest: Manifest | null,
   options: {
     readonly now?: () => number;

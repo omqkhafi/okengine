@@ -179,6 +179,7 @@ export {
   type FxPrincipal,
   type FxRetryOptions,
   type FxSendOptions,
+  type FxSendResult,
   type FxStoreHandle,
   type FxTenant,
   type FxThunk,

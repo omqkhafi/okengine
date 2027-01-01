@@ -49,7 +49,7 @@ import type { OkeApp } from "../kernel/app.ts";
 import type { BootOptions } from "../kernel/boot.ts";
 import type { EffectEntry } from "../kernel/effects.ts";
 import { fail, type FlowFailure } from "../kernel/errors.ts";
-import { isJsonResult } from "../kernel/fx.ts";
+import { isJsonResult, type JsonResult } from "../kernel/fx.ts";
 import { isFlowFailure } from "../kernel/hooks.ts";
 import type { ResolvedPrincipal } from "../kernel/pipeline.ts";
 import type { InternalTrigger, Trigger } from "../kernel/triggers.ts";
@@ -200,8 +200,11 @@ export interface TestEffects {
 export interface TestApp<App extends OkeApp = OkeApp> {
   /** Underlying app. */
   readonly app: App;
-  /** Typed-ish API proxy: `t.api.orders.create(input, { as })`. */
-  readonly api: TestApi;
+  /**
+   * API proxy: `t.api.orders.create(input, { as })`. The app's own flows are
+   * typed from `App`; any other name resolves at runtime.
+   */
+  readonly api: TestApiFor<App>;
   readonly auth: TestAuth;
   readonly clock: TestClock;
   readonly cron: TestCron;
@@ -223,6 +226,36 @@ export type TestApiCall = (
 
 /** Loose API proxy — units/flows resolve at runtime from the booted app. */
 export type TestApi = Record<string, Record<string, TestApiCall>>;
+
+/** A contract's `out` without the {@link JsonResult} wrapper a Flow returns. */
+type TestData<C> = "out" extends keyof C
+  ? NonNullable<C["out"]> extends JsonResult<infer V>
+    ? V
+    : NonNullable<C["out"]>
+  : unknown;
+
+/**
+ * One call whose `data` is typed from the route. Input stays `unknown`, so a
+ * test can still send a partial or wrong body.
+ */
+type TypedTestApiCall<C> = (
+  input?: unknown,
+  opts?: TestCallOptions,
+) => Promise<{
+  data: TestData<C> | null;
+  error: FlowFailure["error"] | null;
+  meta?: Record<string, unknown>;
+}>;
+
+/**
+ * {@link TestApi} with the units and flows of `App["$routes"]` declared, so
+ * `t.api.users.create` needs no `!` and `data` has the route's output type.
+ */
+export type TestApiFor<App extends OkeApp> = TestApi & {
+  readonly [U in keyof App["$routes"]]: TestApi[string] & {
+    readonly [F in keyof App["$routes"][U]]: TypedTestApiCall<App["$routes"][U][F]>;
+  };
+};
 
 /** Options for {@link createTestApp}. */
 export interface CreateTestAppOptions {
@@ -431,7 +464,7 @@ export async function createTestApp<App extends OkeApp>(
     },
   };
 
-  const api = createTestApi(app, () => clock.now());
+  const api = createTestApi(app, () => clock.now()) as TestApiFor<App>;
 
   const harness: TestApp<App> = {
     app,

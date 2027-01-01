@@ -4,6 +4,7 @@
  * The UI must not reimplement queue physics (console §9.4).
  */
 
+import { undeclared } from "../../kernel/element-registries.ts";
 import type { Manifest } from "../../manifest/types.ts";
 import type {
   DeadLetter,
@@ -82,17 +83,19 @@ export interface ProjectSignalsOptions {
 export async function projectSignalsList(
   options: ProjectSignalsOptions,
 ): Promise<readonly ConsoleSignalRow[]> {
-  const declared = Object.entries(options.manifest?.signals ?? {}).map(([name, s]) => {
-    const opts = {
-      retries: s.retries,
-      deadLetter: s.deadLetter,
-      schema: s.schema,
-      optional: s.optional,
-    };
-    if (s.delivery === "live") return signal.live(name, opts);
-    if (s.delivery === "broadcast") return signal.broadcast(name, opts);
-    return signal.once(name, opts);
-  });
+  const declared = undeclared(() =>
+    Object.entries(options.manifest?.signals ?? {}).map(([name, s]) => {
+      const opts = {
+        retries: s.retries,
+        deadLetter: s.deadLetter,
+        schema: s.schema,
+        optional: s.optional,
+      };
+      if (s.delivery === "live") return signal.live(name, opts);
+      if (s.delivery === "broadcast") return signal.broadcast(name, opts);
+      return signal.once(name, opts);
+    }),
+  );
   const reconciled = await reconcileSignals(declared, options.config);
   const statsByName = new Map<string, SignalStats>();
   if (options.bus) {

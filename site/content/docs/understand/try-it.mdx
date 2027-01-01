@@ -223,7 +223,7 @@ import { app } from "@/app";
 const api = createClient(app, "http://localhost:6530"); // [!code focus]
 // [!code focus:4]
 const { data, error } = await api.users.create({
-  email: "you@localhost",
+  email: "you@example.com",
   name: "You",
 });
 // [!code focus:4]
@@ -254,14 +254,14 @@ curl -X GET http://localhost:6530/users -H "accept: application/json" # [!code f
 ```bash
 curl -X POST http://localhost:6530/users \
   -H "content-type: application/json" \
-  -d '{"email":"you@localhost","name":"You"}' # [!code focus]
+  -d '{"email":"you@example.com","name":"You"}' # [!code focus]
 ```
 
 `do` returned the body, so `data` is one `UserOut`:
 
 ```json
 {
-  "data": { "email": "you@localhost", "name": "You" }, // [!code focus]
+  "data": { "email": "you@example.com", "name": "You" }, // [!code focus]
   "error": null
 }
 ```
@@ -272,7 +272,7 @@ curl -X POST http://localhost:6530/users \
 
 ## First Store
 
-`src/db/schema.ts` lists only the engine's own tables. `src/core.ts` already has `db = store.sql("app", { schema: appSchema })` and `shapes = validators(appSchema)` — do not move them.
+`src/db/schema.ts` lists only the engine's own tables (`okeVaultTables` is the built-in vault's). `src/core.ts` already has `db = store.sql("app", { schema: appSchema })` and `shapes = validators(appSchema)` — do not move them.
 
 ```text
 src/db/tables/users.ts   # you add this
@@ -314,7 +314,7 @@ import { users } from "./tables/users"; // [!code focus]
 export const appSchema = schema({
   casing: "snake",
   defaults: { bigint: "number" },
-  tables: [...okeTables, users], // [!code focus]
+  tables: [...okeTables, ...okeVaultTables, ...okeConsoleTables, users], // [!code focus]
   tenancy: columnTenancy({ key: "tenantId", type: "text" }),
 });
 ```
@@ -371,7 +371,7 @@ export const create = on(
 ```bash
 curl -X POST http://localhost:6530/users \
   -H "content-type: application/json" \
-  -d '{"email":"you@localhost","name":"You"}' # [!code focus]
+  -d '{"email":"you@example.com","name":"You"}' # [!code focus]
 ```
 
 **201** — `data` is the projected row (`id` + ISO `createdAt`):
@@ -380,7 +380,7 @@ curl -X POST http://localhost:6530/users \
 {
   "data": {
     "id": "…", // [!code focus]
-    "email": "you@localhost",
+    "email": "you@example.com",
     "name": "You",
     "createdAt": "2026-09-15T14:44:00.000Z" // [!code focus]
   },
@@ -397,8 +397,7 @@ let t: TestApp<App>;
 
 // [!code focus:3]
 beforeAll(async () => {
-  // Same vaultSecrets block as tests/blank.test.ts
-  t = await createTestApp(app, { vaultSecrets: {/* … */} });
+  t = await createTestApp(app);
 }, 30_000);
 
 afterAll(async () => {
@@ -408,11 +407,11 @@ afterAll(async () => {
 // [!code focus:8]
 test("creates a user", async () => {
   const { data, error } = await t.api.users.create({
-    email: "you@localhost",
+    email: "you@example.com",
     name: "You",
   });
   expect(error).toBeNull();
-  expect(data?.email).toBe("you@localhost");
+  expect(data?.email).toBe("you@example.com");
 });
 ```
 
@@ -541,7 +540,7 @@ src/flows/workers/welcome.ts     # worker calls fx.send
 import { channel } from "okengine";
 import { z } from "zod";
 
-const mail = channel.email({ from: "App <app@localhost>" }); // [!code focus]
+const mail = channel.email({ from: "App <app@example.com>" }); // [!code focus]
 
 // [!code focus:11]
 export const welcomeMail = mail.template("welcome", {
@@ -585,7 +584,7 @@ export const welcome = on(
 );
 ```
 
-Open Mailpit at `http://127.0.0.1:8025` (`MAILPIT_UI_URL` in `src/vault.ts`). POST `/users` again — the message lands after the HTTP response.
+Open Mailpit at `http://127.0.0.1:8025`. POST `/users` again — the message lands after the HTTP response.
 
 </Step>
 
@@ -713,7 +712,18 @@ export const expire = on(
 
 ### Vault
 
-`src/vault.ts` already lists contracts. Values resolve at boot — not in the file. Read through `fx`:
+`src/vault.ts` lists the contracts. Values resolve at boot — not in the file. Add a config to the list:
+
+```typescript title="src/vault.ts"
+export const publicApiUrl = vault.config("PUBLIC_API_URL", {
+  description: "Public base URL of this API",
+  dev: "http://127.0.0.1:6530",
+});
+
+export const APP_VAULT = [okeConsoleSecret, databaseUrl, publicApiUrl] as const; // [!code focus]
+```
+
+Production boots only when every listed contract has a value, so list what production reads. Read through `fx`:
 
 ```typescript
 import { publicApiUrl } from "@/core";

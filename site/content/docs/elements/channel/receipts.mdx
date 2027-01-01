@@ -32,7 +32,7 @@ const result = await fx.send(noteCreatedMail, {
   to: "alice@example.com",
   data: { id: "n1", title: "Hi" },
 });
-// result.ok === true on the fx gate when the capability succeeds;
+// result.ok === true when the send succeeds, else result.error says why;
 // the runtime ledger still stores status, attempts, and messageId.
 ```
 

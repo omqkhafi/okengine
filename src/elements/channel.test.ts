@@ -372,3 +372,36 @@ describe("provider-managed OTP (Taqnyat Verify)", () => {
     ).rejects.toThrow(/does not support provider-managed OTP/);
   });
 });
+
+describe("a refused send says why", () => {
+  test("the reason is on the result, and oke dev prints it with the address masked", async () => {
+    const refusing: Transport = {
+      provider: "smtp",
+      async send(): Promise<SendResult> {
+        throw new Error("Invalid email address: app@localhost");
+      },
+    };
+    const runtime = createChannelRuntime({
+      templates: [channel.email({ from: "app@localhost" }).template("refused")],
+      drivers: [driverFromTransport("smtp", refusing)],
+      catalog: { refused: { en: { subject: "s", text: "t" } } },
+    });
+    const warn = console.warn;
+    const lines: string[] = [];
+    console.warn = (line: string) => void lines.push(line);
+    const before = process.env.OKE_DEV_REQUEST_LOG;
+    process.env.OKE_DEV_REQUEST_LOG = "1";
+    try {
+      const result = await runtime.send("refused", { to: "user@example.com" });
+      expect(result.ok).toBe(false);
+      expect(result.error).toContain("Invalid email address");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toStartWith('channel: "refused" was not sent — ');
+      expect(lines[0]).not.toContain("app@localhost");
+    } finally {
+      console.warn = warn;
+      if (before === undefined) delete process.env.OKE_DEV_REQUEST_LOG;
+      else process.env.OKE_DEV_REQUEST_LOG = before;
+    }
+  });
+});

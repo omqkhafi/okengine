@@ -160,9 +160,9 @@
     "budgets": "bun src/release/publish.ts",
     "budgets:core": "bun test src/kernel/budget.test.ts src/client/budget.test.ts",
     "check:starters": "bun packages/create-oke/scripts/check-starters.ts",
-    "gate": "bun run gate:scan && bun test src/kernel/errors.registry.test.ts src/upgrade/codemods.test.ts && bun run gate:pack",
+    "gate": "bun run gate:scan && bun test src/kernel/errors.registry.test.ts src/upgrade/codemods.test.ts && bun run gate:pack && bun run check:starters",
     "gate:scan": "bun test src/cli/doc-staleness.test.ts src/cli/competitor-mention-removal.test.ts src/drivers/vault-driver-removal.test.ts",
-    "gate:pack": "PUBLISH_GATE=1 bun test scripts/publish.gate.test.ts && bun scripts/check-pack.ts && bun run check:starters",
+    "gate:pack": "PUBLISH_GATE=1 bun test scripts/publish.gate.test.ts && bun scripts/check-pack.ts",
     "dev": "turbo run dev --filter=site",
     "site:build": "turbo run build --filter=site",
     "boundaries": "turbo boundaries",
@@ -180,6 +180,7 @@
     "intl-messageformat": "^13.0.0",
     "okmodel": "^0.12.5",
     "oxc-parser": "^0.163.0",
+    "postgres": "^4.3.0",
     "sently": "1.3.0"
   },
   "devDependencies": {
@@ -235,7 +236,6 @@
     "motion": "^15.0.3",
     "nuqs": "^2.10.3",
     "playwright": "^1.66.0",
-    "postgres": "^4.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-resizable-panels": "^4.27.5",
@@ -263,7 +263,6 @@
     "ajv": ">=8.20.0",
     "ajv-formats": ">=3.0.1",
     "pg": ">=8.16.0",
-    "postgres": ">=4.2.0",
     "react": ">=18.3.1",
     "zod": ">=3.25.76"
   },
@@ -302,9 +301,6 @@
       "optional": true
     },
     "pg": {
-      "optional": true
-    },
-    "postgres": {
       "optional": true
     },
     "react": {

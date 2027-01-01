@@ -3,13 +3,18 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { mkdtemp } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { memoryVaultDriver } from "../../drivers/index.ts";
 import { createVaultRuntime, fingerprintSecretSync, vault } from "../../elements/vault.ts";
+import { listSecrets, resetSecrets } from "../../elements/vault/declare.ts";
 import { createMemoryJournalStore, type JournalRun } from "../../kernel/journal.ts";
 import type { Manifest } from "../../manifest/types.ts";
 import {
   assertNoSecretLeak,
   blastRadiusOf,
+  createManifestVaultRuntime,
   createVaultContract,
   probeVaultBackend,
   projectVaultList,
@@ -420,5 +425,22 @@ describe("create from Console", () => {
         value: "nope",
       }),
     ).rejects.toThrow(/already declared/);
+  });
+});
+
+describe("the Console's Manifest vault runtime", () => {
+  // `oke dev` runs the Console and the host in one process: a registered
+  // contract without `dev` was the one the host booted with.
+  test("registers no contract: the host app keeps its own, with its dev value", async () => {
+    resetSecrets();
+    vault.secret("STRIPE_KEY", { dev: "sk_dev" });
+
+    const runtime = await createManifestVaultRuntime(manifest(), {
+      cwd: await mkdtemp(join(tmpdir(), "oke-console-registry-")),
+    });
+
+    expect(runtime?.contracts.has("STRIPE_KEY")).toBe(true);
+    expect(listSecrets().map((s) => [s.name, s.dev])).toEqual([["STRIPE_KEY", "sk_dev"]]);
+    resetSecrets();
   });
 });

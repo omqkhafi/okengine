@@ -40,7 +40,7 @@ export const app = oke({
 ```typescript
 const { data, error } = await api.auth.signUpUsername({
   username: "ali",
-  password: "CorrectHorse1",
+  password: "CorrectHorse1!",
 });
 ```
 
@@ -55,7 +55,7 @@ const { data, error } = await api.auth.signUpUsername({
 ```typescript
 const { data } = await api.auth.signInUsername({
   username: "ali",
-  password: "CorrectHorse1",
+  password: "CorrectHorse1!",
 });
 // data: accessToken, refreshToken, accessExpiresAt, userId
 // or a two-factor challenge: see /docs/plugins/two-factor

@@ -242,6 +242,12 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### ✨ Added
 
+#### A new app
+
+- **A refused send says why.** `fx.send` answers `{ ok: false, error }`, and `oke dev` prints the reason with the address masked.
+- **`t.api` is typed from the app's routes.** `t.api.users.create` needs no `!`, and `data` has the route's output type.
+- **`check:starters` runs what a new user runs**: both packages packed, each starter made from the tarballs, `oke db push`, and `bun run dev` with a table added while it runs. It runs on a release, and on a pull request that changes `packages/create-oke`, `src/cli`, `src/tables` or `package.json`.
+
 #### App auth
 
 - **Roles of a tenant in code.** `roles()` from `okengine/auth`, passed as `gate.auth.tenant.roles`; plain data, checked at boot, never copied to the database. `fx.auth.setMemberRole`, `removeTenantRole` and `listTenantRoles`. `okeTenantTables` in `okengine/tables`.
@@ -546,6 +552,10 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 ### ♻️ Changed
 
+#### A new app
+
+- **The starters ask production only for what production reads.** `APP_VAULT` no longer lists `OKE_STORE_SQL_URL`, `MAILPIT_UI_URL`, `MAINTENANCE_MODE`, `OKE_STORE_FILES_URL`, `OKE_STORE_KV_URL`, `OKE_CHANNEL_EMAIL_URL` or `OKE_APP_URL`; `blank` lists `OKE_CONSOLE_SECRET` and `DATABASE_URL` alone.
+
 #### CI
 
 - A pull request runs only the checks its change needs. `scripts/ci/plan.ts` picks the test files, the jobs and the PostgreSQL major (18) from the changed files, and the `changes` job summary says what runs, what is skipped and why. The full run, every job on PostgreSQL 15 to 19, runs on a `v*` tag and by hand (Actions → CI → Run workflow, with a required reason).
@@ -635,6 +645,16 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - Linting runs on Bun's built-in `bun lint --type-aware` instead of the `oxlint` and `oxlint-tsgolint` packages (`lint:repo`, `lint:fix`). `.oxlintrc.json` stays: Bun reads it, and `bun lint --doctor` reports 204 rules native, none in JavaScript. The effective root config is the same 111 rules at the same levels. The gate (`--quiet`, errors only) gives the same result as before, including on an injected `react/jsx-key` error. Warning counts differ on two rules, because Bun's engine is newer than `oxlint` 1.98: `typescript/no-meaningless-void-operator` 40 → 1 and `jsx-a11y/prefer-tag-over-role` 2 → 10 (827 → 796 warnings in all). The type-aware rules run without the `tsgolint` binary. `oxlint` and `oxlint-tsgolint` leave the root `devDependencies`.
 
 ### 🐛 Fixed
+
+#### A new app
+
+- **`okengine` installs `postgres`.** It was an optional peer, so a new app's first `oke dev`, and `oke db push | generate | migrate | check`, failed with "okm needs the postgres package". `bun run deps:check` now fails when shipped code imports an optional peer that is not opt-in.
+- **A failed first push stops `oke dev`** on its message, with exit `1`.
+- **Both starters declare the vault tables** (`okeVaultTables`). A database with no `oke` vault table now reports `OKE1115`, not `permission denied`.
+- **`oke dev` no longer leaves the app dead.** A changed schema is pushed before the new code boots. A save that does not boot waits for the next one, and requests made while the app reloads are held until the new one serves.
+- **The Console attaches to a new app.** Building Console state from the Manifest registered its own vault contracts, without `dev` values, in the host app's process.
+- **The starters, Keel and the docs send from and to `@example.com`.** `…@localhost` is refused, so no mail left, and the documented `curl` answered `422`.
+- **`create-oke --yes` no longer prints `bun install`** as a next step after installing.
 
 #### SQL box masking and tenant tables
 

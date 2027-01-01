@@ -108,10 +108,10 @@ tests).
 
 | Flow | Trigger | What it does |
 | ---- | ------- | ------------ |
-| `links.onCreated` | `link-created` | Email the short URL + destination to `you@localhost`. |
+| `links.onCreated` | `link-created` | Email the short URL + destination to `you@example.com`. |
 | `links.onClicked` | `link-clicked` | Look up the link by `code`, add one to `links.clicks` (`inc(1)`), add one to today's `daily` row. |
 | `links.expire` | `clock.every("links.expire", "1h")` | Archive past `expiresAt`; drop KV keys. |
-| `links.reach` | `clock.daily("links.reach", { at: "09:00" })` | Operator plane. Sum yesterday’s `daily` grouped by owner; one `reach-digest` email to `you@localhost`. |
+| `links.reach` | `clock.daily("links.reach", { at: "09:00" })` | Operator plane. Sum yesterday’s `daily` grouped by owner; one `reach-digest` email to `you@example.com`. |
 
 A clock Flow has no `fx.auth` email — Reach is one digest to the demo inbox, not
 per-owner SMTP. Mailpit locally (`drivers.channel.email` / `images.channel.email`).
@@ -138,7 +138,7 @@ passkey / CSRF / CORS, live SSE, SMS/WhatsApp.
 | `src/core.ts` | store · KV · re-exports |
 | `src/email.ts` | Channel templates (`link-created` · `reach-digest`) |
 | `src/gate.ts` | `member` · write throttle · public IP throttle |
-| `src/vault.ts` | `SHORTER_VAULT` contracts |
+| `src/vault.ts` | `APP_VAULT` contracts |
 | `src/db/schema.ts` · `src/db/tables/` | OKModel schema · `links` + `daily` |
 | `okmodel.config.ts` | `okm` config (schema path, migrations, database) |
 | `src/db/seed/` | `oke db seed` — sample short links |

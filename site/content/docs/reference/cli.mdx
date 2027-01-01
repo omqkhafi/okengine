@@ -264,6 +264,10 @@ For an OKModel app `oke doctor` adds database checks for one target (`--target n
 
 A failing push is one status line naming the file, for example `okm push (schema change) failed — src/db/schema.ts: …`. The line ends `(the database and the last good state are unchanged)` only when `okm` finished and its document lists nothing applied. A push that was stopped at the time limit says `stopped` and names `oke db status`, and so does one that crashed or stopped mid-step. The session keeps running, and the next save pushes again (after a stopped push, once its process has exited). `--no-db-push` turns the push off.
 
+The first push is different: when it fails, `oke dev` prints it and exits `1`, and nothing is started.
+
+The app reloads on each save, after the schema is pushed. A save that does not boot — a route without `.public()` or `.gate(...)`, a syntax error, an import of a file that is not there yet — stops the app, and the next save starts it again on the same port. `oke dev` itself keeps running.
+
 ## `create-oke`
 
 | Flag                             | Meaning                                                   |

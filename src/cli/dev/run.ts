@@ -322,12 +322,19 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
 
   await hydrateParentEnv({ cwd, stackEnv, stackSqlDriver, stackKvDriver, setProcessEnv });
 
-  const { schemaFacts, schemaPushOk } = await syncSchemaAtBoot({
+  const { schemaFacts, schemaPushOk, schemaPushFailed } = await syncSchemaAtBoot({
     options,
     cwd,
     write,
     chromeWrite,
   });
+  // Nothing after a failed first push can work: stop on its message.
+  if (schemaPushFailed) {
+    bootBoard.stop();
+    restoreProcessEnv();
+    restoreWarn();
+    return { code: 1 };
+  }
 
   const vaultCode = await askVaultGapsAtBoot({ options, cwd, entry, write, bootBoard });
   if (vaultCode !== 0) {
@@ -369,6 +376,17 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
   /** Host → Console WideEvent ingest secret (live Traces bridge). */
   const runsIngestSecret = crypto.randomUUID();
 
+  const pushState: SchemaPushState = { schemaDirty: false, lastSchemaFilename: "" };
+  const schemaPush = await createSchemaAutoPush({
+    options,
+    cwd,
+    write: (text) => write(text),
+    schemaFacts,
+    autoPushEnabled,
+    pushState,
+  });
+  const autoPushRunner = schemaPush.runner;
+
   const consoleVite = await startConsoleViteSidecar({
     options,
     write,
@@ -385,6 +403,14 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
     seedManifest,
     runsIngestSecret,
     consoleVite,
+    // A new `src/flows/<unit>/` must be in the barrel, and a changed schema in the
+    // database, before the new code boots. A barrel that cannot be generated
+    // is reported by that boot.
+    beforeBoot: async () => {
+      await schemaPush.gate.ensure();
+      // After the push, the slow part: a file saved meanwhile is listed too.
+      await syncAdoptBarrel(cwd).catch(() => {});
+    },
   });
   const {
     consoleServer,
@@ -416,16 +442,6 @@ export async function runDev(options: DevOptions = {}): Promise<DevResult> {
 
   const appUrl = app?.url?.origin ?? `http://127.0.0.1:${boundAppPort}`;
   await servers.regen(appUrl);
-
-  const pushState: SchemaPushState = { schemaDirty: false, lastSchemaFilename: "" };
-  const autoPushRunner = await createSchemaAutoPush({
-    options,
-    cwd,
-    write,
-    schemaFacts,
-    autoPushEnabled,
-    pushState,
-  });
 
   paintReadyChrome({
     write,

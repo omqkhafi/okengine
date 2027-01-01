@@ -149,7 +149,12 @@ export function createMessagingMethods(
               pushSubscription: opts?.pushSubscription,
             });
             sendExternal = result.external;
-            return { ok: result.ok as true };
+            return result.ok
+              ? { ok: true as const }
+              : {
+                  ok: false as const,
+                  ...(result.error !== undefined ? { error: result.error } : {}),
+                };
           }
           return { ok: true as const };
         },

@@ -14,7 +14,7 @@ export type DevHotGeneration = {
   dispose(): Promise<void>;
 };
 
-type HotBox = { current?: DevHotGeneration };
+type HotBox = { current?: DevHotGeneration; evaluations?: number };
 
 function hotBox(): HotBox {
   const g = globalThis as typeof globalThis & { [DEV_HOT_SLOT]?: HotBox };
@@ -45,4 +45,13 @@ export function takeDevHotGeneration(): DevHotGeneration | undefined {
  */
 export function installDevHotGeneration(generation: DevHotGeneration): void {
   hotBox().current = generation;
+}
+
+/**
+ * Count one more evaluation of the app runner in this process (1 = first load).
+ */
+export function nextDevEvaluation(): number {
+  const box = hotBox();
+  box.evaluations = (box.evaluations ?? 0) + 1;
+  return box.evaluations;
 }

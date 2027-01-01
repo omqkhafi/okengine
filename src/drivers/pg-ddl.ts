@@ -51,8 +51,30 @@ export function isDuplicateRelation(err: unknown): boolean {
  * @param name - Table name, optionally schema-qualified
  */
 export async function tableExists(sql: RegclassQuery, name: string): Promise<boolean> {
-  const rows = await sql.query(`SELECT to_regclass('${name.replaceAll("'", "''")}') AS found`);
-  return rows[0]?.found !== null && rows[0]?.found !== undefined;
+  const quoted = (value: string) => `'${value.replaceAll("'", "''")}'`;
+  try {
+    const rows = await sql.query(`SELECT to_regclass(${quoted(name)}) AS found`);
+    return rows[0]?.found !== null && rows[0]?.found !== undefined;
+  } catch (error) {
+    // `to_regclass` refuses a role with no `USAGE` on the schema, table there or not.
+    // A role nothing was granted to because no table was ever made is a missing table.
+    const [schema, table] = name.split(".");
+    if (schema === undefined || table === undefined) throw error;
+    const rows = await sql
+      .query(
+        "SELECT 1 AS found FROM pg_catalog.pg_class c " +
+          "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace " +
+          `WHERE n.nspname = ${quoted(schema)} AND c.relname = ${quoted(table)}`,
+      )
+      .then(
+        (found) => found,
+        () => {
+          throw error;
+        },
+      );
+    if (rows.length === 0) return false;
+    throw error;
+  }
 }
 
 /**

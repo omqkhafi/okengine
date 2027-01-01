@@ -6,12 +6,10 @@ import { redirects } from "@/core";
 let t: TestApp<App>;
 
 beforeAll(async () => {
+  // The vault contracts in src/core/vault.ts have no value under test: give them one.
   t = await createTestApp(app, {
     vaultSecrets: {
-      OKE_CHANNEL_EMAIL_URL: "smtp://127.0.0.1:1025",
       SMTP_URL: "smtp://127.0.0.1:1025",
-      OKE_STORE_FILES_URL: "s3://127.0.0.1/oke",
-      OKE_STORE_KV_URL: "redis://127.0.0.1:6379",
       REDIS_URL: "redis://127.0.0.1:6379",
     },
   });

@@ -6,6 +6,7 @@
  * rotation blast radius are derived — never reimplemented in the UI.
  */
 
+import { undeclared } from "../../kernel/element-registries.ts";
 import { resolveDriverId, type ConfigEnv, type OkeConfig } from "../../config/index.ts";
 import { VAULT_DEFAULTS } from "../../config/driver-defaults.ts";
 import { memoryVaultDriver } from "../../drivers/index.ts";
@@ -697,7 +698,7 @@ export async function createVaultContract(
     ...(rotate !== undefined && rotate.length > 0 ? { rotate } : {}),
   };
   await upsertVaultOverlay(cwd, contract);
-  const decl: VaultSecretDecl =
+  const decl: VaultSecretDecl = undeclared(() =>
     input.kind === "config"
       ? declareVault.config(name, {
           ...(description !== undefined && description.length > 0 ? { description } : {}),
@@ -708,7 +709,8 @@ export async function createVaultContract(
           ...(description !== undefined && description.length > 0 ? { description } : {}),
           ...(rotate !== undefined && rotate.length > 0 ? { rotate } : {}),
           sensitive: true,
-        });
+        }),
+  );
   (runtime.contracts as Map<string, VaultSecretDecl>).set(name, decl);
   return setVaultValue(runtime, { name, value: input.value });
 }
@@ -782,44 +784,48 @@ export async function createManifestVaultRuntime(
   if (entries.length === 0 && overlay.length === 0) return null;
 
   const seen = new Set<string>();
-  const secrets: VaultSecretDecl[] = entries.map(([name, c]) => {
-    seen.add(name);
-    const sensitive = c.sensitive !== false;
-    const dev = options.devFallbacks?.[name];
-    if (sensitive) {
-      return declareVault.secret(name, {
+  const secrets: VaultSecretDecl[] = undeclared(() =>
+    entries.map(([name, c]) => {
+      seen.add(name);
+      const sensitive = c.sensitive !== false;
+      const dev = options.devFallbacks?.[name];
+      if (sensitive) {
+        return declareVault.secret(name, {
+          description: c.description,
+          rotate: c.rotate,
+          schema: c.schema,
+          sensitive: true,
+          ...(dev !== undefined ? { dev } : {}),
+        });
+      }
+      return declareVault.config(name, {
         description: c.description,
         rotate: c.rotate,
         schema: c.schema,
-        sensitive: true,
+        sensitive: false,
         ...(dev !== undefined ? { dev } : {}),
       });
-    }
-    return declareVault.config(name, {
-      description: c.description,
-      rotate: c.rotate,
-      schema: c.schema,
-      sensitive: false,
-      ...(dev !== undefined ? { dev } : {}),
-    });
-  });
+    }),
+  );
   for (const row of overlay) {
     if (seen.has(row.name)) continue;
     const dev = options.devFallbacks?.[row.name];
     secrets.push(
-      row.kind === "config"
-        ? declareVault.config(row.name, {
-            description: row.description,
-            rotate: row.rotate,
-            sensitive: false,
-            ...(dev !== undefined ? { dev } : {}),
-          })
-        : declareVault.secret(row.name, {
-            description: row.description,
-            rotate: row.rotate,
-            sensitive: true,
-            ...(dev !== undefined ? { dev } : {}),
-          }),
+      undeclared(() =>
+        row.kind === "config"
+          ? declareVault.config(row.name, {
+              description: row.description,
+              rotate: row.rotate,
+              sensitive: false,
+              ...(dev !== undefined ? { dev } : {}),
+            })
+          : declareVault.secret(row.name, {
+              description: row.description,
+              rotate: row.rotate,
+              sensitive: true,
+              ...(dev !== undefined ? { dev } : {}),
+            }),
+      ),
     );
   }
 

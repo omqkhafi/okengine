@@ -24,7 +24,7 @@ export const onCreated = on(
   flow("links.onCreated", {
     do: async (payload, fx) => {
       await fx.send(linkCreatedMail, {
-        to: "you@localhost",
+        to: "you@example.com",
         data: {
           id: payload.id,
           code: payload.code,

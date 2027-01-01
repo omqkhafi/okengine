@@ -7,6 +7,7 @@
  * ephemeral memory KV so production counters are untouched.
  */
 
+import { undeclared } from "../../kernel/element-registries.ts";
 import type { ApiKeyStore } from "../../auth/index.ts";
 import { canGrant } from "../../auth/scopes.ts";
 import { memoryKvDriver } from "../../drivers/memory.ts";
@@ -607,6 +608,11 @@ async function openSimulationRuntime(
  * @param manifest - Manifest
  */
 export function declsFromManifest(manifest: Manifest): GateDecl[] {
+  return undeclared(() => buildDecls(manifest));
+}
+
+/** {@link declsFromManifest}, whose `gate.*` calls would otherwise register. */
+function buildDecls(manifest: Manifest): GateDecl[] {
   const decls: GateDecl[] = [];
   const seen = new Set<string>();
 

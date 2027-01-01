@@ -31,6 +31,7 @@ export type { FxAuth, FxOperator, FxPrincipal, FxTenant } from "./fx/principal.t
 export type { FxClock, FxCache, FxLog, FxStubStoreHandle, FxStoreHandle } from "./fx/handles.ts";
 export type {
   FxSendOptions,
+  FxSendResult,
   FxSendOtpOptions,
   FxVerifyOtpOptions,
   LiveTable,

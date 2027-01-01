@@ -5,7 +5,7 @@
 import { channel } from "okengine";
 import { z } from "zod";
 
-const mail = channel.email({ from: "Keel <keel@localhost>" });
+const mail = channel.email({ from: "Keel <keel@example.com>" });
 
 /** Assignee notification. */
 export const taskAssignedMail = mail.template("task-assigned", {
