@@ -34,7 +34,7 @@ import {
 } from "@/components/ui/sheet";
 import { Switch } from "@/components/motion/switch.tsx";
 import { cn } from "@/lib/utils.ts";
-import { storeLocale } from "../lib/store-text.ts";
+import { STORE_TEXT } from "../lib/store-text.ts";
 import { SqlStyleEditor } from "../query/sql-style-editor.tsx";
 import { CatalogAdvancedToggle, CatalogTemplateStrip } from "./catalog-advanced.tsx";
 import {
@@ -70,7 +70,6 @@ export interface SqlTriggerSheetProps {
  * @param props - Table names
  */
 export function SqlTriggerSheet({ open, onOpenChange, tables }: SqlTriggerSheetProps): JSX.Element {
-  const locale = storeLocale();
   const [copied, setCopied] = useState(false);
   const [name, setName] = useState("");
   const [table, setTable] = useState(tables[0] ?? "");
@@ -214,9 +213,7 @@ export function SqlTriggerSheet({ open, onOpenChange, tables }: SqlTriggerSheetP
             </div>
             <div className="min-w-0">
               <SheetTitle className="text-sm">New trigger</SheetTitle>
-              <SheetDescription className="text-[11px]" dir={locale.dir} lang={locale.lang}>
-                {locale.text.sqlNotRun}
-              </SheetDescription>
+              <SheetDescription className="text-[11px]">{STORE_TEXT.sqlNotRun}</SheetDescription>
             </div>
           </div>
         </SheetHeader>
@@ -399,7 +396,7 @@ export function SqlTriggerSheet({ open, onOpenChange, tables }: SqlTriggerSheetP
           ) : null}
         </div>
         <div className="shrink-0 border-t border-border/50" data-slot="sql-trigger-sql-dock">
-          <SheetChapter label="SQL" hint={locale.text.editableBeforeCopy} />
+          <SheetChapter label="SQL" hint={STORE_TEXT.editableBeforeCopy} />
           <SqlStyleEditor
             value={sql}
             onChange={setSql}
@@ -420,7 +417,7 @@ export function SqlTriggerSheet({ open, onOpenChange, tables }: SqlTriggerSheetP
             onClick={submit}
             data-slot="sql-trigger-submit"
           >
-            {copied ? locale.text.copied : locale.text.copySql}
+            {copied ? STORE_TEXT.copied : STORE_TEXT.copySql}
           </SheetFooterButton>
         </SheetFooter>
       </SheetContent>

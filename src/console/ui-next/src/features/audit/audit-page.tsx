@@ -11,7 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { AuditEntries } from "./audit-entries.tsx";
 import { isoFromLocal, validateAuditSearch, type AuditSearch } from "./audit-search.ts";
-import { auditLocale } from "./audit-text.ts";
+import { AUDIT_TEXT as text } from "./audit-text.ts";
 import { useAuditList } from "./use-audit.ts";
 
 const SELECT_CLASS =
@@ -23,8 +23,6 @@ const SELECT_CLASS =
 export function AuditPage(): JSX.Element {
   const search = validateAuditSearch(useSearch({ strict: false }) as Record<string, unknown>);
   const navigate = useNavigate();
-  const locale = auditLocale(search.lang);
-  const { text } = locale;
   const from = isoFromLocal(search.from);
   const to = isoFromLocal(search.to);
   const list = useAuditList({
@@ -47,7 +45,7 @@ export function AuditPage(): JSX.Element {
 
   const first = list.data?.pages[0];
   const entries = list.data?.pages.flatMap((page) => page.entries) ?? [];
-  const filtered = Object.keys(search).some((key) => key !== "lang");
+  const filtered = Object.keys(search).length > 0;
   const input = (key: "row" | "person" | "tenant" | "from" | "to", type = "text") => (
     <Input
       type={type}
@@ -59,7 +57,7 @@ export function AuditPage(): JSX.Element {
   );
 
   return (
-    <div className={EXPLORER_PAGE_CLASS} dir={locale.dir} lang={locale.lang} data-slot="audit-page">
+    <div className={EXPLORER_PAGE_CLASS} data-slot="audit-page">
       <header className="shrink-0 border-b border-border/60 px-4 py-2.5">
         <h1 className="text-sm font-semibold">{text.title}</h1>
         <p className="text-xs text-muted-foreground">{text.subtitle}</p>
@@ -119,7 +117,7 @@ export function AuditPage(): JSX.Element {
               onClick={() =>
                 void navigate({
                   to: "/audit",
-                  search: (search.lang ? { lang: search.lang } : {}) as never,
+                  search: {} as never,
                   replace: true,
                 })
               }
@@ -137,7 +135,6 @@ export function AuditPage(): JSX.Element {
             ) : (
               <AuditEntries
                 entries={entries}
-                locale={locale}
                 hasMore={list.hasNextPage}
                 loadingMore={list.isFetchingNextPage}
                 onMore={() => void list.fetchNextPage()}

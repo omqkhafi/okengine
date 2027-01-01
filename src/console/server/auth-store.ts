@@ -75,11 +75,11 @@ const AUTH_TABLE_SPECS: readonly AuthTableSpec[] = [
   {
     name: AUTH_TABLES.operators,
     description: "Console operators (operator plane)",
-    piiColumns: ["email"],
+    piiColumns: ["email", "name"],
     columns: {
       id: "Operator id",
       email: "Sign-in email (PII)",
-      name: "Display name",
+      name: "Display name (PII)",
       status: "active · suspended · invited",
       mfa_enabled: "MFA enrolled",
       invited_by: "Inviting operator id",
@@ -109,11 +109,11 @@ const AUTH_TABLE_SPECS: readonly AuthTableSpec[] = [
   {
     name: AUTH_TABLES.identities,
     description: "User-plane identities (invoke-as / Gate auth)",
-    piiColumns: ["email"],
+    piiColumns: ["email", "name"],
     columns: {
       id: "Identity id",
       email: "Email (PII)",
-      name: "Display name",
+      name: "Display name (PII)",
       status: "active · suspended",
     },
   },

@@ -4,7 +4,6 @@
  */
 import { and, gte, lt, lte, or } from "okmodel/pg";
 
-import { buildClassificationMap, maskRows } from "../../elements/store/classify.ts";
 import type { SqlStoreDecl } from "../../elements/store/declare.ts";
 import {
   auditedTablesOf,
@@ -13,7 +12,7 @@ import {
 } from "../../elements/store/okmodel-schema.ts";
 import type { StoreRuntime } from "../../elements/store/runtime.ts";
 import type { ResourceRef } from "../../manifest/types.ts";
-import { modelTable, operatorReadClient } from "./model-data.ts";
+import { maskPersonal, modelTable, operatorReadClient, personalTables } from "./model-data.ts";
 
 /** Rows of one page. */
 export const AUDIT_PAGE = 50;
@@ -102,8 +101,8 @@ function whereOf(filters: AuditFilters): object | undefined {
 }
 
 /**
- * One page of the audit log, newest first. Values of columns the store
- * classifies as PII are masked unless revealed.
+ * One page of the audit log, newest first. Values of personal columns are masked
+ * unless revealed (the log itself never holds a `.sensitive()` value).
  *
  * @param runtime - Store runtime
  * @param filters - What narrows the list
@@ -131,14 +130,13 @@ export async function readAuditLog(
     orderBy: { id: "desc" },
     limit: limit + 1,
   });
-  const classifications = buildClassificationMap(decl.classify ?? {});
+  const tables = await personalTables(decl);
   const entries = found.slice(0, limit).map((row): AuditEntry => {
     const table = String(row["tableName"]);
-    const [changes] = maskRows([row["changes"] as Record<string, unknown>], {
-      classifications,
-      table,
-      revealPii: access.revealPii === true,
-    });
+    const raw = row["changes"] as Record<string, unknown>;
+    const personal = tables.get(table)?.personal;
+    const [changes] =
+      access.revealPii === true || personal === undefined ? [raw] : maskPersonal([raw], personal);
     return {
       id: String(row["id"]),
       at: new Date(row["at"] as string | Date).toISOString(),

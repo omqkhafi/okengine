@@ -23,6 +23,7 @@ import {
   type OperatorStore,
   type SessionStore,
 } from "../../auth/index.ts";
+import { SCOPE_CACHE_TTL_MS } from "../../auth/live-scopes.ts";
 import { deriveModuleActions } from "../../elements/gate.ts";
 import type { Manifest } from "../../manifest/types.ts";
 import type { WideEvent } from "../../runs/types.ts";
@@ -96,9 +97,9 @@ export interface AccessKeyBlastRadius {
   readonly callVolume: number;
   readonly lastUsedAt: number | null;
   readonly sourceAddresses: readonly string[];
-  /** Access-token TTL from config (ms) — residual validity after revoke. */
+  /** Access-token TTL from config (ms). A user's sign-in, never a key. */
   readonly accessTtlMs: number;
-  /** Honest hybrid-session delay note. */
+  /** What a revoke does to the key: {@link residualAccessNote}. */
   readonly residualAccessNote: string;
 }
 
@@ -123,6 +124,8 @@ export interface AccessPlaneSection {
 export interface AccessPanelProjection {
   /** Whether the Console is attached to an app with a sign-in. */
   readonly signIn: boolean;
+  /** Why the app is not running, when it failed to start. */
+  readonly appError?: string;
   readonly tenancy: "off" | "optional" | "required";
   readonly operatorPlane: AccessPlaneSection;
   readonly userPlane: AccessPlaneSection;
@@ -137,6 +140,7 @@ export interface ProjectAccessOptions {
   readonly apiKeys: ApiKeyStore;
   readonly operators: OperatorStore;
   readonly directory: Directory | null;
+  readonly appError?: string | null;
   readonly accessTtlMs?: number;
   readonly now?: () => number;
 }
@@ -162,6 +166,7 @@ export function projectAccessPanel(options: ProjectAccessOptions): AccessPanelPr
 
   return {
     signIn: options.directory !== null,
+    ...(options.appError ? { appError: options.appError } : {}),
     tenancy: options.directory?.tenancy ?? "off",
     operatorPlane: {
       plane: "operator",
@@ -327,18 +332,18 @@ export function keyBlastRadius(options: {
     lastUsedAt,
     sourceAddresses: [...addresses].sort((a, b) => a.localeCompare(b)),
     accessTtlMs,
-    residualAccessNote: residualAccessNote(accessTtlMs),
+    residualAccessNote: residualAccessNote(),
   };
 }
 
 /**
- * Honest hybrid-session delay copy from the configured access TTL.
- *
- * @param accessTtlMs - Access-token TTL from config
+ * What a revoke does to a key. A key is read from the database on every use, so
+ * the access-token TTL (a user's sign-in) does not apply to it. Work that
+ * outlives its request is checked again at most a cache lifetime later.
  */
-export function residualAccessNote(accessTtlMs: number): string {
-  const minutes = Math.max(1, Math.ceil(accessTtlMs / 60_000));
-  return `Existing access may continue up to ${minutes} minute${minutes === 1 ? "" : "s"}`;
+export function residualAccessNote(): string {
+  const seconds = SCOPE_CACHE_TTL_MS / 1000;
+  return `A revoke refuses new calls at once. A call already running finishes, and an open stream ends within ${seconds} seconds.`;
 }
 
 /**

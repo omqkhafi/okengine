@@ -31,6 +31,9 @@ import {
   deleteModelRows,
   hasRowPolicies,
   modelTable,
+  isSharedTarget,
+  personalOf,
+  personalTables,
   readModelSql,
   SQL_CONSOLE_ROWS,
   writeModelRow,
@@ -58,7 +61,9 @@ import {
   sqlCatalogKind,
   sqlCatalogStoreChildren,
 } from "./sql-catalog.ts";
+import type { ColumnClassification } from "../../manifest/types.ts";
 import { classifySql, type SqlClass } from "../sql-statement.ts";
+import { isPersonalTag } from "./personal.ts";
 import { requireStoreWrite, StoreRefusal } from "./store-refusal.ts";
 import { statementError } from "./statement-error.ts";
 import type { ConsoleViewAs } from "./view-as.ts";
@@ -205,6 +210,7 @@ export async function projectStoresList(options: ProjectStoresOptions): Promise<
     );
     let catalogError: string | undefined;
     if (facet === "sql" && options.runtime !== null) {
+      children = await withPersonalColumns(options.runtime, ref, children);
       try {
         const schema = modelSchemaOf(options.runtime, ref);
         children = applyTableRowSecurity(
@@ -383,6 +389,24 @@ function appTableSchemas(
   return out;
 }
 
+/**
+ * The "PII" badge of each table, from the same answer the grid masks by. The Manifest's
+ * tags stand only for a store no running app is behind.
+ */
+async function withPersonalColumns(
+  runtime: StoreRuntime,
+  ref: ResourceRef,
+  children: readonly ConsoleStoreChild[],
+): Promise<readonly ConsoleStoreChild[]> {
+  const decl = runtime.declarations?.get(ref);
+  if (decl?.facet !== "sql" || !isOkModelSchema(decl.schema)) return children;
+  const tables = await personalTables(decl as ModelTable["decl"]);
+  return children.map((child) => {
+    const personal = tables.get(child.name)?.personal;
+    return personal === undefined ? child : { ...child, piiColumns: [...personal].sort() };
+  });
+}
+
 /** Indexes, policies and the rest come from the schema: `okm generate` changes them. */
 function refuseCatalogEdit(child: string): void {
   if (sqlCatalogKind(child) !== null) {
@@ -436,7 +460,7 @@ function piiColumnsFor(store: NonNullable<Manifest["stores"]>[string], table: st
   const cols = new Set<string>();
   const tableMeta = store.tables?.[table];
   for (const [col, tags] of Object.entries(tableMeta?.columns ?? {})) {
-    if (!tags?.pii) continue;
+    if (!isPersonalTag(tags)) continue;
     addPiiFieldName(cols, col);
   }
   for (const [key, tags] of Object.entries(store.classifications ?? {})) {
@@ -445,8 +469,7 @@ function piiColumnsFor(store: NonNullable<Manifest["stores"]>[string], table: st
       tags &&
       typeof tags === "object" &&
       !Array.isArray(tags) &&
-      "pii" in tags &&
-      (tags as { pii?: boolean }).pii
+      isPersonalTag(tags as ColumnClassification)
     ) {
       addPiiFieldName(cols, key.slice(table.length + 1));
     }
@@ -622,20 +645,11 @@ function modelStamp(rls: ConsoleViewAs, applied: boolean): NonNullable<StoreQuer
   return { gate: rls.gate, userId: rls.userId, applied };
 }
 
-/** Refuse to write the mask a browse showed back over a PII column. */
-function refuseMaskedPatch(
-  manifest: Manifest | null,
-  model: ModelTable,
-  patch: Readonly<Record<string, unknown>>,
-): void {
-  const { decl, shape } = model;
-  const store = manifest?.stores?.[decl.name];
-  const pii = new Set(store === undefined ? [] : piiColumnsFor(store, shape.name));
-  for (const [column, tags] of Object.entries(decl.classify?.[shape.name] ?? {})) {
-    if (tags.pii === true) addPiiFieldName(pii, column);
-  }
+/** Refuse to write the mask a browse showed back over a personal column. */
+function refuseMaskedPatch(model: ModelTable, patch: Readonly<Record<string, unknown>>): void {
+  const personal = personalOf(model);
   for (const column of Object.keys(patch)) {
-    if (pii.has(column) && patch[column] === PII_MASK) {
+    if (personal.has(column) && patch[column] === PII_MASK) {
       throw new Error(
         `refusing to persist PII mask placeholder over column "${column}" — reveal or set a new value`,
       );
@@ -967,7 +981,7 @@ export async function editStore(
     const model = await modelChild(runtime, input.ref, input.child);
     const dryRun = options.dryRun === true;
     if (Object.keys(input.patch).length > 0) {
-      refuseMaskedPatch(manifest, model, input.patch);
+      refuseMaskedPatch(model, input.patch);
       const access = modelAccess(manifest, input.tenant, input.rls, input);
       if (!access) throw new Error("the assumed user is not in the selected tenant");
       await writeModelRow(model, { ...access, id: input.id, patch: input.patch, dryRun });
@@ -1284,6 +1298,8 @@ export interface StoreSqlOptions {
 export interface StoreSqlResult {
   readonly rows: readonly Record<string, unknown>[];
   readonly masked: boolean;
+  /** Set when the text could not be traced to its columns: every value is masked. */
+  readonly untraced?: true;
   readonly routedRole: "primary" | "replica";
   readonly asGate: string | null;
   readonly asUserId: string | null;
@@ -1319,15 +1335,6 @@ async function writeStoreSql(
       "The SQL box writes as you, the operator. Turn view as off to write.",
     );
   }
-  if (tenancy !== undefined && tenancy.strategy !== "rls") {
-    throw new StoreRefusal(
-      "sqlTenancy",
-      "With column or composite tenancy a typed write would change every tenant. Edit the row in its table instead.",
-    );
-  }
-  if (tenancy !== undefined && !options.tenant) {
-    throw new StoreRefusal("sqlTenant", "Select a tenant: a write changes one tenant.");
-  }
   const { target } = statement;
   if (target && (ENGINE_SCHEMAS.has(target.schema ?? "") || isEngineTable(target.name))) {
     throw new StoreRefusal(
@@ -1335,6 +1342,23 @@ async function writeStoreSql(
       "This is an engine table: the Console only reads it.",
       target.name,
     );
+  }
+  if (tenancy?.strategy === "rls" && !options.tenant) {
+    throw new StoreRefusal("sqlTenant", "Select a tenant: a write changes one tenant.");
+  }
+  if (tenancy !== undefined && tenancy.strategy !== "rls") {
+    // `unscoped()` writes every tenant, so only a table no tenant owns is let through.
+    if (target === undefined || !(await isSharedTarget(model, target))) {
+      const name =
+        target === undefined
+          ? "a target that could not be read"
+          : `"${[target.schema, target.name].filter(Boolean).join(".")}"`;
+      throw new StoreRefusal(
+        "sqlTenancy",
+        `With column or composite tenancy a typed write changes only a table no tenant owns: any other would change in every tenant. Edit the row in its table instead. Refused: ${name}`,
+        name,
+      );
+    }
   }
   const preview = options.preview === true;
   const written = await writeModelSql(runtime, model, text, {
@@ -1352,6 +1376,7 @@ async function writeStoreSql(
   return {
     rows: written.rows,
     masked: !options.revealPii,
+    ...(written.untraced ? { untraced: true as const } : {}),
     routedRole: "primary",
     asGate: null,
     asUserId: null,
@@ -1427,6 +1452,7 @@ export async function runStoreSql(
   return {
     rows: read.rows,
     masked: !options.revealPii,
+    ...("untraced" in read && read.untraced ? { untraced: true as const } : {}),
     routedRole: "primary",
     asGate: stamp.gate,
     asUserId: stamp.userId.length > 0 ? stamp.userId : null,

@@ -27,7 +27,7 @@ import type {
   StoreHandle,
 } from "../../elements/store.ts";
 import { loadFxModelClient, loadPrincipalTenant } from "../fx-load.ts";
-import { throwOke } from "../errors.ts";
+import { fail, throwOke } from "../errors.ts";
 import type { OkModelSchemaLike } from "../../elements/store/okmodel-schema.ts";
 import type { ModelFxClient } from "../../elements/store/okmodel-client.ts";
 import { resolveStoreRef, type NamedRef } from "./refs.ts";
@@ -171,10 +171,11 @@ export function createStoreSurface(
   }
 
   /**
-   * A Signal worker, Clock, or CDC job with no tenant may use the global tables
-   * of a store and is refused (OKE1840) only on a tenant table. The check is
-   * per call and live: a tenant set by `fx.auth.switchTenant` lifts it. Returns
-   * `undefined` when the run can never be such a job, so those pay nothing.
+   * Work with no tenant may use the global tables of a store and is refused on a
+   * tenant table: a Signal worker, Clock, or CDC job with OKE1840, and a request
+   * with the typed `403` `tenant_required` that `required: true` gives. The check
+   * is per call and live: a tenant set by `fx.auth.switchTenant` lifts it.
+   * Returns `undefined` when the run has no tenant check, so it pays nothing.
    *
    * @param decl - The `store.sql` the table belongs to
    * @returns Called with the table of each call (`undefined` for a statement with no known table)
@@ -182,7 +183,7 @@ export function createStoreSurface(
   function tenantTableRefuser(decl: SqlStoreDecl): ((table: unknown) => void) | undefined {
     if (options.tenantEnabled !== true || options.flowTenantScoped === false) return undefined;
     const surface = identity().surface;
-    if (surface !== "worker" && surface !== "clock") return undefined;
+    const job = surface === "worker" || surface === "clock";
     const chunk = () => loadPrincipalTenant();
     const tableLabel = (table: unknown): string | undefined => {
       if (typeof table === "string") return table;
@@ -192,9 +193,13 @@ export function createStoreSurface(
     };
     return (table) => {
       if (tenant.id !== null) return;
+      // A request's statement with no known table is left to the store: it may read a global one.
       const touches =
-        table === undefined ? chunk().hasTenantTables(decl) : chunk().isTenantTable(decl, table);
+        table === undefined
+          ? job && chunk().hasTenantTables(decl)
+          : chunk().isTenantTable(decl, table);
       if (!touches) return;
+      if (!job) throw fail("Forbidden", { gate: "auth:tenants", reason: "tenant_required" });
       throwOke("TENANT_JOB_REQUIRED", {
         surface,
         handler: options.job?.handler ?? options.flow ?? "",

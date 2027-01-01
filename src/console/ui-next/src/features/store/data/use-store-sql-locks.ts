@@ -4,7 +4,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { storeSqlLocks, type StoreSqlLocksInput, type StoreSqlLocksResult } from "@/client.ts";
-import { storeErrorText, storeLocale } from "../lib/store-text.ts";
+import { storeErrorText } from "../lib/store-text.ts";
 
 /** React Query key for lock blocking. */
 export const STORE_SQL_LOCKS_KEY = ["console.store.sql.locks"] as const;
@@ -16,7 +16,7 @@ function toError(res: {
   error?: { code: string; message?: string; data?: unknown } | null;
 }): Error | null {
   if (!res.error) return null;
-  const err = new Error(storeErrorText(res.error, storeLocale().text)) as Error & {
+  const err = new Error(storeErrorText(res.error)) as Error & {
     code: string;
     data?: unknown;
   };

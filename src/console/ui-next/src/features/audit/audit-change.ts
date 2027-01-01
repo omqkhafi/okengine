@@ -2,7 +2,6 @@
  * The before and after of one entry, column by column.
  */
 import type { AuditEntry } from "@/client.ts";
-import { STORE_PII_MASK } from "../store/lib/patch.ts";
 
 /** One column of a change. A side the operation has no value for is `undefined`. */
 export interface AuditColumnChange {
@@ -32,10 +31,8 @@ export function auditColumns(
  * Cell text of one side.
  *
  * @param value - Stored JSON value
- * @param redacted - Words for a masked value, in the page's language
  */
-export function auditValueText(value: unknown, redacted: string = STORE_PII_MASK): string {
+export function auditValueText(value: unknown): string {
   if (value === undefined) return "—";
-  if (value === STORE_PII_MASK) return redacted;
   return typeof value === "string" ? value : JSON.stringify(value);
 }

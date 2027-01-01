@@ -44,6 +44,7 @@ const AccessPlaneSection = z.object({
 
 export const AccessListOut = z.object({
   signIn: z.boolean(),
+  appError: z.string().optional(),
   tenancy: z.enum(["off", "optional", "required"]),
   operatorPlane: AccessPlaneSection,
   userPlane: AccessPlaneSection,

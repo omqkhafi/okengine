@@ -1,6 +1,23 @@
 import { describe, expect, test } from "bun:test";
-import { createApiKey, createApiKeyStore } from "./api-keys.ts";
-import { bindApiKeySqlPersist, hydrateApiKeyStore, type ApiKeySqlExec } from "./api-key-sql.ts";
+import { connectPostgres } from "../drivers/postgres.ts";
+import {
+  applyEngineTables,
+  isolatedPostgres,
+  pgliteWithEngineTables,
+} from "../tables/test-helpers.ts";
+import {
+  authenticateApiKey,
+  createApiKey,
+  createApiKeyStore,
+  revokeApiKey,
+  rotateApiKey,
+} from "./api-keys.ts";
+import {
+  bindApiKeySqlPersist,
+  bindHostApiKeySql,
+  hydrateApiKeyStore,
+  type ApiKeySqlExec,
+} from "./api-key-sql.ts";
 
 describe("api-key SQL persist", () => {
   test("hydrate + persist round-trip", async () => {
@@ -46,7 +63,6 @@ describe("api-key SQL persist", () => {
   });
 
   test("authenticate reloads an oke_ secret missing from memory", async () => {
-    const { authenticateApiKey } = await import("./api-keys.ts");
     const rows = new Map<string, Record<string, unknown>>();
     const sql: ApiKeySqlExec = {
       async execute(_q, params) {
@@ -87,5 +103,57 @@ describe("api-key SQL persist", () => {
     const row = await authenticateApiKey(reader, created.secret);
     expect(row?.id).toBe("key_live");
     expect(reader.keys.has("key_live")).toBe(true);
+  });
+});
+
+/** A key table a migration made, opened by two app instances. */
+async function twoInstances(driver: "pglite" | "postgres") {
+  if (driver === "pglite") {
+    const one = await pgliteWithEngineTables({ auth: true });
+    return { first: one.conn, second: one.conn, close: () => one.close() };
+  }
+  const own = server!;
+  const tables = await applyEngineTables(own.url, { auth: true });
+  const first = await connectPostgres({ url: own.url });
+  const second = await connectPostgres({ url: own.url });
+  return {
+    first,
+    second,
+    close: async () => {
+      await first.close();
+      await second.close();
+      await tables.close();
+    },
+  };
+}
+
+const server = await isolatedPostgres();
+const DRIVERS = server === undefined ? (["pglite"] as const) : (["pglite", "postgres"] as const);
+
+describe.each(DRIVERS)("what a revoke and a rotate do to a key (%s)", (driver) => {
+  test("another instance refuses the old secret on its next call, with no cache delay", async () => {
+    const database = await twoInstances(driver);
+    const now = () => 1_000_000; // The clock never moves: nothing here waits for a cache.
+    const here = createApiKeyStore({ pepper: "shared" });
+    const there = createApiKeyStore({ pepper: "shared" });
+    await bindHostApiKeySql(database.first, here);
+    await bindHostApiKeySql(database.second, there);
+    const made = await createApiKey(here, {
+      plane: "user",
+      name: "ci",
+      scopes: ["member"],
+      creatorId: "user_admin",
+      creatorScopes: ["member"],
+      now,
+    });
+    expect(await authenticateApiKey(there, made.secret, now)).not.toBeNull();
+
+    const rotated = await rotateApiKey(here, made.row.id, { now });
+    expect(await authenticateApiKey(there, made.secret, now)).toBeNull();
+    expect(await authenticateApiKey(there, rotated!.secret, now)).not.toBeNull();
+
+    await revokeApiKey(here, made.row.id, now);
+    expect(await authenticateApiKey(there, rotated!.secret, now)).toBeNull();
+    await database.close();
   });
 });

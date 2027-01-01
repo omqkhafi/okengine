@@ -156,10 +156,16 @@ needed). Large groups add `####` area headings so the list stays scannable.
 - A Console edit or delete that changes no row fails with "no row was changed", and a failed browse shows the error instead of an empty table.
 - `oke doctor` reports an error for a console login with `BYPASSRLS` or that inherits `oke_app`, and for a viewer that can write or is a member of another role.
 
+#### Console — one language
+
+- **The Console is English only.** Store, Access and Audit no longer turn Arabic and right-to-left in an Arabic browser, and `?lang=` is gone. Rows that hold right-to-left text still read correctly.
+
 #### Console — Store
 
+- **Personal columns are masked wherever the Console shows rows:** every `.sensitive()` column and every column classified `pii` or `sensitive`, engine emails and names included. Before, only `classify` masked, so a `.sensitive()` email showed under "PII masked". The SQL box follows a column through aliases, expressions, CTEs and subqueries; a text it cannot trace is masked entirely and says so. `SqlRead` results gain `untraced`.
+- **The SQL box writes global tables under column and composite tenancy,** through OKModel's `unscoped(reason)`. It refused every write there. A tenant table stays refused, and the refusal names it.
 - **The SQL box writes one tenant at a time, with a preview.** One `INSERT`, `UPDATE`, `DELETE` or `MERGE` runs through OKModel's `writeSql()` as the app role, signed for the operator, in the selected tenant, and the audit log names the operator. Run shows how many rows would change; Apply saves it, and in production asks for a typed confirmation and a reason. Before, the text ran on the app login with no signed identity: with `rlsTenancy` an `UPDATE` changed no row and reported success, and with `columnTenancy` it wrote any tenant and the audit log had no operator.
-- **The SQL box refuses** DDL, `GRANT`, `CALL`, `EXPLAIN ANALYZE` and every other statement that is not a read or one of those four; a write beside another statement; a write with view as on, with no tenant selected, on column or composite tenancy, on PGlite or on an engine table; and `RETURNING` in a text that names a table with `.hidden()` columns. Change the database in the schema and a migration.
+- **The SQL box refuses** DDL, `GRANT`, `CALL`, `EXPLAIN ANALYZE` and every other statement that is not a read or one of those four; a write beside another statement; a write with view as on, with no tenant selected under `rlsTenancy`, to a tenant table under column or composite tenancy, on PGlite or on an engine table; and `RETURNING` in a text that names a table with `.hidden()` columns. Change the database in the schema and a migration.
 - **Every Console store write needs `console:store.sql:write`** (or `console:*`): the SQL box, row, key and file edits and deletes, and their previews. Before, a schema without `access()` let an operator with the read scope alone edit and delete.
 - **`POST /console/store/sql` no longer takes `allowWrite`.** A write is applied unless the request sends `preview: true`, and its result carries `affected` and `preview`.
 - The Create index, New function and New trigger sheets copy their SQL. The Console never logs in as the owner, so they always failed.
@@ -243,7 +249,7 @@ needed). Large groups add `####` area headings so the list stays scannable.
 #### Audit log
 
 - **`audit()` from `okengine/audit` records who changed which row, and when.** `audit(session, tables, { keep, reveal })` returns plain OKModel objects for `schema()`: the table `oke.oke_audit`, three statement triggers per table with transition tables, one `security definer` function, and `oke.oke_audit_prune()`. `.hidden()` and `.sensitive()` values are stored as `[redacted]`. The app prunes rows older than `keep` (default 13 months) at boot and hourly. See [Audit log](site/content/docs/elements/store/audit.mdx).
-- **The Console has an Audit page and a History tab on a data browser row,** in English and Arabic.
+- **The Console has an Audit page and a History tab on a data browser row.**
 - **`oke.oke_audit` is a new optional engine table,** and `OKE1126` is the error for a bad `audit()` call.
 
 #### Row access rules
@@ -632,13 +638,24 @@ needed). Large groups add `####` area headings so the list stays scannable.
 
 #### Console checks in a browser
 
+- **Access, the Call panel and the key sheet say when the app failed to start, and why,** without secrets or URL passwords. Access said "This app has no sign-in".
+- **A key's page says what a revoke does:** new calls are refused at once and open streams end within 60 seconds. It said access could continue for 14 minutes, the life of a user's access token. The rotate texts say the same, and the key shows its owner's email or name.
+
 - **A call "as a user" keeps their tenant when the app reads it from a header or a subdomain.** The Console's call has no such header, so every one failed with 403 or 500. It now matches the same call over HTTP.
 - **A double click on a write button writes once.** Under `NODE_ENV=production`, a double click on **Confirm edit** in the SQL box applied the write twice. The SQL box's **Apply**, **Call API** and every sheet footer button now drop the second click.
 - **A SQL box write without `RETURNING` no longer says "Query returned 0 rows."** under "3 rows would change".
-- **Audit:** long words in the before and after columns are no longer cut in the middle, and `[redacted]` is translated in Arabic.
+- **Audit:** long words in the before and after columns are no longer cut in the middle.
 - **Empty lists say why:** agent runs, approvals, decisions, the review queue and a trace with no response body. A refused approval or review shows a sentence, not `Conflict` or `JournalLeaseBusy`.
 - **A key's page** no longer shows a `GET /secure` request and an `{ "ok": true }` response that no app has. It shows the header to send.
 - **Cut and overlapping text:** unit names on the overview graph, the view-as button and card in the Call panel, the "Activity" strip, and detail headers in a narrow pane.
+
+#### Tenancy
+
+- **A request with no tenant that touches a tenant table answers `403` `tenant_required`,** as `required: true` does. It answered 500. Worker, Clock and CDC jobs still fail with OKE1840.
+
+#### CLI
+
+- **`oke db seed` after `oke dev` connects as the app login.** The schema sync of `oke dev` wrote the admin `DATABASE_URL` back into `.env.local`, and the seed stopped with OKE1114.
 
 #### App auth
 

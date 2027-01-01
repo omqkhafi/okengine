@@ -40,6 +40,24 @@ export interface AccessDetailProps {
   readonly onRevoke: () => void;
   readonly onRotate: () => void;
   readonly rotatePending: boolean;
+  /** Who the key belongs to, once looked up. */
+  readonly owner?: KeyOwner | null;
+}
+
+/** The person behind a key's `creatorId`. */
+export interface KeyOwner {
+  readonly name: string;
+  readonly email: string;
+}
+
+/**
+ * A key's owner as a person: email, else name, else the id.
+ *
+ * @param owner - The looked-up person
+ * @param id - The key's `creatorId`
+ */
+export function keyOwnerLabel(owner: KeyOwner | null | undefined, id: string): string {
+  return owner?.email.trim() || owner?.name.trim() || id;
 }
 
 /**
@@ -57,6 +75,7 @@ export function AccessDetail({
   onRevoke,
   onRotate,
   rotatePending,
+  owner,
 }: AccessDetailProps): JSX.Element {
   const revoked = row.revokedAt !== null;
   const expired = row.expiresAt !== null && row.expiresAt <= now;
@@ -145,7 +164,7 @@ export function AccessDetail({
               </Button>
             </ToolbarTip>
             <ToolbarTip
-              label="Mint a new secret. The current secret stops working after residual TTL."
+              label="Mint a new secret. The current one is refused at once."
               className="flex self-stretch"
             >
               <Button
@@ -160,7 +179,7 @@ export function AccessDetail({
               </Button>
             </ToolbarTip>
             <ToolbarTip
-              label="Irreversible. Residual sessions may continue for the access TTL."
+              label="Irreversible. New calls with this key are refused at once."
               className="flex self-stretch"
             >
               <Button
@@ -248,8 +267,9 @@ export function AccessDetail({
         <SectionStrip title="Key" />
         <dl data-slot="access-key-facts">
           <FactRow
-            label="Issuer"
-            value={row.creatorId}
+            label="Owner"
+            value={keyOwnerLabel(owner, row.creatorId)}
+            hint={row.creatorId}
             copy={row.creatorId}
             copyLabel={`Copy ${row.creatorId}`}
           />
@@ -327,7 +347,7 @@ function PostureBanner({
       >
         <p className="flex min-w-0 flex-1 items-center px-2 text-[12px] text-amber-900 dark:text-amber-300">
           Expired
-          {residual ? <span className="text-muted-foreground"> · {residual}</span> : null}
+          <span className="text-muted-foreground"> · This secret no longer authenticates.</span>
         </p>
       </section>
     );

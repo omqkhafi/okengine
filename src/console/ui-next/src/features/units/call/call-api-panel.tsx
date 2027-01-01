@@ -47,7 +47,12 @@ import {
 } from "@/components/ui/select";
 import { SHEET_CONTROL, SheetField, SheetGrid } from "@/components/ui/sheet-form.tsx";
 import { firstClick } from "@/lib/first-click.ts";
-import { CallIdentityMenu, callInvokeAsReady, type CallInvokeAs } from "./call-identity-menu.tsx";
+import {
+  CallAppNote,
+  CallIdentityMenu,
+  callInvokeAsReady,
+  type CallInvokeAs,
+} from "./call-identity-menu.tsx";
 import { CallPiiButton } from "./call-pii-button.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -975,6 +980,7 @@ function CallDock({
         </div>
         <div className="ml-auto flex h-full min-w-0 items-stretch">{actions}</div>
       </div>
+      <CallAppNote />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">{children}</div>
     </div>
   );

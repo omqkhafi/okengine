@@ -15,11 +15,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils.ts";
 import { useFlowsIdentitiesPage } from "@/features/units/data/use-flows-invoke.ts";
-import { accessLocale } from "../lib/access-text.ts";
+import { AppNotRunning } from "@/components/app-not-running.tsx";
+import { ACCESS_TEXT as text } from "../lib/access-text.ts";
 
 /** Props for {@link AccessDirectory}. */
 export interface AccessDirectoryProps {
   readonly signIn: boolean;
+  /** Why the app is not running, when it failed to start. */
+  readonly appError?: string | undefined;
   readonly tenancy: ConsoleTenancy;
   readonly roles: readonly AccessRoleRow[];
   readonly leading?: ReactNode;
@@ -32,16 +35,18 @@ export interface AccessDirectoryProps {
  */
 export function AccessDirectory({
   signIn,
+  appError,
   tenancy,
   roles,
   leading,
 }: AccessDirectoryProps): JSX.Element {
-  const { dir, lang, text } = accessLocale();
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto" data-slot="access-directory">
       {leading ? <div className={EXPLORER_STRIP_CLASS}>{leading}</div> : null}
-      <div dir={dir} lang={lang}>
-        {signIn ? (
+      <div>
+        {appError !== undefined ? (
+          <AppNotRunning reason={appError} />
+        ) : signIn ? (
           <>
             <Users tenancy={tenancy} />
             <Roles tenancy={tenancy} roles={roles} />
@@ -57,7 +62,6 @@ export function AccessDirectory({
 }
 
 function Users({ tenancy }: { readonly tenancy: ConsoleTenancy }): JSX.Element {
-  const { text } = accessLocale();
   const [search, setSearch] = useState("");
   const [after, setAfter] = useState<string | null>(null);
   const page = useFlowsIdentitiesPage(search, after).data;
@@ -120,7 +124,6 @@ function Roles({
   readonly tenancy: ConsoleTenancy;
   readonly roles: readonly AccessRoleRow[];
 }): JSX.Element {
-  const { text } = accessLocale();
   return (
     <section className="border-b border-border/60" aria-label={text.roles}>
       <Head title={text.roles} meta={String(roles.length)} />
@@ -146,7 +149,6 @@ function Roles({
 
 /** How many members hold each role, one page of tenants at a time. */
 function Members(): JSX.Element {
-  const { text } = accessLocale();
   const [search, setSearch] = useState("");
   const [after, setAfter] = useState<string | null>(null);
   const page = useQuery({
@@ -218,7 +220,6 @@ function Pager({
   readonly next: string | null;
   readonly onPage: (after: string | null) => void;
 }): JSX.Element | null {
-  const { text } = accessLocale();
   if (after === null && next === null) return null;
   return (
     <div className="flex gap-1 px-2 py-1">

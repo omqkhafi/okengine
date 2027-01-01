@@ -141,6 +141,9 @@ tenant: {
 `Forbidden` · `reason: "tenant_required"`. Operator-plane Flows are not forced through the
 same required path.
 
+Without `required`, a request with no tenant still runs and may use `global(...)` tables. Touching
+a tenant table gets the same `403` with `reason: "tenant_required"`.
+
 </Tab>
 
 <Tab value="Resolve">
@@ -525,13 +528,14 @@ await raw(trusted(fx.store(db), "backfill search column"), "update tasks set …
 
 ## Denial Mapping
 
-| Situation                                  | Code           | `error.data.reason` |
-| ------------------------------------------ | -------------- | ------------------- |
-| `required: true`, authenticated, no tenant | `Forbidden`    | `tenant_required`   |
-| Header / subdomain / resolve, not a member | `Forbidden`    | `not_member`        |
-| Header / subdomain without session         | `Unauthorized` | —                   |
-| Tenant admin from API key                  | `Forbidden`    | `session_only`      |
-| API key of another tenant                  | `Forbidden`    | `key_tenant`        |
+| Situation                                       | Code           | `error.data.reason` |
+| ----------------------------------------------- | -------------- | ------------------- |
+| `required: true`, authenticated, no tenant      | `Forbidden`    | `tenant_required`   |
+| A request with no tenant touches a tenant table | `Forbidden`    | `tenant_required`   |
+| Header / subdomain / resolve, not a member      | `Forbidden`    | `not_member`        |
+| Header / subdomain without session              | `Unauthorized` | —                   |
+| Tenant admin from API key                       | `Forbidden`    | `session_only`      |
+| API key of another tenant                       | `Forbidden`    | `key_tenant`        |
 
 ## Troubleshooting
 

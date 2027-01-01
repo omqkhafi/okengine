@@ -155,13 +155,21 @@ describe("fx.store(db) on an OKModel schema", () => {
     expect(Object.keys(bare)).not.toContain("unscoped");
   });
 
-  test("a tenant-less run stays on the root: global tables work, tenant tables are OKModel's own refusal", async () => {
+  test("a tenant-less run stays on the root: global tables work, a tenant table is tenant_required", async () => {
     const fx = fxFor(ALL, { tenant: { id: null } });
     const client = fx.store(db);
     await client.projects.insert({ name: "shared" });
     expect((await client.projects.find({ limit: 5 })).length).toBeGreaterThan(0);
-    // The root client only carries the global tables: tenant tables are not on it.
-    expect((client as unknown as Record<string, unknown>)["tasks"]).toBeUndefined();
+    // The root client only carries the global tables: touching a tenant table is the caller's 403.
+    let thrown: unknown;
+    try {
+      void (client as unknown as Record<string, unknown>)["tasks"];
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toMatchObject({
+      error: { code: "Forbidden", data: { reason: "tenant_required" } },
+    });
   });
 
   test("derives the scoped, guarded client once per run, nested tx included", async () => {

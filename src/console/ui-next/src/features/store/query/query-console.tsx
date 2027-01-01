@@ -96,7 +96,7 @@ import { prettifySql } from "../lib/sql-format.ts";
 import { querySchemaTables } from "../lib/query-schema.ts";
 import { classifySql } from "../../../../../sql-statement.ts";
 import { StoreConfirmSheet } from "../grid/store-confirm-sheet.tsx";
-import { storeLocale } from "../lib/store-text.ts";
+import { STORE_TEXT } from "../lib/store-text.ts";
 import {
   isUnboundedSelect,
   planSqlRun,
@@ -204,7 +204,6 @@ export function QueryConsole({
   const savedFlashTimer = useRef<number | null>(null);
 
   const sql = useStoreSql();
-  const locale = storeLocale();
   const queryClient = useQueryClient();
   const tenantReady = !tenancyDeclared || (tenant !== null && tenant.length > 0);
   const authLocked = store ? isConsoleAuthStore(store.ref) : false;
@@ -341,8 +340,8 @@ export function QueryConsole({
     const plan = planSqlRun(batch);
     if (plan !== "read") {
       clearResults();
-      if (plan === "mixed") setError(locale.text.refusal["sqlBatch"]!);
-      else if (!canWrite) setError(locale.text.readOnlyBox);
+      if (plan === "mixed") setError(STORE_TEXT.refusal["sqlBatch"]!);
+      else if (!canWrite) setError(STORE_TEXT.readOnlyBox);
       else {
         void previewWrite({
           ref: store.ref,
@@ -380,7 +379,9 @@ export function QueryConsole({
               `routed ${data.routedRole}`,
             ];
             if (data.truncatedAt !== undefined) bits.push(`first ${data.truncatedAt} rows`);
-            if (data.masked) bits.push("PII masked");
+            // "PII masked" would claim a trace the server could not make.
+            if (data.untraced) bits.push(STORE_TEXT.untraced);
+            else if (data.masked) bits.push("PII masked");
             else if (includePii) bits.push("PII visible");
             const label = data.rls?.userId
               ? [data.rls.gate, data.rls.userId].filter(Boolean).join(" / ")
@@ -439,12 +440,14 @@ export function QueryConsole({
     finish({
       sqlText: request.sql,
       nextRows: data.rows,
-      // Isolated, so right-to-left words do not reorder the duration after them.
-      nextMeta: `\u2068${data.preview ? locale.text.wouldChange(affected) : locale.text.changed(affected)}\u2069`,
+      nextMeta: [
+        data.preview ? STORE_TEXT.wouldChange(affected) : STORE_TEXT.changed(affected),
+        ...(data.untraced ? [STORE_TEXT.untraced] : []),
+      ].join(" · "),
       nextError: null,
       started,
       // With no rows affected, the plain words are true.
-      ...(affected > 0 ? { emptyText: locale.text.noReturnedRows } : {}),
+      ...(affected > 0 ? { emptyText: STORE_TEXT.noReturnedRows } : {}),
     });
   };
 
@@ -1119,18 +1122,15 @@ export function QueryConsole({
 
       {isSql && !canWrite ? (
         <p
-          dir={locale.dir}
-          lang={locale.lang}
           className="shrink-0 border-b border-border/50 px-3 py-1.5 text-[11px] text-muted-foreground"
           data-slot="store-query-read-only"
         >
-          {locale.text.readOnlyBox}
+          {STORE_TEXT.readOnlyBox}
         </p>
       ) : null}
       {write !== null && write.key === writeKey ? (
         <SqlWriteNotice
           state={write}
-          locale={locale}
           pending={sql.isPending}
           onApply={() => void applyWrite()}
           onDiscard={discardWrite}
@@ -1140,8 +1140,8 @@ export function QueryConsole({
         open={confirming}
         onOpenChange={setConfirming}
         phrase="EDIT"
-        title={locale.text.applyTitle}
-        description={locale.text.applyDescription}
+        title={STORE_TEXT.applyTitle}
+        description={STORE_TEXT.applyDescription}
         pending={sql.isPending}
         error={confirmError}
         onConfirm={(typed) => void applyWrite(typed)}

@@ -4,7 +4,7 @@
 
 import type { JSX } from "react";
 import { CopyInlineButton } from "@/components/explorer/copy-inline-button.tsx";
-import { storeLocale } from "../lib/store-text.ts";
+import { STORE_TEXT as text } from "../lib/store-text.ts";
 
 /** Props for {@link AdminStatement}. */
 export interface AdminStatementProps {
@@ -19,16 +19,10 @@ export interface AdminStatementProps {
  * @param props - Label and statement
  */
 export function AdminStatement({ label, sql }: AdminStatementProps): JSX.Element {
-  const { dir, lang, text } = storeLocale();
   return (
-    <span
-      className="flex flex-wrap items-center gap-x-2 gap-y-1"
-      dir={dir}
-      lang={lang}
-      data-slot="admin-statement"
-    >
+    <span className="flex flex-wrap items-center gap-x-2 gap-y-1" data-slot="admin-statement">
       <span>{label}</span>
-      <span className="inline-flex items-center gap-1" dir="ltr">
+      <span className="inline-flex items-center gap-1">
         <code className="font-mono text-foreground">{sql}</code>
         <CopyInlineButton value={sql} label={text.copyStatement} />
       </span>

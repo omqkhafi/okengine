@@ -699,12 +699,9 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
       ]) {
         await expect(write(text, { preview: true })).rejects.toThrow(/Hidden: \w+ \(secret\)/);
       }
-      const returned = await write(
-        "UPDATE catalogs SET name = name RETURNING id, name, 'a@acme.test' AS body",
-      );
+      const returned = await write("UPDATE catalogs SET name = name RETURNING id, name");
       expect(returned).toMatchObject({ affected: 1, masked: true });
-      // `diaries.body` is classified, so a returned `body` is masked, as in a read.
-      expect(returned.rows).toEqual([{ id: "c1", name: "Shared", body: "[redacted]" }]);
+      expect(returned.rows).toEqual([{ id: "c1", name: "Shared" }]);
       expect(await column("notes", "title")).toEqual(["a", "g"]);
     });
 
@@ -776,11 +773,13 @@ describe.skipIf(OKE_TEST_POSTGRES_URL === undefined)(
     });
 
     test("the SQL box masks a classified column until the read reveals it", async () => {
-      const text = "SELECT 'a@acme.test' AS body";
-      const masked = await sqlBox(text);
+      // The owner policy shows a diary only as its owner.
+      const text = "SELECT body AS said FROM diaries";
+      const owner = as("u1", "acme", ["invoices:read:own"]);
+      const masked = await sqlBox(text, owner);
       expect(masked.masked).toBe(true);
-      expect(masked.rows).toEqual([{ body: "[redacted]" }]);
-      expect((await sqlBox(text, { revealPii: true })).rows).toEqual([{ body: "a@acme.test" }]);
+      expect(masked.rows).toEqual([{ said: "[redacted]" }]);
+      expect((await sqlBox(text, { ...owner, revealPii: true })).rows).toEqual([{ said: "mine" }]);
     });
 
     catalogTests(() => box, "notes");

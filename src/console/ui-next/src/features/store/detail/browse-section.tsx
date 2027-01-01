@@ -50,7 +50,7 @@ import { StoreDataGrid } from "../grid/store-data-grid.tsx";
 import { ToolbarTip } from "@/components/ui/toolbar-tip.tsx";
 import { buildStoreGridModel, type StoreGridRow } from "../lib/grid-model.ts";
 import { parseIndexQuery } from "../lib/index-query.ts";
-import { storeLocale } from "../lib/store-text.ts";
+import { STORE_TEXT as text } from "../lib/store-text.ts";
 import { childCatalogKind, groupSqlChildren, isSqlCatalogChild } from "../lib/sql-catalog.ts";
 import type { RlsPickerValue } from "../lib/query-gate.ts";
 import { QueryGateMenu } from "../query/query-gate-menu.tsx";
@@ -121,7 +121,6 @@ export function BrowseSection({
   const [indexText, setIndexText] = useState("");
   const [topK, setTopK] = useState(5);
   const [deleting, setDeleting] = useState<readonly StoreGridRow[] | null>(null);
-  const { dir, lang, text } = storeLocale();
   const [functionOpen, setFunctionOpen] = useState(false);
   const [indexOpen, setIndexOpen] = useState(false);
   const [triggerOpen, setTriggerOpen] = useState(false);
@@ -556,8 +555,6 @@ export function BrowseSection({
           {policyCatalog || extensionCatalog ? (
             <p
               className="shrink-0 border-b border-border/60 px-3 py-1.5 text-xs text-muted-foreground"
-              dir={dir}
-              lang={lang}
               data-slot="catalog-view-only"
             >
               {policyCatalog ? text.policies : text.extensions}

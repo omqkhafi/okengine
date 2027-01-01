@@ -27,6 +27,7 @@ import { useExplorerStartPanel } from "@/components/explorer/use-explorer-start-
 import { ConfirmSheet } from "@/components/ui/confirm-sheet.tsx";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { ToolbarTip } from "@/components/ui/toolbar-tip.tsx";
+import { useFlowsIdentities } from "@/features/units/data/use-flows-invoke.ts";
 import { ELEMENT_ICONS } from "@/lib/element-icons.ts";
 import { AccessDetail } from "./detail/access-detail.tsx";
 import { AccessDirectory } from "./detail/access-directory.tsx";
@@ -69,6 +70,11 @@ export function AccessPage(): JSX.Element {
 
   const selected =
     filtered.find((row) => row.id === selectedKey) ?? keys.find((row) => row.id === selectedKey);
+
+  const ownerPage = useFlowsIdentities(selected?.plane === "user" ? selected.creatorId : "").data;
+  const owner = (
+    selected?.plane === "user" ? ownerPage?.users : list.data?.operatorPlane.operators
+  )?.find((person) => person.id === selected?.creatorId);
 
   const blast = useQuery({
     queryKey: ["console.access.blast", selected?.id],
@@ -238,10 +244,12 @@ export function AccessPage(): JSX.Element {
               onRevoke={() => setAction("revoke")}
               onRotate={() => setAction("rotate")}
               rotatePending={rotate.isPending}
+              owner={owner}
             />
           ) : list.data && query.trim().length === 0 ? (
             <AccessDirectory
               signIn={list.data.signIn}
+              appError={list.data.appError}
               tenancy={list.data.tenancy}
               roles={list.data.userPlane.roles ?? []}
               leading={startToggle}
@@ -317,7 +325,7 @@ export function AccessPage(): JSX.Element {
           }}
           phrase="REVOKE"
           title={`Revoke ${selected.name}`}
-          description="Irreversible. Residual sessions may continue for the access TTL."
+          description="Irreversible. New calls are refused at once. A call already running finishes, and an open stream ends within 60 seconds."
           pending={revoke.isPending}
           error={revoke.error instanceof Error ? revoke.error.message : null}
           confirmLabel="Revoke key"
@@ -333,7 +341,7 @@ export function AccessPage(): JSX.Element {
           }}
           phrase="ROTATE"
           title={`Rotate ${selected.name}`}
-          description="Mints a new secret once. The current secret stops after residual TTL."
+          description="Mints a new secret once. The current one is refused at once, and an open stream it opened ends within 60 seconds."
           pending={rotate.isPending}
           error={rotate.error instanceof Error ? rotate.error.message : null}
           confirmLabel="Rotate key"
