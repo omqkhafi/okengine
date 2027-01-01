@@ -313,7 +313,7 @@ using: or([
 
 Columns marked `.hidden()` are never shown, and the viewer has no grant on them, so `select *` on such a table is refused in the SQL box: name the columns. Personal columns, those marked `.sensitive()` or classified `pii` or `sensitive`, are masked until you reveal them.
 
-In the SQL box a masked column stays masked under another name (`select email as e`), inside an expression (`lower(email)`) and through a CTE or subquery. Where a text cannot be traced to its columns, every value is masked and the box says so. An error message from the database is shown as it is and can quote a value.
+In the SQL box a masked column stays masked under another name (`select email as e`) and inside an expression (`lower(email)`). The box traces one plain `select`, `table` or `returning` over the schema's tables. Where a text cannot be traced to its columns, every value is masked and the box says so: for example a CTE, a subquery or a `union` over a personal table, a function in `from` that reads a column, the alias of a join in parentheses, `(t).*`, or a name the box does not know. An error message from the database is shown as it is and can quote a value.
 
 ### SQL box
 

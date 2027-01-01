@@ -4,8 +4,10 @@
  * `readSql()` and `writeSql()` return the driver's text and no column origin, so the
  * origin is read off the statement. Only one plain shape is traced: one `SELECT` (or
  * `TABLE`, or the `RETURNING` of one write) over tables the schema declares, with
- * functions known to return only what they are given. Anything else that can reach a
- * personal column is not traced, and the caller masks every cell.
+ * functions known to return only what they are given. An item of the list is clear only
+ * when every name in it is known, and the items must account for the result's columns
+ * one for one. Anything else that can reach a personal column is not traced, and the
+ * caller masks every cell.
  *
  * It decides masking only. It is never what lets a statement run.
  */
@@ -25,8 +27,11 @@ export interface TracedTable {
 export type SqlTrace =
   | {
       readonly traced: true;
-      /** Which of the result's columns to mask, by position. */
-      readonly mask: (columns: readonly string[]) => readonly boolean[];
+      /**
+       * Which of the result's columns to mask, by position. `undefined` when the list
+       * does not account for them, so the text is not traced after all.
+       */
+      readonly mask: (columns: readonly string[]) => readonly boolean[] | undefined;
     }
   | { readonly traced: false };
 
@@ -63,9 +68,33 @@ const KEYWORDS = new Set(
 const NOT_ALIAS = new Set(
   (
     "cross default except fetch for from full group having inner intersect join left limit natural " +
-    "offset on order outer overriding returning right set union using values when where window"
+    "offset on order outer overriding returning right set union using values when where window with"
   ).split(" "),
 );
+
+/** Words of an expression that name no column, alias or function. */
+const VALUE_WORDS = new Set(
+  (
+    "all and any array as asc asymmetric at between both by case cast collate current " +
+    "current_catalog current_date current_role current_schema current_time current_timestamp " +
+    "current_user default desc distinct else end escape exclude exists false filter first " +
+    "following for from group ilike in interval is isnull last leading like localtime " +
+    "localtimestamp not notnull null nulls on or order others over overlaps overlay partition " +
+    "placing preceding range row rows select session_user similar some symmetric then ties time " +
+    "timestamp to trailing true unbounded unknown user when where within zone"
+  ).split(" "),
+);
+
+/** Those of {@link VALUE_WORDS} that are a whole value, so a label can follow one. */
+const VALUE_ENDS = new Set(
+  (
+    "current_catalog current_date current_role current_schema current_time current_timestamp " +
+    "current_user end false localtime localtimestamp null session_user true user"
+  ).split(" "),
+);
+
+/** Words a type name goes on with: `double precision`, `character varying`. */
+const TYPE_WORDS = new Set("precision time varying without zone".split(" "));
 
 /** Words that end a select list. */
 const LIST_END = new Set(
@@ -84,36 +113,47 @@ const isName = (token: SqlToken | undefined): token is SqlToken =>
   token?.kind === "word" || token?.kind === "ident";
 const is = (token: SqlToken | undefined, text: string): boolean =>
   token !== undefined && token.kind !== "ident" && token.kind !== "string" && token.text === text;
+/** A word after `as` or a dot is a label or a column, even a reserved one: `id as from`. */
+const isLabel = ({ tokens }: Parsed, at: number): boolean =>
+  is(tokens[at - 1], "as") || is(tokens[at - 1], ".");
+/** True at the name after `::`. */
+const afterCast = ({ tokens }: Parsed, at: number): boolean =>
+  is(tokens[at - 1], ":") && is(tokens[at - 2], ":");
 
 /** One table reference of the text. */
 interface Relation {
   /** The name it is referred to by. */
   readonly alias: string;
   readonly name: string;
-  /** Absent for a catalog, whose columns are not declared. */
+  /** Schema of a declared table. */
+  readonly space?: string;
+  /** Absent for a catalog and a CTE, whose columns are not declared. */
   readonly columns?: ReadonlySet<string>;
+  /** How many columns a `*` gives, known for a declared table only. */
+  readonly width?: number;
   readonly personal: ReadonlySet<string>;
 }
 
 interface Parsed {
   readonly tokens: readonly SqlToken[];
   readonly depths: readonly number[];
-  /** Index of the `)` of each `(`. */
+  /** Index of the `)` of each `(`, and of the `]` of each `[`. */
   readonly closes: ReadonlyMap<number, number>;
 }
 
 function parse(text: string): Parsed {
-  const tokens = sqlTokens(text);
+  // The `;` that ends the one statement says nothing.
+  const tokens = sqlTokens(text).filter((token) => !is(token, ";"));
   const depths: number[] = [];
   const closes = new Map<number, number>();
   const open: number[] = [];
   tokens.forEach((token, at) => {
-    if (is(token, ")")) {
+    if (is(token, ")") || is(token, "]")) {
       const from = open.pop();
       if (from !== undefined) closes.set(from, at);
     }
     depths.push(open.length);
-    if (is(token, "(")) open.push(at);
+    if (is(token, "(") || is(token, "[")) open.push(at);
   });
   return { tokens, depths, closes };
 }
@@ -148,6 +188,32 @@ function cteNames({ tokens, closes }: Parsed): Set<string> {
 }
 
 /**
+ * The alias of a function, a `values` or a join in parentheses that ends before `at`, and
+ * the columns it names: its column list, else the alias itself.
+ */
+function aliasAfter(
+  { tokens, closes }: Parsed,
+  from: number,
+): { readonly alias?: string; readonly columns: ReadonlySet<string>; readonly end: number } {
+  let at = from;
+  if (is(tokens[at], "as")) at += 1;
+  const word = tokens[at];
+  if (!isName(word) || (word.kind === "word" && NOT_ALIAS.has(word.text))) {
+    return { columns: new Set(), end: at };
+  }
+  at += 1;
+  if (!is(tokens[at], "(")) return { alias: word.text, columns: new Set([word.text]), end: at };
+  const close = closes.get(at) ?? tokens.length;
+  const columns = new Set(
+    tokens
+      .slice(at + 1, close)
+      .filter(isName)
+      .map((token) => token.text),
+  );
+  return { alias: word.text, columns, end: close + 1 };
+}
+
+/**
  * Every table the text reads or writes. `undefined` when one is not a table the
  * schema declares: a view, a function or a catalog could show anything.
  */
@@ -160,6 +226,9 @@ function relationsOf(
   const found: Relation[] = [];
   let unknown = false;
 
+  /** True when nothing in `[from, to)` reads a column. */
+  const constants = (from: number, to: number) => judge(parsed, [], from, to) === "clear";
+
   /** Read `[only] [schema.]name [[as] alias]`, and on through a comma list. */
   const read = (from: number, list: boolean): void => {
     let at = from;
@@ -170,12 +239,18 @@ function relationsOf(
       if (is(first, "(")) {
         // A join in parentheses. A sub-query's own `from` is read by the walk.
         const inner = tokens[at + 1];
-        if (!is(inner, "select") && !is(inner, "with") && !is(inner, "values")) read(at + 1, list);
-        at = (closes.get(at) ?? tokens.length) + 1;
-        if (is(tokens[at], "as")) at += 1;
-        const label = tokens[at];
-        if (isName(label) && !(label.kind === "word" && NOT_ALIAS.has(label.text))) at += 1;
-        if (is(tokens[at], "(")) at = (closes.get(at) ?? tokens.length) + 1;
+        const close = closes.get(at) ?? tokens.length;
+        const query = is(inner, "select") || is(inner, "with");
+        const rows = is(inner, "values");
+        if (!query && !rows) read(at + 1, list);
+        // `values` can read the tables before it: only constants are followed.
+        if (rows && !constants(at + 2, close)) unknown = true;
+        const { alias, columns, end } = aliasAfter(parsed, close + 1);
+        // A join's alias names its whole row, whatever is in it.
+        if (alias !== undefined && rows) {
+          found.push({ alias, name: alias, columns, personal: new Set() });
+        } else if (alias !== undefined && !query) unknown = true;
+        at = end;
         if (!list || !is(tokens[at], ",")) return;
         at += 1;
         continue;
@@ -189,20 +264,29 @@ function relationsOf(
         at += 2;
       }
       at += 1;
-      const call = is(tokens[at], "(") && list;
+      if (list && is(tokens[at], "(")) {
+        // A function in `from`. It is followed when it is given constants alone.
+        const close = closes.get(at) ?? tokens.length;
+        if (!constants(at + 1, close)) unknown = true;
+        const after = aliasAfter(parsed, close + 1);
+        const alias = after.alias ?? name;
+        found.push({ alias, name, columns: after.columns, personal: new Set() });
+        at = after.end;
+        if (!is(tokens[at], ",")) return;
+        at += 1;
+        continue;
+      }
       let alias = name;
       if (is(tokens[at], "as")) at += 1;
       const word = tokens[at];
-      if (!call && isName(word) && !(word.kind === "word" && NOT_ALIAS.has(word.text))) {
+      if (isName(word) && !(word.kind === "word" && NOT_ALIAS.has(word.text))) {
         alias = word.text;
         at += 1;
       }
       const table = catalog.get(name);
       // `from people as p (a, b)` renames the columns: a name says nothing any more.
-      if (!call && list && is(tokens[at], "(")) unknown = true;
-      if (call) {
-        // A function in `from`: the walk over calls judges it.
-      } else if (space === "information_schema" || (space === "pg_catalog" && CATALOGS.has(name))) {
+      if (list && is(tokens[at], "(")) unknown = true;
+      if (space === "information_schema" || (space === "pg_catalog" && CATALOGS.has(name))) {
         found.push({ alias, name, personal: new Set() });
       } else if (space === undefined && CATALOGS.has(name) && table === undefined) {
         found.push({ alias, name, personal: new Set() });
@@ -212,7 +296,9 @@ function relationsOf(
         table !== undefined &&
         (space === undefined || space === (table.schema ?? "public"))
       ) {
-        found.push({ alias, name, columns: table.columns, personal: table.personal });
+        const { columns, personal } = table;
+        const own = table.schema ?? "public";
+        found.push({ alias, name, space: own, columns, width: columns.size, personal });
       } else unknown = true;
       if (!list || !is(tokens[at], ",")) return;
       at += 1;
@@ -220,7 +306,7 @@ function relationsOf(
   };
 
   tokens.forEach((token, at) => {
-    if (token.kind !== "word") return;
+    if (token.kind !== "word" || isLabel(parsed, at)) return;
     const previous = tokens[at - 1];
     if (token.text === "from" && !notAClause(parsed, at)) read(at + 1, true);
     else if (token.text === "join") read(at + 1, true);
@@ -247,14 +333,13 @@ function callsOnlyKnown({ tokens, closes }: Parsed): boolean {
   const ctes = new Set<number>();
   return tokens.every((token, at) => {
     if (!is(tokens[at + 1], "(") || !isName(token)) return true;
-    if (token.kind === "word" && (KEYWORDS.has(token.text) || FUNCTIONS.has(token.text))) {
-      return true;
-    }
     const before = tokens[at - 1];
-    // `x::varchar(10)`, `insert into t (…)`, `… as alias (…)`: no call.
-    if (is(before, ":") || is(before, "as") || is(before, "into")) return true;
-    // `insert into s.t (…)`.
-    if (is(before, ".") && is(tokens[at - 3], "into")) return true;
+    const listed = token.kind === "word" && (KEYWORDS.has(token.text) || FUNCTIONS.has(token.text));
+    if (listed && !is(before, ".")) return true;
+    // `x::varchar(10)`, `insert into t (…)`, `… as alias (…)`, `f(…) alias (…)`: no call.
+    if (is(before, ":") || is(before, "as") || is(before, "into") || is(before, ")")) return true;
+    // `insert into s.t (…)`; any other schema's function is not the listed one.
+    if (is(before, ".")) return is(tokens[at - 3], "into") || tokens[at - 2]?.text === "pg_catalog";
     // `with name (columns) as (…)`.
     const after = (closes.get(at + 1) ?? tokens.length) + 1;
     if (is(tokens[after], "as") && is(tokens[after + 1], "(")) ctes.add(at);
@@ -262,63 +347,135 @@ function callsOnlyKnown({ tokens, closes }: Parsed): boolean {
   });
 }
 
-/** The personal columns a qualifier covers: its table's, or every table's when unknown. */
-function covered(relations: readonly Relation[], qualifier: string | undefined): Set<string> {
-  const own = relations.filter((relation) => relation.alias === qualifier);
-  return new Set((own.length > 0 ? own : relations).flatMap((relation) => [...relation.personal]));
+/** What an expression can carry into the result. */
+type Verdict = "clear" | "personal" | "unknown";
+
+/** True when the name at `at` can be a label with no `as`: `email e`. */
+function labels(parsed: Parsed, relations: readonly Relation[], at: number): boolean {
+  const { tokens } = parsed;
+  const before = tokens[at - 1];
+  if (is(before, ")") || is(before, "]")) return true;
+  if (before?.kind === "string" || before?.kind === "number" || before?.kind === "ident") {
+    return true;
+  }
+  if (before?.kind !== "word") return false;
+  // `a.b e`, `a::text e` and `a::double precision e`.
+  if (is(tokens[at - 2], ".")) return true;
+  let type = at - 1;
+  while (TYPE_WORDS.has(tokens[type]!.text) && tokens[type - 1]?.kind === "word") type -= 1;
+  if (afterCast(parsed, type)) return true;
+  if (VALUE_ENDS.has(before.text)) return true;
+  return !VALUE_WORDS.has(before.text) && relations.some((r) => r.columns?.has(before.text));
 }
 
-/** True when a token in `[from, to)` can carry a personal value into the result. */
-function reaches(
-  { tokens, closes }: Parsed,
+/** What `name`, `alias.name` or `schema.table.name` is; `star` when `.*` follows. */
+function resolve(
+  relations: readonly Relation[],
+  chain: readonly string[],
+  star: boolean,
+): Verdict | undefined {
+  let names = chain;
+  const [first, second] = chain;
+  if (relations.some((r) => r.name === second && r.alias === second && r.space === first)) {
+    if (star || chain.length === 3) names = chain.slice(1);
+  }
+  const [qualifier, member] = names;
+  if (star) {
+    const own = relations.filter((relation) => relation.alias === qualifier);
+    if (names.length !== 1 || own.length === 0) return "unknown";
+    return own.some((relation) => relation.personal.size > 0) ? "personal" : "clear";
+  }
+  if (names.length === 1) {
+    if (relations.some((r) => r.personal.has(qualifier!))) return "personal";
+    // A table's name or alias alone is its whole row.
+    const row = relations.filter((relation) => relation.alias === qualifier);
+    if (row.some((relation) => relation.personal.size > 0)) return "personal";
+    if (row.length > 0 || relations.some((r) => r.columns?.has(qualifier!))) return "clear";
+    return undefined;
+  }
+  const own = relations.filter((relation) => relation.alias === qualifier);
+  if (names.length !== 2 || own.length === 0) return "unknown";
+  if (own.some((relation) => relation.personal.has(member!))) return "personal";
+  if (own.every((relation) => relation.columns?.has(member!) !== false)) return "clear";
+  // `p.to_json` is `to_json(p)`: a name that is no column can read the whole row.
+  if (!FUNCTIONS.has(member!)) return "unknown";
+  return own.some((relation) => relation.personal.size > 0) ? "personal" : "clear";
+}
+
+/**
+ * Judge the tokens in `[from, to)`: `clear` only when every name there is a column that
+ * is not personal, a function, a word of the language, a type or a label.
+ *
+ * @param skip - Positions that are written to or are the item's label, not read
+ */
+function judge(
+  parsed: Parsed,
   relations: readonly Relation[],
   from: number,
   to: number,
-): boolean {
+  skip?: (at: number) => boolean,
+): Verdict {
+  const { tokens, closes } = parsed;
+  let verdict: Verdict = "clear";
+  /** Index of the last token of the dotted name that starts at `at`. */
+  const chainEnd = (at: number): number => {
+    let end = at;
+    while (is(tokens[end + 1], ".") && isName(tokens[end + 2])) end += 2;
+    return end;
+  };
   for (let at = from; at < to; at += 1) {
     const token = tokens[at]!;
     // A count says how many, not what.
-    if (is(token, "count") && is(tokens[at + 1], "(")) {
+    if (is(token, "count") && is(tokens[at + 1], "(") && !is(tokens[at - 1], ".")) {
       at = closes.get(at + 1) ?? to;
       continue;
     }
-    if (!isName(token)) continue;
-    // The label after `as`, the type after `::`, and a function's own name.
-    if (is(tokens[at - 1], "as") || is(tokens[at - 1], ":") || is(tokens[at + 1], "(")) continue;
-    const qualifier = is(tokens[at - 1], ".") ? tokens[at - 2]?.text : undefined;
-    if (is(tokens[at + 1], ".")) {
-      // `x.*`: the whole row.
-      if (is(tokens[at + 2], "*") && covered(relations, token.text).size > 0) return true;
+    if (!isName(token) || skip?.(at) === true) continue;
+    // The label after `as`, the type after `::`, and the collation after `collate`.
+    const collate = is(token, "collate");
+    if (collate || is(tokens[at - 1], "as") || afterCast(parsed, at)) {
+      at = chainEnd(collate ? at + 1 : at);
+      while (tokens[at + 1]?.kind === "word" && TYPE_WORDS.has(tokens[at + 1]!.text)) at += 1;
       continue;
     }
-    if (covered(relations, qualifier).has(token.text)) return true;
-    // `p.to_json` is `to_json(p)`: a name that is no column can read the whole row.
-    if (
-      relations.some(
-        (relation) =>
-          relation.alias === qualifier &&
-          relation.personal.size > 0 &&
-          relation.columns?.has(token.text) === false,
-      )
-    ) {
-      return true;
+    const end = chainEnd(at);
+    const star = is(tokens[end + 1], ".") && is(tokens[end + 2], "*");
+    // A function's own name: {@link callsOnlyKnown} judged it.
+    if (!star && is(tokens[end + 1], "(")) {
+      at = end;
+      continue;
     }
-    // A table's name or alias alone is its whole row.
+    const chain = tokens.slice(at, end + 1).flatMap((t) => (isName(t) ? [t.text] : []));
+    let found: Verdict | undefined;
+    if (is(tokens[at - 1], ".")) {
+      // A field of what stands before it, which is judged on its own.
+      const name = chain[0]!;
+      if (chain.length !== 1) found = "unknown";
+      else if (relations.some((r) => r.personal.has(name))) found = "personal";
+      else if (FUNCTIONS.has(name) || relations.some((r) => r.columns?.has(name))) found = "clear";
+    } else found = resolve(relations, chain, star);
     if (
-      qualifier === undefined &&
-      relations.some((relation) => relation.alias === token.text && relation.personal.size > 0)
+      found === undefined &&
+      token.kind === "word" &&
+      // A word of the language, a typed literal (`date '…'`) or the field of `extract()`.
+      (VALUE_WORDS.has(token.text) ||
+        tokens[at + 1]?.kind === "string" ||
+        (is(tokens[at - 1], "(") && is(tokens[at - 2], "extract")))
     ) {
-      return true;
+      found = "clear";
     }
+    if (found === undefined || found === "unknown") return "unknown";
+    if (found === "personal") verdict = "personal";
+    at = star ? end + 2 : end;
   }
-  return false;
+  return verdict;
 }
 
-/** One item of a select or `returning` list. */
-type Item = { readonly star: ReadonlySet<string> } | { readonly personal: boolean };
+/** One item of a select or `returning` list: every column of `*`, or one column. */
+type Item = { readonly star: string | undefined } | { readonly personal: boolean };
 
-/** The items of the list that starts at `from`, at that depth. */
-function itemsOf(parsed: Parsed, relations: readonly Relation[], from: number): Item[] {
+/** The items of the list that starts at `from`; `undefined` when one cannot be judged. */
+function itemsOf(parsed: Parsed, relations: readonly Relation[], from: number): Item[] | undefined {
   const { tokens, depths } = parsed;
   const depth = depths[from];
   const items: Item[] = [];
@@ -329,16 +486,27 @@ function itemsOf(parsed: Parsed, relations: readonly Relation[], from: number): 
     const ends =
       token === undefined ||
       depths[at]! < depth! ||
-      (top && token.kind === "word" && LIST_END.has(token.text) && !notAClause(parsed, at));
+      (top &&
+        token.kind === "word" &&
+        LIST_END.has(token.text) &&
+        !isLabel(parsed, at) &&
+        !notAClause(parsed, at));
     if (!ends && !(top && is(token, ","))) continue;
     const length = at - start;
-    if (length === 1 && is(tokens[start], "*")) items.push({ star: covered(relations, undefined) });
-    else if (length === 3 && is(tokens[start + 1], ".") && is(tokens[start + 2], "*")) {
-      items.push({ star: covered(relations, tokens[start]!.text) });
+    const star = length > 0 && is(tokens[at - 1], "*");
+    if (length === 1 && star) items.push({ star: undefined });
+    else if (length === 3 && star && is(tokens[at - 2], ".")) {
+      items.push({ star: tokens[start]!.text });
+    } else if (star && is(tokens[at - 2], ".")) {
+      // `(t).*` and `s.t.*`: one item, several columns.
+      return undefined;
     } else {
-      // A trailing `as label` is not part of the value.
-      const to = is(tokens[at - 2], "as") ? at - 2 : at;
-      items.push({ personal: reaches(parsed, relations, start, to) });
+      const last = at - 1;
+      const label =
+        length > 1 && depths[last] === depth && labels(parsed, relations, last) ? last : -1;
+      const verdict = judge(parsed, relations, start, at, (i) => i === label);
+      if (verdict === "unknown") return undefined;
+      items.push({ personal: verdict === "personal" });
     }
     if (ends) break;
     start = at + 1;
@@ -346,49 +514,63 @@ function itemsOf(parsed: Parsed, relations: readonly Relation[], from: number): 
   return items;
 }
 
-/** The result's columns against the list: by position, and by name under a `*`. */
-function maskOf(items: readonly Item[]): SqlTrace {
-  const stars = items.filter((item) => "star" in item);
-  const first = items.findIndex((item) => "star" in item);
-  const last = items.findLastIndex((item) => "star" in item);
-  const names = new Set(stars.flatMap((item) => [...item.star]));
-  const between = first === -1 ? [] : items.slice(first, last);
-  const anyBetween = between.some((item) => "personal" in item && item.personal);
+/**
+ * The result's columns against the list, by position; under a `*`, by name. The two must
+ * agree in number, so a text read wrongly masks too much and never too little.
+ */
+function maskOf(items: readonly Item[] | undefined, relations: readonly Relation[]): SqlTrace {
+  if (items === undefined) return UNTRACED;
+  const parts: { readonly width: number; readonly masks: (name: string) => boolean }[] = [];
+  for (const item of items) {
+    if (!("star" in item)) {
+      parts.push({ width: 1, masks: () => item.personal });
+      continue;
+    }
+    const own = relations.filter((r) => item.star === undefined || r.alias === item.star);
+    if (own.length === 0 || own.some((relation) => relation.width === undefined)) return UNTRACED;
+    const personal = new Set(own.flatMap((relation) => [...relation.personal]));
+    const width = own.reduce((sum, relation) => sum + relation.width!, 0);
+    parts.push({ width, masks: (name) => personal.has(name) });
+  }
+  const total = parts.reduce((sum, part) => sum + part.width, 0);
   return {
     traced: true,
-    mask: (columns) =>
-      columns.map((name, at) => {
-        const head = first === -1 ? items.length : first;
-        const tail = first === -1 ? 0 : items.length - 1 - last;
-        const item =
-          at < head
-            ? items[at]
-            : at >= columns.length - tail
-              ? items[items.length - (columns.length - at)]
-              : undefined;
-        if (item !== undefined && "personal" in item) return item.personal;
-        // Explicit items between two stars have no fixed position.
-        return anyBetween || names.has(name);
-      }),
+    mask: (columns) => {
+      // A write with no rows to return has no columns either.
+      if (columns.length !== total) return undefined;
+      let at = 0;
+      return parts.flatMap((part) => columns.slice(at, (at += part.width)).map(part.masks));
+    },
   };
 }
 
-/** True when a write moves a personal value into a column: `set a = email`. */
+/** True unless every value a write puts in a column is known not to be personal. */
 function setMovesPersonal(parsed: Parsed, relations: readonly Relation[]): boolean {
   const { tokens, depths } = parsed;
   return tokens.some((token, at) => {
-    if (!is(token, "set")) return false;
-    for (let i = at + 1; i < tokens.length; i += 1) {
-      const next = tokens[i]!;
-      if (depths[i] === depths[at] && ["where", "returning", "from", "when"].includes(next.text)) {
-        break;
-      }
-      // The column written stands before `=`.
-      if (is(tokens[i + 1], "=") && (is(tokens[i - 1], "set") || is(tokens[i - 1], ","))) continue;
-      if (reaches(parsed, relations, i, i + 1)) return true;
+    if (!is(token, "set") || isLabel(parsed, at)) return false;
+    let end = at + 1;
+    for (; end < tokens.length; end += 1) {
+      const next = tokens[end]!;
+      if (depths[end] !== depths[at] || next.kind !== "word" || isLabel(parsed, end)) continue;
+      if (["where", "returning", "from", "when"].includes(next.text)) break;
     }
-    return false;
+    // The column written stands before `=`.
+    const written = (i: number) =>
+      is(tokens[i + 1], "=") && (is(tokens[i - 1], "set") || is(tokens[i - 1], ","));
+    return judge(parsed, relations, at + 1, end, written) !== "clear";
   });
+}
+
+/** True when a `merge … insert` takes a value that is not known not to be personal. */
+function insertMovesPersonal(parsed: Parsed, relations: readonly Relation[]): boolean {
+  const { tokens, closes } = parsed;
+  return tokens.some(
+    (token, at) =>
+      is(token, "values") &&
+      is(tokens[at + 1], "(") &&
+      judge(parsed, relations, at + 2, closes.get(at + 1) ?? tokens.length) !== "clear",
+  );
 }
 
 /**
@@ -418,7 +600,7 @@ export function traceSql(text: string, catalog: ReadonlyMap<string, TracedTable>
   const command = tokens[head]?.text;
 
   if (command === "table" && selects === 0) {
-    return maskOf([{ star: covered(relations, undefined) }]);
+    return maskOf([{ star: undefined }], relations);
   }
   if (command === "select" && selects === 1) {
     let from = head + 1;
@@ -427,20 +609,25 @@ export function traceSql(text: string, catalog: ReadonlyMap<string, TracedTable>
       from += 1;
       if (is(tokens[from], "on")) from = (parsed.closes.get(from + 1) ?? from) + 1;
     }
-    return maskOf(itemsOf(parsed, relations, from));
+    return maskOf(itemsOf(parsed, relations, from), relations);
   }
   if (["insert", "update", "delete", "merge"].includes(command!) && selects === 0) {
     const returning = tokens.findIndex(
-      (token, at) => depths[at] === 0 && is(token, "returning") && !is(tokens[at - 1], "."),
+      (token, at) => depths[at] === 0 && is(token, "returning") && !isLabel(parsed, at),
     );
     if (returning === -1) return CLEAN;
-    const target = relations[0]!.name;
+    const target = relations[0]!;
     // A value can move from another table, or from another column of this one.
-    if (relations.some((relation) => relation.name !== target && relation.personal.size > 0)) {
+    if (relations.some((r) => r.name !== target.name && r.personal.size > 0)) {
       return UNTRACED;
     }
-    if (setMovesPersonal(parsed, relations)) return UNTRACED;
-    return maskOf(itemsOf(parsed, relations, returning + 1));
+    // `insert into t (b, a) table t` moves a column with no list to judge.
+    if (word("table") > 0) return UNTRACED;
+    // `excluded` is the row an insert proposed: the target's own columns.
+    const written = [...relations, { ...target, alias: "excluded" }];
+    if (setMovesPersonal(parsed, written)) return UNTRACED;
+    if (command === "merge" && insertMovesPersonal(parsed, relations)) return UNTRACED;
+    return maskOf(itemsOf(parsed, relations, returning + 1), relations);
   }
   // `values`, a sub-query, and whatever else reached a personal table.
   return UNTRACED;

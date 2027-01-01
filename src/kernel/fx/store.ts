@@ -157,10 +157,13 @@ export function createStoreSurface(
         return across;
       },
     });
-    // A tenant-less job has the global tables only; a tenant table is OKE1840.
+    // A tenant-less run has the global tables only; a call on a tenant table is refused.
     const served =
       refuse !== undefined && tenantNow === null
-        ? chunk.refuseTenantTablesOf(client, tenantTablesOf(decl), (table) => refuse(table))
+        ? chunk.refuseTenantTablesOf(client, tenantTablesOf(decl), refuse, {
+            flow: options.flow,
+            storeRef: decl.ref,
+          })
         : client;
     modelClients.set(decl.name, { who, client: served });
     return served;
@@ -174,7 +177,8 @@ export function createStoreSurface(
    * Work with no tenant may use the global tables of a store and is refused on a
    * tenant table: a Signal worker, Clock, or CDC job with OKE1840, and a request
    * with the typed `403` `tenant_required` that `required: true` gives. The check
-   * is per call and live: a tenant set by `fx.auth.switchTenant` lifts it.
+   * is per call and live: naming a table is not using it, and a tenant set by
+   * `fx.auth.switchTenant` lifts the refusal.
    * Returns `undefined` when the run has no tenant check, so it pays nothing.
    *
    * @param decl - The `store.sql` the table belongs to

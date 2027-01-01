@@ -163,7 +163,10 @@ describe("fx.store(db) on an OKModel schema", () => {
     // The root client only carries the global tables: touching a tenant table is the caller's 403.
     let thrown: unknown;
     try {
-      void (client as unknown as Record<string, unknown>)["tasks"];
+      const { tasks } = client as unknown as {
+        tasks: { find(query: { limit: number }): unknown };
+      };
+      void tasks.find({ limit: 5 });
     } catch (error) {
       thrown = error;
     }

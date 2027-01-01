@@ -142,7 +142,9 @@ tenant: {
 same required path.
 
 Without `required`, a request with no tenant still runs and may use `global(...)` tables. Touching
-a tenant table gets the same `403` with `reason: "tenant_required"`.
+a tenant table gets the same `403` with `reason: "tenant_required"`. Taking the table off the
+client is not touching it: `const { tasks, plans } = fx.store(db)` is fine in a Flow that then
+calls `plans` only. The refusal comes from the first call on `tasks`.
 
 </Tab>
 

@@ -92,6 +92,31 @@ describe.each(DRIVERS)("a tenant app called with no tenant (%s)", (driver) => {
       flow("plans.list", { do: async (_i, fx) => fx.store(db).plans.find({ limit: 10 }) }),
     );
     on(
+      http.get("/plans/destructured"),
+      flow("plans.destructured", {
+        do: async (_i, fx) => {
+          const { tasks: _tasks, plans } = fx.store(db);
+          return plans.find({ limit: 10 });
+        },
+      }),
+    );
+    on(
+      http.get("/plans/destructured-in-tx"),
+      flow("plans.destructuredTx", {
+        do: async (_i, fx) =>
+          fx.store(db).tx(async ({ tasks: _tasks, plans }) => plans.find({ limit: 10 })),
+      }),
+    );
+    on(
+      http.get("/tasks/destructured"),
+      flow("tasks.destructured", {
+        do: async (_i, fx) => {
+          const { tasks } = fx.store(db);
+          return tasks.find({ limit: 10 });
+        },
+      }),
+    );
+    on(
       http.get("/bug"),
       flow("bug", {
         do: () => {
@@ -150,18 +175,30 @@ describe.each(DRIVERS)("a tenant app called with no tenant (%s)", (driver) => {
     return { status: response.status, ...body };
   };
 
-  test.each(["/tasks", "/tasks/in-tx"])("%s is a 403 tenant_required", async (path) => {
-    const answer = await get(path);
-    expect(answer.status).toBe(403);
-    expect(answer.error?.code).toBe("Forbidden");
-    expect(answer.error?.data).toMatchObject({ gate: "auth:tenants", reason: "tenant_required" });
-  });
+  test.each(["/tasks", "/tasks/in-tx", "/tasks/destructured"])(
+    "%s is a 403 tenant_required",
+    async (path) => {
+      const answer = await get(path);
+      expect(answer.status).toBe(403);
+      expect(answer.error?.code).toBe("Forbidden");
+      expect(answer.error?.data).toMatchObject({ gate: "auth:tenants", reason: "tenant_required" });
+    },
+  );
 
   test("a global table is read", async () => {
     const answer = await get("/plans");
     expect(answer.status).toBe(200);
     expect(answer.data).toEqual([]);
   });
+
+  test.each(["/plans/destructured", "/plans/destructured-in-tx"])(
+    "%s names the tenant table and reads the global one",
+    async (path) => {
+      const answer = await get(path);
+      expect(answer.status).toBe(200);
+      expect(answer.data).toEqual([]);
+    },
+  );
 
   test("a bug in the app stays a 500", async () => {
     expect((await get("/bug")).status).toBe(500);

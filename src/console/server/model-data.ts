@@ -686,11 +686,13 @@ function maskedResult(
 ): { readonly rows: Record<string, unknown>[]; readonly untraced?: true } {
   // Revealed: nothing to mask.
   if (trace === undefined) return { rows: namedRows(result) };
-  const mask = trace.traced ? trace.mask(result.columns) : result.columns.map(() => true);
-  const rows = result.rows.map((cells) => cells.map((cell, i) => (mask[i] ? PII_MASK : cell)));
+  const mask = trace.traced ? trace.mask(result.columns) : undefined;
+  const rows = result.rows.map((cells) =>
+    cells.map((cell, i) => (mask === undefined || mask[i] ? PII_MASK : cell)),
+  );
   return {
     rows: namedRows({ columns: result.columns, rows }),
-    ...(trace.traced || rows.length === 0 ? {} : { untraced: true as const }),
+    ...(mask !== undefined || rows.length === 0 ? {} : { untraced: true as const }),
   };
 }
 
