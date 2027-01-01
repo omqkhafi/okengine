@@ -104,9 +104,11 @@ export function GateModeCard({
     >
       <QueryGateViz mode={mode} active={selected} />
       <span className="flex min-w-0 items-center justify-center gap-1 px-0.5">
-        <span className="truncate text-[10px] font-medium">{title}</span>
+        <span className="shrink-0 text-[10px] font-medium">{title}</span>
         {selected && mode === "as" ? (
-          <span className="max-w-28 truncate text-[10px] text-muted-foreground">{caption}</span>
+          <span className="max-w-28 min-w-0 truncate text-[10px] text-muted-foreground">
+            {caption}
+          </span>
         ) : null}
       </span>
     </button>

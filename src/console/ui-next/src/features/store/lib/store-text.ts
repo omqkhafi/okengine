@@ -76,6 +76,7 @@ const EN = {
   changedDiffers: (previewed: number) =>
     `Rows changed in between: the preview showed ${previewed}.`,
   noRows: "A row policy, the tenant or the scope can hide the rows.",
+  noReturnedRows: "No rows returned. Add RETURNING to see the rows this write changes.",
   apply: "Apply",
   applying: "Applying…",
   discard: "Discard",
@@ -152,6 +153,7 @@ const AR: StoreText = {
   notSaved: "لم يُحفَظ شيء بعد.",
   changedDiffers: (previewed: number) =>
     `تغيّرت الصفوف في الأثناء: أظهرت المعاينة ${arabicRows(previewed)}.`,
+  noReturnedRows: "لم تُرجَع صفوف. أضف RETURNING لرؤية الصفوف التي تغيّرها هذه الكتابة.",
   noRows: "قد تخفي الصفوفَ سياسةُ صفوف أو المستأجرُ أو الصلاحية.",
   apply: "تطبيق",
   applying: "يجري التطبيق…",

@@ -44,7 +44,7 @@ export function FlowActivityStrip({
   const summary = flowActivitySummary(runs ?? [], flowId, nowMs, windowMs);
   return (
     <div
-      className={cn(EXPLORER_STRIP_CLASS, "px-2")}
+      className={cn(EXPLORER_STRIP_CLASS, "gap-2 px-2")}
       data-slot="flow-activity-strip"
       data-kind={summary.kind}
       aria-label="Recent activity"

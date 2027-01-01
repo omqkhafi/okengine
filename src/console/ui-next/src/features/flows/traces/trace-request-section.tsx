@@ -270,6 +270,10 @@ export function TraceRequestSection({
                     jsonSlot="trace-response-json"
                     fill={responseFills}
                   />
+                ) : responseStatus === undefined && !hasResponseHeaders ? (
+                  <p className="px-2 py-2 text-[11px] text-muted-foreground">
+                    This run returned no body.
+                  </p>
                 ) : null}
               </div>
             </div>

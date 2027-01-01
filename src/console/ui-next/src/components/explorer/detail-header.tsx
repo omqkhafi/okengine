@@ -59,7 +59,8 @@ export function DetailHeader({
           <span className="w-px shrink-0 self-stretch bg-border/60" aria-hidden />
         </div>
       ) : null}
-      <div className="flex min-w-0 flex-1 items-center gap-2">
+      {/* Narrow panes clip the identity instead of drawing it over the actions. */}
+      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
         <span
           className={cn(
             EXPLORER_ICON_CLASS,
@@ -71,12 +72,16 @@ export function DetailHeader({
         >
           {icon}
         </span>
-        <h2 className={cn(DETAIL_TITLE_CLASS, "leading-none")}>{title}</h2>
+        <h2 className={cn(DETAIL_TITLE_CLASS, "min-w-16 leading-none")}>{title}</h2>
         {badge ? (
-          <div className="flex min-w-0 shrink-0 items-center gap-2 leading-none">{badge}</div>
+          <div className="flex min-w-0 items-center gap-2 overflow-hidden leading-none whitespace-nowrap">
+            {badge}
+          </div>
         ) : null}
         {subtitle ? (
-          <div className="flex min-w-0 items-center gap-1.5 leading-none">{subtitle}</div>
+          <div className="flex min-w-0 items-center gap-1.5 overflow-hidden leading-none whitespace-nowrap">
+            {subtitle}
+          </div>
         ) : null}
       </div>
       {actions ? <div className="flex h-full shrink-0 items-stretch">{actions}</div> : null}

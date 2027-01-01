@@ -17,6 +17,7 @@ import {
   EXPLORER_STRIP_CLASS,
   SECTION_HEAD_CLASS,
 } from "@/components/explorer/explorer-chrome.ts";
+import { reviewErrorText } from "@/lib/review-error.ts";
 
 /** One SSE frame from `GET /agent/runs/:runId/events`. */
 export interface AgentFollowFrame {
@@ -106,12 +107,17 @@ export function AiRunsPanel({
   const [reasons, setReasons] = useState<Record<string, string>>({});
   const [follow, setFollow] = useState<readonly string[]>([]);
   const [following, setFollowing] = useState(false);
+  /** An empty list says so only once it has been read. */
+  const [loaded, setLoaded] = useState(false);
 
   const reload = useCallback(async () => {
     const list = await agentRunsList();
     if (list.data) setRuns(list.data.runs);
     const queue = await agentApprovalsList();
     if (queue.data) setRows(queue.data.rows);
+    const failed = list.error ?? queue.error;
+    if (failed) setNotice(reviewErrorText(failed));
+    else setLoaded(true);
   }, []);
 
   useEffect(() => {
@@ -119,6 +125,9 @@ export function AiRunsPanel({
   }, [reload]);
 
   const selected = runs.find((run) => run.id === agentRunId) ?? null;
+  const shown = runs.filter(
+    (run) => query.length === 0 || run.agent.includes(query) || run.id.includes(query),
+  );
 
   useEffect(() => {
     if (!following || !agentRunId) return;
@@ -161,17 +170,14 @@ export function AiRunsPanel({
   async function approve(row: AgentApprovalRow): Promise<void> {
     const parsed = parseApprovalArgs(argsText[row.id] ?? "");
     if (!parsed.ok) {
-      setNotice("ValidationError");
+      setNotice("Edited args must be valid JSON.");
       return;
     }
     const result = await agentApprovalApprove({
       id: row.id,
       ...(parsed.value !== undefined ? { args: parsed.value } : {}),
     });
-    if (result.error?.code === "Conflict") setNotice("Conflict");
-    else if (result.error?.code === "JournalLeaseBusy") setNotice("JournalLeaseBusy");
-    else if (result.error) setNotice(result.error.code);
-    else setNotice(null);
+    setNotice(result.error ? reviewErrorText(result.error) : null);
     await reload();
   }
 
@@ -180,10 +186,7 @@ export function AiRunsPanel({
       id: row.id,
       ...(reasons[row.id] ? { reason: reasons[row.id] } : {}),
     });
-    if (result.error?.code === "Conflict") setNotice("Conflict");
-    else if (result.error?.code === "JournalLeaseBusy") setNotice("JournalLeaseBusy");
-    else if (result.error) setNotice(result.error.code);
-    else setNotice(null);
+    setNotice(result.error ? reviewErrorText(result.error) : null);
     await reload();
   }
 
@@ -193,36 +196,37 @@ export function AiRunsPanel({
         <span className={`${SECTION_HEAD_CLASS} px-2.5`}>Agent runs</span>
         <span className={EXPLORER_COUNT_CLASS}>{runs.length}</span>
       </div>
+      {loaded && shown.length === 0 ? (
+        <p className="px-2.5 py-2 text-xs text-muted-foreground">
+          {runs.length === 0 ? "No agent has run yet." : "No agent run matches the filter."}
+        </p>
+      ) : null}
       <ul>
-        {runs
-          .filter(
-            (run) => query.length === 0 || run.agent.includes(query) || run.id.includes(query),
-          )
-          .map((run) => (
-            <li key={run.id}>
-              <button
-                type="button"
-                className={EXPLORER_ROW_CLASS}
-                data-slot="agent-run-row"
-                data-status={run.status}
-                data-selected={run.id === agentRunId ? "true" : "false"}
-                onClick={() => onSelectRun(run.id === agentRunId ? null : run.id)}
-              >
-                <span className="min-w-0 flex-1 truncate">{run.agent}</span>
-                <span className={EXPLORER_COUNT_CLASS}>{run.status}</span>
-                <span className={EXPLORER_COUNT_CLASS} data-slot="agent-run-stop">
-                  {run.stopReason ?? "—"}
-                  {run.error ? ` · ${run.error}` : ""}
-                </span>
-                <span className={EXPLORER_COUNT_CLASS}>{run.steps}</span>
-                <span className={EXPLORER_COUNT_CLASS}>{run.cost}</span>
-                <span className={EXPLORER_COUNT_CLASS}>{tokenLabel(run)}</span>
-                <span className="truncate font-mono text-[10px] text-muted-foreground">
-                  {run.threadId ?? ""}
-                </span>
-              </button>
-            </li>
-          ))}
+        {shown.map((run) => (
+          <li key={run.id}>
+            <button
+              type="button"
+              className={EXPLORER_ROW_CLASS}
+              data-slot="agent-run-row"
+              data-status={run.status}
+              data-selected={run.id === agentRunId ? "true" : "false"}
+              onClick={() => onSelectRun(run.id === agentRunId ? null : run.id)}
+            >
+              <span className="min-w-0 flex-1 truncate">{run.agent}</span>
+              <span className={EXPLORER_COUNT_CLASS}>{run.status}</span>
+              <span className={EXPLORER_COUNT_CLASS} data-slot="agent-run-stop">
+                {run.stopReason ?? "—"}
+                {run.error ? ` · ${run.error}` : ""}
+              </span>
+              <span className={EXPLORER_COUNT_CLASS}>{run.steps}</span>
+              <span className={EXPLORER_COUNT_CLASS}>{run.cost}</span>
+              <span className={EXPLORER_COUNT_CLASS}>{tokenLabel(run)}</span>
+              <span className="truncate font-mono text-[10px] text-muted-foreground">
+                {run.threadId ?? ""}
+              </span>
+            </button>
+          </li>
+        ))}
       </ul>
       {selected ? (
         <div data-slot="agent-run-detail">
@@ -311,6 +315,11 @@ export function AiRunsPanel({
       {notice ? (
         <p className="px-2.5 py-1 text-xs" data-slot="approval-notice">
           {notice}
+        </p>
+      ) : null}
+      {loaded && rows.length === 0 ? (
+        <p className="px-2.5 py-2 text-xs text-muted-foreground">
+          No tool call is waiting for approval.
         </p>
       ) : null}
       <ul>

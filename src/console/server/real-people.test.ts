@@ -36,7 +36,10 @@ afterEach(async () => {
 });
 
 /** An app with a real sign-in, and a `POST /write` that needs `notes:write`. */
-async function hostWithConsole(name: string, kind: "plain" | "tenants" | "none" = "plain") {
+async function hostWithConsole(
+  name: string,
+  kind: "plain" | "tenants" | "header-tenants" | "none" = "plain",
+) {
   resetBindings();
   resetFlowSeq();
   const cwd = await mkdtemp(join(tmpdir(), "oke-real-people-"));
@@ -52,7 +55,7 @@ export const apiKeys = createApiKeyStore();
 const write = gate.scope("notes:write");
 export const save = on(
   http.post("/write").gate(write),
-  flow("notes.write", { do: () => ({ ok: true }) }),
+  flow("notes.write", { do: (_, fx) => ({ ok: true, tenant: fx.tenant.id }) }),
 );
 export const app = oke({
   name: ${JSON.stringify(name)},
@@ -61,8 +64,8 @@ export const app = oke({
       kind === "none"
         ? ""
         : `auth: { secret: "real-people-pepper", identities, apiKeyStore: apiKeys, http: false${
-            kind === "tenants"
-              ? `, tenant: { roles: roles({ owner: ["notes:write"], viewer: [] }) }`
+            kind === "tenants" || kind === "header-tenants"
+              ? `, tenant: { ${kind === "header-tenants" ? `source: "header", required: true, ` : ""}roles: roles({ owner: ["notes:write"], viewer: [] }) }`
               : ""
           } },`
     }
@@ -182,8 +185,8 @@ describe("the Console shows only what the app has", () => {
 });
 
 /** Ann is a viewer and Bo the owner of the tenant Acme. */
-async function acme() {
-  const booted = await hostWithConsole("real-people", "tenants");
+async function acme(kind: "tenants" | "header-tenants" = "tenants") {
+  const booted = await hostWithConsole("real-people", kind);
   await ann(booted.identities);
   await createUserWithPassword(booted.identities, {
     id: "u_bo",
@@ -265,6 +268,26 @@ describe("a user key and a call as a user are a real user's", () => {
       });
     expect((await as("u_bo")).data?.status).toBe(200);
     expect((await as("u_ann")).data?.status).toBe(403);
+  });
+
+  test("call as a user keeps their tenant when the app reads it from a header", async () => {
+    const booted = await acme("header-tenants");
+    const called = await booted.console<Called>("/console/flows/invoke", {
+      flowId: "notes.write",
+      body: {},
+      asUserId: "u_bo",
+      asTenantId: "t_acme",
+    });
+    expect(called.data?.status).toBe(200);
+    expect(JSON.stringify(called.data)).toContain('"tenant":"t_acme"');
+    // Ann's role there gives no write, the same as over HTTP.
+    const viewer = await booted.console<Called>("/console/flows/invoke", {
+      flowId: "notes.write",
+      body: {},
+      asUserId: "u_ann",
+      asTenantId: "t_acme",
+    });
+    expect(viewer.data?.status).toBe(403);
   });
 
   test("an app with no sign-in has no users; calling through a Gate still works", async () => {

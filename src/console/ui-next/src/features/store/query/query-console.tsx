@@ -166,6 +166,8 @@ export function QueryConsole({
 
   const [rows, setRows] = useState<readonly QueryResultRow[] | null>(null);
   const [meta, setMeta] = useState<string | null>(null);
+  /** Set by a write: an empty result there does not mean nothing matched. */
+  const [emptyText, setEmptyText] = useState<string | null>(null);
   const [executed, setExecuted] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [kvPending, setKvPending] = useState(false);
@@ -286,6 +288,7 @@ export function QueryConsole({
     readonly nextMeta: string | null;
     readonly nextError: string | null;
     readonly started: number;
+    readonly emptyText?: string;
   }): void => {
     const durationMs = Math.max(0, Date.now() - options.started);
     setSets([]);
@@ -294,6 +297,7 @@ export function QueryConsole({
     setMeta(options.nextMeta ? `${options.nextMeta} · ${durationMs}ms` : `${durationMs}ms`);
     setExecuted(options.sqlText);
     setError(options.nextError);
+    setEmptyText(options.emptyText ?? null);
     record({
       at: Date.now(),
       storeRef: store?.ref ?? "",
@@ -312,6 +316,7 @@ export function QueryConsole({
     setRows(set?.rows ?? null);
     setError(set?.error ?? null);
     setMeta(set?.meta ?? null);
+    setEmptyText(null);
     setExecuted(set?.executed ?? next.map((row) => row.executed).join("\n") ?? null);
   };
 
@@ -438,6 +443,8 @@ export function QueryConsole({
       nextMeta: `\u2068${data.preview ? locale.text.wouldChange(affected) : locale.text.changed(affected)}\u2069`,
       nextError: null,
       started,
+      // With no rows affected, the plain words are true.
+      ...(affected > 0 ? { emptyText: locale.text.noReturnedRows } : {}),
     });
   };
 
@@ -1185,6 +1192,7 @@ export function QueryConsole({
                 error={error}
                 pending={pending}
                 meta={meta}
+                emptyText={emptyText}
                 executed={executed}
                 executedLanguage={isSql ? "sql" : "kv"}
                 storeRef={store?.ref}
@@ -1203,6 +1211,7 @@ export function QueryConsole({
           error={error}
           pending={pending}
           meta={meta}
+          emptyText={emptyText}
           executed={executed}
           executedLanguage={isSql ? "sql" : "kv"}
           storeRef={store?.ref}

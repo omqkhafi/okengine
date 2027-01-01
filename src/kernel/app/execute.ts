@@ -235,7 +235,10 @@ async function executeInLocale(
       ...(gateConfig.auth?.tenant && gateConfig.auth.tenantStore
         ? (loadAppTenant().w(
             3,
-            gateConfig.auth.tenant,
+            // A trusted invoke names its tenant: its request carries no header or host of one.
+            extras?.trustedInvoke === true && extras.principal?.tenantId
+              ? { ...gateConfig.auth.tenant, source: "claim" }
+              : gateConfig.auth.tenant,
             gateConfig.auth.tenantStore,
             flowTenantScoped,
             flowDef.plane,

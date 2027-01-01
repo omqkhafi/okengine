@@ -5,6 +5,7 @@
 
 import type { JSX } from "react";
 import { Button } from "@/components/ui/button";
+import { firstClick } from "@/lib/first-click.ts";
 import type { StoreLocale } from "../lib/store-text.ts";
 
 /** A preview waiting for Apply, or the outcome of an applied write. */
@@ -70,7 +71,7 @@ export function SqlWriteNotice({
             size="sm"
             className="h-6 px-2 text-[11px]"
             disabled={pending}
-            onClick={onApply}
+            onClick={firstClick(onApply)}
             data-slot="store-query-apply"
           >
             {pending ? text.applying : text.apply}
