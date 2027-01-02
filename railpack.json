@@ -1,0 +1,30 @@
+{
+  "$schema": "https://schema.railpack.com",
+  "steps": {
+    "build": {
+      "commands": [
+        { "src": ".", "dest": "." },
+        "bun run --cwd site build",
+        "cp -r site/.next/static site/.next/standalone/site/.next/static",
+        "cp -r site/public site/.next/standalone/site/public"
+      ]
+    }
+  },
+  "deploy": {
+    "inputs": [
+      {
+        "step": "packages:mise",
+        "include": [
+          "/mise/shims",
+          "/mise/installs",
+          "/usr/local/bin/mise",
+          "/etc/mise/config.toml",
+          "/root/.local/state/mise"
+        ]
+      },
+      { "step": "build", "include": ["site/.next/standalone"] }
+    ],
+    "startCommand": "bun --smol site/.next/standalone/site/server.js",
+    "variables": { "HOSTNAME": "0.0.0.0", "PORT": "3000" }
+  }
+}

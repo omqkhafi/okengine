@@ -21,6 +21,7 @@ export const DATA_INPUTS: readonly DataInput[] = [
       ".github/workflows/deploy-site.yml",
       ".github/workflows/release.yml",
       "site/Dockerfile",
+      "railpack.json",
       "site/vercel.json",
     ],
     tests: ["scripts/deploy-ref.test.ts"],
