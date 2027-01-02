@@ -19,7 +19,7 @@ export type DevShutdownHandles = Awaited<ReturnType<typeof startDevWatchers>> & 
   readonly restoreWarn: () => void;
   readonly restoreProcessEnv: () => void;
   readonly bootBoard: ReturnType<typeof createAnchoredBoard>;
-  readonly autoPushRunner: Awaited<ReturnType<typeof createSchemaAutoPush>>;
+  readonly autoPushRunner: Awaited<ReturnType<typeof createSchemaAutoPush>>["runner"];
   readonly consoleServer: DevConsoleHandle;
   readonly mcpServer: DevMcpHandle | null;
   readonly docsMcpServer: DevMcpHandle | null;

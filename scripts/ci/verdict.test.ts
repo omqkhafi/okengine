@@ -13,6 +13,7 @@ const OUT = {
   redis: "false",
   site: "false",
   pack: "false",
+  starters: "false",
 };
 const ok: Need = { result: "success" };
 const skip: Need = { result: "skipped" };
@@ -25,6 +26,7 @@ const needs = (over: Record<string, Need> = {}, out: Record<string, string> = {}
   redis: skip,
   site: skip,
   pack: skip,
+  starters: skip,
   ...over,
 });
 

@@ -715,6 +715,99 @@ describe("oke dev hot reload", () => {
   }, 60_000);
 });
 
+describe("oke dev app that stops booting", () => {
+  let session: DevSession | undefined;
+
+  afterEach(() => {
+    session?.stop();
+    session = undefined;
+  });
+
+  /** The `/ping` version served now, or `undefined` while nothing answers. */
+  async function version(base: string): Promise<string | undefined> {
+    const res = await fetch(`${base}/ping`).catch(() => undefined);
+    if (res === undefined || res.status !== 200) return undefined;
+    return ((await res.json()) as { data: { version: string } }).data.version;
+  }
+
+  /** Poll until {@link version} answers `wanted`. */
+  async function until(base: string, wanted: string | undefined): Promise<void> {
+    const deadline = Date.now() + 20_000;
+    while ((await version(base)) !== wanted) {
+      if (Date.now() > deadline) throw new Error(`/ping never answered ${String(wanted)}`);
+      await Bun.sleep(50);
+    }
+  }
+
+  test("a route without a gate, then a missing import: each comes back on the fix", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "oke-dev-recover-"));
+    await writePingApp(dir, "v1");
+    const result = await runDev({
+      stdinIsTTY: false,
+      cwd: dir,
+      appPort: 0,
+      consolePort: 0,
+      mcpPort: 0,
+      ...stubSurfaces(),
+    });
+    expect(result.code).toBe(0);
+    session = result.session;
+    const base = `http://127.0.0.1:${session!.appPort}`;
+    await until(base, "v1");
+
+    // Boot refuses a route with no gate and no `.public()`.
+    const ping = join(dir, "src/flows/ping.ts");
+    const good = await Bun.file(ping).text();
+    await Bun.write(ping, good.replaceAll(".public()", ""));
+    await until(base, undefined);
+    await writePingApp(dir, "v2");
+    await until(base, "v2");
+
+    // The file it imports is not there yet: creating it is the fix.
+    const app = join(dir, "src/app.ts");
+    const appText = await Bun.file(app).text();
+    await Bun.write(app, `import "./later.ts";\n${appText}`);
+    await until(base, undefined);
+    await Bun.write(join(dir, "src/later.ts"), "export {}\n");
+    await until(base, "v2");
+  }, 60_000);
+
+  test("a failed first push stops oke dev before the app starts", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "oke-dev-first-push-"));
+    await writePingApp(dir, "v1");
+    await Bun.write(
+      join(dir, "oke.config.ts"),
+      `export default { images: { store: { sql: "postgres:18-alpine" } } };\n`,
+    );
+    const writes: string[] = [];
+    let started = 0;
+    const result = await runDev({
+      stdinIsTTY: false,
+      cwd: dir,
+      appPort: 0,
+      consolePort: 0,
+      mcpPort: 0,
+      ...stubSurfaces(),
+      ...stubCompose({ noDbPush: false }),
+      write: (text) => {
+        writes.push(text);
+      },
+      dbPush: async () => {
+        throw new Error("okm needs the postgres package");
+      },
+      startApp: async () => {
+        started++;
+        return { stop() {} };
+      },
+    });
+
+    session = result.session;
+    expect(result.code).toBe(1);
+    expect(started).toBe(0);
+    expect(writes.join("")).toContain("okm needs the postgres package");
+  }, 60_000);
+});
+
 describe("oke dev syncAdoptBarrel atomic write", () => {
   test("default path regenerates index.ts and leaves no .tmp behind", async () => {
     const dir = await mkdtemp(join(tmpdir(), "oke-dev-adopt-atomic-"));

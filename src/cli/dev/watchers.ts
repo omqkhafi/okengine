@@ -12,6 +12,7 @@ import { createDebouncedRunner } from "../db-auto-push.ts";
 import type { createDevSchemaFacts } from "../dev-schema-facts.ts";
 import type { DevBoardState } from "./board.ts";
 import { formatDevSchemaSyncFailure } from "./schema.ts";
+import { createDevSchemaGate } from "./schema-gate.ts";
 import type { DevOptions, DevWatchFn } from "./types.ts";
 import {
   CLIENT_REGEN_DEBOUNCE_MS,
@@ -26,7 +27,8 @@ export interface SchemaPushState {
 }
 
 /**
- * The debounced `okm push` (or injected `dbPush`) after a schema change.
+ * The debounced `okm push` (or injected `dbPush`) after a schema change, and the
+ * same push for the app child to wait on before it boots new code.
  *
  * @param args - Session inputs
  */
@@ -48,24 +50,34 @@ export async function createSchemaAutoPush(args: {
       })
     : undefined;
 
-  const autoPushRunner = createDebouncedRunner(async () => {
-    if (!autoPushEnabled) return;
+  const push = async (): Promise<boolean> => {
     options.onDbAutoPush?.(pushState.lastSchemaFilename);
     if (okmodelPush !== undefined && options.dbPush === undefined && schemaFacts.okmodel()) {
       const result = await okmodelPush("okm push (schema change)");
       write(formatStatusLine(result.line, termColorEnabled(), result.ok ? undefined : "error"));
-      return;
+      return result.ok;
     }
-    if (options.dbPush === undefined) return;
+    if (options.dbPush === undefined) return true;
     write(formatStatusLine("oke db push (schema change)"));
     try {
-      await options.dbPush(cwd);
+      return (await options.dbPush(cwd)) === 0;
     } catch (err) {
       // Dev-loop stays up (next save retries) — but definition errors must not look like a quiet skip.
       write(formatDevSchemaSyncFailure(err, "watch"));
+      return false;
     }
+  };
+
+  const gate = createDevSchemaGate({
+    cwd,
+    touches: (path) => schemaFacts.touches(path),
+    extraDir: () => schemaFacts.extraWatchDir(),
+    push: autoPushEnabled ? push : async () => true,
   });
-  return autoPushRunner;
+  // The session's first push already ran: only a later change pushes again.
+  await gate.settled();
+
+  return { gate, runner: createDebouncedRunner(() => gate.ensure()) };
 }
 
 /**

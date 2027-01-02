@@ -396,15 +396,18 @@ export function formatCdPath(targetDir: string): string {
  * Post-scaffold next-steps block — shared by interactive and flag-driven paths.
  *
  * @param result - Successful scaffold result (only `label` + `targetDir` are read)
+ * @param installed - `bun install` already ran, so it is not a next step
  */
-export function nextStepsText(result: Pick<ScaffoldResult, "label" | "targetDir">): string {
+export function nextStepsText(
+  result: Pick<ScaffoldResult, "label" | "targetDir">,
+  installed = false,
+): string {
   return `
 Scaffolded ${result.label} → ${result.targetDir}
 
 Next steps:
 
-  cd ${formatCdPath(result.targetDir)}
-  bun install
+  cd ${formatCdPath(result.targetDir)}${installed ? "" : "\n  bun install"}
   bun run dev                # app :6530 · Console :6533 · MCP :6535
                              # Windows: bunx oke dev  (PowerShell has no local oke on PATH)
 
@@ -1150,7 +1153,7 @@ async function runScaffold(
       if (interactive) log.success("Installed.");
     }
 
-    const message = nextStepsText(result);
+    const message = nextStepsText(result, runPostScaffold && install);
     if (interactive) {
       note(
         [

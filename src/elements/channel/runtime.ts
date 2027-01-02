@@ -41,6 +41,7 @@ import {
   type IngestOutcomeInput,
   type ReceiptLedger,
 } from "./receipts.ts";
+import { maskEmail } from "./mask.ts";
 import { createSuppressionStore, type SuppressionStore } from "./suppression.ts";
 import {
   deliverOtpAcrossChannels,
@@ -50,6 +51,19 @@ import {
 } from "./otp-delivery.ts";
 
 export type { TemplateCatalog } from "./declare.ts";
+
+/**
+ * Print why a send was refused, under `oke dev` only. An address in the reason is masked.
+ *
+ * @param template - Template name
+ * @param why - The driver's or the runtime's reason
+ */
+function reportRefusedSend(template: string, why: string): void {
+  if (process.env.OKE_DEV_REQUEST_LOG !== "1") return;
+  console.warn(
+    `channel: "${template}" was not sent — ${why.replace(/[^\s<>()"']+@[^\s<>()"',;]+/g, maskEmail)}`,
+  );
+}
 
 /**
  * Resolve driver-reported egress for a provider label in a fallback chain.
@@ -656,6 +670,8 @@ export function createChannelRuntime(options: CreateChannelRuntimeOptions = {}):
         acceptLanguage: opts.acceptLanguage,
         defaultLocale,
       });
+      const why = suppressed.reason === "opted-out" ? "opted out" : "prior hard bounce";
+      reportRefusedSend(template, why);
       const receipt: DeliveryReceipt = {
         id: crypto.randomUUID(),
         template,
@@ -666,7 +682,7 @@ export function createChannelRuntime(options: CreateChannelRuntimeOptions = {}):
         status,
         attempts: [],
         at: now(),
-        error: suppressed.reason === "opted-out" ? "opted out" : "prior hard bounce",
+        error: why,
       };
       receipts.record(receipt);
       await persistReceipts();
@@ -675,6 +691,7 @@ export function createChannelRuntime(options: CreateChannelRuntimeOptions = {}):
         messageId: receipt.id,
         driverId: "suppression",
         attempts: [],
+        error: why,
       };
     }
 
@@ -737,6 +754,17 @@ export function createChannelRuntime(options: CreateChannelRuntimeOptions = {}):
       attempts = sendResult.attempts;
     }
 
+    // A refused send says why: on the result, on the receipt, and on the `oke dev` terminal.
+    if (!result.ok) {
+      const why = attempts
+        .map((a) => a.error)
+        .filter(Boolean)
+        .join("; ");
+      const error = result.error ?? (why || "the transport refused the message");
+      result = { ...result, error };
+      reportRefusedSend(template, error);
+    }
+
     let status: DeliveryStatus;
     if (result.ok) {
       status = attempts.filter((a) => !a.ok).length > 0 ? "fallback" : "sent";
@@ -756,16 +784,7 @@ export function createChannelRuntime(options: CreateChannelRuntimeOptions = {}):
       driverId: result.driverId,
       attempts,
       at: now(),
-      ...(result.ok
-        ? {}
-        : {
-            error:
-              result.error ??
-              attempts
-                .map((a) => a.error)
-                .filter(Boolean)
-                .join("; "),
-          }),
+      ...(result.ok ? {} : { error: result.error }),
     });
     await persistReceipts();
 

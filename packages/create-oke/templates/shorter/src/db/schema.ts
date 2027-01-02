@@ -8,7 +8,7 @@
  * After a change, `oke dev` pushes it; for production run `oke db generate`
  * and commit the migration.
  */
-import { okeAuthTables, okeConsoleTables, okeTables } from "okengine/tables";
+import { okeAuthTables, okeConsoleTables, okeTables, okeVaultTables } from "okengine/tables";
 import { schema } from "okmodel/pg";
 import { columnTenancy } from "okmodel/tenancy";
 
@@ -20,7 +20,14 @@ export { daily, links };
 
 export const appSchema = schema({
   casing: "snake",
-  tables: [...okeTables, ...okeAuthTables, ...okeConsoleTables, links, daily],
+  tables: [
+    ...okeTables,
+    ...okeVaultTables,
+    ...okeAuthTables,
+    ...okeConsoleTables,
+    links,
+    daily,
+  ],
   tenancy: columnTenancy({ key: "tenantId", type: "text" }),
 });
 

@@ -102,6 +102,7 @@ describe("publish workflow", () => {
       "postgres",
       "redis",
       "pack",
+      "starters",
       "site",
       "ci",
     ];
@@ -125,6 +126,7 @@ describe("publish workflow", () => {
     expect(ciYml).not.toContain("bun run budgets");
     expect(ciYml).toContain("bun run gate:scan");
     expect(ciYml).toContain("bun run gate:pack");
+    expect(ciYml).toContain("bun run check:starters");
     expect(ciYml).toContain("bun run site:build");
     expect(ciYml).toContain("bun install --frozen-lockfile");
     expect(ciYml).not.toContain("--jsr-only");

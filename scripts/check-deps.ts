@@ -8,12 +8,14 @@
  *    imports excluded) names a package declared in `dependencies`,
  *    `optionalDependencies`, `peerDependencies` or `devDependencies`. Code that
  *    ships in the tarball (`src/`, outside tests and the bundled Console SPA)
- *    must not rely on a `devDependency`.
+ *    must not rely on a `devDependency`, nor on an optional peer that is not in
+ *    {@link OPT_IN_PEERS}: `bun add okengine` does not install one.
  * 2. OKModel adapters. Each `okmodel/<subpath>` that `src/` imports resolves
  *    to files inside the installed package. Those files import the driver
  *    (`postgres`, `pg`, `@electric-sql/pglite`, ...). The driver is an optional
  *    peer of `okmodel`, so `bun install` does not add it: this repo must
- *    declare it, or removing it breaks the Postgres suites only in CI.
+ *    declare it, or removing it breaks the Postgres suites only in CI. The same
+ *    {@link OPT_IN_PEERS} rule applies to it.
  *
  * Usage:
  *   bun scripts/check-deps.ts
@@ -30,6 +32,7 @@ export interface Manifest {
   readonly dependencies?: Record<string, string>;
   readonly optionalDependencies?: Record<string, string>;
   readonly peerDependencies?: Record<string, string>;
+  readonly peerDependenciesMeta?: Record<string, { readonly optional?: boolean }>;
   readonly devDependencies?: Record<string, string>;
 }
 
@@ -38,6 +41,34 @@ export interface Finding {
   readonly pkg: string;
   readonly reason: string;
 }
+
+/**
+ * Optional peers a user opts into: the code behind each one runs only when the
+ * app picks that feature or driver, and says what to install when it is absent.
+ * A package a default app needs belongs in `dependencies`, not here.
+ */
+export const OPT_IN_PEERS: ReadonlySet<string> = new Set([
+  "@aws-sdk/client-kms", // KMS unseal
+  "@aws-sdk/client-secrets-manager", // managed vault provider
+  "@azure/identity", // managed vault provider
+  "@azure/keyvault-secrets", // managed vault provider
+  "@duckdb/node-api", // runs queries; the starters declare it
+  "@electric-sql/pglite", // `pglite` driver (tests)
+  "@electric-sql/pglite-pgvector", // `pglite` driver (tests)
+  "@google-cloud/secret-manager", // managed vault provider
+  "@neondatabase/serverless", // serverless Postgres transport
+  "ajv", // Manifest validation
+  "ajv-formats", // Manifest validation
+  "pg", // `pg` transport
+  "react", // `okengine/client-react`
+  "zod", // Zod schemas
+]);
+
+/** How a package is declared. */
+export type Declared = "runtime" | "optional-peer" | "dev";
+
+const NOT_INSTALLED =
+  "an optional peer that `bun add okengine` does not install (move it to dependencies, or list it in OPT_IN_PEERS)";
 
 const transpiler = new Bun.Transpiler({ loader: "ts" });
 const tsxTranspiler = new Bun.Transpiler({ loader: "tsx" });
@@ -91,10 +122,16 @@ export function aliasPrefixes(root: string): string[] {
 }
 
 /** Which package.json section each package name is declared in. */
-export function declared(...manifests: readonly Manifest[]): Map<string, "runtime" | "dev"> {
-  const out = new Map<string, "runtime" | "dev">();
+export function declared(...manifests: readonly Manifest[]): Map<string, Declared> {
+  const out = new Map<string, Declared>();
   for (const m of manifests) {
-    for (const section of ["dependencies", "optionalDependencies", "peerDependencies"] as const) {
+    for (const name of Object.keys(m.peerDependencies ?? {})) {
+      out.set(
+        name,
+        m.peerDependenciesMeta?.[name]?.optional === true ? "optional-peer" : "runtime",
+      );
+    }
+    for (const section of ["dependencies", "optionalDependencies"] as const) {
       for (const name of Object.keys(m[section] ?? {})) out.set(name, "runtime");
     }
   }
@@ -121,7 +158,7 @@ function isAlias(specifier: string, aliases: readonly string[]): boolean {
 export function checkFile(
   file: string,
   source: string,
-  decl: ReadonlyMap<string, "runtime" | "dev">,
+  decl: ReadonlyMap<string, Declared>,
   selfName: string,
   aliases: readonly string[] = [],
 ): Finding[] {
@@ -139,6 +176,8 @@ export function checkFile(
         reason:
           "shipped code imports a devDependency (move it to dependencies or peerDependencies)",
       });
+    } else if (where === "optional-peer" && shipped && !OPT_IN_PEERS.has(pkg)) {
+      findings.push({ file, pkg, reason: `shipped code imports ${NOT_INSTALLED}` });
     }
   }
   return findings;
@@ -189,7 +228,7 @@ function packagesBehind(entry: string): Set<string> {
 export function checkAdapters(
   root: string,
   sources: ReadonlyMap<string, string>,
-  decl: ReadonlyMap<string, "runtime" | "dev">,
+  decl: ReadonlyMap<string, Declared>,
 ): Finding[] {
   const findings: Finding[] = [];
   const reported = new Set<string>();
@@ -213,14 +252,19 @@ export function checkAdapters(
         ),
       );
       for (const needed of packagesBehind(entry)) {
-        if (!peers.has(needed) || decl.has(needed)) continue;
+        if (!peers.has(needed)) continue;
+        const where = decl.get(needed);
+        const missing = where === undefined;
+        if (!missing && (where !== "optional-peer" || OPT_IN_PEERS.has(needed))) continue;
         const key = `${imp.path}>${needed}`;
         if (reported.has(key)) continue;
         reported.add(key);
         findings.push({
           file,
           pkg: needed,
-          reason: `required by "${imp.path}" (${relative(root, entry)}) but not declared in package.json`,
+          reason: `required by "${imp.path}" (${relative(root, entry)}) ${
+            missing ? "but not declared in package.json" : `and declared only as ${NOT_INSTALLED}`
+          }`,
         });
       }
     }

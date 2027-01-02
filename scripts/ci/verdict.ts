@@ -23,6 +23,7 @@ export const PLANNED: Readonly<Record<string, (out: Readonly<Record<string, stri
     redis: (out) => out.redis === "true",
     site: (out) => out.site === "true",
     pack: (out) => out.pack === "true",
+    starters: (out) => out.starters === "true",
   };
 
 /**

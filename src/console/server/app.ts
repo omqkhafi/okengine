@@ -2,6 +2,7 @@
  * ConsoleApp — operator-plane app built on `createClient<ConsoleApp>`.
  */
 
+import { undeclared } from "../../kernel/element-registries.ts";
 import { resolve } from "node:path";
 import { memorySignalDriver } from "../../drivers/signal-memory.ts";
 import { signal } from "../../elements/signal/declare.ts";
@@ -454,7 +455,7 @@ export async function bindManifestSignalBus(state: ConsoleState): Promise<void> 
       schema: s.schema,
       optional: s.optional,
     };
-    const decl =
+    const decl = undeclared(() =>
       s.delivery === "live"
         ? signal.live(name, {
             ...opts,
@@ -462,7 +463,8 @@ export async function bindManifestSignalBus(state: ConsoleState): Promise<void> 
           })
         : s.delivery === "broadcast"
           ? signal.broadcast(name, opts)
-          : signal.once(name, opts);
+          : signal.once(name, opts),
+    );
     runtime.register(decl);
   }
   state.signalBus = await runtime.start();

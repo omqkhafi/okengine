@@ -27,6 +27,23 @@ describe("check-deps", () => {
     expect(checkFile("src/x.test.ts", src, decl, "self").map((f) => f.pkg)).toEqual(["c"]);
   });
 
+  test("an optional peer is not enough for shipped code unless a user opts into it", () => {
+    const decl = declared({
+      peerDependencies: { postgres: "1", zod: "1" },
+      peerDependenciesMeta: { postgres: { optional: true }, zod: { optional: true } },
+    });
+    const src = `import "postgres"; import "zod";`;
+    expect(checkFile("src/x.ts", src, decl, "self").map((f) => f.pkg)).toEqual(["postgres"]);
+    expect(checkFile("src/x.test.ts", src, decl, "self")).toEqual([]);
+  });
+
+  test("the Postgres driver ships with the package: a new app needs it for `oke db`", () => {
+    const pkg = JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf8")) as {
+      dependencies: Record<string, string>;
+    };
+    expect(pkg.dependencies["postgres"]).toBeDefined();
+  });
+
   test("this repo declares everything it imports, adapter drivers included", () => {
     expect(run()).toEqual([]);
   });

@@ -38,6 +38,7 @@ import {
   PACK_INPUTS,
   PACK_PROVES,
   SITE_INPUTS,
+  STARTER_INPUTS,
   WIRING,
 } from "./inputs.ts";
 import weights from "./weights.json" with { type: "json" };
@@ -96,6 +97,7 @@ const globs = (patterns: readonly string[]) => {
 const ignored = globs(IGNORED);
 const packInput = globs(PACK_INPUTS);
 const siteInput = globs(SITE_INPUTS);
+const starterInput = globs(STARTER_INPUTS);
 const scans = new Set(ALWAYS_SCANS);
 
 /** @param path - Repo-relative path */
@@ -128,6 +130,8 @@ export interface Plan {
   readonly redis: readonly string[];
   readonly site: boolean;
   readonly pack: boolean;
+  /** The starters job (`check:starters`). */
+  readonly starters: boolean;
   /** perf-report Level 1 (size and dependencies). */
   readonly perfSize: boolean;
   /** A PERF.md hot path changed, so Level 2 has something to measure. */
@@ -268,6 +272,7 @@ export function makePlan(input: PlanInput): Plan {
   let typecheck = false;
   let site = "";
   let pack = "";
+  let starters = "";
   let perfSize = "";
   let perfBench = false;
   const changed = input.changed ?? [];
@@ -275,11 +280,11 @@ export function makePlan(input: PlanInput): Plan {
   if (input.full !== undefined) {
     reach = input.full;
     typecheck = true;
-    site = pack = input.full;
+    site = pack = starters = input.full;
   } else if (input.changed === null) {
     reachAll("the diff could not be computed");
     typecheck = true;
-    site = pack = perfSize = "the diff could not be computed";
+    site = pack = starters = perfSize = "the diff could not be computed";
   }
 
   if (input.full === undefined && input.changed !== null) {
@@ -327,6 +332,7 @@ export function makePlan(input: PlanInput): Plan {
 
       if (packInput(file) || isShipped(file)) pack ||= `${file} changed`;
       if (siteInput(file)) site ||= `${file} changed`;
+      if (starterInput(file)) starters ||= `${file} changed`;
       if (isShipped(file)) perfSize ||= "shipped source changed";
       if (/\.(?:ts|tsx)$/.test(file) || /(?:^|\/)tsconfig[\w.]*\.json$|^turbo\.json$/.test(file)) {
         typecheck = true;
@@ -416,7 +422,8 @@ export function makePlan(input: PlanInput): Plan {
     postgres: postgres.length > 0 ? `${postgres.length} suites` : "no selected test needs a server",
     redis: redis.length > 0 ? `${redis.length} suites` : "no selected test needs Redis",
     site: site || "nothing the site builds from changed",
-    pack: pack || "no tarball or starter input changed",
+    pack: pack || "no tarball input changed",
+    starters: starters || "nothing a new app is made from changed",
     "perf-report":
       input.full !== undefined
         ? "pull requests only"
@@ -435,6 +442,7 @@ export function makePlan(input: PlanInput): Plan {
     redis,
     site: site !== "",
     pack: pack !== "",
+    starters: starters !== "",
     perfSize: perfSize !== "",
     perfBench,
     why,
@@ -497,6 +505,7 @@ export function outputs(plan: Plan): string {
     redis_files: plan.redis.join(" "),
     site: plan.site,
     pack: plan.pack,
+    starters: plan.starters,
     perf: plan.full === null && (plan.perfSize || plan.perfBench),
     perf_size: plan.perfSize,
   };
@@ -515,6 +524,7 @@ export function summary(plan: Plan): string {
     redis: plan.redis.length > 0,
     site: plan.site,
     pack: plan.pack,
+    starters: plan.starters,
     "perf-report": plan.full === null && (plan.perfSize || plan.perfBench),
   };
   const lines = ["## CI plan", ""];

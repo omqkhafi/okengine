@@ -75,6 +75,9 @@ export function quickSteps(
   }
   if (plan.site) skipped.push(`Site build runs in CI (bun run site:build): ${plan.why.site}`);
   if (plan.pack) skipped.push(`Pack job runs in CI (bun run gate:pack): ${plan.why.pack}`);
+  if (plan.starters) {
+    skipped.push(`Starters job runs in CI (bun run check:starters): ${plan.why.starters}`);
+  }
   return { steps, skipped };
 }
 

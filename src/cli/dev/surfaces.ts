@@ -77,11 +77,11 @@ export function resolveSurfaceServers(args: {
   readonly seedManifest: Manifest | null | undefined;
   readonly runsIngestSecret: string;
   readonly consoleVite: ConsoleViteHandle | null;
+  /** Push a changed schema before the app child boots new code. */
+  readonly beforeBoot: () => Promise<void>;
 }) {
   const { options, cwd, write, loadedConfig, seedManifest, runsIngestSecret, consoleVite } = args;
-  const startApp: NonNullable<DevOptions["startApp"]> =
-    options.startApp ?? ((entryPath, appEnv) => startAppHot(cwd, entryPath, appEnv));
-
+  const { beforeBoot } = args;
   const serveConsole =
     options.serveConsole ??
     (async (port) => {
@@ -167,6 +167,15 @@ export function resolveSurfaceServers(args: {
         );
       }
     });
+
+  const startApp: NonNullable<DevOptions["startApp"]> =
+    options.startApp ??
+    ((entryPath, appEnv) =>
+      startAppHot(cwd, entryPath, appEnv, {
+        beforeBoot,
+        onRestart: (url) => void regen(url.origin),
+        write,
+      }));
 
   return { startApp, serveConsole, serveMcpSurface, serveDocsMcpSurface, regen };
 }

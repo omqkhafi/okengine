@@ -247,6 +247,8 @@ an `outcome_unknown` error, which no layer retries; at the request boundary it i
 | -------------------------------------------- | ------- | ------------------------------------------------------------------------------------------ |
 | `fx.send(template, { to?, data?, via?, … })` | `send`  | `via` orders fallback; `locale` / `profileLocale` / `acceptLanguage` feed the locale chain |
 
+`fx.send` answers `{ ok }`, and `{ ok: false, error }` when nothing was delivered: a driver refusal, a suppressed recipient, a medium with no driver. `oke dev` prints the reason with the address masked.
+
 Omit locale opts and the send uses `fx.locale`. Dry runs record _would have fired_ and never
 contact a provider. Bodies live on `.template({ catalog })` (`{{field}}`, not ICU — see
 [Channel](/docs/elements/channel)).

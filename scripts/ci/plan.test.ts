@@ -118,6 +118,26 @@ describe("selection", () => {
     expect(planOf(tree, ["tools/x.ts"]).reach).toBe("unknown source file: tools/x.ts");
   });
 
+  test("the starters job runs for what a new app is made from, and on a full run", () => {
+    const tree = memory({
+      ...GRAPH,
+      "src/cli/dev.ts": "export const dev = 1;",
+      "src/tables/index.ts": "export const tables = 1;",
+      "packages/create-oke/templates/blank/src/app.ts": "export {};",
+    });
+    for (const file of [
+      "src/cli/dev.ts",
+      "src/tables/index.ts",
+      "packages/create-oke/templates/blank/src/app.ts",
+      "package.json",
+    ]) {
+      expect([file, planOf(tree, [file]).starters]).toEqual([file, true]);
+    }
+    expect(planOf(tree, ["src/a/leaf.ts"]).starters).toBe(false);
+    expect(planOf(tree, null, { full: "release run (v1.0.0)" }).starters).toBe(true);
+    expect(outputs(planOf(tree, ["src/cli/dev.ts"]))).toContain("starters=true\n");
+  });
+
   test("a docs change starts lint alone", () => {
     const plan = planOf(memory({ ...GRAPH, "CONTRIBUTING.md": "hi" }), ["CONTRIBUTING.md"]);
     expect(outputs(plan)).toContain("test=[]\npostgres=[]\n");

@@ -196,7 +196,7 @@ export interface ChannelSendResult {
   readonly messageId: string;
   readonly driverId: string;
   readonly attempts: readonly ChannelAttempt[];
-  /** Why nothing was tried: no driver serves the medium. */
+  /** Why the send failed or nothing was tried. Set on every `ok: false` from the runtime. */
   readonly error?: string;
   /** Present when an email transport returned a sently {@link SendResult}. */
   readonly mail?: SendResult;

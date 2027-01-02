@@ -31,7 +31,7 @@ drivers first, never vendor SDKs inside `do`.
 import { channel } from "okengine";
 import { z } from "zod";
 
-const mail = channel.email({ from: "Shorter <shorter@localhost>" });
+const mail = channel.email({ from: "Shorter <shorter@example.com>" });
 
 export const linkCreatedMail = mail.template("link-created", {
   description: "Short URL delivered to the demo inbox",
@@ -81,7 +81,7 @@ export const onCreated = on(
   flow("links.onCreated", {
     do: async (payload, fx) => {
       await fx.send(linkCreatedMail, {
-        to: "you@localhost",
+        to: "you@example.com",
         data: {
           id: payload.id,
           code: payload.code,

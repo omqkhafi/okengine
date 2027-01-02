@@ -42,7 +42,7 @@ export const reach = on(
       const total = owners.reduce((sum, o) => sum + o.clicks, 0);
 
       await fx.send(reachDigestMail, {
-        to: "you@localhost",
+        to: "you@example.com",
         data: { day, total, owners },
       });
       return { day, total, owners };

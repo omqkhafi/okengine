@@ -8,7 +8,7 @@ import { channel } from "okengine";
 import { z } from "zod";
 
 /** Demo inbox — console locally, Mailpit SMTP in docker. */
-const mail = channel.email({ from: "Shorter <shorter@localhost>" });
+const mail = channel.email({ from: "Shorter <shorter@example.com>" });
 
 /** Fired when a link is created (console driver locally · SMTP in docker). */
 export const linkCreatedMail = mail.template("link-created", {

@@ -59,6 +59,7 @@ jobs:
       redis_files: ${{ steps.plan.outputs.redis_files }}
       site: ${{ steps.plan.outputs.site }}
       pack: ${{ steps.plan.outputs.pack }}
+      starters: ${{ steps.plan.outputs.starters }}
       perf: ${{ steps.plan.outputs.perf }}
       perf_size: ${{ steps.plan.outputs.perf_size }}
     steps:
@@ -288,7 +289,7 @@ jobs:
           TEST_FILES: ${{ needs.changes.outputs.redis_files }}
         run: bun scripts/ci/run-tests.ts
 
-  # Tarball contents, npm and JSR publish dry-runs, and the create-oke starters.
+  # Tarball contents and npm and JSR publish dry-runs.
   pack:
     name: pack
     runs-on: ubuntu-24.04
@@ -319,8 +320,43 @@ jobs:
             sleep $((attempt * 10))
           done
           exit 1
-      - name: Pack, publish dry-run and starters
+      - name: Pack and publish dry-run
         run: bun run gate:pack
+
+  # A new app from the packed tarballs, and its first `bun run dev`.
+  starters:
+    name: starters
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    needs: changes
+    timeout-minutes: 30
+    if: needs.changes.outputs.starters == 'true'
+    steps:
+      - name: Checkout
+        id: checkout
+        continue-on-error: true
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Checkout (retry)
+        if: steps.checkout.outcome == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Install
+        run: |
+          for attempt in 1 2 3; do
+            bun install --frozen-lockfile && exit 0
+            echo "bun install attempt $attempt failed" >&2
+            sleep $((attempt * 10))
+          done
+          exit 1
+      - name: Starters from the tarballs, up to a reloaded oke dev
+        run: bun run check:starters
 
   site:
     name: site
@@ -419,7 +455,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    needs: [changes, lint, typecheck, test, postgres, redis, pack, site]
+    needs: [changes, lint, typecheck, test, postgres, redis, pack, starters, site]
     if: ${{ always() }}
     steps:
       - name: Checkout

@@ -28,6 +28,7 @@ export async function syncSchemaAtBoot(args: {
   if (options.manifest === undefined) await schemaFacts.refresh();
   // One-shot schema sync for the compose (`dev`) profile: `okm push`.
   let schemaPushOk = options.noDbPush === true;
+  let schemaPushFailed = false;
   if (!options.noDbPush) {
     const { syncDevSchema } = await import("../dev-schema-sync.ts");
     const configEnv = "dev" as const;
@@ -51,11 +52,15 @@ export async function syncSchemaAtBoot(args: {
         write(formatStatusLine(`oke db push (dev) ${result.code === 0 ? "ok" : "failed"}`));
       }
       schemaPushOk = result.code === 0;
+      schemaPushFailed = result.code !== 0;
     } catch (err) {
       write(formatDevSchemaSyncFailure(err, "boot"));
+      schemaPushFailed = !isBenignDevSchemaEnvSkip(
+        err instanceof Error ? err.message : String(err),
+      );
     }
   }
-  return { schemaFacts, schemaPushOk };
+  return { schemaFacts, schemaPushOk, schemaPushFailed };
 }
 
 /**

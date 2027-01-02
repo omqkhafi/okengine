@@ -149,16 +149,20 @@ describe("vault backend defaults", () => {
       const vaultRel = id === "shorter" ? "src/core/vault.ts" : "src/vault.ts";
       const vault = readFileSync(join(resolveTemplateDir(id), vaultRel), "utf8");
       expect(vault, id).toContain('vault.secret("DATABASE_URL"');
-      expect(vault, id).toContain('vault.config("OKE_APP_URL"');
-      expect(vault, id).toContain('vault.config("PUBLIC_API_URL"');
-      expect(vault, id).toContain('dev: "http://127.0.0.1:6530"');
-      expect(vault, id).not.toMatch(/PUBLIC_API_URL[\s\S]*?dev:\s*""/);
+      // Every contract is required when production boots: no development-only value.
+      expect(vault, id).not.toMatch(
+        /vault\.\w+\("(OKE_STORE_SQL_URL|MAILPIT_UI_URL|MAINTENANCE_MODE)"/,
+      );
       expect(vault, id).toContain("vault.fromDocker");
       const app = readFileSync(join(resolveTemplateDir(id), "src/app.ts"), "utf8");
       expect(vault, id).not.toContain("APP_WEBHOOK_SECRET");
       expect(vault, id).toContain("export const APP_VAULT");
       expect(app, id).toContain("secrets: APP_VAULT");
     }
+    // Shorter builds its short URLs on the public origin; blank reads none.
+    const shorter = readFileSync(join(resolveTemplateDir("shorter"), "src/core/vault.ts"), "utf8");
+    expect(shorter).toContain('vault.config("PUBLIC_API_URL"');
+    expect(shorter).toContain('dev: "http://127.0.0.1:6530"');
   });
 
   test("managed vault does not pin a compose image", () => {

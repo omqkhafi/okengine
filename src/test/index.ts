@@ -10,6 +10,7 @@ export {
   type TestAi,
   type TestApi,
   type TestApiCall,
+  type TestApiFor,
   type TestApp,
   type TestAuth,
   type TestCallOptions,

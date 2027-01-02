@@ -7,6 +7,12 @@
 import type { ChannelMessage } from "../../drivers/channel-types.ts";
 import type { NamedRef } from "./refs.ts";
 
+/** What `fx.send` answers. A refused send is `ok: false` with the reason in `error`. */
+export interface FxSendResult {
+  readonly ok: boolean;
+  readonly error?: string;
+}
+
 /** Options for {@link Fx.send}. */
 export interface FxSendOptions {
   readonly to?: string;

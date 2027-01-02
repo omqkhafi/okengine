@@ -1018,6 +1018,9 @@ describe("non-TTY CLI", () => {
       expect(nextStepsText(result)).toContain("bunx oke");
       expect(nextStepsText(result)).not.toContain("bun run web");
       expect(nextStepsText(result)).toContain("bun install");
+      // `--yes` already installed: the next step is not to install again.
+      expect(nextStepsText(result, true)).not.toContain("bun install");
+      expect(nextStepsText(result, true)).toContain("bun run dev");
       expect(nextStepsText(result)).toContain("oke.omqkhafi.dev");
     } finally {
       rmSync(root, { recursive: true, force: true });
