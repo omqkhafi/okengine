@@ -165,11 +165,8 @@ export async function serveConsole(
 
   // Console serve defaults to `test` drivers when compose isn't up; pass
   // `env: "dev"` only with compose URLs (or memory overrides) available.
-  // Never inherit `OKE_DOCKER=1` from `oke dev` into capability minting —
-  // Console operator flows don't stamp Manifest effects, and docker+dev
-  // would otherwise hard-fail with OKE1020 on the first undeclared flow
-  // (`console.setup.status`). Compose URLs for Manifest panels bind via
-  // `bindManifest*` below, not this boot's driver map.
+  // Never inherit `OKE_DOCKER=1` from `oke dev`: Compose URLs for Manifest
+  // panels bind via `bindManifest*` below, not this boot's driver map.
   const env = options.env ?? "test";
   await handle.app.boot({
     env: env === "dev" || env === "test" || env === "prod" ? env : "test",

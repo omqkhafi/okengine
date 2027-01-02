@@ -68,7 +68,7 @@ describe("cors plugin — preflight", () => {
 
     const res = await app.fetch(new Request("http://localhost/x", { method: "OPTIONS" }));
     expect(res.status).toBe(405);
-    expect(res.headers.get("allow")).toBe("GET");
+    expect(res.headers.get("allow")).toBe("GET, HEAD");
   });
 
   test("reflects request headers by default, honors configured lists and maxAge", async () => {

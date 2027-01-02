@@ -514,7 +514,7 @@ describe("console boot under oke dev compose env", () => {
     else process.env.OKE_PGLITE_URL = prevPglite;
   });
 
-  test("docker:true + env:dev hard-fails OKE1020 on undeclared console flows", async () => {
+  test("docker:true + env:dev boots: Console flows declare their effects", async () => {
     const cwd = await mkdtemp(join(tmpdir(), "oke-console-docker-strict-"));
     const handle = createConsoleApp({
       cwd,
@@ -523,7 +523,8 @@ describe("console boot under oke dev compose env", () => {
     });
     await expect(
       handle.app.boot({ env: "dev", docker: true, config: isolatedDevConfig }),
-    ).rejects.toThrow(/OKE1020/);
+    ).resolves.toBeDefined();
+    await handle.app.stop();
   });
 
   test("docker:false + env:dev boots even when OKE_DOCKER=1 (serveConsole contract)", async () => {
