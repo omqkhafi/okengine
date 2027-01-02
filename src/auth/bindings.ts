@@ -275,6 +275,7 @@ export function createAuthHttpBindings(
 
   const refresh = flow("auth.refresh", {
     plane: "user",
+    effects: {},
     do: async (input) => {
       try {
         const live = ctx.liveScopes;
@@ -305,6 +306,7 @@ export function createAuthHttpBindings(
 
   const revoke = flow("auth.revoke", {
     plane: "user",
+    effects: {},
     do: async (input) => {
       if (input.refreshToken) {
         // Revoking an unknown token is a no-op; a store that cannot answer is
@@ -323,6 +325,7 @@ export function createAuthHttpBindings(
 
   const me = flow("auth.me", {
     plane: "user",
+    effects: {},
     do: async (_input, fx) => {
       const userId = fx.auth.userId;
       if (!userId) return fail("AuthFailed", { reason: "unauthenticated" });
@@ -369,6 +372,7 @@ export function createAuthHttpBindings(
 
     const signInEmail = flow("auth.signInEmail", {
       plane: "user",
+      effects: {},
       do: async (input) => {
         // Rate limit is Gate KV (`signInRate` on the binding) — shared across
         // instances when `drivers.store.kv` is redis. No process-local email bag.
@@ -390,6 +394,7 @@ export function createAuthHttpBindings(
 
     const signUpEmail = flow("auth.signUpEmail", {
       plane: "user",
+      effects: {},
       do: async (input) => {
         try {
           const user = await createUserWithPassword(identities, {

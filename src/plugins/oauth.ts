@@ -124,6 +124,7 @@ export function oauth(options: OAuthOptions = {}) {
 
   const start = flow("auth.oauthStart", {
     plane: "user",
+    effects: {},
     do: async (input) => {
       const p = providers.find((c) => c.id === input.provider);
       if (!p) return fail("AuthFailed", { reason: "provider_disabled" });
@@ -263,6 +264,7 @@ export function oauth(options: OAuthOptions = {}) {
 
   const linkStart = flow("auth.oauthLinkStart", {
     plane: "user",
+    effects: {},
     do: async (input, fx) => {
       const currentUserId = fx.auth.userId;
       if (!currentUserId) return fail("AuthFailed", { reason: "unauthenticated" });

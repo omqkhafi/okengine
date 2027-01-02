@@ -107,7 +107,11 @@ export async function runDockerDerive(
     });
 
     if (!options.dryRun) {
-      await writeDerivedFiles(result, outDir, { writeStackEnv: false });
+      await writeDerivedFiles(result, outDir, {
+        writeStackEnv: false,
+        // The compose file's build context: the project, or a flat outDir itself.
+        contextDir: composeDir === "." ? outDir : cwd,
+      });
     }
 
     write(`oke docker: wrote ${result.files.length} file(s) → ${composeDir}/\n`);

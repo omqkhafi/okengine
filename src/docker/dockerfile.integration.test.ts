@@ -76,6 +76,8 @@ console.log("listening", server.port);
 `,
         );
 
+        await Bun.write(join(dir, ".env.local"), "OKE_CONTEXT_KEY=development\n");
+
         // No lockfile — adjust Dockerfile install for the fixture.
         const derived = deriveInfrastructure({
           images: { "store.sql": "postgres:18-alpine" },
@@ -114,6 +116,10 @@ console.log("listening", server.port);
         if (buildCode !== 0) {
           console.error(buildOut, buildErr);
         }
+
+        // The development secrets stay on the host.
+        const listed = Bun.spawnSync(["docker", "run", "--rm", "--entrypoint", "ls", tag, "-a"]);
+        expect(listed.stdout.toString()).not.toContain(".env.local");
 
         const name = `oke-fixture-run-${Date.now()}`;
         const run = Bun.spawn(["docker", "run", "-d", "--name", name, "-p", "0:6530", tag], {

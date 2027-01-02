@@ -222,6 +222,7 @@ export function twoFactor(opts: TwoFactorOptions = {}): PluginDef {
 
   const enable = flow("auth.twoFactorEnable", {
     plane: "user",
+    effects: {},
     do: async (_input, fx) => {
       const userId = fx.auth.userId;
       if (!userId) return fail("AuthFailed", { reason: "unauthenticated" });
@@ -261,6 +262,7 @@ export function twoFactor(opts: TwoFactorOptions = {}): PluginDef {
 
   const verify = flow("auth.twoFactorVerify", {
     plane: "user",
+    effects: {},
     do: async (input) => {
       const now = runtime.now();
       const refused = () => fail("AuthFailed", { reason: "invalid_credentials" });
@@ -408,6 +410,7 @@ export function twoFactor(opts: TwoFactorOptions = {}): PluginDef {
 
   const confirmChange = flow("auth.twoFactorConfirmChange", {
     plane: "user",
+    effects: {},
     do: async (input, fx) => {
       const userId = fx.auth.userId;
       if (!userId) return fail("AuthFailed", { reason: "unauthenticated" });
@@ -495,6 +498,7 @@ export function twoFactor(opts: TwoFactorOptions = {}): PluginDef {
 
   const disable = flow("auth.twoFactorDisable", {
     plane: "user",
+    effects: {},
     do: async (_input, fx) => {
       const userId = fx.auth.userId;
       if (!userId) return fail("AuthFailed", { reason: "unauthenticated" });

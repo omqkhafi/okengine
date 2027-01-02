@@ -38,6 +38,11 @@ export async function handleFetch(state: AppState, request: Request): Promise<Re
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
 
+  // HEAD is GET without the body (RFC 9110 §9.3.2), unless a route declares it.
+  if (method === "HEAD" && !router.match(method, url.pathname)) {
+    return withoutBody(await handleFetch(state, new Request(request, { method: "GET" })));
+  }
+
   const respond = async (response: Response): Promise<Response> => {
     if (method === "QUERY" || response.headers.get("allow")?.includes("QUERY")) {
       response.headers.set("accept-query", '"application/json"');
@@ -145,6 +150,7 @@ export async function handleFetch(state: AppState, request: Request): Promise<Re
     }
     const allowed = router.allowedMethods(url.pathname);
     if (allowed.length > 0) {
+      if (allowed.includes("GET") && !allowed.includes("HEAD")) allowed.push("HEAD");
       return respond(
         new Response("Method Not Allowed", {
           status: 405,
@@ -217,4 +223,17 @@ export async function handleFetch(state: AppState, request: Request): Promise<Re
   });
 
   return respond(await encodeExecuteResult(result));
+}
+
+/**
+ * The same status and headers with no body. The body is cancelled unread: it may
+ * never end. `Content-Length` is there only when GET set it (RFC 9110 §8.6).
+ *
+ * @param response - The GET response
+ */
+function withoutBody(response: Response): Response {
+  const { body, headers, status } = response;
+  // Not awaited: a source that is slow to stop must not hold the answer.
+  body?.cancel().catch(() => {});
+  return new Response(null, { status, headers });
 }

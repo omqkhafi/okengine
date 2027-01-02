@@ -47,6 +47,7 @@ export const DATA_INPUTS: readonly DataInput[] = [
       "src/shared/zod.test.ts",
       "src/test/export-bundle.test.ts",
       "packages/create-oke/src/local-okengine.test.ts",
+      "src/docker/docker.test.ts",
     ],
   },
   {
@@ -61,6 +62,7 @@ export const DATA_INPUTS: readonly DataInput[] = [
       "packages/create-oke/src/transform.test.ts",
       "packages/create-oke/src/ai-setup/apply.test.ts",
       "src/runs/duckdb.test.ts",
+      "src/docker/dockerignore.test.ts",
       "scripts/publish.gate.test.ts",
     ],
   },

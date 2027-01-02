@@ -176,6 +176,10 @@ export function createConsoleApp(options: CreateConsoleAppOptions = {}): Console
       },
     });
 
+  // Console flows act on the Console's own state and reach no app resource through
+  // `fx`. Declaring that keeps boot from opening a token for them and saying so.
+  for (const { flow } of app.bindings) Object.assign(flow, { effects: flow.effects ?? {} });
+
   return { app, state, routes };
 }
 

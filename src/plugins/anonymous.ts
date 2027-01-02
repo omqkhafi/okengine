@@ -41,6 +41,7 @@ export function anonymous(opts: AnonymousPluginOptions = {}): PluginDef {
 
   const signIn = flow("auth.signInAnonymous", {
     plane: "user",
+    effects: {},
     do: async () => {
       let userId: string;
       try {

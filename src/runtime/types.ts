@@ -11,6 +11,9 @@
 /** Default application listen port (O·K·E mnemonic). */
 export const APP_PORT = 6530;
 
+/** Set on an app handed to `serve`, so `oke start` does not serve it a second time. */
+export const SERVED = Symbol.for("oke.served");
+
 /** Default Console listen port (O·K·E mnemonic). */
 export const CONSOLE_PORT = 6533;
 

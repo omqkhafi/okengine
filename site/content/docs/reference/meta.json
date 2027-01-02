@@ -4,6 +4,7 @@
   "pages": [
     "index",
     "cli",
+    "production",
     "configuration",
     "environment-variables",
     "fx",

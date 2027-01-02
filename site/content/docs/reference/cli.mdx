@@ -93,8 +93,10 @@ framework stub; the second emits your app's migrations (OKModel SQL under `migra
 ```bash
 oke docker --prod       # derive production Compose
 oke build --target bun  # bundle your code; packages stay in node_modules
-oke start               # production entry (Docker CMD)
+oke start               # boot and serve src/app.ts (Docker CMD)
 ```
+
+From a starter to a running server: [Production](/docs/reference/production).
 
 </Tab>
 
@@ -128,7 +130,7 @@ Override app / console / mcp listen ports in `oke.config.ts` `ports` — see
 | ------------ | -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `dev`        | Watch · hot reload · Console · client types (Docker Compose)   | `--docker\|-d [roles]`, `--no-db-push`, `--entry\|-e`                                                                                                     |
 | `test`       | Run bun test with PGLite test posture                          |                                                                                                                                                           |
-| `start`      | Production entry (Docker CMD)                                  | `--entry\|-e`, `--port\|-p`                                                                                                                               |
+| `start`      | Boot and serve the app (Docker CMD)                            | `--entry\|-e`, `--port\|-p`                                                                                                                               |
 | `doctor`     | Secrets · ports · schema drift · OKModel database checks       | `--manifest`, `--env`, `--target`, `--diff`, `--before`, `--after`, `--base`, `--json`                                                                    |
 | `check`      | OKModel schema checks (offline; `--database` adds `okm check`) | `--manifest`, `--env`, `--database`, `--target`, `--json`; exit `0` clean · `1` findings · `2` could not run                                              |
 | `stack`      | Preview images / tags / ports (writes nothing)                 | `--config`, `--json`                                                                                                                                      |
@@ -333,7 +335,8 @@ inside the project (`o1`), not the parent `oke` directory.
 
 <Accordion title="oke start: no entry found">
   Set `package.json` `okengine.entry` or `main`, pass `--entry`, or keep a conventional
-  `src/app.ts`. Production imports that module; the app must call `createBunRuntime().serve` itself.
+  `src/app.ts`. `oke start` boots and serves the `app` it exports; an entry that serves by itself is
+  left to do so. See [Production](/docs/reference/production).
 </Accordion>
 
 <Accordion title="Confusion: oke schema generate vs oke db generate">
@@ -368,6 +371,7 @@ inside the project (`o1`), not the parent `oke` directory.
 
 ## Learn more
 
+- [Production](/docs/reference/production) — roles, migrations, variables, image
 - [Configuration](/docs/reference/configuration) — `oke.config.ts` drivers and ports
 - [Environment Variables](/docs/reference/environment-variables) — what Compose writes
 - [Security](/docs/reference/security) — Host / Origin / `allowedHosts`

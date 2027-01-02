@@ -161,6 +161,7 @@ export function magicLink(opts: MagicLinkOptions = {}): PluginDef {
 
   const verify = flow("auth.verifyMagicLink", {
     plane: "user",
+    effects: {},
     do: async (input) => {
       const hash = await hashChallenge(input.token);
       const now = runtime.now();

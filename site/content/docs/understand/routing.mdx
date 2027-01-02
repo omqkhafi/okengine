@@ -498,6 +498,11 @@ inside `on()` — [Clock · Inline or named export](/docs/elements/clock#inline-
 All adopted HTTP bindings go into one matcher. Wrong method on a known path is
 **405** with `Allow`. No match is a bare **404** `Not Found`.
 
+`HEAD` answers wherever `GET` does: the same Flow runs, with the same status and headers
+and no body. `Allow` lists it beside `GET`. An `http.head()` route wins over this.
+The body is cancelled unread, so a stream that never ends still answers. `Content-Length` is
+there only when `GET` set it; a JSON response has none.
+
 | `oke({ router })` | Default | What it does                                                                                                |
 | ----------------- | ------- | ----------------------------------------------------------------------------------------------------------- |
 | `"default"`       | yes     | Compiled RegExp (O(1) static map + per-bucket regex for `:id`). Falls back to Trie when a path includes `*` |

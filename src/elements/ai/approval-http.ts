@@ -124,6 +124,7 @@ export function bindAgentApprovalFlows(adopt: (binding: Binding) => void): void 
   adopt({
     trigger: http.get("/agent/runs/:runId/events").public(),
     flow: flow("oke.agent.follow", {
+      effects: {},
       do: async (input, fx) => followAgentRun(input, fx),
     }),
   });
