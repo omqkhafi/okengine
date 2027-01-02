@@ -12,9 +12,9 @@ Reach for this page when you put a public hostname in front of the app, open Con
 in production, or wire MCP tokens.
 
 <Callout title="The one rule">
-  Pass every public hostname in `allowedHosts` on `createBunRuntime().serve` (and the Console / MCP
-  serve options). Loopback is always allowed; `Origin: null` is always rejected. Failures return
-  **403**.
+  Name every public hostname: `OKE_ALLOWED_HOSTS` under [`oke start`](/docs/reference/production),
+  `allowedHosts` on a `serve` call you write (and the Console / MCP serve options). Loopback is
+  always allowed; `Origin: null` is always rejected. Failures return **403**.
 </Callout>
 
 ## Smallest Example
@@ -24,10 +24,14 @@ in production, or wire MCP tokens.
 <Step>
 ### Serve with an explicit host allow-list
 
-```typescript title="src/app.ts"
+`oke start` serves the app for you and reads the list from `OKE_ALLOWED_HOSTS`
+(comma-separated). In a server file of your own, pass it to `serve`:
+
+```typescript title="src/server.ts"
 import { createBunRuntime } from "okengine/http";
 import { app } from "./app";
 
+await app.boot();
 createBunRuntime().serve(app, {
   port: Number(process.env.PORT ?? 6530),
   hostname: "0.0.0.0",
@@ -114,8 +118,8 @@ never forwarded upstream. Tools declare scopes; writes need confirmation.
 | Defaults | Always includes loopback + listen hostname (unless `0.0.0.0` / `::`) |
 | Extras   | `ServeOptions.allowedHosts` — never replaces the mandatory check     |
 
-`allowedHosts` lives on **serve options**, not in `oke.config.ts`. Pass it wherever
-you call `serve` for **6530**, Console **6533**, and app MCP **6535**.
+`allowedHosts` lives on **serve options**, not in `oke.config.ts`; `oke start` fills it from
+`OKE_ALLOWED_HOSTS`. Pass it wherever you call `serve` for **6530**, Console **6533**, and app MCP **6535**.
 
 ## Console view-as
 

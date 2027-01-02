@@ -1,0 +1,218 @@
+---
+title: "Production"
+description: "Take a starter to production: database roles, migrations, variables, oke start, and the image."
+icon: "RocketLaunch"
+source: "docs/spec/unified-theory.md"
+---
+
+A starter runs in production with `oke start`. It imports `src/app.ts`, boots the exported
+`app` and serves it. You write no server file.
+
+For a developer whose app works under `oke dev` and now needs a real database and host.
+You need PostgreSQL 15 or later, and the services your app uses (Redis and SMTP for the
+starters).
+
+<Callout title="The one rule">
+  Production reads its secrets from the environment you give it. `.env.local` is for development:
+  keep it off the server and out of the image.
+</Callout>
+
+## The five database roles
+
+`okmodel.config.ts` declares one login per kind of work. Each URL is a variable, and the
+password in it is the one the login is created with.
+
+| Role          | Variable               | Does                                   | `oke start` needs it                 |
+| ------------- | ---------------------- | -------------------------------------- | ------------------------------------ |
+| `oke_migrate` | `MIGRATE_DATABASE_URL` | Owns the schema, runs migrations       | No                                   |
+| `oke_app`     | `DATABASE_URL`         | The runtime: DML only, under RLS       | Yes                                  |
+| `oke_vault`   | `VAULT_DATABASE_URL`   | The vault tables of the built-in vault | Yes, with the built-in vault         |
+| `oke_console` | `CONSOLE_DATABASE_URL` | The Console's operator store and edits | No, `oke start` does not run Console |
+| `oke_viewer`  | `VIEWER_DATABASE_URL`  | The Console's reads                    | No                                   |
+
+<Steps>
+
+<Step>
+
+### Create the roles
+
+Set the five URLs, with a different password of at least 16 characters in each, and an admin
+URL for this one command:
+
+```bash
+export DATABASE_URL=postgres://oke_app:<password>@db.internal:5432/app
+export MIGRATE_DATABASE_URL=postgres://oke_migrate:<password>@db.internal:5432/app
+export CONSOLE_DATABASE_URL=postgres://oke_console:<password>@db.internal:5432/app
+export VIEWER_DATABASE_URL=postgres://oke_viewer:<password>@db.internal:5432/app
+export VAULT_DATABASE_URL=postgres://oke_vault:<password>@db.internal:5432/app
+export ADMIN_URL=postgres://postgres:<password>@db.internal:5432/app
+
+bunx --bun okm roles apply --admin-env ADMIN_URL --transfer-schema-ownership
+```
+
+Keep `--bun`: under Node `okm` cannot load a schema that imports `okengine`.
+
+</Step>
+
+<Step>
+
+### Write the migration
+
+On your machine. It needs no database. Commit what it writes under `src/db/migrations/`.
+
+```bash
+bunx --bun oke db generate init
+```
+
+</Step>
+
+<Step>
+
+### Apply it
+
+Before the new version starts, on each release:
+
+```bash
+bunx --bun oke db migrate --env prod
+```
+
+</Step>
+
+<Step>
+
+### Set the variables
+
+| Variable               | When                                                                 |
+| ---------------------- | -------------------------------------------------------------------- |
+| `DATABASE_URL`         | Always                                                               |
+| `VAULT_DATABASE_URL`   | The starters: they use the built-in vault                            |
+| `OKE_CONSOLE_SECRET`   | The starters declare it in their vault contracts                     |
+| `REDIS_URL`            | Redis is the production default for `store.kv`                       |
+| `SMTP_URL`             | SMTP is the production default for `channel.email`                   |
+| `OKE_AUTH_SECRET`      | `gate.auth` is on (`shorter`), at least 32 random characters         |
+| `PUBLIC_API_URL`       | `shorter`: the origin in the short links                             |
+| `OKE_ALLOWED_HOSTS`    | The public host names, comma-separated: `api.example.com`            |
+| `OKE_CONTEXT_KEY`      | Only with a [signed context](/docs/elements/gate/rls#signed-context) |
+| `OKE_VAULT_MASTER_KEY` | Only when you keep values in the built-in vault                      |
+| `PORT`                 | Listen port, `6530` when unset                                       |
+| `OKE_HOSTNAME`         | Listen address, `0.0.0.0` when unset                                 |
+
+A name your app declares with `vault.secret` or `vault.config` must have a value too. Boot
+names the one that is missing.
+
+</Step>
+
+<Step>
+
+### Build and start
+
+```bash
+bunx --bun oke build      # checks the schema facts, writes dist/app.js
+bunx --bun oke start      # serves src/app.ts
+```
+
+`oke start` runs until `SIGTERM` or `SIGINT`. It stops taking connections, gives requests in
+flight 5 seconds, then releases its leases and exits `0`. A failed boot exits `1`.
+
+`GET /_/ready` answers `200` once the app has booted.
+
+</Step>
+
+<Step>
+
+### Or ship the image
+
+```bash
+bunx --bun oke docker     # docker/Dockerfile and .dockerignore
+docker build -t my-app -f docker/Dockerfile .
+docker run -p 6530:6530 --env-file prod.env my-app
+```
+
+The image runs `oke start` on the Bun version `okengine` requires. `.dockerignore` leaves out
+every `.env*` except `.env.example`, `.git`, `.oke`, `node_modules` and the PgDog
+credentials. `prod.env` holds `NAME=value` lines, and `localhost` in it means the container.
+
+Migrations run from the same image:
+
+```bash
+docker run --rm --env-file prod.env my-app oke db migrate --env prod
+```
+
+</Step>
+
+</Steps>
+
+## Your own entry
+
+An entry that serves by itself keeps working: `oke start` sees the server and starts none.
+Point at it with `--entry`, or `package.json` `okengine.entry`.
+
+```typescript title="src/server.ts"
+import { createBunRuntime } from "okengine/http";
+import { app } from "./app";
+
+await app.boot();
+createBunRuntime().serve(app, {
+  port: Number(process.env.PORT ?? 6530),
+  hostname: "0.0.0.0",
+  allowedHosts: ["api.example.com"],
+});
+```
+
+Shutdown is then yours, and `OKE_ALLOWED_HOSTS` and `OKE_HOSTNAME` are not read.
+
+## How a bundle gets its Manifest
+
+The Manifest says which effects each Flow has. `oke build` bundles code and puts no Manifest
+in the bundle: boot reads the project's sources under `OKE_ROOT_DIR` and derives it.
+`oke start` sets `OKE_ROOT_DIR` to the directory you run it in, so run it at the project
+root, with `src/` beside the bundle:
+
+```bash
+bunx --bun oke start --entry dist/app.js
+```
+
+Run a bundle or a server file with plain `bun` and you set it yourself:
+
+```bash
+OKE_ROOT_DIR=. NODE_ENV=production bun src/server.ts
+```
+
+Without it, a Flow that declares no `effects` stops the boot with **OKE1020**.
+
+## Troubleshooting
+
+<Accordions>
+
+<Accordion title="403 Forbidden: unexpected Host header">
+  The public host name is not in `OKE_ALLOWED_HOSTS`. Loopback names are always accepted.
+</Accordion>
+
+<Accordion title="oke start: … served nothing">
+  The entry exports no bootable `app` and opens no server. Export `app` from it, as the starters do,
+  or point `--entry` at the file that does.
+</Accordion>
+
+<Accordion title="OKE1121: The built-in vault needs VAULT_DATABASE_URL">
+  Set it to the `oke_vault` login that `okm roles apply` created.
+</Accordion>
+
+</Accordions>
+
+## Learn more
+
+- [CLI](/docs/reference/cli): every command and flag
+- [Security](/docs/reference/security): Host and Origin checks
+- [Environment Variables](/docs/reference/environment-variables)
+- [Database roles](/docs/elements/store/sql#database-roles)
+
+## Next
+
+<Cards>
+  <Card
+    title="Security"
+    description="Host, Origin, planes, and MCP posture."
+    href="/docs/reference/security"
+  />
+  <Card title="CLI" description="oke and create-oke commands." href="/docs/reference/cli" />
+</Cards>

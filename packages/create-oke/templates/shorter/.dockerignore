@@ -1,0 +1,8 @@
+# Never in the image (`oke docker` writes the same list).
+**/.env*
+!**/.env.example
+**/.git
+**/.oke
+**/node_modules
+**/pgdog/users.toml
+**/pgdog/pgdog.toml

@@ -727,7 +727,8 @@ Standard status code mappings:
 
 <Accordion title="405 Method Not Allowed on valid route">
   The path exists but has not been bound to the requested HTTP verb. The response contains an
-  `Allow` header listing valid methods for that path.
+  `Allow` header listing valid methods for that path. `HEAD` needs no binding: it answers wherever
+  `GET` does, unless you declare `http.head()`.
 </Accordion>
 
 <Accordion title="415 Unsupported Media Type on QUERY">

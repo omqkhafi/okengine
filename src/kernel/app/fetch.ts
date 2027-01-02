@@ -38,6 +38,11 @@ export async function handleFetch(state: AppState, request: Request): Promise<Re
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
 
+  // HEAD is GET without the body (RFC 9110 §9.3.2), unless a route declares it.
+  if (method === "HEAD" && !router.match(method, url.pathname)) {
+    return withoutBody(await handleFetch(state, new Request(request, { method: "GET" })));
+  }
+
   const respond = async (response: Response): Promise<Response> => {
     if (method === "QUERY" || response.headers.get("allow")?.includes("QUERY")) {
       response.headers.set("accept-query", '"application/json"');
@@ -145,6 +150,7 @@ export async function handleFetch(state: AppState, request: Request): Promise<Re
     }
     const allowed = router.allowedMethods(url.pathname);
     if (allowed.length > 0) {
+      if (allowed.includes("GET") && !allowed.includes("HEAD")) allowed.push("HEAD");
       return respond(
         new Response("Method Not Allowed", {
           status: 405,
@@ -217,4 +223,22 @@ export async function handleFetch(state: AppState, request: Request): Promise<Re
   });
 
   return respond(await encodeExecuteResult(result));
+}
+
+/**
+ * The same status and headers with no body. A body that ends is counted for
+ * `Content-Length`; an event stream never ends, so it is cancelled unread.
+ *
+ * @param response - The GET response
+ */
+async function withoutBody(response: Response): Promise<Response> {
+  const { body, headers, status } = response;
+  if (body && headers.get("content-type")?.startsWith("text/event-stream")) {
+    await body.cancel();
+  } else if (body) {
+    let length = 0;
+    for await (const chunk of body) length += chunk.byteLength;
+    headers.set("content-length", String(length));
+  }
+  return new Response(null, { status, headers });
 }

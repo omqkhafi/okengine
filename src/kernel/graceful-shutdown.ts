@@ -78,6 +78,11 @@ export interface InstallGracefulShutdownOptions {
   readonly signals?: readonly NodeJS.Signals[];
   /** Exit after shutdown (default true). */
   readonly exit?: boolean;
+  /**
+   * Wait this long for requests in flight before the app stops. Unset does not
+   * wait (`oke dev`: Ctrl+C is immediate).
+   */
+  readonly drainMs?: number;
 }
 
 /**
@@ -97,7 +102,11 @@ export function installGracefulShutdown(options: InstallGracefulShutdownOptions)
     void (async () => {
       try {
         // Stop accepting new connections first (keep in-flight open).
-        options.handle?.stop(false);
+        const drained = options.handle?.stop(false);
+        // A stream never drains, so the wait has a deadline.
+        if (options.drainMs !== undefined) {
+          await Promise.race([drained, new Promise((r) => setTimeout(r, options.drainMs))]);
+        }
         await releaseInstanceLeases(options.app);
         await options.app.stop();
       } catch (err) {

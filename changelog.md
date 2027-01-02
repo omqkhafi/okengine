@@ -6,9 +6,19 @@ it, so a release is only announced once it is written here.
 
 Upcoming work lives under `## Unreleased`. `bun run bump` promotes that
 section into `## v<version> — <YYYY-MM-DD>`. Every bullet belongs to an
-`### ✨ Added` / `### 💥 Breaking Changes` / `### ♻️ Changed` / `### 🐛 Fixed`
-group (also `### ⚠️ Deprecated` · `### 🔥 Removed` · `### 🔒 Security` when
-needed). Large groups add `####` area headings so the list stays scannable.
+`### ✨ Added
+
+- **`OKE_ALLOWED_HOSTS` and `OKE_HOSTNAME` for `oke start`.** The public host names the app answers to, and the listen address (`0.0.0.0` by default).
+- **A [Production](/docs/reference/production) page.** From a starter to a running server: the five roles, the migration, the variables, `oke start` and the image.`/`### 💥 Breaking Changes`/`### ♻️ Changed`/`### 🐛 Fixed
+
+#### Production
+
+- **`oke start` serves the app.** On a starter it printed the entry and exited `0`. It now boots and serves the `app` the entry exports, stops on `SIGTERM` after the requests in flight, and exits `1` when boot fails. An entry that serves by itself keeps working; before, the command ended its process.
+- **The generated image starts.** `oke docker` used `oven/bun:1.4`, which boot refuses. The tag now comes from `engines.bun`.
+- **The image no longer carries the development secrets.** `oke docker` writes `.dockerignore` (or adds its lines to yours), and the starters ship one: no `.env*` but `.env.example`, no `.git`, `.oke`, `node_modules` or PgDog credentials.
+- **A boot without a Manifest no longer names a Flow you did not write.** The engine's auth, agent, decision and Console Flows declare their effects, so OKE1020 and the open-token notice of `oke dev` leave them out.
+- **`HEAD` answers wherever `GET` does.** It was `405`. Same status and headers, no body; an `http.head()` route wins.`group (also`### ⚠️ Deprecated`·`### 🔥 Removed`·`### 🔒 Security`when
+  needed). Large groups add`####` area headings so the list stays scannable.
 
 ## Unreleased
 

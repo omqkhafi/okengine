@@ -59,9 +59,9 @@ export const OKE_ERROR_TEXT: Readonly<Record<string, OkeErrorText>> = {
   NO_EFFECTS_DECLARED: {
     cause: 'Flow "{flow}" has no declared effects and no Manifest to derive them from.{extract}',
     fix:
-      "Add explicit `effects` to this flow, or boot with a Manifest (`oke build`) / " +
-      "`rootDir` so effects can be derived. If extract failed, ensure `oxc-parser` is " +
-      "installed (okengine dependency). dev+compose/prod refuse an open capability token.",
+      "Add explicit `effects` to this flow, or start it with `oke start` (or set `OKE_ROOT_DIR` " +
+      "to the project root) so effects can be derived. If extract failed, ensure `oxc-parser` " +
+      "is installed (okengine dependency). dev+compose/prod refuse an open capability token.",
   },
   ADOPT_BARREL_STALE: {
     cause: "src/flows/{unit} exists on disk but adopted no flows — the .adopt() barrel is stale.",

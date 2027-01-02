@@ -27,21 +27,14 @@ import { pathToFileURL } from "node:url";
 import { closeSharedPostgresClients } from "../drivers/postgres.ts";
 import { installDevHotGeneration, nextDevEvaluation, takeDevHotGeneration } from "./dev-hot.ts";
 import { DEV_BEFORE_BOOT, DEV_BOOT } from "./dev/reload-protocol.ts";
-import { installGracefulShutdown, type GracefulShutdownApp } from "../kernel/graceful-shutdown.ts";
+import { bootAndServe, isBootableApp, type BootableApp } from "./serve-app.ts";
 import type { Manifest } from "../manifest/types.ts";
 import { createBunRuntime } from "../runtime/bun.ts";
-import { APP_PORT, type FetchApp } from "../runtime/types.ts";
+import { APP_PORT } from "../runtime/types.ts";
 import { formatAppReadyLine } from "../term.ts";
 
 /** Stable Bun.serve id so `--hot` reuses the socket across soft reloads. */
 export const DEV_APP_SERVE_ID = "oke-dev-app";
-
-/** App entry shape — FetchApp plus boot before serve. */
-type BootableApp = FetchApp & {
-  boot(overrides?: { readonly rootDir?: string; readonly manifest?: Manifest }): Promise<unknown>;
-  stop(): Promise<void>;
-  readonly bootResult?: GracefulShutdownApp["bootResult"];
-};
 
 const entry = Bun.env["OKE_ENTRY"];
 if (entry === undefined || entry.length === 0) {
@@ -128,30 +121,25 @@ const mod = (await import(pathToFileURL(absoluteEntry).href).catch(fail)) as {
 };
 const app = mod.app;
 
-if (app === undefined || typeof app.boot !== "function" || typeof app.fetch !== "function") {
+if (!isBootableApp(app)) {
   console.error(`oke dev: ${absoluteEntry} must export app with boot() and fetch()`);
   process.exit(1);
 }
 
-try {
-  await app.boot({
-    rootDir: process.env["OKE_ROOT_DIR"],
-    ...(manifest !== undefined ? { manifest } : {}),
-  });
-} catch (err) {
-  await fail(err);
-}
-const handle = createBunRuntime().serve(app, {
-  port,
-  hostname,
-  id: DEV_APP_SERVE_ID,
-  // Bun 1.5 no longer reads NODE_ENV=development for Bun.serve; say it outright.
-  development: true,
-});
+const { handle, removeSignals } = await bootAndServe(app, {
+  rootDir: process.env["OKE_ROOT_DIR"],
+  ...(manifest !== undefined ? { manifest } : {}),
+  serve: {
+    port,
+    hostname,
+    id: DEV_APP_SERVE_ID,
+    // Bun 1.5 no longer reads NODE_ENV=development for Bun.serve; say it outright.
+    development: true,
+  },
+}).catch(fail);
 release?.(app);
 const { watchDecisionLockfile } = await import("./decision-lock-watch.ts");
 const decisionLockWatch = watchDecisionLockfile(process.env.OKE_ROOT_DIR ?? process.cwd());
-const removeSignals = installGracefulShutdown({ app, handle });
 installDevHotGeneration({
   async dispose() {
     decisionLockWatch.close();

@@ -16,6 +16,7 @@ import {
   formatStackEnv,
 } from "./compose.ts";
 import { emitDockerfile } from "./dockerfile.ts";
+import { ensureDockerignore } from "./dockerignore.ts";
 import { buildCaddyfile } from "./recipes/caddy.ts";
 import { buildNginxConf } from "./recipes/nginx.ts";
 import { buildPgDogToml, buildPgDogUsersToml, PGDOG_CONFIG_DIR } from "./recipes/pgdog.ts";
@@ -179,6 +180,8 @@ export async function writeDerivedFiles(
   outDir: string,
   options: {
     readonly writeStackEnv?: boolean;
+    /** Docker build context. Default: the project root that owns `outDir`. */
+    readonly contextDir?: string;
   } = {},
 ): Promise<readonly string[]> {
   const written: string[] = [];
@@ -192,6 +195,9 @@ export async function writeDerivedFiles(
     mkdirSync(dirname(path), { recursive: true });
     await Bun.write(path, file.content);
     written.push(path);
+  }
+  if (keep.has("Dockerfile")) {
+    await ensureDockerignore(options.contextDir ?? stackEnvProjectRoot(root));
   }
   if (options.writeStackEnv) {
     const envPath = join(stackEnvProjectRoot(root), ".env.local");

@@ -770,7 +770,15 @@ describe("deriveInfrastructure", () => {
   test("Dockerfile CMD is oke start", () => {
     const df = emitDockerfile();
     expect(df).toContain('CMD ["oke", "start"]');
-    expect(df).toContain("oven/bun:1.4");
+  });
+
+  test("the image's Bun satisfies engines.bun", async () => {
+    const pkg = (await Bun.file(join(import.meta.dir, "../../package.json")).json()) as {
+      engines: { bun: string };
+    };
+    const tags = [...emitDockerfile().matchAll(/^FROM oven\/bun:(\S+)/gm)].map((m) => m[1]!);
+    expect(tags).toHaveLength(2);
+    for (const tag of tags) expect(Bun.semver.satisfies(tag, pkg.engines.bun)).toBe(true);
   });
 
   test("writeDerivedFiles never writes compose.override.yml", async () => {

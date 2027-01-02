@@ -116,6 +116,7 @@ export function bindDecisionFlows(adopt: (binding: Binding) => void, manifest: M
 
   const candidate = flow("oke.decisions.candidate", {
     plane: "operator",
+    effects: {},
     do: async (input: { name?: string }, fx) => {
       if (!fx.operator.id) return fx.fail.unauthorized();
       const name = input.name ?? "";
@@ -131,6 +132,7 @@ export function bindDecisionFlows(adopt: (binding: Binding) => void, manifest: M
 
   const labels = flow("oke.decisions.labels", {
     plane: "operator",
+    effects: {},
     do: async (input: { name?: string; tenant?: string }, fx) => {
       if (!fx.operator.id) return fx.fail.unauthorized();
       const name = input.name ?? "";

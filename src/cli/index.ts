@@ -70,7 +70,9 @@ if (cmd === "test") {
 }
 
 if (cmd === "start") {
-  process.exit(await startCli(sub ? [sub, ...rest] : rest));
+  const code = await startCli(sub ? [sub, ...rest] : rest);
+  // No exit on 0: the server holds the process until a signal stops it.
+  if (code !== 0) process.exit(code);
 }
 
 if (cmd === "check") {
@@ -169,6 +171,8 @@ if (cmd === undefined) {
   await maybeLaunchTui();
 }
 
-console.error(`Unknown command: ${cmd}${sub ? ` ${sub}` : ""}`);
-console.error("Run `oke --help` for usage.");
-process.exit(EXIT_USAGE);
+if (cmd !== "start") {
+  console.error(`Unknown command: ${cmd}${sub ? ` ${sub}` : ""}`);
+  console.error("Run `oke --help` for usage.");
+  process.exit(EXIT_USAGE);
+}
