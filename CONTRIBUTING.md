@@ -90,7 +90,7 @@ A new item starts in Triage. An open pull request moves its issue to In review. 
 
 ### Docs site
 
-The site ([oke.omqkhafi.dev](https://oke.omqkhafi.dev)) shows the newest release, not `main`. When the release workflow succeeds, `Deploy site` (`.github/workflows/deploy-vercel.yml`) moves the branch `release` to the tag's commit and Vercel builds it. A merge to `main` and a pull request publish nothing and get no preview. A docs fix therefore goes live with the next release. To publish a tag by hand or go back to an older one, see [`site/README.md`](site/README.md#publishing).
+The site ([oke.omqkhafi.dev](https://oke.omqkhafi.dev)) shows the newest release, not `main`. When the release workflow succeeds, `Deploy site` (`.github/workflows/deploy-site.yml`) builds the image from the tag's commit, pushes it to `ghcr.io/omqkhafi/okengine-site`, and asks Dokploy on our server to pull and run it. A merge to `main` and a pull request publish nothing and get no preview. A docs fix therefore goes live with the next release. To publish a tag by hand or go back to an older one, see [`site/README.md`](site/README.md#publishing).
 
 ## Propose a change
 

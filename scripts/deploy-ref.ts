@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * The commit the docs site may be published from, and the check that it is live.
- * `.github/workflows/deploy-vercel.yml` runs both and moves `release` between them.
+ * `.github/workflows/deploy-site.yml` runs both and builds the image between them.
  *
  * Usage:
  *   bun scripts/deploy-ref.ts                               # plan, from DEPLOY_* variables

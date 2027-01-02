@@ -1,0 +1,104 @@
+# Publishes the docs site from a release. A push to `main` does not run this file.
+#
+# This job builds the image from site/Dockerfile and pushes it to
+# ghcr.io/omqkhafi/okengine-site as <version> and latest. Dokploy on our server
+# pulls `latest` and runs it; the server builds nothing. While the variable
+# DOKPLOY_APP_ID is unset, the image is pushed and nothing is deployed.
+#
+# After the Release workflow succeeds, the image is built from the commit it
+# built. The tag v<package.json version> must point at that commit. A
+# prerelease, or a run whose tag does not exist, leaves the site as it is: the
+# job passes and its summary says why. A manual run takes a v* tag, and refuses
+# a missing tag, a mismatched one, and a prerelease. A tag that has no
+# site/Dockerfile is built with the one on the branch the run uses.
+#
+# After a deploy, the job fetches the production page until it shows that
+# version, for up to 12 minutes.
+
+name: Deploy site
+
+on:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to publish, v plus the package version
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: deploy-site
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: deploy site
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/omqkhafi/okengine-site
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: .bun-version
+      - name: Require a stable release tag
+        id: release
+        env:
+          DEPLOY_EVENT: ${{ github.event_name }}
+          DEPLOY_TAG: ${{ inputs.tag }}
+          DEPLOY_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: bun scripts/deploy-ref.ts
+      - name: Build and push the image
+        if: steps.release.outputs.deploy == 'true'
+        env:
+          SHA: ${{ steps.release.outputs.sha }}
+          VERSION: ${{ steps.release.outputs.version }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/release"
+          git worktree add --detach "$src" "$SHA"
+          # A tag older than this workflow has no image recipe. It gets the one on main.
+          if [ ! -f "$src/site/Dockerfile" ]; then
+            cp site/Dockerfile site/Dockerfile.dockerignore site/next.config.ts "$src/site/"
+          fi
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker build --pull \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$SHA" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            -f "$src/site/Dockerfile" -t "$IMAGE:$VERSION" -t "$IMAGE:latest" "$src"
+          docker push "$IMAGE:$VERSION"
+          docker push "$IMAGE:latest"
+      - name: Deploy on Dokploy
+        if: steps.release.outputs.deploy == 'true' && vars.DOKPLOY_APP_ID != ''
+        env:
+          DOKPLOY_URL: ${{ vars.DOKPLOY_URL }}
+          DOKPLOY_APP_ID: ${{ vars.DOKPLOY_APP_ID }}
+          DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
+        run: |
+          curl --fail-with-body --silent --show-error --max-time 60 \
+            -X POST "$DOKPLOY_URL/api/application.deploy" \
+            -H "x-api-key: $DOKPLOY_API_KEY" \
+            -H "Content-Type: application/json" \
+            -d "{\"applicationId\":\"$DOKPLOY_APP_ID\"}"
+      - name: Confirm the published version
+        if: steps.release.outputs.deploy == 'true' && vars.DOKPLOY_APP_ID != ''
+        env:
+          DEPLOY_VERSION: ${{ steps.release.outputs.version }}
+        run: bun scripts/deploy-ref.ts --confirm
