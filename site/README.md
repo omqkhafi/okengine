@@ -42,6 +42,10 @@ builds the image and pushes it to `ghcr.io/omqkhafi/okengine-site` as
 `main` publishes nothing and a pull request gets no preview.
 [`vercel.json`](vercel.json) keeps Vercel from building `main`.
 
+[`railpack.json`](../railpack.json) is a trial beside this: Dokploy builds it on
+the server with Railpack, with Build Path `/`. It does not change what a release
+publishes: the GHCR image.
+
 Only the `Deploy site` workflow (`.github/workflows/deploy-site.yml`) publishes:
 
 - **On a release.** When the `Release` workflow succeeds, the image is built from
