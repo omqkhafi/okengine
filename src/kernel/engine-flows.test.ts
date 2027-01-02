@@ -27,7 +27,7 @@ describe("engine flows declare effects", () => {
       gate: { auth: { secret: "x".repeat(32), emailAndPassword: { enabled: true } } },
     })
       .plug(oauth({ providers: { github: { clientId: "id" } } }))
-      .plug(twoFactor({ method: "totp" }));
+      .plug(twoFactor());
     await app.boot({ env: "test" });
     try {
       expect(app.bindings.length).toBeGreaterThan(10);
