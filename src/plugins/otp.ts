@@ -568,6 +568,7 @@ export function otp(opts: OtpOptions): PluginDef {
 
   const verify = flow("auth.verifyOtp", {
     plane: "user",
+    effects: {},
     do: async (input) => {
       const email = input.email ? normalizeEmail(input.email) : undefined;
       const phone = input.phone?.trim();

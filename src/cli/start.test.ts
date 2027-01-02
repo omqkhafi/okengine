@@ -135,6 +135,38 @@ ${exported}
     run.child.kill("SIGTERM");
     expect(await run.child.exited).toBe(143);
     expect(run.output()).not.toContain("Backend");
+    expect(run.output().match(/serves by itself/g)).toHaveLength(1);
+  });
+
+  test("serves the app when the entry opens a side server", async () => {
+    const run = start(
+      await project(`${APP}
+const metrics = Bun.serve({ port: 0, fetch: () => new Response("metrics") });
+console.log("metrics on " + metrics.port);
+`),
+    );
+    const metrics = await run.url(/metrics on (\d+)/);
+    const url = await run.url(READY);
+    expect((await fetch(`${url}/ping`)).status).toBe(200);
+    expect(await (await fetch(metrics)).text()).toBe("metrics");
+    expect(run.output()).not.toContain("serves by itself");
+    run.child.kill("SIGTERM");
+    expect(await run.child.exited).toBe(0);
+  });
+
+  test("leaves an entry that listens on PORT with its own Bun.serve", async () => {
+    const probe = Bun.serve({ port: 0, fetch: () => new Response() });
+    const port = probe.port;
+    await probe.stop(true);
+    const run = start(
+      await project(`${APP}
+Bun.serve({ port: Number(process.env.PORT), fetch: () => new Response("own") });
+`),
+      { PORT: String(port) },
+    );
+    await run.until(/serves by itself/);
+    expect(await (await fetch(`http://127.0.0.1:${port}/ping`)).text()).toBe("own");
+    expect(run.output()).not.toContain("Backend");
   });
 
   test("exits non-zero when boot fails", async () => {

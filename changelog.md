@@ -6,19 +6,9 @@ it, so a release is only announced once it is written here.
 
 Upcoming work lives under `## Unreleased`. `bun run bump` promotes that
 section into `## v<version> — <YYYY-MM-DD>`. Every bullet belongs to an
-`### ✨ Added
-
-- **`OKE_ALLOWED_HOSTS` and `OKE_HOSTNAME` for `oke start`.** The public host names the app answers to, and the listen address (`0.0.0.0` by default).
-- **A [Production](/docs/reference/production) page.** From a starter to a running server: the five roles, the migration, the variables, `oke start` and the image.`/`### 💥 Breaking Changes`/`### ♻️ Changed`/`### 🐛 Fixed
-
-#### Production
-
-- **`oke start` serves the app.** On a starter it printed the entry and exited `0`. It now boots and serves the `app` the entry exports, stops on `SIGTERM` after the requests in flight, and exits `1` when boot fails. An entry that serves by itself keeps working; before, the command ended its process.
-- **The generated image starts.** `oke docker` used `oven/bun:1.4`, which boot refuses. The tag now comes from `engines.bun`.
-- **The image no longer carries the development secrets.** `oke docker` writes `.dockerignore` (or adds its lines to yours), and the starters ship one: no `.env*` but `.env.example`, no `.git`, `.oke`, `node_modules` or PgDog credentials.
-- **A boot without a Manifest no longer names a Flow you did not write.** The engine's auth, agent, decision and Console Flows declare their effects, so OKE1020 and the open-token notice of `oke dev` leave them out.
-- **`HEAD` answers wherever `GET` does.** It was `405`. Same status and headers, no body; an `http.head()` route wins.`group (also`### ⚠️ Deprecated`·`### 🔥 Removed`·`### 🔒 Security`when
-  needed). Large groups add`####` area headings so the list stays scannable.
+`### ✨ Added` / `### 💥 Breaking Changes` / `### ♻️ Changed` / `### 🐛 Fixed`
+group (also `### ⚠️ Deprecated` · `### 🔥 Removed` · `### 🔒 Security` when
+needed). Large groups add `####` area headings so the list stays scannable.
 
 ## Unreleased
 
@@ -251,6 +241,11 @@ section into `## v<version> — <YYYY-MM-DD>`. Every bullet belongs to an
 - `oke dev` writes `OKE_CONTEXT_KEY` to `.env.local`; `oke doctor` reports a missing or short key, a key table the app login can reach, and clock skew.
 
 ### ✨ Added
+
+#### Production
+
+- **`OKE_ALLOWED_HOSTS` and `OKE_HOSTNAME` for `oke start`.** The public host names the app answers to, and the listen address (`0.0.0.0` by default).
+- **A [Production](/docs/reference/production) page.** From a starter to a running server: the five roles, the migration, the variables, `oke start` and the image.
 
 #### A new app
 
@@ -655,6 +650,14 @@ section into `## v<version> — <YYYY-MM-DD>`. Every bullet belongs to an
 - Linting runs on Bun's built-in `bun lint --type-aware` instead of the `oxlint` and `oxlint-tsgolint` packages (`lint:repo`, `lint:fix`). `.oxlintrc.json` stays: Bun reads it, and `bun lint --doctor` reports 204 rules native, none in JavaScript. The effective root config is the same 111 rules at the same levels. The gate (`--quiet`, errors only) gives the same result as before, including on an injected `react/jsx-key` error. Warning counts differ on two rules, because Bun's engine is newer than `oxlint` 1.98: `typescript/no-meaningless-void-operator` 40 → 1 and `jsx-a11y/prefer-tag-over-role` 2 → 10 (827 → 796 warnings in all). The type-aware rules run without the `tsgolint` binary. `oxlint` and `oxlint-tsgolint` leave the root `devDependencies`.
 
 ### 🐛 Fixed
+
+#### Production
+
+- **`oke start` serves the app.** On a starter it printed the entry and exited `0`. It now boots and serves the `app` the entry exports, stops on `SIGTERM` after the requests in flight, and exits `1` when boot fails. An entry that serves by itself keeps working; before, the command ended its process. It serves by itself when it passed that app to `createBunRuntime().serve` or listens on `PORT`, and `oke start` says so; a side server (metrics) on another port runs beside the app.
+- **The generated image starts.** `oke docker` used `oven/bun:1.4`, which boot refuses. The tag now comes from `engines.bun`.
+- **The image no longer carries the development secrets.** `oke docker` writes `.dockerignore` (or adds its lines to yours), and the starters ship one: no `.env*` but `.env.example`, no `.git`, `.oke`, `node_modules` or PgDog credentials.
+- **A boot without a Manifest no longer names a Flow you did not write.** The engine's auth, sign-in plugin, agent, decision and Console Flows declare their effects, so OKE1020 and the open-token notice of `oke dev` leave them out.
+- **`HEAD` answers wherever `GET` does.** It was `405`. Same status and headers, no body; an `http.head()` route wins. The body is cancelled unread, so a stream that never ends still answers, and `Content-Length` is sent only when `GET` set it.
 
 #### A new app
 

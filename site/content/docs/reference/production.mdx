@@ -144,7 +144,11 @@ docker run --rm --env-file prod.env my-app oke db migrate --env prod
 
 ## Your own entry
 
-An entry that serves by itself keeps working: `oke start` sees the server and starts none.
+An entry that serves by itself keeps working. It does so when it passes the `app` it exports
+to `createBunRuntime().serve`, or when a server of its own listens on `PORT`: `oke start`
+prints one line and starts no server. A server on another port, such as `Bun.serve` for
+metrics, runs beside the app, which `oke start` still serves.
+
 Point at it with `--entry`, or `package.json` `okengine.entry`.
 
 ```typescript title="src/server.ts"

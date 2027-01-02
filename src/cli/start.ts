@@ -1,12 +1,13 @@
 /**
  * `oke start` — runs exactly what production runs (Docker CMD).
  *
- * An entry that exports a bootable `app` and opens no server is booted and
- * served here. An entry that serves by itself is left to do so.
+ * An entry that exports a bootable `app` is booted and served here, unless it
+ * serves by itself: it handed that app to `createBunRuntime().serve`, or a
+ * server of its own listens on `PORT`.
  */
 
 import { resolve } from "node:path";
-import { APP_PORT } from "../runtime/types.ts";
+import { APP_PORT, SERVED } from "../runtime/types.ts";
 import { formatAppReadyLine, formatFatalError } from "../term.ts";
 import { bootAndServe, isBootableApp } from "./serve-app.ts";
 
@@ -105,7 +106,8 @@ export function parseAllowedHosts(value: string | undefined): readonly string[] 
 }
 
 /**
- * Import the entry, then boot and serve its `app` unless it served by itself.
+ * Import the entry, then boot and serve its `app` unless it serves by itself.
+ * Any other server it opens (metrics, say) runs beside the app.
  *
  * @param entry - Absolute entry path
  * @param options - Listen port and output
@@ -115,10 +117,11 @@ async function startEntry(
   options: { readonly port: number; readonly write: (text: string) => void },
 ): Promise<void> {
   const serve = Bun.serve;
-  let served = false;
+  const ports: (number | undefined)[] = [];
   Bun.serve = ((...args: Parameters<typeof serve>) => {
-    served = true;
-    return serve(...args);
+    const server = serve(...args);
+    ports.push(server.port);
+    return server;
   }) as typeof serve;
   let app: unknown;
   try {
@@ -127,10 +130,16 @@ async function startEntry(
     Bun.serve = serve;
   }
 
-  if (served || !isBootableApp(app)) {
+  const bootable = isBootableApp(app) ? app : undefined;
+  const ownServer =
+    (bootable !== undefined && Reflect.get(bootable, SERVED) === true) ||
+    ports.includes(options.port);
+  if (ownServer || bootable === undefined) {
     exitOnUnhandledSignals();
-    // Nothing left to run: the entry neither served nor kept a worker alive.
-    if (!served) {
+    if (ports.length > 0) {
+      options.write(`oke start: ${entry} serves by itself, so oke start starts no server\n`);
+    } else {
+      // Nothing left to run: the entry neither served nor kept a worker alive.
       process.once("beforeExit", () => {
         console.error(
           `oke start: ${entry} served nothing — export a bootable \`app\` (export const app = oke(…)) or serve it in the entry`,
@@ -141,7 +150,7 @@ async function startEntry(
     return;
   }
 
-  const { handle } = await bootAndServe(app, {
+  const { handle } = await bootAndServe(bootable, {
     rootDir: process.env["OKE_ROOT_DIR"],
     serve: {
       port: options.port,
@@ -187,7 +196,8 @@ export async function startCli(args: readonly string[]): Promise<number> {
       console.log(`oke start [--entry|-e src/app.ts] [--port|-p 6530]
 
 Run exactly what production runs. This is the Docker CMD.
-Serves the entry's exported app, unless the entry serves by itself.
+Serves the entry's exported app, unless the entry serves by itself
+(createBunRuntime().serve with that app, or a server on PORT).
 
   PORT               listen port (default ${APP_PORT})
   OKE_HOSTNAME       listen address (default ${START_HOSTNAME})

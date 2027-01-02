@@ -305,6 +305,7 @@ export function username(opts: UsernamePluginOptions = {}): PluginDef {
 
   const signUp = flow("auth.signUpUsername", {
     plane: "user",
+    effects: {},
     do: async (input) => {
       const key = normalizeUsername(input.username);
       try {
@@ -367,6 +368,7 @@ export function username(opts: UsernamePluginOptions = {}): PluginDef {
 
   const signIn = flow("auth.signInUsername", {
     plane: "user",
+    effects: {},
     do: async (input) => {
       const found = await resolveSignIn(identities, {
         provider: "username",

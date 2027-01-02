@@ -99,6 +99,7 @@ export function passkey(opts: PasskeyOptions = {}): PluginDef {
 
   const registerOptions = flow("auth.passkeyRegisterOptions", {
     plane: "user",
+    effects: {},
     do: async (_input, fx) => {
       const userId = fx.auth.userId;
       if (!userId) return fail("AuthFailed", { reason: "unauthenticated" });
@@ -130,6 +131,7 @@ export function passkey(opts: PasskeyOptions = {}): PluginDef {
 
   const register = flow("auth.passkeyRegister", {
     plane: "user",
+    effects: {},
     do: async (input, fx) => {
       const sessionUser = fx.auth.userId;
       if (!sessionUser || sessionUser !== input.userId) {
@@ -204,6 +206,7 @@ export function passkey(opts: PasskeyOptions = {}): PluginDef {
 
   const authenticateOptions = flow("auth.passkeyAuthenticateOptions", {
     plane: "user",
+    effects: {},
     do: async (input) => {
       const challenge = newId();
       const sessionId = newId();
@@ -235,6 +238,7 @@ export function passkey(opts: PasskeyOptions = {}): PluginDef {
 
   const authenticate = flow("auth.passkeyAuthenticate", {
     plane: "user",
+    effects: {},
     do: async (input) => {
       const cred = await passkeys.find(input.credentialId);
       if (!cred) return fail("AuthFailed", { reason: "invalid_credentials" });

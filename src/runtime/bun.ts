@@ -11,6 +11,7 @@ import { createBunCrypto, createEnv, createFiles, createTimers } from "./primiti
 import { secureFetch } from "./security.ts";
 import {
   APP_PORT,
+  SERVED,
   type FetchApp,
   type Runtime,
   type ServeOptions,
@@ -182,6 +183,7 @@ function listenBun(app: FetchApp, options?: ServeOptions): ServerHandle {
   const hostname = options?.hostname ?? "127.0.0.1";
   const fetchHandler = secureFetch((req) => app.fetch(req), options, hostname);
   const routes = buildBunRoutes(app, fetchHandler);
+  Reflect.set(app, SERVED, true);
 
   const server = serveBunHttp({
     port,

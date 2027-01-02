@@ -500,6 +500,8 @@ All adopted HTTP bindings go into one matcher. Wrong method on a known path is
 
 `HEAD` answers wherever `GET` does: the same Flow runs, with the same status and headers
 and no body. `Allow` lists it beside `GET`. An `http.head()` route wins over this.
+The body is cancelled unread, so a stream that never ends still answers. `Content-Length` is
+there only when `GET` set it; a JSON response has none.
 
 | `oke({ router })` | Default | What it does                                                                                                |
 | ----------------- | ------- | ----------------------------------------------------------------------------------------------------------- |

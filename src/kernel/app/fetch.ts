@@ -226,19 +226,14 @@ export async function handleFetch(state: AppState, request: Request): Promise<Re
 }
 
 /**
- * The same status and headers with no body. A body that ends is counted for
- * `Content-Length`; an event stream never ends, so it is cancelled unread.
+ * The same status and headers with no body. The body is cancelled unread: it may
+ * never end. `Content-Length` is there only when GET set it (RFC 9110 §8.6).
  *
  * @param response - The GET response
  */
-async function withoutBody(response: Response): Promise<Response> {
+function withoutBody(response: Response): Response {
   const { body, headers, status } = response;
-  if (body && headers.get("content-type")?.startsWith("text/event-stream")) {
-    await body.cancel();
-  } else if (body) {
-    let length = 0;
-    for await (const chunk of body) length += chunk.byteLength;
-    headers.set("content-length", String(length));
-  }
+  // Not awaited: a source that is slow to stop must not hold the answer.
+  body?.cancel().catch(() => {});
   return new Response(null, { status, headers });
 }
