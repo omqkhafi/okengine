@@ -141,20 +141,26 @@ describe("the confirm step", () => {
   });
 });
 
-test("only `release` deploys, and the workflow follows Release", () => {
+test("the workflow follows Release, pushes an image, and moves no branch", () => {
   const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
   expect(JSON.parse(read("site/vercel.json"))).toEqual({
     git: { deploymentEnabled: { "**": false, release: true } },
   });
-  const deploy = Bun.YAML.parse(read(".github/workflows/deploy-vercel.yml")) as {
+  const deploy = Bun.YAML.parse(read(".github/workflows/deploy-site.yml")) as {
     on: { workflow_run: { workflows: string[] } };
     permissions: Record<string, string>;
     concurrency: { "cancel-in-progress": boolean };
-    jobs: { deploy: { permissions: Record<string, string> } };
+    jobs: { deploy: { permissions: Record<string, string>; steps: { run?: string }[] } };
   };
   const release = Bun.YAML.parse(read(".github/workflows/release.yml")) as { name: string };
   expect(deploy.on.workflow_run.workflows).toEqual([release.name]);
   expect(deploy.permissions).toEqual({});
-  expect(deploy.jobs.deploy.permissions).toEqual({ contents: "write" });
+  expect(deploy.jobs.deploy.permissions).toEqual({ contents: "read", packages: "write" });
   expect(deploy.concurrency["cancel-in-progress"]).toBe(false);
+  for (const step of deploy.jobs.deploy.steps) {
+    expect(step.run ?? "").not.toMatch(/git push|refs\/heads\/release/);
+  }
+  expect(/^ARG BUN_VERSION=(.+)$/m.exec(read("site/Dockerfile"))?.[1]).toBe(
+    read(".bun-version").trim(),
+  );
 });

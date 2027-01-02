@@ -24,37 +24,45 @@ bun run site:build
 
 ## Deployment
 
-`next.config.mjs` sets `output: 'export'` for production builds only (so
-`next dev` can 404 unknown docs paths instead of throwing). The build
-produces a static `out/` directory — host it anywhere (no cloud lock-in).
+`next.config.ts` sets `output: "standalone"`: the build is a Next.js server,
+not a static export, because `proxy.ts` picks Markdown at request time.
+[`Dockerfile`](Dockerfile) packs that server into an image. Build it from the
+repository root:
+
+```bash
+docker build -f site/Dockerfile -t oke-site .
+docker run --rm -p 3000:3000 oke-site
+```
 
 ## Publishing
 
-<https://oke.omqkhafi.dev> is built by Vercel from the branch `release`, with
-`site/` as the project's Root Directory. [`vercel.json`](vercel.json) turns off
-every other branch, so a merge to `main` publishes nothing and a pull request
-gets no preview.
+<https://oke.omqkhafi.dev> runs on our own server with Dokploy. GitHub Actions
+builds the image and pushes it to `ghcr.io/omqkhafi/okengine-site` as
+`<version>` and `latest`. The server only pulls `latest` and runs it. A merge to
+`main` publishes nothing and a pull request gets no preview.
+[`vercel.json`](vercel.json) keeps Vercel from building `main`.
 
-`release` is moved only by the `Deploy site` workflow
-(`.github/workflows/deploy-vercel.yml`):
+Only the `Deploy site` workflow (`.github/workflows/deploy-site.yml`) publishes:
 
-- **On a release.** When the `Release` workflow succeeds, `release` moves to the
-  commit it built. The tag `v<package.json version>` must point at that commit.
-  A prerelease, or a run with no tag, leaves the site as it is, and the job
-  summary says why.
+- **On a release.** When the `Release` workflow succeeds, the image is built from
+  the commit it built. The tag `v<package.json version>` must point at that
+  commit. A prerelease, or a run with no tag, leaves the site as it is, and the
+  job summary says why.
 - **By hand.** Actions → Deploy site → Run workflow, with the tag, or:
 
   ```bash
-  gh workflow run deploy-vercel.yml --ref main -f tag=v0.24.1
+  gh workflow run deploy-site.yml --ref main -f tag=v0.24.1
   ```
 
   The tag must exist and match the `package.json` version at its commit. A
   prerelease is refused.
 
-The job then fetches the live page until it shows the version, for up to 12
-minutes, and fails if it does not.
+The job asks Dokploy to deploy, then fetches the live page until it shows the
+version, for up to 12 minutes, and fails if it does not. It reads the
+repository variables `DOKPLOY_URL` and `DOKPLOY_APP_ID` and the secret
+`DOKPLOY_API_KEY`. While `DOKPLOY_APP_ID` is unset, the image is pushed and
+nothing is deployed.
 
 **Going back to an older version** is the same manual run with the older tag.
-Running a tag that `release` already points at pushes nothing, so Vercel starts
-no build; redeploy or promote that deployment in Vercel instead. Re-running the
-`Release` workflow of an older tag also moves the site back to that tag.
+It moves `latest` to that tag's image. Re-running the `Release` workflow of an
+older tag does the same.

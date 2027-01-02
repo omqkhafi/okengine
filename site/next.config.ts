@@ -17,6 +17,12 @@ const { version: okeVersion } = JSON.parse(readFileSync(join(rootDir, "package.j
 const config: NextConfig = {
   // Do not set `output: "export"`: `proxy.ts` negotiates `Accept: text/markdown`,
   // and that file convention does not run on a static export (Next.js).
+  output: "standalone",
+  outputFileTracingRoot: rootDir,
+  // The Markdown route reads a page file from disk for an address it did not build.
+  outputFileTracingIncludes: {
+    "/llms.mdx/docs": ["./content/docs/**/*"],
+  },
   reactStrictMode: true,
   // Dev binds as `localhost`; browsing via `http://127.0.0.1` is a different
   // origin, so Next blocks `/_next/*` unless this host is allowlisted.

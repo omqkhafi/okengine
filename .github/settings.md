@@ -6,7 +6,7 @@ Applied with `gh api`. Re-run the commands from the repository root. They do not
 
 ## Merge
 
-`main` stays the default branch. The repository allows squash and merge commits. Rebase stays off. `main` is the only branch to work from; `release` is moved by `.github/workflows/deploy-vercel.yml` for the docs site and must stay free of a ruleset that blocks force pushes. Every pull request targets `main` and squashes into it: the commit title is the pull request title and the body is the description. The head branch is deleted after a squash. Auto-merge is off.
+`main` stays the default branch. The repository allows squash and merge commits. Rebase stays off. `main` is the only branch to work from. The docs site is published as an image by `.github/workflows/deploy-site.yml`, which moves no branch. Every pull request targets `main` and squashes into it: the commit title is the pull request title and the body is the description. The head branch is deleted after a squash. Auto-merge is off.
 
 The `main` ruleset allows squash only.
 

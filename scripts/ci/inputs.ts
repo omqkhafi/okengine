@@ -18,8 +18,9 @@ export const DATA_INPUTS: readonly DataInput[] = [
   },
   {
     when: [
-      ".github/workflows/deploy-vercel.yml",
+      ".github/workflows/deploy-site.yml",
       ".github/workflows/release.yml",
+      "site/Dockerfile",
       "site/vercel.json",
     ],
     tests: ["scripts/deploy-ref.test.ts"],
@@ -48,6 +49,7 @@ export const DATA_INPUTS: readonly DataInput[] = [
       "src/test/export-bundle.test.ts",
       "packages/create-oke/src/local-okengine.test.ts",
       "src/docker/docker.test.ts",
+      "scripts/deploy-ref.test.ts",
     ],
   },
   {

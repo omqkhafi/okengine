@@ -1,6 +1,6 @@
 /**
  * Request-time markdown negotiation. `output: "export"` cannot run this file,
- * so production is a Next.js server (Vercel) rather than a static `out/` tree.
+ * so production is a Next.js server rather than a static `out/` tree.
  */
 
 import { isChromeInspectorProbe } from "@/lib/chrome-inspector";
